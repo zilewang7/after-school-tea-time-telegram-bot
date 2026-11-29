@@ -10,8 +10,19 @@ import { Op } from '@sequelize/core';
 import { JailbreakSessionRecord } from '../db/jailbreakSessionDTO.js';
 import { ensurePromptTemplatesCacheLoaded, getPromptTemplate } from './prompt-templates-cache.js';
 
-/** How long a `/jb` tree stays active without being refreshed */
-export const JAILBREAK_SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+/**
+ * How long a `/jb` tree stays active without being used. The window slides:
+ * every reply in the tree pushes the expiry forward (once it drops below half
+ * the window), so a tree that is actually in use never expires — only one left
+ * alone for the whole window does. `JAILBREAK_TTL_HOURS` overrides it.
+ */
+const ttlHoursOf = (raw: string | undefined): number => {
+    const parsed = Number.parseInt(raw ?? '', 10);
+    if (!Number.isFinite(parsed) || parsed <= 0) return 72;
+    return Math.min(parsed, 24 * 30);
+};
+
+export const JAILBREAK_SESSION_TTL_MS = ttlHoursOf(process.env.JAILBREAK_TTL_HOURS) * 60 * 60 * 1000;
 
 export interface JailbreakSession {
     readonly chatId: number;
@@ -50,6 +61,14 @@ export const readJailbreakSession = async (
     const row = await JailbreakSessionRecord.findOne({ where: { chatId, rootMessageId } });
     if (!row) return null;
     if (row.expiresAt.getTime() <= now) return null;
+    // Sliding window: a tree in use keeps itself alive. Refresh only once the
+    // remaining window has dropped below half, so an active reply costs at most
+    // one update per half window instead of one per turn.
+    if (row.expiresAt.getTime() - now < JAILBREAK_SESSION_TTL_MS / 2) {
+        const expiresAt = new Date(now + JAILBREAK_SESSION_TTL_MS);
+        await JailbreakSessionRecord.update({ expiresAt }, { where: { chatId, rootMessageId } });
+        row.expiresAt = expiresAt;
+    }
     return toSession(row);
 };
 

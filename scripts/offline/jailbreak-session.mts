@@ -105,4 +105,33 @@ results.push(
     })
 );
 
+results.push(
+    await runCase('the window slides while the tree is in use', async () => {
+        // Registered with a short window: the first read pushes it back out to a
+        // full TTL, which is what keeps an active tree from expiring mid-story
+        await registerJailbreakSession({
+            chatId: CHAT,
+            rootMessageId: 600,
+            profileId: 7,
+            createdBy: 4242,
+            ttlMs: 60_000,
+        });
+        const before = await readJailbreakSession(CHAT, 600);
+        expect(before !== null, 'the short-window tree is active');
+        const refreshedAt = before?.expiresAt.getTime() ?? 0;
+        expect(
+            refreshedAt - Date.now() > JAILBREAK_SESSION_TTL_MS - 60_000,
+            'reading a nearly expired tree pushes the expiry out'
+        );
+
+        // A tree with a full window is left alone: no write on every reply
+        await registerJailbreakSession({ chatId: CHAT, rootMessageId: 601, profileId: 7, createdBy: 4242 });
+        const full = await readJailbreakSession(CHAT, 601);
+        expect(full !== null, 'the full-window tree is active');
+        const original = full?.expiresAt.getTime() ?? 0;
+        const again = await readJailbreakSession(CHAT, 601);
+        expect(again?.expiresAt.getTime() === original, 'a fresh window is not rewritten');
+    })
+);
+
 reportResults(results);
