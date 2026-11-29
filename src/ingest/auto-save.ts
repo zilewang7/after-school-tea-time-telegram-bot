@@ -53,6 +53,7 @@ import { harvestChatRegistry } from '../db/queries/panel-registry.js';
 import { SettingsAudit } from '../db/settingsAuditDTO.js';
 import { WorkspaceFile } from '../db/workspaceFileDTO.js';
 import { purgeOrphanedExclusions } from '../db/queries/context-exclusions.js';
+import { sweepExpiredJailbreakSessions } from '../services/jailbreak-session-service.js';
 import { recordCleanupRun } from '../services/cleanup-status.js';
 import { entitiesToMarkdown } from 'telegram-md-entities';
 import { renderQuoteRichTexts, renderRichMessage, type RichBlocksRenderer } from '../db/rich-message-text.js';
@@ -1712,6 +1713,10 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
             logCleanupAborted(startedAt);
             return;
         }
+        // `/jb` 会话与消息同周期：根消息被上一步清掉后，剩下的行已无人可用
+        const jailbreakSwept = await sweepExpiredJailbreakSessions();
+        if (jailbreakSwept > 0) console.log(`[autoClear] removed ${jailbreakSwept} jailbreak sessions`);
+
         const orphanReactionResult = await deleteOrphanReactions(oneWeekAgo);
 
         // Ledger rows the cascades could not see: the reply's response row was

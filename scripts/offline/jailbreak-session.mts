@@ -23,8 +23,22 @@ const {
 const { runSchemaMigrations } = await import('../../src/db/schema-migrations.js');
 await runSchemaMigrations();
 
+const dbIndex = await import('../../src/db/index.js');
+
 const CHAT = -1002000000001;
 const OTHER_CHAT = -1002000000002;
+
+/** A session is only meaningful next to its root message; the sweep drops orphans */
+const seedRoot = async (chatId: number, messageId: number): Promise<void> => {
+    await dbIndex.saveMessage({
+        chatId,
+        messageId,
+        userId: 4242,
+        date: new Date(),
+        userName: 'owner',
+        message: `root ${messageId}`,
+    });
+};
 
 const results: CaseResult[] = [];
 
@@ -66,6 +80,9 @@ results.push(
 
 results.push(
     await runCase('session lifecycle', async () => {
+        await seedRoot(CHAT, 500);
+        await seedRoot(CHAT, 501);
+        await seedRoot(CHAT, 502);
         const created = await registerJailbreakSession({
             chatId: CHAT,
             rootMessageId: 500,
@@ -102,11 +119,19 @@ results.push(
         expect(await clearJailbreakSession(CHAT, 500), 'clearing reports the removed row');
         expect((await readJailbreakSession(CHAT, 500)) === null, 'a cleared tree has no policy');
         expect(!(await clearJailbreakSession(CHAT, 500)), 'clearing twice reports nothing removed');
+
+        // A row whose root message the 7-day cleanup removed is swept with it
+        await registerJailbreakSession({ chatId: CHAT, rootMessageId: 999, profileId: 7, createdBy: 4242 });
+        const sweptOrphan = await sweepExpiredJailbreakSessions();
+        expect(sweptOrphan >= 1, 'the sweep counts the orphan it removed');
+        expect((await readJailbreakSession(CHAT, 999)) === null, 'an orphaned session is gone');
     })
 );
 
 results.push(
     await runCase('the window slides while the tree is in use', async () => {
+        await seedRoot(CHAT, 600);
+        await seedRoot(CHAT, 601);
         // Registered with a short window: the first read pushes it back out to a
         // full TTL, which is what keeps an active tree from expiring mid-story
         await registerJailbreakSession({
