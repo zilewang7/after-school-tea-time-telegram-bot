@@ -8,6 +8,7 @@ import { replyLoad } from './reply/index.js';
 import { autoClear, autoSave, autoUpdate, stopAutoClear } from './ingest/index.js';
 import { autoReaction } from './db/message-reaction-save.js';
 import { dbReady } from './db/index.js';
+import { sweepExpiredJailbreakSessions } from './services/jailbreak-session-service.js';
 import { closeDatabase } from './db/config.js';
 import { settledWithin } from './shared/settled-within.js';
 import { menuLoad } from './cmd/menu.js';
@@ -169,6 +170,11 @@ async function main() {
     // alters the multi-GB message table; writes still must not race DDL.
     await dbReady;
     console.log('[db] Schema ready');
+    // Expired `/jb` trees are already ignored by the read path; removing them
+    // keeps the table small and `/jb list` honest
+    await sweepExpiredJailbreakSessions().catch((error: unknown) => {
+        console.error('[startup] Failed to sweep expired jailbreak sessions:', error);
+    });
     // Deleted messages are only visible to luoxu's MTProto account; this polls
     // its deletion list and marks rows, so the model can see `[deleted]`.
     // No-op without LUOXU_PREVIEW_URL; never on the reply path.
