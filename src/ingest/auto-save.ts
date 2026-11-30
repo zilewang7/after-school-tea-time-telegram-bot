@@ -1500,7 +1500,7 @@ const CLEANUP_SLOW_MS = 2000;
  */
 type MessageKey = { chatId: number; messageId: number };
 
-const messageKeyOf = (row: Message): MessageKey => ({
+const messageKeyOf = (row: MessageKey): MessageKey => ({
     chatId: row.chatId,
     messageId: row.messageId,
 });
@@ -1668,13 +1668,14 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
 
         // 清理 BotResponse 表
+        // Composite PK (chatId, messageId): deleting by messageId alone would wipe active replies in other chats.
         const staleResponses = await BotResponse.findAll({
             where: { createdAt: { [Op.lt]: oneWeekAgo } },
             attributes: ['chatId', 'messageId'],
         });
         const botResponseResult = await mutateInChunks(
-            staleResponses.map((row) => row.messageId),
-            (chunk) => BotResponse.destroy({ where: { messageId: { [Op.in]: chunk } } }),
+            staleResponses.map(messageKeyOf),
+            (chunk) => BotResponse.destroy({ where: { [Op.or]: chunk } }),
             signal
         );
         if (signal?.aborted) {

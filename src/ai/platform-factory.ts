@@ -13,29 +13,53 @@ import { applyModelCapabilities } from './message-transformer.js';
 import { imageModelChatError, isChatShapedRequest } from './image-model-guard.js';
 import { isImageOutputModel } from './model-kinds.js';
 import { capabilitiesOf, resolveRuntimeTraits } from './model-traits.js';
-import { platformTypeOf } from './platform-routing.js';
+import { platformTypeOf, type PlatformType } from './platform-routing.js';
 
-// Singleton platform instances - initialized once at module load
-const geminiPlatform = new GeminiPlatform();
-const openaiPlatform = new OpenAIPlatform();
-const deepseekPlatform = new DeepSeekPlatform();
-const grokPlatform = new GrokPlatform();
-const mimoPlatform = new MimoPlatform();
-const anthropicPlatform = new AnthropicPlatform();
+// Lazily initialized singleton cache per platform so an unconfigured edge
+// platform never blocks module import or healthy platforms.
+const platformCache = new Map<PlatformType, IAIPlatform>();
+
+const missingConfigHint = (platformType: PlatformType): string =>
+    match(platformType)
+        .with('gemini', () => 'GEMINI_API_KEY, GEMINI_API_URL, or GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_CREDENTIALS')
+        .with('openai', () => 'OPENAI_API_KEY')
+        .with('deepseek', () => 'DEEPSEEK_API_KEY or OPENAI_API_KEY')
+        .with('grok', () => 'GROK_API_KEY or OPENAI_API_KEY')
+        .with('mimo', () => 'MIMO_API_KEY')
+        .with('anthropic', () => 'ANTHROPIC_API_KEY or OPENAI_API_KEY')
+        .exhaustive();
+
+const createPlatform = (platformType: PlatformType): IAIPlatform => {
+    try {
+        return match(platformType)
+            .with('gemini', () => new GeminiPlatform())
+            .with('deepseek', () => new DeepSeekPlatform())
+            .with('grok', () => new GrokPlatform())
+            .with('mimo', () => new MimoPlatform())
+            .with('anthropic', () => new AnthropicPlatform())
+            .with('openai', () => new OpenAIPlatform())
+            .exhaustive();
+    } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        throw new Error(
+            `Platform "${platformType}" is not configured (missing ${missingConfigHint(platformType)}): ${detail}`,
+            { cause: error }
+        );
+    }
+};
 
 /**
- * Get platform instance based on model name (routing rule: platformTypeOf)
- * Uses pre-initialized singleton instances to avoid any runtime overhead
+ * Get platform instance based on model name (routing rule: platformTypeOf).
+ * Lazily instantiates and caches the singleton per platform on first access;
+ * failed initialization is never cached.
  */
 export const getPlatform = (model: string): IAIPlatform => {
-    return match(platformTypeOf(model))
-        .with('gemini', () => geminiPlatform)
-        .with('deepseek', () => deepseekPlatform)
-        .with('grok', () => grokPlatform)
-        .with('mimo', () => mimoPlatform)
-        .with('anthropic', () => anthropicPlatform)
-        .with('openai', () => openaiPlatform)
-        .exhaustive();
+    const platformType = platformTypeOf(model);
+    const cached = platformCache.get(platformType);
+    if (cached !== undefined) return cached;
+    const created = createPlatform(platformType);
+    platformCache.set(platformType, created);
+    return created;
 };
 
 /**

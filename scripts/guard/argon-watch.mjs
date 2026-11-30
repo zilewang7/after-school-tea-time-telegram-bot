@@ -26,8 +26,8 @@
  *      ARGON_WATCH_PROBE_TIMEOUT_MS=60000   live probe timeout
  */
 import 'dotenv/config';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
 import { envNumber, sendAlert } from './lib.mjs';
 
 const flags = new Set(process.argv.slice(2));
@@ -61,8 +61,11 @@ const readWatchState = () => {
 };
 
 const writeWatchState = (watch) => {
+    mkdirSync(dirname(stateFile), { recursive: true });
     writeFileSync(stateFile, JSON.stringify({ argonWatch: watch }, null, 2));
-};/**
+};
+
+/**
  * The end-to-end question: does the Go subscription still serve the model the
  * way the bot asks for it? Streaming only -- that is what the bot does.
  */

@@ -67,6 +67,7 @@ import { effectiveReplyModel, resolveAccessTier, resolveTriggerAccess, type Acce
 import { checkTrialQuota } from '../services/trial-quota.js';
 import { formatUserDisplayName } from '../shared/user-display-name.js';
 import { buildStaticPromptOptions } from './static-prompt-options.js';
+import { formatMediaFailureForUser, isFailedMediaHint } from './media-hint.js';
 import { refuseTrialGeneration, refuseTrialQuota } from './commands/trial-refusal.js';
 import { refuseImageChatModel } from './image-model-refusal.js';
 import { triggerAccessNoteOf } from './trigger-access-note.js';
@@ -163,6 +164,49 @@ const collectImmediateMediaIds = (ctx: Context): number[] => {
     return ids;
 };
 
+const MEDIA_FAILURE_NOTICE_PREFIX = '⚠️ 以下媒体获取失败，不会纳入本次对话上下文：\n';
+
+const formatMediaFailureNotice = (failures: readonly string[]): string =>
+    `${MEDIA_FAILURE_NOTICE_PREFIX}${failures.map((failure) => `• ${failure}`).join('\n')}`;
+
+/**
+ * Collect user-facing Chinese failure lines for messages whose media could not
+ * be fetched. Tasks that were in-flight during this wait (`pendingSet`) treat
+ * any missing cached media as a failure, whereas already-persisted messages
+ * require an explicit failed `mediaHint` so bot-sent files/widgets or legacy
+ * rows never trigger false warnings.
+ */
+const collectMediaFailures = async (
+    chatId: number,
+    messageIds: readonly number[],
+    pendingSet: ReadonlySet<number>,
+    currentMessageId: number
+): Promise<string[]> => {
+    const failures: string[] = [];
+    for (const id of messageIds) {
+        const wasPending = pendingSet.has(id);
+        const stuck = wasPending && isAsyncFileSavePending(chatId, id);
+        const message = await getMessage(chatId, id);
+        if (stuck) {
+            failures.push(formatMediaFailureForUser(message?.mediaHint, { timedOut: true }));
+            continue;
+        }
+        const hasMissingPrimaryMedia = Boolean(
+            message?.mediaHint && !message.fileUniqueId && !message.file
+        );
+        if (hasMissingPrimaryMedia && (wasPending || isFailedMediaHint(message?.mediaHint))) {
+            failures.push(formatMediaFailureForUser(message?.mediaHint));
+        }
+        if (wasPending || id === currentMessageId) {
+            const failedEmoji = await getFailedCustomEmojiAttachments(chatId, id);
+            if (failedEmoji.length > 0) {
+                failures.push(`自定义 emoji：${failedEmoji.length} 个图像获取失败`);
+            }
+        }
+    }
+    return failures;
+};
+
 /**
  * Wait for the given messages' media to finish saving while keeping the user
  * informed: post a "downloading" notice up front; on success delete it so the
@@ -176,17 +220,33 @@ const awaitMediaWithFeedback = async (
 ): Promise<void> => {
     if (!ctx.message || !ctx.chat) return;
 
-    const pending = ids.filter((id) => isAsyncFileSavePending(ctx.chat!.id, id));
-    const pendingPreview = ids.filter((id) => isAsyncPreviewPending(ctx.chat!.id, id));
+    const chatId = ctx.chat.id;
+    const currentMessageId = ctx.message.message_id;
+    const idSet = new Set(ids);
+    const immediateIds = collectImmediateMediaIds(ctx).filter((id) => idSet.has(id));
+
+    const pending = ids.filter((id) => isAsyncFileSavePending(chatId, id));
+    const pendingPreview = ids.filter((id) => isAsyncPreviewPending(chatId, id));
     // OCR is a fallback for models that can't see images; nobody else waits for it
     const pendingOcr = options.awaitOcr
-        ? ids.filter((id) => isAsyncOcrPending(ctx.chat!.id, id))
+        ? ids.filter((id) => isAsyncOcrPending(chatId, id))
         : [];
-    if (pending.length === 0 && pendingPreview.length === 0 && pendingOcr.length === 0) {
-        return; // nothing in flight → no notice, just continue
-    }
+    const pendingSet = new Set(pending);
+    const checkIds = [...new Set([...pending, ...immediateIds])];
 
-    const chatId = ctx.chat.id;
+    if (pending.length === 0 && pendingPreview.length === 0 && pendingOcr.length === 0) {
+        // Nothing in flight: still check the immediate trigger and direct reply
+        // target for already-persisted media failures (e.g. oversized or failed download).
+        const failures = await collectMediaFailures(chatId, immediateIds, pendingSet, currentMessageId);
+        if (failures.length > 0) {
+            await to(
+                ctx.reply(formatMediaFailureNotice(failures), {
+                    reply_parameters: { message_id: currentMessageId },
+                })
+            );
+        }
+        return;
+    }
 
     const allSettled = (): boolean =>
         pending.every((id) => !isAsyncFileSavePending(chatId, id)) &&
@@ -207,8 +267,17 @@ const awaitMediaWithFeedback = async (
     };
 
     // Silent grace: when everything settles fast (small media), skip the notice
-    // entirely instead of flashing it and deleting it right away.
+    // entirely instead of flashing it and deleting it right away, while still
+    // surfacing any fast-settling or persisted failure on the immediate target.
     if (await settledBefore(start + NOTICE_GRACE_MS)) {
+        const failures = await collectMediaFailures(chatId, checkIds, pendingSet, currentMessageId);
+        if (failures.length > 0) {
+            await to(
+                ctx.reply(formatMediaFailureNotice(failures), {
+                    reply_parameters: { message_id: currentMessageId },
+                })
+            );
+        }
         return;
     }
 
@@ -222,7 +291,7 @@ const awaitMediaWithFeedback = async (
             : '⏳ 正在识别图片中的文字，请稍候…';
     const noticeResult = await to(
         ctx.reply(noticeText, {
-            reply_parameters: { message_id: ctx.message.message_id },
+            reply_parameters: { message_id: currentMessageId },
         })
     );
     if (isErr(noticeResult)) {
@@ -233,25 +302,7 @@ const awaitMediaWithFeedback = async (
 
     await waitLoop();
 
-    // Classify each media: failure if still pending (timeout), or saved with a
-    // failure suffix in mediaHint, or without a cached file id.
-    const failures: string[] = [];
-    for (const id of pending) {
-        const stuck = isAsyncFileSavePending(chatId, id);
-        const message = await getMessage(chatId, id);
-        if (stuck) {
-            failures.push(`${message?.mediaHint?.split(' — ')[0]?.trim() || '媒体'}：下载超时`);
-            continue;
-        }
-        if (message?.mediaHint && !message.fileUniqueId) {
-            const [hintName, hintReason] = message.mediaHint.split(' — ');
-            failures.push(`${hintName?.trim() || '媒体'}：${hintReason?.trim() || '获取失败'}`);
-        }
-        const failedEmoji = await getFailedCustomEmojiAttachments(chatId, id);
-        if (failedEmoji.length > 0) {
-            failures.push(`自定义 emoji：${failedEmoji.length} 个图像获取失败`);
-        }
-    }
+    const failures = await collectMediaFailures(chatId, checkIds, pendingSet, currentMessageId);
 
     if (failures.length === 0) {
         // Seamless: drop the notice; the processing placeholder is sent next.
@@ -259,11 +310,7 @@ const awaitMediaWithFeedback = async (
     } else {
         // Keep the notice, turn it into a failure report.
         await to(
-            ctx.api.editMessageText(
-                chatId,
-                noticeId,
-                `⚠️ 以下媒体获取失败，不会纳入本次对话上下文：\n${failures.map((f) => `• ${f}`).join('\n')}`
-            )
+            ctx.api.editMessageText(chatId, noticeId, formatMediaFailureNotice(failures))
         );
     }
 };

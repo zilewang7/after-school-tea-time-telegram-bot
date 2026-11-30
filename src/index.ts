@@ -12,7 +12,7 @@ import { sweepExpiredJailbreakSessions } from './services/jailbreak-session-serv
 import { closeDatabase } from './db/config.js';
 import { settledWithin } from './shared/settled-within.js';
 import { menuLoad } from './cmd/menu.js';
-import { initMcpClients } from './ai/mcp/index.js';
+import { initMcpClients, shutdownMcp } from './ai/mcp/index.js';
 import { isTestInstance, getAllowedChatIds, isChatAllowed } from './config/instance.js';
 import { POLLING_ALLOWED_UPDATES } from './config/polling-updates.js';
 import { registerSenderGate } from './config/sender-gate.js';
@@ -127,10 +127,11 @@ if (!isTestInstance()) {
 /**
  * How long the shutdown waits for bot.stop(), which confirms the last update
  * with one more getUpdates round trip through the proxy. pm2 kills the process
- * 15s after the signal (scripts/deploy/pm2.config.cjs): the panel (3s), this
- * and the database (5s) have to fit into that.
+ * 15s after the signal (scripts/deploy/pm2.config.cjs): the panel (3s), this,
+ * MCP transport cleanup (1s) and the database (5s) have to fit into that.
  */
 const BOT_STOP_TIMEOUT_MS = 6_000;
+const MCP_STOP_TIMEOUT_MS = 1_000;
 
 // Graceful shutdown: the test instance clears its server-side command list so
 // members of shared groups never see stale test-bot commands after it exits.
@@ -155,6 +156,14 @@ const shutdown = async (signal: string): Promise<void> => {
     // Bounded, so that a proxy that hangs cannot use up the time the database needs
     const stopped = await settledWithin(bot.stop(), BOT_STOP_TIMEOUT_MS);
     if (!stopped) console.log('[process] the bot did not stop in time');
+    // Close MCP client connections after handlers settle, bounded so a stuck
+    // MCP server cannot block closeDatabase() or WAL checkpointing.
+    try {
+        const mcpStopped = await settledWithin(shutdownMcp(), MCP_STOP_TIMEOUT_MS);
+        if (!mcpStopped) console.log('[process] MCP clients did not stop in time');
+    } catch (error) {
+        console.error('[process] MCP shutdown failed:', error);
+    }
     // Last, after everything that may still write. See closeDatabase for why
     // the write-ahead log must not outlive the process.
     const closed = await closeDatabase();

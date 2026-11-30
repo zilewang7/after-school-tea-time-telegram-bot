@@ -11,7 +11,8 @@
  * A trial turn additionally loses the paid/unknown-cost tools (SMS, MCP); its
  * free tools keep following the chat switches.
  */
-import { getModelCapabilities, getPlatform } from '../../ai/platform-factory.js';
+import { getModelCapabilities } from '../../ai/platform-factory.js';
+import { platformTypeOf } from '../../ai/platform-routing.js';
 import type { ModelCapabilities } from '../../ai/types.js';
 import { listMcpServers } from '../../ai/mcp/index.js';
 import { isTestInstance } from '../../config/instance.js';
@@ -127,7 +128,7 @@ export const resolveToolAvailability = (
     if (capabilities.supportsClientTools !== true) return noToolsFor(trial);
 
     const isEnabled = (name: string): boolean => !config.disabledTools.has(name);
-    const platformType = getPlatform(model).type;
+    const platformType = platformTypeOf(model);
     // Widget tools are off unless WIDGET_ENABLE=1, the chat is whitelisted (an
     // empty WIDGET_CHAT_IDS follows the normal tool whitelist) and the chat can
     // receive the card: a private chat gets the native widget, a group gets the

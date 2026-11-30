@@ -8,7 +8,8 @@
  * generate_image read, the drawn pictures wait there as g1…, and the
  * one-attachment-per-reply flag lives there too.
  */
-import { getModelCapabilities, getPlatform } from '../../ai/platform-factory.js';
+import { getModelCapabilities } from '../../ai/platform-factory.js';
+import { platformTypeOf } from '../../ai/platform-routing.js';
 import type { ModelCapabilities } from '../../ai/types.js';
 import { buildMcpToolHandlers } from '../../ai/tools/mcp-tool-handlers.js';
 import { createTurnTools } from '../../ai/tools/turn-tools.js';
@@ -259,7 +260,7 @@ export const createReplyTools = (
             ? [
                   createLeaveHandoffTool({
                       state: workspaceState,
-                      finalRoundTool: getPlatform(model).type === 'gemini',
+                      finalRoundTool: platformTypeOf(model) === 'gemini',
                   }),
               ]
             : []),
