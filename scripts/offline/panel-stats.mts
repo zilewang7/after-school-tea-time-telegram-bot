@@ -52,7 +52,7 @@ const responseHandler = await import('../../src/reply/response-handler.js');
 const { markRequestStarted } = await import('../../src/services/reply-metrics-draft.js');
 const { STATS_TIME_ZONE } = await import('../../src/panel/stats/time-buckets.js');
 const { modelCatalogVersion } = await import('../../src/config/model-catalog.js');
-const { priceTableVersion } = await import('../../src/config/model-pricing.js');
+const { findModelPrice, priceTableVersion } = await import('../../src/config/model-pricing.js');
 const { PriceChangeProposal } = await import('../../src/db/priceChangeProposalDTO.js');
 const { listReplyMetricsByReply } = await import('../../src/panel/views/reply-metrics-view.js');
 
@@ -679,7 +679,20 @@ cases.push({
             `the KPIs: the same hit rate, both stray rounds (got ${json(hitsOf(kpis))})`
         );
 
-        const argonCost = (4000 * 2 + 500 * 0.1 + 450 * 10 + 1000 * 3.6 + 500 * 0.18 + 150 * 18) / 1e6;
+        // Prices are dated (the Gemini 4 promo ended 2026-12-01): read the ones in force
+        const argonPrice = findModelPrice('gemini-4-argon');
+        const argonPriority = argonPrice?.priority;
+        if (argonPrice === null || argonPrice === undefined || argonPriority === undefined) {
+            throw new Error('gemini-4-argon has no standard/priority price');
+        }
+        const argonCost =
+            (4000 * argonPrice.inputPerM +
+                500 * argonPrice.cachedInputPerM +
+                450 * argonPrice.outputPerM +
+                1000 * argonPriority.inputPerM +
+                500 * argonPriority.cachedInputPerM +
+                150 * argonPriority.outputPerM) /
+            1e6;
         // No priority price: the stray priority round is priced at the standard one
         const fallbackCost = (100 * 0.14 + 10 * 0.28) / 1e6;
         const deepseekCost = (500 * 0.3 + 50 * 1.2) / 1e6;
@@ -764,7 +777,13 @@ cases.push({
         const usd = (value: number): number => Math.round(value * 1e6) / 1e6;
         // banana: 78 input + 2240 image-output tokens; argon row: 600 uncached, 400 cached, 100 output
         const bananaImage = (78 * 1.5 + 2240 * 30) / 1e6;
-        const argonChat = (600 * 2 + 400 * 0.1 + 100 * 10) / 1e6;
+        const argonChatPrice = findModelPrice('gemini-4-argon');
+        if (argonChatPrice === null) throw new Error('gemini-4-argon has no current price');
+        const argonChat =
+            (600 * argonChatPrice.inputPerM +
+                400 * argonChatPrice.cachedInputPerM +
+                100 * argonChatPrice.outputPerM) /
+            1e6;
         // gpt-image is call-billed: one picture at the per-image price, no usage
         const gptImage = 0.1048;
         const deepseekChat = (500 * 0.3 + 50 * 1.2) / 1e6;

@@ -65,6 +65,20 @@ const priceOf = (model: string): ModelPrice => {
     return found;
 };
 
+/**
+ * Prices are dated: the hand-checked arithmetic below was written against the
+ * Gemini 4 promo window, so it reads the prices of one fixed instant inside it
+ * instead of "now" (the promo ended 2026-12-01, doubling argon and carbon).
+ */
+const PRICE_REFERENCE = new Date('2026-11-15T00:00:00Z');
+const priceAtReference = (model: string): ModelPrice => {
+    const found = findPriceAt(model, PRICE_REFERENCE);
+    if (found === null) {
+        throw new Error(`${model} has no price at ${PRICE_REFERENCE.toISOString()}`);
+    }
+    return found;
+};
+
 /** Usage totals with nothing in them; each case says what it reports */
 const ZERO_USAGE: UsageTotals = {
     promptTokens: 0,
@@ -330,7 +344,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
     {
         name: 'estimateCostUsd prices each model at its list price',
         body: async () => {
-            const price = priceOf;
+            const price = priceAtReference;
             const zero = ZERO_USAGE;
             const argon = estimateCostUsd(price('gemini-4-argon'), {
                 ...zero,
@@ -466,7 +480,9 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 since: new Date(Date.now() - 7 * 24 * 3600 * 1000),
                 chatId: PRICED_CHAT,
             });
-            const priced = groups.map((group) => priceUsageGroup(group));
+            const priced = groups.map((group) =>
+                priceUsageGroup(group, findPriceAt(group.model, PRICE_REFERENCE))
+            );
             const find = (model: string, route: string | null) => {
                 const group = priced.find((entry) => entry.group.model === model && entry.group.route === route);
                 if (!group) throw new Error(`no group ${model}/${route ?? 'null'} (got ${json(groups)})`);
@@ -561,7 +577,7 @@ cases.push(
                 `the Gemini models and the image model have one (got ${json(withPriority)})`
             );
             for (const model of withPriority) {
-                const price = priceOf(model);
+                const price = priceAtReference(model);
                 const priority = price.priority;
                 expect(
                     priority !== undefined &&
@@ -572,16 +588,16 @@ cases.push(
                 );
             }
             expect(
-                json(priceOf('gemini-4-argon').priority) === json({ inputPerM: 3.6, cachedInputPerM: 0.18, outputPerM: 18 }),
+                json(priceAtReference('gemini-4-argon').priority) === json({ inputPerM: 3.6, cachedInputPerM: 0.18, outputPerM: 18 }),
                 'argon: 3.60 / 0.18 / 18'
             );
             expect(
-                json(priceOf('gemini-3.8-flash').priority) === json({ inputPerM: 1.35, cachedInputPerM: 0.135, outputPerM: 6.75 }),
+                json(priceAtReference('gemini-3.8-flash').priority) === json({ inputPerM: 1.35, cachedInputPerM: 0.135, outputPerM: 6.75 }),
                 'flash: 1.35 / 0.135 / 6.75'
             );
             // Only the date it was checked on differs
-            const { checkedOn: _carbonChecked, ...carbon } = priceOf('gemini-4-carbon');
-            const { checkedOn: _argonChecked, ...argon } = priceOf('gemini-4-argon');
+            const { checkedOn: _carbonChecked, ...carbon } = priceAtReference('gemini-4-carbon');
+            const { checkedOn: _argonChecked, ...argon } = priceAtReference('gemini-4-argon');
             expect(json(carbon) === json(argon), `carbon is priced like argon, no longer "unpriced" (got ${json(carbon)})`);
         },
     },
@@ -623,7 +639,7 @@ cases.push(
     {
         name: 'estimateCostUsd: (total - priority part) at standard + priority part at priority; no priority price = standard',
         body: async () => {
-            const argon = priceOf('gemini-4-argon');
+            const argon = priceAtReference('gemini-4-argon');
             // One million of each kind, all at the priority tier: the cost is the priority prices
             const allPriority: UsageTotals = {
                 ...ZERO_USAGE,
@@ -658,7 +674,7 @@ cases.push(
             );
 
             // A model without a priority price: the priority part at the standard price, i.e. the old total
-            const deepseek = priceOf('deepseek-flash');
+            const deepseek = priceAtReference('deepseek-flash');
             expect(deepseek.priority === undefined, 'deepseek has no priority price');
             const fallback = estimateCostUsd(deepseek, { ...mixed });
             const asStandard = estimateCostUsd(deepseek, { ...mixed, priorityPromptTokens: 0, priorityCachedTokens: 0, priorityOutputTokens: 0 });
@@ -668,9 +684,12 @@ cases.push(
     {
         name: 'priced groups: the split from the SQL aggregate and the reply detail alike; the note for a model without a priority price',
         body: async () => {
-            const since = new Date(Date.now() - 7 * 24 * 3600 * 1000);
+            // Rows and prices on the same fixed instant: the reply detail prices a
+            // row at `findPriceAt(model, startedAt)`, the aggregate at the price here
+            const since = new Date(PRICE_REFERENCE.getTime() - 7 * 24 * 3600 * 1000);
             const mixedRow = metricRow({
                 chatId: PRIORITY_CHAT,
+                startedAt: PRICE_REFERENCE,
                 rounds: 2,
                 promptTokens: 2200,
                 cachedTokens: 1500,
@@ -684,6 +703,7 @@ cases.push(
             // Priority rounds on a model the table has no priority price for
             const unpricedTierRow = metricRow({
                 chatId: PRIORITY_CHAT,
+                startedAt: PRICE_REFERENCE,
                 model: 'grok-4.7',
                 promptTokens: 1000,
                 cachedTokens: 0,
@@ -696,6 +716,7 @@ cases.push(
             // Asked for priority, every round downgraded: standard price, no note
             const downgradedRow = metricRow({
                 chatId: PRIORITY_CHAT,
+                startedAt: PRICE_REFERENCE,
                 model: 'gemini-4-carbon',
                 promptTokens: 1000,
                 cachedTokens: 0,
@@ -704,7 +725,9 @@ cases.push(
             });
             for (const row of [mixedRow, unpricedTierRow, downgradedRow]) await insertReplyMetric(row);
 
-            const priced = (await aggregateUsageByModelRoute({ since, chatId: PRIORITY_CHAT })).map((group) => priceUsageGroup(group));
+            const priced = (await aggregateUsageByModelRoute({ since, chatId: PRIORITY_CHAT })).map(
+                (group) => priceUsageGroup(group, findPriceAt(group.model, PRICE_REFERENCE))
+            );
             const find = (model: string) => {
                 const group = priced.find((entry) => entry.group.model === model);
                 if (!group) throw new Error(`no group ${model}`);

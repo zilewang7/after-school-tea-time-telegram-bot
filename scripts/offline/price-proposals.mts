@@ -436,6 +436,8 @@ cases.push(
         const messageId = messageIds[0];
         if (messageId === undefined) throw new Error('the approval message was not sent');
         const rowsBefore = await ModelPriceEntry.count();
+        // The table is dated, so the check is "unchanged", not a literal price
+        const priceBefore = pricingConfig.findPriceAt('gemini-4-argon', new Date())?.priority?.inputPerM;
 
         const { bot, telegram: menuTelegram } = menuBotOf();
         await press(bot, messageId, OWNER_ID, 'pricing:all:reject');
@@ -451,7 +453,10 @@ cases.push(
         const argon = await proposalsOfModel('gemini-4-argon');
         expect(carbon[0]?.status === 'rejected' && argon[0]?.status === 'rejected', 'both proposals are rejected');
         expect((await ModelPriceEntry.count()) === rowsBefore, 'the price table did not change');
-        expect(pricingConfig.findPriceAt('gemini-4-argon', new Date())?.priority?.inputPerM === 3.6, 'the registry serves the old price');
+        expect(
+            pricingConfig.findPriceAt('gemini-4-argon', new Date())?.priority?.inputPerM === priceBefore,
+            'the registry serves the same price'
+        );
 
         const audit = await listSettingsAudit({ scope: 'pricing', limit: 10 });
         expect(audit.length === 2, `both rejections are audited (got ${audit.length})`);

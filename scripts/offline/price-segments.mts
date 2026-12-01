@@ -328,7 +328,13 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const unpriced = priceUsageGroup(group, null);
             expect(unpriced.costUsd === null && unpriced.pricing === 'unpriced', 'an explicit null price: unpriced, not $0');
             const implicit = priceUsageGroup(group);
-            expect(implicit.costUsd === 2, `without a price the current one is used (got ${json(implicit.costUsd)})`);
+            // Compare with the price in force now, not a literal: the table is dated
+            const currentPrice = findModelPrice('gemini-4-argon');
+            const explicitCurrent = priceUsageGroup(group, currentPrice);
+            expect(
+                implicit.costUsd === explicitCurrent.costUsd,
+                `without a price the current one is used (got ${json(implicit.costUsd)}, want ${json(explicitCurrent.costUsd)})`
+            );
         },
     },
     {

@@ -119,6 +119,7 @@ const { handlePicgptCommand } = await import('../../src/reply/commands/picgpt-ha
 const { updateChatSettings } = await import('../../src/services/chat-settings-service.js');
 const { seedModelCatalogEntries, setModelCatalog } = await import('../../src/config/model-catalog.js');
 const { OPENAI_IMAGE_MODEL } = await import('../../src/config/models.js');
+const { findModelPrice } = await import('../../src/config/model-pricing.js');
 
 type ChatContext = import('../../src/reply/response-handler.js').ChatContext;
 type ReplyMetricRecord = import('../../src/db/queries/reply-metrics.js').ReplyMetricRecord;
@@ -981,8 +982,17 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             await deliver(chatContext, stream());
 
             const view = (await listReplyMetricsByReply(chatId, session.firstMessageId, { access: 'observer' })).get(1)?.[0];
-            const standardPart = 400 * 2 + 600 * 0.1 + 50 * 10;
-            const priorityPart = 300 * 3.6 + 900 * 0.18 + 80 * 18;
+            // Prices are date-based: read the ones this reply is priced at instead of
+            // hardcoding them (the 2026-12-01 end of the Gemini 4 promo moved them)
+            const argon = findModelPrice('gemini-4-argon');
+            const argonPriority = argon?.priority;
+            if (argon === null || argon === undefined || argonPriority === undefined) {
+                throw new Error('gemini-4-argon has no standard/priority price');
+            }
+            const standardPart =
+                400 * argon.inputPerM + 600 * argon.cachedInputPerM + 50 * argon.outputPerM;
+            const priorityPart =
+                300 * argonPriority.inputPerM + 900 * argonPriority.cachedInputPerM + 80 * argonPriority.outputPerM;
             const expectedUsd = Math.round(((standardPart + priorityPart) / 1e6) * 1e6) / 1e6;
             expect(
                 view?.costUsd === expectedUsd && view.pricing === 'priced' && view.priorityAtStandardPrice === false,
