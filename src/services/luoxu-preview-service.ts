@@ -45,6 +45,17 @@ export const isLuoxuPreviewEnabled = (): boolean => Boolean(luoxuBaseUrl);
 const NONE_RETRY_MS = 10 * 60 * 1000;
 const ERROR_RETRY_MS = 60 * 1000;
 
+/**
+ * How long a partial preview (some media could not be stored) waits before a
+ * new message carrying the same URL may try to complete it. A complete
+ * preview is final; a partial one is not, because the message it was anchored
+ * on may have been deleted while its media were downloading.
+ */
+const PARTIAL_RETRY_MS = 10 * 60 * 1000;
+
+/** Media downloads in flight at once, so a large video no longer blocks the pictures. */
+const PREVIEW_MEDIA_CONCURRENCY = 4;
+
 // Telegram usually settles a pending web page within a few seconds; a stuck
 // one must not delay the reply that waits for this acquisition.
 const MESSAGE_PENDING_TIMEOUT_MS = 30 * 1000;
@@ -150,6 +161,10 @@ export interface CachedLinkPreview {
     mediaItems: PreviewMediaDescriptor[];
     /** Text recognized in the preview / Instant-View images, filled by luoxu-ocr */
     ocrText: string | null;
+    /** Media items the card advertised; 0 on rows written before the column existed */
+    mediaExpected: number;
+    /** Advertised media items that could not be stored; 0 = complete preview */
+    mediaFailed: number;
     /** End of the last acquisition attempt; NULL on rows written before it existed */
     lastAttemptAt: Date | null;
     /** 'message' | 'url' — which source produced this row, diagnostic only */
@@ -185,6 +200,12 @@ export interface LinkPreviewQueryOptions {
     includeOcrFallback?: boolean;
     /** false: the text parts only, no media bytes are read (the panel's tree view) */
     withMedia?: boolean;
+    /**
+     * Add the "媒体: x/y（其余抓取失败）" line when the stored preview is
+     * missing media. Model-context only: the panel and the share pages show
+     * the preview the readers already know.
+     */
+    includeMediaStatus?: boolean;
 }
 
 const parseMediaItems = (serialized: string | null): PreviewMediaDescriptor[] => {
@@ -197,21 +218,28 @@ const parseMediaItems = (serialized: string | null): PreviewMediaDescriptor[] =>
     }
 };
 
-const rowToPreview = (row: LinkPreviewCache): CachedLinkPreview => ({
-    url: row.url,
-    status: row.status,
-    siteName: row.siteName,
-    title: row.title,
-    description: row.description,
-    previewType: row.previewType,
-    author: row.author,
-    embedUrl: row.embedUrl,
-    fullText: row.fullText,
-    mediaItems: parseMediaItems(row.mediaItems),
-    ocrText: row.ocrText,
-    lastAttemptAt: row.lastAttemptAt,
-    source: row.source,
-});
+const rowToPreview = (row: LinkPreviewCache): CachedLinkPreview => {
+    const mediaItems = parseMediaItems(row.mediaItems);
+    return {
+        url: row.url,
+        status: row.status,
+        siteName: row.siteName,
+        title: row.title,
+        description: row.description,
+        previewType: row.previewType,
+        author: row.author,
+        embedUrl: row.embedUrl,
+        fullText: row.fullText,
+        mediaItems,
+        ocrText: row.ocrText,
+        // A row written before the completeness columns is treated as complete:
+        // what it may have missed cannot be known any more.
+        mediaExpected: row.mediaExpected ?? mediaItems.length,
+        mediaFailed: row.mediaFailed ?? 0,
+        lastAttemptAt: row.lastAttemptAt,
+        source: row.source,
+    };
+};
 
 /** Cache lookup by URL; refreshes lastUsedAt on hit (fire-and-forget). */
 export const getLinkPreviewFromCache = async (url: string): Promise<CachedLinkPreview | null> => {
@@ -232,7 +260,7 @@ const retryDelayOf = (status: string): number | null =>
         .otherwise(() => null);
 
 /**
- * A stored outcome is not retried before its cooldown ends. A NULL
+ * A cached outcome is not retried before its cooldown ends. A NULL
  * lastAttemptAt marks a row from before this column existed: the attempt is
  * long past, so it may be retried right away.
  */
@@ -241,6 +269,15 @@ const isRetryCoolingDown = (cached: CachedLinkPreview): boolean => {
     if (retryDelayMs === null || cached.lastAttemptAt === null) return false;
     return Date.now() - cached.lastAttemptAt.getTime() < retryDelayMs;
 };
+
+/**
+ * A ready row that lost media may be completed again once its cooldown passed.
+ * A complete one never is: it is final.
+ */
+const isPartialRetryDue = (cached: CachedLinkPreview): boolean =>
+    cached.mediaFailed > 0 &&
+    (cached.lastAttemptAt === null ||
+        Date.now() - cached.lastAttemptAt.getTime() >= PARTIAL_RETRY_MS);
 
 const isLuoxuPreviewResponse = (value: unknown): value is LuoxuPreviewResponse => {
     if (typeof value !== 'object' || value === null) return false;
@@ -385,36 +422,134 @@ const storePreviewMedia = async (
     };
 };
 
-/** Store every media item of one preview; a failed item degrades to text only. */
+/** Run `task` over `items` with at most `limit` in flight; results keep the input order. */
+const mapWithConcurrency = async <T, R>(
+    items: readonly T[],
+    limit: number,
+    task: (item: T) => Promise<R>
+): Promise<R[]> => {
+    const completed: Array<{ index: number; result: R }> = [];
+    let nextIndex = 0;
+    const worker = async (): Promise<void> => {
+        while (nextIndex < items.length) {
+            const index = nextIndex;
+            nextIndex += 1;
+            const item = items[index];
+            if (item === undefined) continue;
+            completed.push({ index, result: await task(item) });
+        }
+    };
+    const workers = Array.from({ length: Math.min(limit, items.length) }, () => worker());
+    await Promise.all(workers);
+    return completed
+        .sort((left, right) => left.index - right.index)
+        .map((entry) => entry.result);
+};
+
+/** What one pass over a preview's media list stored. */
+interface StoredPreviewMedia {
+    readonly descriptors: PreviewMediaDescriptor[];
+    /** Advertised items that produced no descriptor (download failed, too large) */
+    readonly failedItems: LuoxuMediaInfo[];
+}
+
+/**
+ * Store every media item of one preview. Downloads run concurrently: the 7MB
+ * video of a tweet must not delay the pictures queued behind it. A failed item
+ * is not dropped silently any more — it is returned so the caller can repair
+ * the gap and the row can record that it is partial.
+ */
 const storePreviewMediaItems = async (
     url: string,
     items: readonly LuoxuMediaInfo[],
     fetchBytes: (which: string) => Promise<Buffer | null>
-): Promise<PreviewMediaDescriptor[]> => {
-    const descriptors: PreviewMediaDescriptor[] = [];
-    for (const info of items) {
+): Promise<StoredPreviewMedia> => {
+    const stored = await mapWithConcurrency(items, PREVIEW_MEDIA_CONCURRENCY, async (info) => {
         try {
-            const descriptor = await storePreviewMedia(url, info, fetchBytes);
-            if (descriptor) {
-                descriptors.push(descriptor);
-            }
+            return await storePreviewMedia(url, info, fetchBytes);
         } catch (error) {
             console.error(
                 `[luoxu-preview] media ${info.which} store failed:`,
                 errorMessageOf(error)
             );
+            return null;
         }
-    }
-    return descriptors;
+    });
+
+    const descriptors: PreviewMediaDescriptor[] = [];
+    const failedItems: LuoxuMediaInfo[] = [];
+    items.forEach((info, index) => {
+        const descriptor = stored[index];
+        if (descriptor === undefined || descriptor === null) {
+            failedItems.push(info);
+            console.warn(`[luoxu-preview] media ${info.which} failed host=${urlHostOf(url)}`);
+            return;
+        }
+        descriptors.push(descriptor);
+    });
+    return { descriptors, failedItems };
 };
 
-/** Persist a usable preview; ready is final, so this always overwrites. */
+/** Canonical context order of preview media: cover, video, then the IV page items. */
+const previewMediaOrder = (which: string): number => {
+    if (which === 'photo') return 0;
+    if (which === 'doc') return 1;
+    const pagePhoto = /^page_photo_(\d+)$/.exec(which);
+    if (pagePhoto !== null) return 100 + Number(pagePhoto[1]);
+    const pageDoc = /^page_doc_(\d+)$/.exec(which);
+    if (pageDoc !== null) return 200 + Number(pageDoc[1]);
+    return 1000;
+};
+
+/**
+ * One descriptor per `which`, in the order the message shows them. The message
+ * and URL paths hand out the same locators, so a repaired preview merges
+ * cleanly and the image indexes the model sees stay stable.
+ */
+const sortedPreviewMedia = (
+    descriptors: readonly PreviewMediaDescriptor[]
+): PreviewMediaDescriptor[] => {
+    const byWhich = new Map<string, PreviewMediaDescriptor>();
+    for (const descriptor of descriptors) {
+        if (!byWhich.has(descriptor.which)) byWhich.set(descriptor.which, descriptor);
+    }
+    return [...byWhich.values()].sort((left, right) => {
+        const delta = previewMediaOrder(left.which) - previewMediaOrder(right.which);
+        return delta !== 0 ? delta : left.which.localeCompare(right.which);
+    });
+};
+
+/**
+ * Persist a usable preview. A complete ready row is final; a partial one is
+ * still ready (its text and pictures are real) but records what is missing, so
+ * a later message carrying the same URL may complete it.
+ *
+ * A repair attempt (the row was already ready) never drops pictures the row
+ * already had: a repair that stores less must not make the preview worse. Only
+ * media whose bytes are still cached are carried over.
+ */
 const persistReadyPreview = async (
     url: string,
     preview: LuoxuPreviewResponse,
     source: LinkPreviewSource,
-    mediaItems: readonly PreviewMediaDescriptor[]
+    acquired: readonly PreviewMediaDescriptor[],
+    advertisedExpected: number
 ): Promise<CachedLinkPreview | null> => {
+    let mediaItems = sortedPreviewMedia(acquired);
+    let expected = advertisedExpected;
+
+    const existing = await LinkPreviewCache.findByPk(url);
+    if (existing?.status === 'ready') {
+        const previous = parseMediaItems(existing.mediaItems);
+        const stillCached: PreviewMediaDescriptor[] = [];
+        for (const descriptor of previous) {
+            if (await getCachedMedia(descriptor.mediaKey)) stillCached.push(descriptor);
+        }
+        mediaItems = sortedPreviewMedia([...stillCached, ...mediaItems]);
+        expected = Math.max(expected, existing.mediaExpected ?? previous.length, mediaItems.length);
+    }
+
+    const failed = Math.max(0, expected - mediaItems.length);
     const now = new Date();
     await LinkPreviewCache.upsert({
         url,
@@ -427,6 +562,8 @@ const persistReadyPreview = async (
         embedUrl: preview.embed_url ?? null,
         fullText: preview.full_text ?? null,
         mediaItems: mediaItems.length ? JSON.stringify(mediaItems) : null,
+        mediaExpected: expected,
+        mediaFailed: failed,
         source,
         lastAttemptAt: now,
         lastUsedAt: now,
@@ -434,8 +571,13 @@ const persistReadyPreview = async (
 
     console.log(
         `[luoxu-preview] cached ready preview host=${urlHostOf(url)} source=${source} ` +
-        `media=${mediaItems.length} iv=${preview.full_text ? 'yes' : 'no'}`
+        `media=${mediaItems.length}/${expected} iv=${preview.full_text ? 'yes' : 'no'}`
     );
+    if (failed > 0) {
+        console.warn(
+            `[luoxu-preview] partial preview host=${urlHostOf(url)} source=${source} missing=${failed}`
+        );
+    }
 
     return getLinkPreviewFromCache(url);
 };
@@ -450,7 +592,13 @@ const persistUnavailablePreview = async (
     source: LinkPreviewSource
 ): Promise<void> => {
     const existing = await LinkPreviewCache.findByPk(url);
-    if (existing?.status === 'ready') return;
+    if (existing?.status === 'ready') {
+        // A repair attempt found nothing better: keep the partial row as it is
+        // and only move its retry clock, so the next message waits its turn
+        // instead of starting another attempt right away.
+        await existing.update({ lastAttemptAt: new Date() });
+        return;
+    }
 
     const now = new Date();
     const values = { status, source, lastAttemptAt: now, lastUsedAt: now };
@@ -543,6 +691,76 @@ const finishWithoutUrlPreview = async (
     return null;
 };
 
+/** What a repair of a preview's media through the URL endpoint produced. */
+interface PreviewMediaRepair {
+    readonly descriptors: PreviewMediaDescriptor[];
+    /** The larger of the two advertised counts (see CachedLinkPreview.mediaExpected) */
+    readonly expected: number;
+}
+
+/**
+ * Fill the media the message path could not store, through the message-free URL
+ * endpoint: Telegram rebuilds the card server-side, so a message deleted while
+ * its media were downloading no longer costs the rest of the pictures. Only
+ * locators missing from `stored` are downloaded; the two paths hand out the
+ * same `which` names for the same card.
+ */
+const repairPreviewMediaThroughUrl = async (
+    url: string,
+    advertised: readonly LuoxuMediaInfo[],
+    stored: readonly PreviewMediaDescriptor[]
+): Promise<PreviewMediaRepair> => {
+    if (isTelegramMessageLink(url)) return { descriptors: [], expected: advertised.length };
+
+    const attempt = await attemptUrlPreview(url);
+    if (attempt.kind !== 'ready') return { descriptors: [], expected: advertised.length };
+
+    const urlItems = attempt.preview.media ?? [];
+    const expected = Math.max(advertised.length, urlItems.length);
+    const missing = urlItems.filter(
+        (item) => !stored.some((descriptor) => descriptor.which === item.which)
+    );
+    if (missing.length === 0) return { descriptors: [], expected };
+
+    const repaired = await storePreviewMediaItems(
+        url,
+        missing,
+        (which) => fetchUrlPreviewMediaBytes(url, which)
+    );
+    if (repaired.descriptors.length > 0) {
+        console.log(
+            `[luoxu-preview] repaired preview media host=${urlHostOf(url)} ` +
+            `filled=${repaired.descriptors.length}`
+        );
+    }
+    return { descriptors: repaired.descriptors, expected };
+};
+
+/**
+ * Persist what one acquisition stored. A message-path result that lost media
+ * gets one repair through the URL path; the text fields stay the message
+ * path's, because they were captured before the message could be deleted.
+ */
+const persistAcquiredPreview = async (
+    url: string,
+    preview: LuoxuPreviewResponse,
+    source: LinkPreviewSource,
+    stored: StoredPreviewMedia,
+    advertised: readonly LuoxuMediaInfo[]
+): Promise<CachedLinkPreview | null> => {
+    let descriptors = stored.descriptors;
+    let expected = advertised.length;
+
+    if (source === 'message' && stored.failedItems.length > 0) {
+        const repair = await repairPreviewMediaThroughUrl(url, advertised, descriptors);
+        expected = Math.max(expected, repair.expected);
+        descriptors = [...descriptors, ...repair.descriptors];
+    }
+
+    const mediaItems = sortedPreviewMedia(descriptors);
+    return persistReadyPreview(url, preview, source, mediaItems, expected);
+};
+
 const acquireThroughMessagePath = async (
     url: string,
     chatId: number,
@@ -550,26 +768,28 @@ const acquireThroughMessagePath = async (
     preview: LuoxuPreviewResponse
 ): Promise<CachedLinkPreview | null> => {
     const channelId = toLuoxuChannelId(chatId);
-    const mediaItems = channelId === null
-        ? []
+    const advertised = preview.media ?? [];
+    const stored = channelId === null
+        ? { descriptors: [], failedItems: [...advertised] }
         : await storePreviewMediaItems(
             url,
-            preview.media ?? [],
+            advertised,
             (which) => fetchPreviewMediaBytes(channelId, messageId, which)
         );
-    return persistReadyPreview(url, preview, 'message', mediaItems);
+    return persistAcquiredPreview(url, preview, 'message', stored, advertised);
 };
 
 const acquireThroughUrlPath = async (
     url: string,
     preview: LuoxuPreviewResponse
 ): Promise<CachedLinkPreview | null> => {
-    const mediaItems = await storePreviewMediaItems(
+    const advertised = preview.media ?? [];
+    const stored = await storePreviewMediaItems(
         url,
-        preview.media ?? [],
+        advertised,
         (which) => fetchUrlPreviewMediaBytes(url, which)
     );
-    return persistReadyPreview(url, preview, 'url', mediaItems);
+    return persistAcquiredPreview(url, preview, 'url', stored, advertised);
 };
 
 /** One acquisition: message path first, then the URL fallback, then persist. */
@@ -635,11 +855,12 @@ const startAcquisition = (
  * Acquire the link preview for a message containing `url` and store it in the
  * URL-addressed cache; returns the cached preview when it is usable.
  *
- * A cached 'none'/'error' outcome is retried only after its cooldown. The first
- * message-path attempt of a URL is shared by every concurrent trigger; a second
- * message that shared a failed attempt gets one attempt of its own, because the
- * message path can fail for reasons of the first message alone (it was deleted
- * while Telegram was still settling its preview).
+ * A cached 'none'/'error' outcome is retried only after its cooldown; a ready
+ * row is final unless it lost media (it then gets one repair attempt after
+ * PARTIAL_RETRY_MS). The first message-path attempt of a URL is shared by every
+ * concurrent trigger; a second message that shared a failed attempt gets one
+ * attempt of its own, because the message path can fail for reasons of the
+ * first message alone (it was deleted while Telegram was still settling).
  */
 export const acquireLinkPreview = async (
     chatId: number,
@@ -649,7 +870,7 @@ export const acquireLinkPreview = async (
     if (!isLuoxuPreviewEnabled()) return null;
 
     const cached = await getLinkPreviewFromCache(url);
-    if (cached?.status === 'ready') return cached;
+    if (cached?.status === 'ready' && !isPartialRetryDue(cached)) return cached;
     if (cached !== null && isRetryCoolingDown(cached)) return null;
 
     const inflight = inflightAcquisitions.get(url);
@@ -669,13 +890,21 @@ export const acquireLinkPreview = async (
 };
 
 /** Render the preview's text fields into one context part. */
-const buildPreviewText = (preview: CachedLinkPreview): string => {
+const buildPreviewText = (
+    preview: CachedLinkPreview,
+    options: LinkPreviewQueryOptions
+): string => {
     const lines: string[] = ['[system] 链接预览：'];
     if (preview.siteName) lines.push(`站点: ${preview.siteName}`);
     if (preview.title) lines.push(`标题: ${preview.title}`);
     if (preview.author) lines.push(`作者: ${preview.author}`);
     if (preview.description) lines.push(`描述: ${preview.description}`);
     lines.push(`URL: ${preview.url}`);
+    if (options.includeMediaStatus === true && preview.mediaFailed > 0) {
+        lines.push(
+            `媒体: ${preview.mediaExpected - preview.mediaFailed}/${preview.mediaExpected}（其余抓取失败）`
+        );
+    }
     if (preview.embedUrl) lines.push(`嵌入页: ${preview.embedUrl}`);
     if (preview.fullText) lines.push(`全文:\n${preview.fullText}`);
     return lines.join('\n');
@@ -700,6 +929,8 @@ const previewIdentityOf = (
             fullText: preview.fullText,
             ocrText: preview.ocrText,
             media: mediaIdentities,
+            mediaExpected: preview.mediaExpected,
+            mediaFailed: preview.mediaFailed,
         }))
         .digest('hex');
 
@@ -708,7 +939,9 @@ const buildPreviewContent = async (
     preview: CachedLinkPreview,
     options: LinkPreviewQueryOptions
 ): Promise<LinkPreviewContent> => {
-    const parts: UnifiedContentPart[] = [{ type: 'text', text: buildPreviewText(preview) }];
+    const parts: UnifiedContentPart[] = [
+        { type: 'text', text: buildPreviewText(preview, options) },
+    ];
 
     if (options.includeOcrFallback && preview.ocrText) {
         parts.push({ type: 'text', text: buildOcrFallbackPart(preview.ocrText) });
@@ -756,7 +989,10 @@ const buildPreviewContent = async (
         }
     }
 
-    return { parts, identity: previewIdentityOf(preview, mediaIdentities) };
+    return {
+        parts,
+        identity: previewIdentityOf(preview, mediaIdentities),
+    };
 };
 
 /**

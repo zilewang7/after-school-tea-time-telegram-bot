@@ -25,102 +25,13 @@ import { createHash } from 'node:crypto';
 import type { Chat, Update, User } from 'grammy/types';
 import { expect, reportResults, runCase, setupOfflineDb, takeMessageId, type CaseResult } from './harness.mts';
 import { createFakeBot, groupChat, quietly, waitUntil } from './fake-telegram.mts';
-import { startStubServer } from './support/stub-server.mts';
+import { startLuoxuPreviewStub } from './support/luoxu-preview-stub.mts';
 import type { ModelCapabilities, UnifiedMessage } from '../../src/ai/types.js';
 
 const PNG_BYTES = Buffer.from('offline-preview-image-bytes');
 
-interface StubMedia {
-    readonly which: string;
-    readonly mime: string;
-    readonly bytes: Buffer;
-}
-
-interface ReadyPreview {
-    readonly title: string;
-    readonly media: readonly StubMedia[];
-}
-
-/** Message-path previews by message id; a missing id answers 'none' */
-const messagePreviews = new Map<number, ReadyPreview>();
-/** URL-path previews by URL */
-const urlPreviews = new Map<string, ReadyPreview>();
-/** URL-path answers that are not a ready/none payload */
-const urlFailures = new Map<string, 'http404' | 'http500'>();
-/** Delay before answering /preview-url, to make concurrent requests overlap */
-let urlResponseDelayMs = 0;
-
-interface AskedRequest {
-    readonly path: string;
-    readonly messageId: number | null;
-    readonly url: string | null;
-}
-const asked: AskedRequest[] = [];
-const askedTo = (path: string): AskedRequest[] => asked.filter((entry) => entry.path === path);
-
-const jsonAnswer = (response: import('node:http').ServerResponse, body: unknown): void => {
-    response.writeHead(200, { 'Content-Type': 'application/json' });
-    response.end(JSON.stringify(body));
-};
-
-const readyPayload = (preview: ReadyPreview) => ({
-    status: 'ready',
-    site_name: 'example.com',
-    title: preview.title,
-    description: '离线预览描述',
-    media: preview.media.map((item) => ({
-        which: item.which,
-        kind: 'image',
-        mime: item.mime,
-        size: item.bytes.length,
-    })),
-});
-
-const luoxu = await startStubServer();
-luoxu.handle((request, response) => {
-    const parsed = new URL(request.url ?? '/', 'http://stub');
-    const rawMessageId = parsed.searchParams.get('id');
-    const messageId = rawMessageId === null ? null : Number(rawMessageId);
-    const url = parsed.searchParams.get('url');
-    asked.push({ path: parsed.pathname, messageId: Number.isNaN(messageId) ? null : messageId, url });
-
-    if (parsed.pathname === '/preview') {
-        const preview = messageId === null ? undefined : messagePreviews.get(messageId);
-        jsonAnswer(response, preview === undefined ? { status: 'none' } : readyPayload(preview));
-        return;
-    }
-
-    if (parsed.pathname === '/preview-url') {
-        const failure = url === null ? 'http500' : urlFailures.get(url);
-        const preview = url === null ? undefined : urlPreviews.get(url);
-        setTimeout(() => {
-            if (failure !== undefined) {
-                response.writeHead(failure === 'http404' ? 404 : 500, { 'Content-Type': 'text/plain' });
-                response.end('stub failure');
-                return;
-            }
-            jsonAnswer(response, preview === undefined ? { status: 'none' } : readyPayload(preview));
-        }, urlResponseDelayMs);
-        return;
-    }
-
-    if (parsed.pathname === '/preview-url-media' || parsed.pathname === '/preview-media') {
-        const preview = url === null ? undefined : urlPreviews.get(url);
-        const which = parsed.searchParams.get('which');
-        const media = preview?.media.find((item) => item.which === which);
-        if (media === undefined) {
-            response.writeHead(404, { 'Content-Type': 'text/plain' });
-            response.end('no such media');
-            return;
-        }
-        response.writeHead(200, { 'Content-Type': media.mime });
-        response.end(media.bytes);
-        return;
-    }
-
-    response.writeHead(404, { 'Content-Type': 'text/plain' });
-    response.end('unknown endpoint');
-});
+/** The luoxu endpoints this file drives; see support/luoxu-preview-stub.mts */
+const luoxu = await startLuoxuPreviewStub();
 
 // Read at import by the preview service and autoSave; the OCR service stays off.
 process.env.LUOXU_PREVIEW_URL = luoxu.url;
@@ -254,7 +165,7 @@ results.push(
     await runCase('a private chat gets its preview from the URL fallback, media included', async () => {
         const chat = nextPrivateChat();
         const url = 'https://example.com/private-post';
-        urlPreviews.set(url, {
+        luoxu.setUrlPreview(url, {
             title: '私聊预览',
             media: [{ which: 'photo', mime: 'image/jpeg', bytes: PNG_BYTES }],
         });
@@ -263,15 +174,15 @@ results.push(
         await ingest(chat, messageId, `看看这个 ${url}`);
 
         expect(
-            !askedTo('/preview').some((entry) => entry.messageId === messageId),
+            !luoxu.askedTo('/preview').some((entry) => entry.messageId === messageId),
             'a private chat never asks the message path'
         );
         expect(
-            askedTo('/preview-url').some((entry) => entry.url === url),
+            luoxu.askedTo('/preview-url').some((entry) => entry.url === url),
             'the URL fallback is asked'
         );
         expect(
-            askedTo('/preview-url-media').some((entry) => entry.url === url),
+            luoxu.askedTo('/preview-url-media').some((entry) => entry.url === url),
             'the URL media endpoint is asked for the preview image'
         );
 
@@ -296,17 +207,17 @@ results.push(
     await runCase('a ready message-path preview never asks the URL fallback', async () => {
         const url = 'https://example.com/group-post';
         const messageId = takeMessageId();
-        messagePreviews.set(messageId, { title: '群内预览', media: [] });
-        urlPreviews.set(url, { title: '不应被使用', media: [] });
+        luoxu.setMessagePreview(messageId, { title: '群内预览', media: [] });
+        luoxu.setUrlPreview(url, { title: '不应被使用', media: [] });
 
         await ingest(GROUP, messageId, `群里的链接 ${url}`);
 
         expect(
-            askedTo('/preview').some((entry) => entry.messageId === messageId),
+            luoxu.askedTo('/preview').some((entry) => entry.messageId === messageId),
             'the message path is asked'
         );
         expect(
-            !askedTo('/preview-url').some((entry) => entry.url === url),
+            !luoxu.askedTo('/preview-url').some((entry) => entry.url === url),
             'the URL fallback is not asked'
         );
 
@@ -326,8 +237,8 @@ results.push(
         // the same URL still has a real preview.
         const url = 'https://fxtwitter.com/someone/status/2123350007625781265';
         const messageId = takeMessageId();
-        // no messagePreviews entry: the message path answers 'none'
-        urlPreviews.set(url, { title: '被删首条的推文', media: [] });
+        // no card registered: the message path answers 'none'
+        luoxu.setUrlPreview(url, { title: '被删首条的推文', media: [] });
 
         await ingest(GROUP, messageId, `${url}`);
 
@@ -348,7 +259,7 @@ results.push(
     await runCase('a temporary URL failure is stored as error and reaches the context', async () => {
         const chat = nextPrivateChat();
         const url = 'https://example.com/temporary-failure';
-        urlFailures.set(url, 'http500');
+        luoxu.setUrlFailure(url, 'http500');
 
         const messageId = takeMessageId();
         await ingest(chat, messageId, `打不开的链接 ${url}`);
@@ -384,16 +295,16 @@ results.push(
     await runCase('a t.me link keeps the old message-path behavior and asks no URL preview', async () => {
         const url = 'https://t.me/somechannel/123';
         const messageId = takeMessageId();
-        const urlRequestsBefore = askedTo('/preview-url').length;
+        const urlRequestsBefore = luoxu.askedTo('/preview-url').length;
 
         const preview = await acquireLinkPreview(GROUP_CHAT_ID, messageId, url);
         expect(preview === null, 'no preview is returned');
         expect(
-            askedTo('/preview').some((entry) => entry.messageId === messageId),
+            luoxu.askedTo('/preview').some((entry) => entry.messageId === messageId),
             'the message path is asked'
         );
         expect(
-            askedTo('/preview-url').length === urlRequestsBefore,
+            luoxu.askedTo('/preview-url').length === urlRequestsBefore,
             'the URL fallback is never asked for a t.me link'
         );
 
@@ -419,11 +330,11 @@ results.push(
             lastUsedAt: new Date(),
         });
 
-        const requestsBefore = askedTo('/preview-url').length;
+        const requestsBefore = luoxu.askedTo('/preview-url').length;
         const firstId = takeMessageId();
         await ingest(chat, firstId, `冷却中 ${url}`);
         expect(
-            askedTo('/preview-url').length === requestsBefore,
+            luoxu.askedTo('/preview-url').length === requestsBefore,
             'a fresh none outcome is not fetched again'
         );
 
@@ -432,8 +343,8 @@ results.push(
         const secondId = takeMessageId();
         await ingest(chat, secondId, `冷却已过 ${url}`);
         expect(
-            askedTo('/preview-url').length === requestsBefore + 1,
-            `an expired none outcome is retried (got ${askedTo('/preview-url').length - requestsBefore})`
+            luoxu.askedTo('/preview-url').length === requestsBefore + 1,
+            `an expired none outcome is retried (got ${luoxu.askedTo('/preview-url').length - requestsBefore})`
         );
 
         const row = await LinkPreviewCache.findByPk(url);
@@ -452,17 +363,17 @@ results.push(
         const chatA = nextPrivateChat();
         const chatB = nextPrivateChat();
         const url = 'https://example.com/concurrent';
-        urlPreviews.set(url, { title: '并发预览', media: [] });
-        urlResponseDelayMs = 200;
+        luoxu.setUrlPreview(url, { title: '并发预览', media: [] });
+        luoxu.setUrlResponseDelay(200);
 
-        const requestsBefore = askedTo('/preview-url').length;
+        const requestsBefore = luoxu.askedTo('/preview-url').length;
         const previews = await Promise.all([
             acquireLinkPreview(chatA.id, takeMessageId(), url),
             acquireLinkPreview(chatB.id, takeMessageId(), url),
         ]);
-        urlResponseDelayMs = 0;
+        luoxu.setUrlResponseDelay(0);
 
-        const requests = askedTo('/preview-url').length - requestsBefore;
+        const requests = luoxu.askedTo('/preview-url').length - requestsBefore;
         expect(requests >= 1, `at least one URL request is made (got ${requests})`);
         expect(requests <= 2, `concurrent messages make a bounded number of requests (got ${requests})`);
         expect(previews.some((preview) => preview !== null), 'the shared result is returned to the callers');
@@ -478,21 +389,21 @@ results.push(
     await runCase('an old luoxu without /preview-url degrades without caching a none', async () => {
         const chat = nextPrivateChat();
         const url = 'https://example.com/old-luoxu';
-        urlFailures.set(url, 'http404');
+        luoxu.setUrlFailure(url, 'http404');
 
         const firstId = takeMessageId();
         await ingest(chat, firstId, `旧 luoxu ${url}`);
         expect(
-            askedTo('/preview-url').some((entry) => entry.url === url),
+            luoxu.askedTo('/preview-url').some((entry) => entry.url === url),
             'the endpoint is probed with the first URL'
         );
         expect((await LinkPreviewCache.findByPk(url)) === null, 'a missing endpoint writes no outcome');
 
-        const probesBefore = askedTo('/preview-url').length;
+        const probesBefore = luoxu.askedTo('/preview-url').length;
         const secondId = takeMessageId();
         await ingest(chat, secondId, `旧 luoxu 再试 ${url}`);
         expect(
-            askedTo('/preview-url').length === probesBefore,
+            luoxu.askedTo('/preview-url').length === probesBefore,
             'later acquisitions remember that the endpoint is missing'
         );
 

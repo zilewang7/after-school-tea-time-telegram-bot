@@ -13,8 +13,9 @@ import { sequelize } from './config.js';
  * Link-preview cache, content-addressed by URL.
  * One row per unique link: the preview text fetched live from Telegram via
  * luoxu (MTProto), plus references to preview media stored in MediaCache.
- * A ready row is final and serves every later message with the same URL; a
- * 'none'/'error' outcome is only a snapshot and is retried after its cooldown.
+ * A complete ready row is final and serves every later message with the same
+ * URL; a ready row that lost media (mediaFailed > 0) and a 'none'/'error'
+ * outcome are only snapshots and are retried after their cooldown.
  */
 export class LinkPreviewCache extends Model<
   InferAttributes<LinkPreviewCache>,
@@ -42,6 +43,12 @@ export class LinkPreviewCache extends Model<
   declare ocrText: CreationOptional<string | null>;
   declare ocrSourceTimestamp: CreationOptional<number | null>;
   declare ocrSourceUpdateId: CreationOptional<number | null>;
+  // How many media items the card advertised and how many could not be stored.
+  // NULL on rows written before these columns existed (treated as complete).
+  // A row with mediaFailed > 0 is repairable: a later message carrying the same
+  // URL may acquire the preview again once PARTIAL_RETRY_MS has passed.
+  declare mediaExpected: CreationOptional<number | null>;
+  declare mediaFailed: CreationOptional<number | null>;
   // When the last acquisition attempt ended: 'none'/'error' rows are retried
   // after a cooldown measured from it. NULL = row predates the column.
   declare lastAttemptAt: CreationOptional<Date | null>;
@@ -112,6 +119,16 @@ LinkPreviewCache.init({
     defaultValue: null,
   },
   ocrSourceUpdateId: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    defaultValue: null,
+  },
+  mediaExpected: {
+    type: DataTypes.INTEGER,
+    allowNull: true,
+    defaultValue: null,
+  },
+  mediaFailed: {
     type: DataTypes.INTEGER,
     allowNull: true,
     defaultValue: null,

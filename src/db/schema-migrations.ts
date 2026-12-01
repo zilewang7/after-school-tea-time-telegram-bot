@@ -220,6 +220,19 @@ const migrateLinkPreviewUrlFallback = async (transaction: Transaction): Promise<
 };
 
 /**
+ * A preview's media can fail one by one (the message carrying the link was
+ * deleted mid-download), so a row must say what it advertised and what it is
+ * missing: mediaExpected / mediaFailed drive the repair attempt that a later
+ * message carrying the same URL may start. Both nullable; old rows are read as
+ * complete.
+ */
+const migrateLinkPreviewMediaCompleteness = async (transaction: Transaction): Promise<void> => {
+  if (!(await tableExists('link_preview_cache', transaction))) return;
+  await ensureColumn('link_preview_cache', 'mediaExpected', 'INTEGER', transaction);
+  await ensureColumn('link_preview_cache', 'mediaFailed', 'INTEGER', transaction);
+};
+
+/**
  * Video duration (seconds) for cached media, used to pick the model's frame
  * sampling rate. Nullable and left NULL for non-videos and for every row cached
  * before this column existed — the readers treat NULL as "length unknown".
@@ -1240,6 +1253,7 @@ export const runSchemaMigrations = async (): Promise<void> => {
     await migrateMessageMedia(transaction);
     await migratePreviewOcrRevision(transaction);
     await migrateLinkPreviewUrlFallback(transaction);
+    await migrateLinkPreviewMediaCompleteness(transaction);
     await migrateMediaCacheDurationSeconds(transaction);
     await migrateHarnessIssuePanelColumns(transaction);
     await migrateChatSettingsToolOverrides(transaction);
@@ -1445,6 +1459,13 @@ export const runSchemaMigrations = async (): Promise<void> => {
     await sequelize.query(
       `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
        VALUES ('20261120_link_preview_url_fallback', :appliedAt)`,
+      { replacements: { appliedAt: new Date().toISOString() }, transaction }
+    );
+    // link_preview_cache gained mediaExpected and mediaFailed
+    // (migrateLinkPreviewMediaCompleteness)
+    await sequelize.query(
+      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
+       VALUES ('20261201_link_preview_media_completeness', :appliedAt)`,
       { replacements: { appliedAt: new Date().toISOString() }, transaction }
     );
     // message_reactions gained source/part columns (migrateMessageReactionsParts)

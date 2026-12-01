@@ -881,6 +881,7 @@ const buildUserMessage = async (
     let previewParts: UnifiedContentPart[] = [];
     const previewOutcome = await getLinkPreviewOutcome(msg.text, {
         includeOcrFallback: !capabilities.supportsImageInput,
+        includeMediaStatus: true,
     });
     if (previewOutcome.kind === 'ready') {
         const linkPreview = previewOutcome.content;
