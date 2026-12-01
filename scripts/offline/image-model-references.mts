@@ -53,6 +53,13 @@ stub.handle((request, response) => {
     });
 });
 
+// Production replaces the global fetch before any platform exists
+// (src/index.ts). Without the dispatcher the SDK's multipart probe runs against
+// Node's native fetch, so the wire assertions below could pass while the
+// production fetch sent something else entirely (harness issue #19).
+const { installHttpDispatcher } = await import('../../src/shared/http-dispatcher.js');
+installHttpDispatcher();
+
 // Read by the platform singletons when they are first imported
 process.env.OPENAI_API_URL = `${stub.url}/v1`;
 process.env.OPENAI_API_KEY = 'offline-stub';
