@@ -5,7 +5,12 @@
  * a fetch: everything here is a pure function of the raw JSON arguments and a
  * time zone. Errors are returned as model-facing sentences, not thrown.
  */
-import { HISTORY_MAX_SEARCH_LIMIT } from '../../services/luoxu-history-service.js';
+import {
+    HISTORY_MAX_SEARCH_LIMIT,
+    HISTORY_SQL_DEFAULT_LIMIT,
+    HISTORY_SQL_MAX_CHARS,
+    HISTORY_SQL_MAX_LIMIT,
+} from '../../services/luoxu-history-service.js';
 
 /**
  * How many hits one search returns when the model does not say. Kept at the
@@ -209,4 +214,41 @@ export const parseDateBound = (
         return { seconds: null, error: `时间不合法：${text}` };
     }
     return { seconds: zonedUnixSeconds(year, month, day, hour, minute, timeZone), error: null };
+};
+
+export { HISTORY_SQL_DEFAULT_LIMIT, HISTORY_SQL_MAX_CHARS, HISTORY_SQL_MAX_LIMIT };
+
+export interface HistoryQueryArgs {
+    readonly sql: string;
+    readonly limit: number;
+    readonly scope: 'chat' | 'all';
+}
+
+export const parseHistoryQueryArgs = (
+    raw: Readonly<Record<string, unknown>>,
+    defaultScope: 'chat' | 'all' = 'chat'
+): ParseResult<HistoryQueryArgs> => {
+    const sql = asString(raw.sql);
+    if (sql === null) {
+        return fail('action="query" 需要提供非空的 sql 查询语句。');
+    }
+    if (Array.from(sql).length > HISTORY_SQL_MAX_CHARS) {
+        return fail(`sql 太长（上限 ${HISTORY_SQL_MAX_CHARS} 字符）`);
+    }
+    const limitRaw = raw.limit === undefined ? HISTORY_SQL_DEFAULT_LIMIT : asInteger(raw.limit);
+    if (limitRaw === null || limitRaw < 1 || limitRaw > HISTORY_SQL_MAX_LIMIT) {
+        return fail(`limit 需要是 1–${HISTORY_SQL_MAX_LIMIT} 的整数`);
+    }
+    const scopeRaw = raw.scope === undefined ? defaultScope : asString(raw.scope);
+    if (scopeRaw !== 'chat' && scopeRaw !== 'all') {
+        return fail("scope 只能是 'chat'（本聊天）或 'all'（全部归档群，仅机主）");
+    }
+    return {
+        ok: true,
+        value: {
+            sql,
+            limit: limitRaw,
+            scope: scopeRaw,
+        },
+    };
 };

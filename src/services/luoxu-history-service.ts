@@ -133,6 +133,27 @@ export interface HistoryRawMessage {
     readonly date: number | null;
 }
 
+export const HISTORY_SQL_QUERY_TIMEOUT_MS = 8_000;
+export const HISTORY_SQL_DEFAULT_LIMIT = 50;
+export const HISTORY_SQL_MAX_LIMIT = 200;
+export const HISTORY_SQL_MAX_CHARS = 4000;
+
+export interface HistorySqlQueryOptions {
+    readonly sql: string;
+    readonly scope: 'chat' | 'all';
+    readonly channelId: number | null;
+    readonly limit?: number;
+    readonly timeoutMs?: number;
+    readonly signal?: AbortSignal;
+}
+
+export interface HistorySqlQueryOutcome {
+    readonly columns: readonly string[];
+    readonly rows: readonly (readonly unknown[])[];
+    readonly truncated: boolean;
+    readonly elapsedMs: number;
+}
+
 export interface HistoryService {
     readonly search: (options: HistorySearchOptions) => Promise<HistorySearchOutcome>;
     /** Name → candidates; luoxu keeps one row per uid, so duplicates are normal */
@@ -165,6 +186,8 @@ export interface HistoryService {
         which: string,
         options?: { readonly thumb?: boolean; readonly timeoutMs?: number; readonly signal?: AbortSignal }
     ) => Promise<HistoryImageBytes | null>;
+    /** Controlled read-only SQL query against luoxu archive views */
+    readonly query?: (options: HistorySqlQueryOptions) => Promise<HistorySqlQueryOutcome>;
 }
 
 /** One group's archive coverage */
@@ -710,5 +733,63 @@ export const createHistoryService = (options: HistoryServiceOptions): HistorySer
         }
     };
 
-    return { search, findSenders, messages, stats, images, imageBytes };
+    const query = async (queryOptions: HistorySqlQueryOptions): Promise<HistorySqlQueryOutcome> => {
+        if (!baseUrl) throw new HistoryRequestError('unavailable', 'SQL 查询未配置（LUOXU_PREVIEW_URL 为空）');
+        const url = `${baseUrl}/query`;
+        const limit = queryOptions.limit ?? HISTORY_SQL_DEFAULT_LIMIT;
+        const body = JSON.stringify({
+            sql: queryOptions.sql,
+            scope: queryOptions.scope,
+            ...(queryOptions.scope === 'chat' && queryOptions.channelId !== null ? { g: queryOptions.channelId } : {}),
+            limit,
+        });
+        let response: Response;
+        try {
+            response = await doFetch(url, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body,
+                signal: requestSignal(queryOptions.timeoutMs ?? HISTORY_SQL_QUERY_TIMEOUT_MS, queryOptions.signal),
+            });
+        } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            throw new HistoryRequestError('unavailable', `SQL 查询请求失败：${detail}`);
+        }
+
+        let payload: unknown;
+        try {
+            payload = await response.json();
+        } catch {
+            if (!response.ok) throw failureFor(response, 'SQL 查询被拒绝');
+            throw new HistoryRequestError('unavailable', 'SQL 查询返回了无法解析的内容');
+        }
+
+        if (!response.ok) {
+            const detail = isRecord(payload) && typeof payload.detail === 'string' && payload.detail.trim()
+                ? payload.detail.trim()
+                : `HTTP ${response.status}`;
+            if (response.status === 400) throw new HistoryRequestError('bad-query', detail);
+            if (response.status === 504) throw new HistoryRequestError('unavailable', detail);
+            throw new HistoryRequestError('unavailable', `SQL 查询失败（${detail}）`);
+        }
+
+        if (!isRecord(payload) || !Array.isArray(payload.columns) || !Array.isArray(payload.rows)) {
+            throw new HistoryRequestError('unavailable', 'SQL 查询返回了意料之外的格式');
+        }
+        const columns: string[] = [];
+        for (const col of payload.columns) {
+            columns.push(typeof col === 'string' ? col : String(col));
+        }
+        const rows: (readonly unknown[])[] = [];
+        for (const rawRow of payload.rows) {
+            if (Array.isArray(rawRow)) rows.push(rawRow);
+        }
+        const truncated = payload.truncated === true;
+        const elapsedMs = typeof payload.elapsed_ms === 'number' && Number.isFinite(payload.elapsed_ms)
+            ? payload.elapsed_ms
+            : 0;
+        return { columns, rows, truncated, elapsedMs };
+    };
+
+    return { search, findSenders, messages, stats, images, imageBytes, query };
 };

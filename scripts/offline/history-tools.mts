@@ -366,7 +366,7 @@ cases.push(
         expect(tool.chatAction === 'typing', 'keeps the typing action');
 
         const missingAction = await execute(tool, { query: 'test' });
-        expect(missingAction.isError && missingAction.content.includes('"search" 或 "read"'), 'missing action is refused');
+        expect(missingAction.isError && missingAction.content.includes('"search"、"read" 或 "query"'), 'missing action is refused');
         const mixedSearch = await execute(tool, { action: 'search', query: 'x', ids: ['h1'] });
         expect(mixedSearch.isError && mixedSearch.content.includes('不能与 ids 混传'), 'search rejects ids');
         const mixedSearchAround = await execute(tool, { action: 'search', query: 'x', around: 'h1' });

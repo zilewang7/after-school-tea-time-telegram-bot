@@ -391,8 +391,8 @@ cases.push(
 
             const names = repoSkills.map((item) => item.name);
             expect(
-                names.join(',') === 'harness-reporting,widget-a2ui,widget-html,workspace-usage',
-                `exact 4 repo skills loaded (got: ${names.join(',')})`
+                names.join(',') === 'harness-reporting,history-sql,widget-a2ui,widget-html,workspace-usage',
+                `exact 5 repo skills loaded (got: ${names.join(',')})`
             );
 
             const byName = new Map(repoSkills.map((item) => [item.name, item]));
@@ -433,8 +433,11 @@ cases.push(
             const catalog = buildSkillCatalogSection(repoSkills);
             expect(catalog !== null && Array.from(catalog).length <= SKILL_CATALOG_MAX_CHARS, '4-skill catalog within budget');
             const tool = createLoadSkillTool({ state: createSkillToolState(), availableSkills: repoSkills });
-            const loadedAll = await tool.execute({ names: [...names] }, new AbortController().signal);
-            expect(!loadedAll.isError, 'load_skill loads all 4 built-in skills in one batch');
+            const loadedBatch = await tool.execute({ names: names.slice(0, 4) }, new AbortController().signal);
+            expect(!loadedBatch.isError, 'load_skill loads 4 built-in skills in one batch');
+            const tool2 = createLoadSkillTool({ state: createSkillToolState(), availableSkills: repoSkills });
+            const loadedRest = await tool2.execute({ names: names.slice(4) }, new AbortController().signal);
+            expect(!loadedRest.isError, 'load_skill loads remaining built-in skills');
 
             // Tool overrides includes 'skills'
             expect(TOOL_GROUP_KEYS.includes('skills'), "TOOL_GROUP_KEYS includes 'skills'");

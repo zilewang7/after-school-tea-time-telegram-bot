@@ -1676,7 +1676,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                     'send_sms_to_owner,generate_image,find_image,fetch_image,crop_image,extract_frames,send_image,send_sticker,send_file,send_widget,load_skill,workspace,leave_handoff,history,harness_issue,react_to_message',
                 `all 16 merged tools declared in fixed order (got ${names.join(',')})`
             );
-            expect(skills === 4, `all 4 repository skills active (got ${skills})`);
+            expect(skills === 5, `all 5 repository skills active (got ${skills})`);
             expect(
                 netChars > 0 && netChars <= 14_276,
                 `16-tool net declaration length <= 14276 chars (got ${netChars})`

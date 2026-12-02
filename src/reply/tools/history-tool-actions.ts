@@ -708,6 +708,14 @@ export const summarizeHistoryArgs = (
     args: Readonly<Record<string, unknown>>,
     defaultScope: 'chat' | 'all'
 ): string => {
+    if (args.action === 'query') {
+        return JSON.stringify({
+            action: 'query',
+            sql: typeof args.sql === 'string' ? args.sql.replace(/\s+/g, ' ').trim().slice(0, 120) : null,
+            scope: args.scope ?? defaultScope,
+            limit: args.limit ?? null,
+        });
+    }
     if (args.action === 'read') {
         return JSON.stringify({
             action: 'read',
