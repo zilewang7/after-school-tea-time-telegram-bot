@@ -13,7 +13,7 @@ import { sendBotNotice } from '../services/bot-notice-service.js';
 /** The stored id is echoed: the /model overview shows it anyway */
 export const imageChatModelRefusalText = (model: string): string =>
     `当前对话模型 ${model} 是生图模型，不能用来对话。用 /model 换一个对话模型（/model default 跟随全局默认）；` +
-    '要画图直接让 bot 画，或用 /picbanana、/picgpt。';
+    '要画图直接让 bot 画，或用 /pic。';
 
 /** Sends the refusal when `model` is an image model; resolves true when it refused (the caller then stops) */
 export const refuseImageChatModel = async (

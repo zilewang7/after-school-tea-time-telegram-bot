@@ -1,7 +1,6 @@
 import type { Bot } from "grammy";
 import type { BotCommand } from "grammy/types";
 import { isTestInstance, getAllowedChatIds } from "../config/instance.js";
-import { OPENAI_IMAGE_MODEL } from "../config/models.js";
 import { shareCommandEnabled } from "../config/share-command.js";
 import {
     registerStartCommand,
@@ -19,26 +18,14 @@ import {
 } from "./commands/index.js";
 
 const COMMANDS: BotCommand[] = [
-    { command: "start", description: "开始" },
-    { command: "help", description: "没有帮助" },
-    { command: "react", description: "给消息添加表情" },
-    { command: "pic", description: "生图：直接给提示词是文生图，回复一张图则是图生图" },
-    { command: "picunsafe", description: "[图片不带遮罩]同 /pic" },
-    { command: "vid", description: "生成视频：说个想法，Grok 写分镜，H3 出片（回复图片则作参考）" },
-    { command: "vidunsafe", description: "[视频不带遮罩]同 /vid" },
-    { command: "picgrok", description: "使用 Grok 模型根据提示词生成图片" },
-    { command: "picbanana", description: "使用 🍌 Gemini Nano Banana 2.1 根据提示词生成图片(支持图生图)" },
-    { command: "picgpt", description: `使用 OpenAI ${OPENAI_IMAGE_MODEL} 根据提示词生成图片(支持图生图)` },
-    { command: "model", description: "查看/切换本聊天的模型" },
-    { command: "apply", description: "体验用户申请完整功能准入" },
-    { command: "panel", description: "打开控制面板" },
-    { command: "web", description: "获取网页版身份码（私聊）" },
-    {
-        command: "chat",
-        description:
-            "为消息添加上下文关联再进行对话：回复消息时输入 /chat [数量|a|r] [筛选条件]，或 /chat <消息链接> 拼接另一段对话",
-    },
-    { command: "context", description: "查看当前上下文结构" },
+    { command: "start", description: "开始使用与核心功能速览" },
+    { command: "help", description: "对话机制与常用指令说明" },
+    { command: "chat", description: "拼接连续消息或跨会话链接到上下文" },
+    { command: "model", description: "查看或切换当前聊天的模型与思考等级" },
+    { command: "pic", description: "生成或编辑图片（文生图 / 回复图生图）" },
+    { command: "vid", description: "生成视频（Grok 分镜 + 出片）" },
+    { command: "panel", description: "打开控制面板（看会话树、改模板与工具）" },
+    { command: "web", description: "获取网页版面板登录码（私聊）" },
 ];
 
 /** Offered only while the share command is enabled */

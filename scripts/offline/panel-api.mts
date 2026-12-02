@@ -390,7 +390,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect((await auditCount(GROUP_MAIN)) === before, 'nothing was written');
             const imageRefusal = await jsonOf(await patchSettings(app, GROUP_MAIN, ALICE, { model: 'gemini-nano-banana-2.1' }));
             expect(
-                imageRefusal.error?.message === '生图模型不能设为对话模型。要画图直接让 bot 画，或用 /picbanana、/picgpt。',
+                imageRefusal.error?.message === '生图模型不能设为对话模型。要画图直接让 bot 画，或用 /pic。',
                 `an image model is refused with its own message (got ${JSON.stringify(imageRefusal)})`
             );
 

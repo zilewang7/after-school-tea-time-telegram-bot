@@ -1,24 +1,49 @@
 import type { Bot } from "grammy";
+import { shareCommandEnabled } from "../../config/share-command.js";
 import { sendBotNotice } from "../../services/bot-notice-service.js";
 
-export const registerHelpCommand = (bot: Bot) => {
-    bot.command("help", (ctx) =>
-        sendBotNotice(
-            ctx,
-            `在与 bot 对话之前，有必要理解一下前提：
-    1. bot 的回复都是基于消息会话的上下文
-    2. 没有回复 bot 而是直接发送的消息是一个新的会话，上下文中只有你发送的这条消息
-    3. 消息的回复会自动加入上下文，可以点击首个消息的查看回复的 tg 自带功能查看消息树（不包含 /chat 命令的上下文）
-    4. 如果想要查看某条消息确切的上下文回复 /context 命令
-    5. 你可以通过带上 @${process.env.BOT_USER_NAME} 回复非 bot 消息以以此调消息所属的上下文进行对话
-    6. 如果你想要把连续多条没有回复关系的消息作为上下文开始对话请使用 /chat 命令（/chat r 收最近一波聊天；/chat <消息链接> 把另一段对话拼进来）
+/** Resolve a readable mention from BOT_USER_NAME, falling back cleanly when unset */
+const botMention = (): string => {
+    const raw = (process.env.BOT_USER_NAME ?? "").trim().replace(/^@+/, "");
+    return raw === "" ? "@bot" : `@${raw}`;
+};
 
-常规使用场景：
-    1. 直接 @${process.env.BOT_USER_NAME} 向 bot 提问
-    2. 回复别人消息时加上 @${process.env.BOT_USER_NAME} 来帮他提问
-    3. 直接回复 bot 消息以在相关消息上下文中对话
-    4. 回复一条消息并发送 /share 可以分享它所在的整个会话（包含 /chat 拼进来的同群消息）；回复 bot 的回复并发送 /shareone 只分享那条回复。链接公开，拿到链接的人都能查看。
-`
-        )
-    );
+export const buildHelpText = (): string => {
+    const mention = botMention();
+    const commands: string[] = [
+        "- /chat — 拼接多条连续消息到上下文（/chat r 收最近一波聊天；/chat <消息链接> 拼入另一段对话）",
+        "- /model — 查看或切换当前聊天的模型与思考等级",
+        "- /pic — 生成或编辑图片（直接描述文生图，回复图片图生图）",
+        "- /vid — 生成视频（Grok 写分镜并出片，回复图片可作参考）",
+        "- /panel — 打开控制面板；回复任意消息发送 /panel 可直达该条会话的可视化会话树",
+        "- /web — 在私聊中获取网页版控制面板登录码",
+    ];
+    if (shareCommandEnabled()) {
+        commands.push(
+            "- /share — 回复一条消息，生成它所在整个会话的公开分享链接（含 /chat 拼入的同群消息）",
+            "- /shareone — 回复 bot 的回复，只生成该条回复的公开分享链接（链接公开，拿到的人都能查看）"
+        );
+    }
+
+    return [
+        "对话上下文机制：",
+        "1. bot 的回复都基于当前消息所在的回复树上下文。",
+        "2. 群内直接发送而不回复任何消息会开启新会话（上下文只有这条消息）；私聊可直接发消息对话。",
+        "3. 消息的回复链会自动加入上下文，可点击首条消息的「查看回复」查看 Telegram 自带消息树（不包含 /chat 拼入的内容）。",
+        `4. 回复非 bot 消息时带上 ${mention}，可以沿用那条消息所属的上下文继续对话。`,
+        "5. 想把多条没有回复关系的连续消息或另一段对话并入上下文，请使用 /chat。",
+        "6. 想查看某条消息完整的上下文结构，请回复该消息并发送 /panel 直达可视化会话树。",
+        "",
+        "常规触发方式：",
+        `1. 群内直接 ${mention} 向 bot 提问`,
+        `2. 回复别人消息时带上 ${mention} 帮他提问`,
+        "3. 直接回复 bot 的消息在当前会话上下文中继续聊（私聊直接发消息即可）",
+        "",
+        "常用指令：",
+        ...commands,
+    ].join("\n");
+};
+
+export const registerHelpCommand = (bot: Bot) => {
+    bot.command("help", (ctx) => sendBotNotice(ctx, buildHelpText()));
 };

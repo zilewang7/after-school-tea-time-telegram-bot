@@ -116,7 +116,7 @@ export type PatchResolution =
 type Normalized<T> = { ok: true; value: T } | { ok: false; message: string };
 
 /** Never echoes the id: the `/model` refusal reuses it as a callback toast */
-export const IMAGE_MODEL_NOT_CHAT_MESSAGE = '生图模型不能设为对话模型。要画图直接让 bot 画，或用 /picbanana、/picgpt。';
+export const IMAGE_MODEL_NOT_CHAT_MESSAGE = '生图模型不能设为对话模型。要画图直接让 bot 画，或用 /pic。';
 
 /**
  * A model id: any trimmed non-empty string up to 64 characters that is no
