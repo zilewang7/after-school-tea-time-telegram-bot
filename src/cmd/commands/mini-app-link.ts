@@ -1,5 +1,5 @@
 /**
- * The Mini App entry point of a chat, shared by `/panel` and `/apply`.
+ * The Mini App entry point of a chat, used by `/panel`.
  *
  * Private chats open the app in place (a web_app button needs WEBAPP_PUBLIC_URL);
  * groups can only carry a URL button, so they get a Direct Link (which needs

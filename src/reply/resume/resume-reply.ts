@@ -118,7 +118,6 @@ const continueFromCheckpoint = async (
                 recordImageGeneration(session.metrics, imageModel, usage),
         }),
         plan.settings.toolOverrides,
-        plan.access,
         entry.toolState,
         capabilities
     );
@@ -146,7 +145,7 @@ const continueFromCheckpoint = async (
             checkpointSink: checkpointSinkFor(chatContext),
             resumeFrom: entry.loop,
             traits,
-            ...priorityRequestOf(plan.access, plan.settings.geminiPriority),
+            ...priorityRequestOf(plan.settings.geminiPriority),
             ...thinking.platform,
         })
     );
@@ -177,7 +176,7 @@ const startResumedSession = async (
     registry: CheckpointRegistry
 ): Promise<BotMessageSession | null> => {
     const [startErr, session] = await to(
-        startRetry(ctx, entry.firstMessageId, { model: plan.model, accessTier: plan.access })
+        startRetry(ctx, entry.firstMessageId, { model: plan.model })
     );
     if (startErr || !session) {
         console.error('[resume] Failed to start the resumed version; the checkpoint is kept:', startErr);

@@ -540,28 +540,18 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'the section sits after the trigger line and before the chat addendum',
+        name: 'the section sits before the chat addendum',
         body: async () => {
             const [reply] = await seedChain(1);
             const body = await addPart(reply!, 'body', 1);
             await reactWithEmoji(body, { userId: 2001, name: '张三' }, '👍');
             const context = await buildFor(reply!, {
                 chatAddendum: '附加规则：保持简短。',
-                triggerAccess: {
-                    userId: 2001,
-                    name: '张三',
-                    applicationStatus: null,
-                    applicationComment: null,
-                },
             });
             const runtime = runtimeTextOf(context);
-            const triggerIndex = runtime.indexOf('- 本次回复的触发用户：');
             const sectionIndex = runtime.indexOf(REACTION_HEADING);
             const addendumIndex = runtime.indexOf(ADDENDUM_HEADING);
-            expect(
-                triggerIndex >= 0 && sectionIndex > triggerIndex,
-                `the section follows the trigger line (got ${JSON.stringify(runtime)})`
-            );
+            expect(sectionIndex >= 0, `the reaction section is present (got ${JSON.stringify(runtime)})`);
             expect(addendumIndex > sectionIndex, 'the chat addendum keeps its place at the end of the block');
             expect(runtime.slice(0, sectionIndex).endsWith('\n\n'), 'the section is separated by a blank line');
         },
@@ -575,9 +565,9 @@ const cases: { name: string; body: () => Promise<void> }[] = [
 
             // The new argument is trailing and optional: absent, null and empty
             // all have to leave the block exactly as it was before reactions.
-            const withoutArgument = buildRuntimeContext(MODEL, [], 'Reaction Lab', null, null);
-            const empty = buildRuntimeContext(MODEL, [], 'Reaction Lab', null, null, []);
-            const nullArgument = buildRuntimeContext(MODEL, [], 'Reaction Lab', null, null, null);
+            const withoutArgument = buildRuntimeContext(MODEL, [], 'Reaction Lab', null);
+            const empty = buildRuntimeContext(MODEL, [], 'Reaction Lab', null, []);
+            const nullArgument = buildRuntimeContext(MODEL, [], 'Reaction Lab', null, null);
             expect(
                 withoutArgument === empty && empty === nullArgument,
                 `the trailing argument leaves the block byte-identical (got ${JSON.stringify(withoutArgument)} vs ${JSON.stringify(empty)})`

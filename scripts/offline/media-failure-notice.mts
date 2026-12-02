@@ -24,7 +24,6 @@ import { startStubServer } from './support/stub-server.mts';
 const OWNER_ID = 4242;
 
 process.env.OWNER_USER_ID = String(OWNER_ID);
-process.env.ACCESS_TIERS = '0';
 process.env.BOT_USER_NAME = 'AfterSchoolTeatimeBot';
 delete process.env.ALLOWED_CHAT_IDS;
 

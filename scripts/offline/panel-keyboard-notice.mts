@@ -38,7 +38,7 @@ process.env.BOT_USER_ID = String(BOT_USER_ID);
 process.env.WEBAPP_PUBLIC_URL = 'https://miniapp.test';
 process.env.BOT_USER_NAME = 'k_on_test_bot';
 process.env.WIDGET_RENDER_URL = '';
-delete process.env.ALLOWED_CHAT_IDS;
+process.env.ALLOWED_CHAT_IDS = '';
 delete process.env.LUOXU_PREVIEW_URL;
 
 const db = await setupOfflineDb();
@@ -93,7 +93,13 @@ const request = async (
 
 /** Unique ids per case: every case owns its chats, conversations and receipts */
 let nextChatId = -1009700000000;
-const takeChatId = (): number => (nextChatId -= 1);
+const allowedChats: number[] = [];
+const takeChatId = (): number => {
+    const id = (nextChatId -= 1);
+    allowedChats.push(id);
+    process.env.ALLOWED_CHAT_IDS = allowedChats.join(',');
+    return id;
+};
 let nextMessageId = 500_000;
 const takeId = (): number => (nextMessageId += 1);
 

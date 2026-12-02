@@ -16,7 +16,7 @@ interface ThinkingEffortFieldProps {
     view: ThinkingEffortView;
     // The draft: null = model default, 'off' = thinking off, else a graded effort
     choice: string | null;
-    // The form is read-only or saving, or the user is a trial user
+    // The form is read-only or saving
     disabled: boolean;
     onChange: (choice: string | null) => void;
 }

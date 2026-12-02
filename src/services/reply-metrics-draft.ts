@@ -16,7 +16,6 @@ import {
     MAX_CAPABILITY_EVENTS_PER_ATTEMPT,
     type CapabilityEvent,
 } from '../shared/capability-event.js';
-import type { AccessTier } from './access-tier.js';
 
 export type { CapabilityEvent, ImageGenerationUsage };
 
@@ -52,11 +51,9 @@ export interface ReplyMetricsDraft {
     thinkingEffortSent: string | null;
     /** The degradation chain, e.g. 'xhigh->high'; null = none */
     thinkingEffortFallback: string | null;
-    /** The trigger user's tier when the attempt started; null only for a caller that named no tier */
-    readonly accessTier: AccessTier | null;
     /**
      * The attempt's successful generate_image calls, per image model. Written
-     * by the generate_image tool while the reply runs; the quota prices them.
+     * by the generate_image tool while the reply runs; stats price them.
      */
     readonly imageGenerations: ImageGenerationUsage[];
     /** Catalog content version active when traits resolved; null if unset */
@@ -71,8 +68,6 @@ export interface ReplyMetricsDraftInput {
     readonly model: string;
     readonly commandType: CommandType;
     readonly triggerUserId: number | null;
-    /** The trigger user's tier; absent = a caller from before the tier feature */
-    readonly accessTier?: AccessTier | null;
 }
 
 export const createReplyMetricsDraft = (input: ReplyMetricsDraftInput): ReplyMetricsDraft => {
@@ -93,7 +88,6 @@ export const createReplyMetricsDraft = (input: ReplyMetricsDraftInput): ReplyMet
         thinkingEffortRequested: null,
         thinkingEffortSent: null,
         thinkingEffortFallback: null,
-        accessTier: input.accessTier ?? null,
         imageGenerations: [],
         catalogVersion: null,
         capabilityEvents: [],

@@ -26,7 +26,7 @@ const OTHER_GROUP = -1001000000102;
 process.env.OWNER_USER_ID = String(OWNER_ID);
 process.env.BOT_USER_ID = String(BOT_USER_ID);
 process.env.DEFAULT_MODEL = 'env-default-model';
-delete process.env.ALLOWED_CHAT_IDS;
+process.env.ALLOWED_CHAT_IDS = [GROUP, OTHER_GROUP].join(',');
 
 const db = await setupOfflineDb();
 const registry = await import('../../src/db/queries/panel-registry.js');

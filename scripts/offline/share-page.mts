@@ -28,7 +28,7 @@ process.env.BOT_USER_NAME = 'k_on_test_bot';
 process.env.WIDGET_RENDER_URL = '';
 process.env.WEBAPP_SHARE_SECRET = 'offline-share-secret';
 process.env.BOT_USER_ID = '9999';
-delete process.env.ALLOWED_CHAT_IDS;
+process.env.ALLOWED_CHAT_IDS = [GROUP, OTHER_GROUP].join(',');
 
 const offlineDb = await setupOfflineDb();
 const registry = await import('../../src/db/queries/panel-registry.js');

@@ -13,7 +13,8 @@ import { closeDatabase } from './db/config.js';
 import { settledWithin } from './shared/settled-within.js';
 import { menuLoad } from './cmd/menu.js';
 import { initMcpClients, shutdownMcp } from './ai/mcp/index.js';
-import { isTestInstance, getAllowedChatIds, isChatAllowed } from './config/instance.js';
+import { isTestInstance, getAllowedChatIds, isAllowlistConfigured } from './config/instance.js';
+import { getOwnerUserId } from './config/owner.js';
 import { POLLING_ALLOWED_UPDATES } from './config/polling-updates.js';
 import { registerSenderGate } from './config/sender-gate.js';
 import { startCustomEmojiRecovery } from './services/custom-emoji-service.js';
@@ -21,8 +22,7 @@ import { logWidgetReadiness, logWidgetRendererReadiness } from './telegram/widge
 import { reconcileInterruptedResponses } from './services/bot-message-service.js';
 import { getGlobalDefaultModel, loadChatSettingsCache } from './services/chat-settings-service.js';
 import { loadPromptTemplatesCache } from './services/prompt-templates-cache.js';
-import { loadUserAccessCache } from './services/user-access-cache.js';
-import { configureAccessMembership } from './services/access-membership.js';
+import { configurePrivateChatGate, shouldAllowIncomingChat } from './services/private-chat-gate.js';
 import { installMimoMediaHooks } from './services/mimo-media-hooks.js';
 import { startPanel, stopPanel } from './panel/index.js';
 import { loadModelPrices } from './services/model-price-service.js';
@@ -60,9 +60,9 @@ const botConfig = localApiRoot
 
 const bot = new Bot(process.env.BOT_TOKEN, botConfig);
 
-// Access-tier membership lookups (design D1-C): a separate client without
-// autoRetry, so a rate limit fails fast instead of being slept on inside a reply
-configureAccessMembership(new Api(process.env.BOT_TOKEN, botConfig?.client));
+// Private-chat membership lookups (design W2): a separate client without
+// autoRetry, so a rate limit fails fast instead of being slept on inside updates
+configurePrivateChatGate(new Api(process.env.BOT_TOKEN, botConfig?.client));
 
 // Wire GCS signing and MP4 transcoding services into MiMo media preparation
 installMimoMediaHooks();
@@ -71,11 +71,11 @@ installMimoMediaHooks();
 // Pacing (edit coalescing, per-chat budget) stays in edit-coordinator.
 bot.api.config.use(autoRetry({ maxRetryAttempts: 3, maxDelaySeconds: 60 }));
 
-// Chat gating: when ALLOWED_CHAT_IDS is set, ignore every update from other
-// chats entirely (no reply, no DB write). Keeps the test instance silent in
-// the shared production group.
+// Chat gating (design W2, Fail-Closed): allowlisted groups, explicitly listed
+// private users, OWNER_USER_ID, and private chats of whitelisted group members
+// pass; every other update is dropped before any DB write or reply.
 bot.use(async (ctx, next) => {
-    if (!isChatAllowed(ctx.chat?.id)) return;
+    if (!(await shouldAllowIncomingChat(ctx.chat?.id, ctx.chat?.type))) return;
     return next();
 });
 
@@ -145,7 +145,7 @@ const shutdown = async (signal: string): Promise<void> => {
     if (isTestInstance()) {
         const allowed = getAllowedChatIds();
         await bot.api.deleteMyCommands().catch(() => undefined);
-        for (const chatId of allowed ?? []) {
+        for (const chatId of allowed) {
             await bot.api
                 .deleteMyCommands({ scope: { type: 'chat', chat_id: chatId } })
                 .catch(() => undefined);
@@ -199,8 +199,14 @@ async function main() {
     // caches are read synchronously by the reply path
     await loadPromptTemplatesCache();
     console.log(`Initial model: ${getGlobalDefaultModel()}`);
-    // Who may use the full tier is read synchronously by the reply path too
-    await loadUserAccessCache();
+    if (!isAllowlistConfigured()) {
+        const ownerId = getOwnerUserId();
+        console.warn(
+            ownerId !== null
+                ? `[config] WARNING: ALLOWED_CHAT_IDS is unset/empty — fail-closed mode: only OWNER_USER_ID (${ownerId}) private chat is allowed.`
+                : '[config] WARNING: ALLOWED_CHAT_IDS and OWNER_USER_ID are both unset — fail-closed mode: all incoming chats will be ignored.'
+        );
+    }
     // No session survives a restart: replies still marked as streaming were cut
     // off, so they get their stop button replaced by a retry that works
     await reconcileInterruptedResponses(bot.api).catch((error: unknown) => {

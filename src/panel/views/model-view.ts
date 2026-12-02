@@ -102,7 +102,6 @@ export const buildModelView = async (request: ModelViewRequest): Promise<ModelVi
         model,
         toolContextOf(chat, target.userMessage, built, request.toolApi),
         settings.toolOverrides,
-        'full',
         undefined,
         capabilities
     );

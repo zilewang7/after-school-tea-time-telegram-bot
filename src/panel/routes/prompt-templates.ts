@@ -14,7 +14,6 @@
 import type { Hono } from 'hono';
 import { resolveChatModel } from '../../services/chat-model.js';
 import { getOwnerUserId } from '../../config/owner.js';
-import { effectiveReplyModel } from '../../services/access-tier.js';
 import { defaultChatSettings, getChatSettings } from '../../services/chat-settings-service.js';
 import {
     countChatsUsingTemplate,
@@ -33,7 +32,6 @@ import {
     deletePromptTemplate,
     updatePromptTemplate,
 } from '../../services/prompt-templates-service.js';
-import { resolvePanelAccessTier } from '../access/panel-tier.js';
 import { requireChatAccess } from '../access/require-access.js';
 import { requireAuth, type PanelEnv, type RequestAuth } from '../context.js';
 import { PanelError } from '../errors.js';
@@ -192,8 +190,7 @@ export const registerPromptTemplateRoutes = (app: Hono<PanelEnv>): void => {
         const ownerUserId = getOwnerUserId();
         const settings = getChatSettings(chatId) ?? defaultChatSettings(chatId);
         const knownMemberIds = await loadKnownChatMemberIds(chatId);
-        const tier = await resolvePanelAccessTier(auth);
-        const viewerModel = effectiveReplyModel(tier, resolveChatModel(chatId));
+        const viewerModel = resolveChatModel(chatId);
         const isPrivateChat = chatId > 0;
         // A private template may load only in its creator's or the owner's private chat
         const privateChatUserId = isPrivateChat ? chatId : null;

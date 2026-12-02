@@ -24,7 +24,7 @@ await setupOfflineDb();
 const { QueryTypes } = await import('@sequelize/core');
 const { sequelize } = await import('../../src/db/config.js');
 const { runSchemaMigrations } = await import('../../src/db/schema-migrations.js');
-const { backfillGptImagePrice, ensureReplyMetricUserIndex } = await import('../../src/db/schema-migrations.js');
+const { backfillGptImagePrice } = await import('../../src/db/schema-migrations.js');
 const { findReplyMetricsByReply, insertReplyMetric } = await import('../../src/db/queries/reply-metrics.js');
 const service = await import('../../src/services/chat-settings-service.js');
 
@@ -46,8 +46,7 @@ const REPLY_METRICS_COLUMNS = [
     'thinkingEffortRequested',
     'thinkingEffortSent',
     'thinkingEffortFallback',
-    // Added with the trial quota and image billing (2026-1116-1500)
-    'accessTier',
+    // Added with image billing (2026-1116-1500)
     'imageGenerationUsage',
     // Added with runtime capability tracking (2026-1120)
     'catalogVersion',
@@ -132,11 +131,10 @@ const appliedMigrations = async (): Promise<string[]> => {
 const hasEvery = (columns: readonly string[], wanted: readonly string[]): boolean =>
     wanted.every((column) => columns.includes(column));
 
-/** Startup as dbReady runs it: migrations first, then a plain sync, then the post-sync index */
+/** Startup as dbReady runs it: migrations first, then a plain sync */
 const startUp = async (): Promise<void> => {
     await runSchemaMigrations();
     await sequelize.sync();
-    await ensureReplyMetricUserIndex();
 };
 
 const metricInput = (fields: Partial<ReplyMetricInput>): ReplyMetricInput => ({
@@ -281,10 +279,10 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect((await columnsOf('reply_metrics')).length === after.length, 'a restart adds no column');
             expect(json(await appliedMigrations()) === json(MIGRATION_NAMES), 'each migration is recorded once');
 
-            // The trial quota columns: the old row carries nothing, a new row keeps tier and image generations
+            // The image-billing column: the old row carries empty image usage, a new row keeps image generations
             expect(
-                old?.accessTier === null && old.imageGenerationUsage.length === 0,
-                `the old row charges no trial budget (got ${json(old)})`
+                old !== undefined && old.imageGenerationUsage.length === 0,
+                `the old row has empty image usage (got ${json(old)})`
             );
             const imageGenerationUsage = [
                 {
@@ -303,22 +301,16 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 metricInput({
                     versionId: 3,
                     triggerUserId: 9911,
-                    accessTier: 'trial',
                     imageGenerationUsage,
                 })
             );
-            const writtenTrial = (await findReplyMetricsByReply(-1007700000001, 11)).find(
-                (trialRow) => trialRow.versionId === 3
+            const writtenImage = (await findReplyMetricsByReply(-1007700000001, 11)).find(
+                (metricRow) => metricRow.versionId === 3
             );
             expect(
-                writtenTrial?.accessTier === 'trial' && json(writtenTrial.imageGenerationUsage) === json(imageGenerationUsage),
-                `a trial row written after the migration keeps its tier and image usage (got ${json(writtenTrial)})`
+                writtenImage !== undefined && json(writtenImage.imageGenerationUsage) === json(imageGenerationUsage),
+                `a row written after the migration keeps its image usage (got ${json(writtenImage)})`
             );
-            const indexRows: unknown[] = await sequelize.query(
-                "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'reply_metrics_trigger_user'",
-                { type: QueryTypes.SELECT }
-            );
-            expect(indexRows.length === 1, 'the quota lookup index exists after startup');
         },
     },
     {

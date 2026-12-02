@@ -29,11 +29,6 @@ export interface ToolUsageEntry {
     readonly failed: number;
 }
 
-/** The trigger user's tier, as the reply recorded it; NULL on rows from before the trial quota */
-export type ReplyAccessTier = 'owner' | 'full' | 'trial';
-
-export const REPLY_ACCESS_TIERS: readonly ReplyAccessTier[] = ['owner', 'full', 'trial'];
-
 /**
  * This attempt's generate_image calls of one image model, added up. A reply can
  * draw with more than one model, hence one entry per model. `generations` is
@@ -111,12 +106,7 @@ export interface ReplyMetricInput {
     readonly thinkingEffortRequested?: string | null;
     readonly thinkingEffortSent?: string | null;
     readonly thinkingEffortFallback?: string | null;
-    /**
-     * The trial-quota columns. Optional on the input for the same reason as the
-     * thinking-effort ones: a caller from before the feature stores NULL/empty,
-     * while a stored row always carries them (stated by the record below).
-     */
-    readonly accessTier?: ReplyAccessTier | null;
+    /** Optional on input for older fixtures; stored rows always expose an array */
     readonly imageGenerationUsage?: readonly ImageGenerationUsage[];
     readonly catalogVersion?: string | null;
     readonly capabilityEvents?: readonly CapabilityEvent[];
@@ -127,7 +117,6 @@ export interface ReplyMetricRecord extends ReplyMetricInput {
     readonly thinkingEffortRequested: string | null;
     readonly thinkingEffortSent: string | null;
     readonly thinkingEffortFallback: string | null;
-    readonly accessTier: ReplyAccessTier | null;
     readonly imageGenerationUsage: readonly ImageGenerationUsage[];
     readonly catalogVersion: string | null;
     readonly capabilityEvents: readonly CapabilityEvent[];
@@ -156,9 +145,6 @@ const errorKindOf = (value: unknown): ErrorKind | null => ERROR_KINDS.find((kind
 
 const requestedTierOf = (value: unknown): RequestedTier | null =>
     REQUESTED_TIERS.find((tier) => tier === value) ?? null;
-
-const accessTierOf = (value: unknown): ReplyAccessTier | null =>
-    REPLY_ACCESS_TIERS.find((tier) => tier === value) ?? null;
 
 const imageGenerationEntryOf = (value: unknown): ImageGenerationUsage | null => {
     if (!isJsonObject(value) || typeof value.model !== 'string') return null;
@@ -298,7 +284,6 @@ export const parseReplyMetricRow = (row: unknown): ReplyMetricRecord | null => {
         thinkingEffortRequested: stringOrNull(row.thinkingEffortRequested),
         thinkingEffortSent: stringOrNull(row.thinkingEffortSent),
         thinkingEffortFallback: stringOrNull(row.thinkingEffortFallback),
-        accessTier: accessTierOf(row.accessTier),
         imageGenerationUsage: parseImageGenerationUsage(row.imageGenerationUsage),
         catalogVersion: stringOrNull(row.catalogVersion),
         capabilityEvents: parseCapabilityEvents(row.capabilityEvents),

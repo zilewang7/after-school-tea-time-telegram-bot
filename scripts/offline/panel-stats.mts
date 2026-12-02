@@ -37,7 +37,14 @@ const GROUP_IMAGE = -1001300000006;
 
 process.env.OWNER_USER_ID = String(OWNER_ID);
 process.env.DEFAULT_MODEL = 'env-default-model';
-delete process.env.ALLOWED_CHAT_IDS;
+process.env.ALLOWED_CHAT_IDS = [
+    GROUP_MAIN,
+    GROUP_OTHER,
+    GROUP_CALC,
+    GROUP_CONV,
+    GROUP_PRIORITY,
+    GROUP_IMAGE,
+].join(',');
 
 await setupOfflineDb();
 const registry = await import('../../src/db/queries/panel-registry.js');

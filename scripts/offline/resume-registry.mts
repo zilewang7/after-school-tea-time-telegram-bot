@@ -526,7 +526,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 'gemini-4-carbon',
                 toolContextFor(chatId, [rootId]),
                 overrides,
-                'full',
                 bundle
             );
             expect(resumed.toolState === bundle && resumed.workspaceState === bundle.workspace, 'the same objects are used');

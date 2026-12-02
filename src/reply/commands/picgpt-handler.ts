@@ -15,7 +15,6 @@ import {
     handleResponseError,
 } from './../response-handler.js';
 import type { UnifiedContentPart } from '../../ai/types.js';
-import { type AccessTier } from '../../services/access-tier.js';
 import { markRequestStarted, recordReferenceImages } from '../../services/reply-metrics-draft.js';
 import { sendBotNotice } from '../../services/bot-notice-service.js';
 
@@ -70,16 +69,13 @@ export const checkPicgptCommand = async (
 };
 
 /**
- * Handle /picgpt command. `access` is the trigger user's tier the caller
- * already resolved; it rides into the attempt so the metrics row knows whether
- * the spend was a trial user's. The OpenAI image model behind this command is
+ * Handle /picgpt command. The OpenAI image model behind this command is
  * call-billed (design D5), so the attempt carries no token usage: pricing is
  * per image.
  */
 export const handlePicgptCommand = async (
     ctx: Context,
-    commandData: PicgptCommandData,
-    access: AccessTier | null = null
+    commandData: PicgptCommandData
 ): Promise<void> => {
     if (!ctx.message || !ctx.chat) return;
 
@@ -92,7 +88,6 @@ export const handlePicgptCommand = async (
     const chatContext = await createChatContext(ctx, {
         model: OPENAI_IMAGE_MODEL,
         commandType: 'picgpt',
-        ...(access === null ? {} : { accessTier: access }),
     });
     if (!chatContext) {
         console.error('[picgpt] Failed to create chat context');

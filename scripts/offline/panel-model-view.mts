@@ -37,7 +37,7 @@ process.env.TOOL_CHAT_IDS = String(GROUP);
 // Backfill is "on": a recovering walk would ask luoxu, which the fetch spy sees
 process.env.LUOXU_PREVIEW_URL = 'http://127.0.0.1:9';
 delete process.env.SYSTEM_PROMPT_FILE;
-delete process.env.ALLOWED_CHAT_IDS;
+process.env.ALLOWED_CHAT_IDS = String(GROUP);
 delete process.env.HISTORY_CHAT_IDS;
 
 const db = await setupOfflineDb();

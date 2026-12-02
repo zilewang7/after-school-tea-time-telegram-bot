@@ -16,13 +16,10 @@ import { buildStaticSystemPrompt, capabilitiesOf, resolveRuntimeTraits } from '.
 import type { ModelCapabilities, RuntimeTraits } from '../../ai/types.js';
 import type { BotResponse } from '../../db/index.js';
 import { loadContextExclusions } from '../../db/queries/context-queries.js';
-import { effectiveReplyModel, resolveAccessTier, type AccessTier } from '../../services/access-tier.js';
 import { snapshotReplySettings, type ReplySettingsSnapshot } from '../../services/chat-settings-service.js';
 import { resolveReplyAddendum } from '../../services/prompt-templates-service.js';
-import { checkTrialQuota } from '../../services/trial-quota.js';
 import { resumableMarkOf } from '../../state.js';
 import { isCallbackChatPaused, PAUSED_CALLBACK_NOTICE } from '../chat-pause.js';
-import { TRIAL_QUOTA_CONTINUE_NOTICE } from '../commands/trial-refusal.js';
 import { buildStaticPromptOptions } from '../static-prompt-options.js';
 import { buildReplyToolContext, createReplyTools } from '../tools/index.js';
 import { toolDefinitionsJsonOf } from './canonical-json.js';
@@ -52,8 +49,6 @@ export const CONTEXT_EXCLUDED_NOTICE = '上下文里有消息已被移出，移�
 /** What the click resumes with, decided once by the checks */
 export interface ResumePlan {
     readonly model: string;
-    /** The presser's tier */
-    readonly access: AccessTier;
     /** The chat's settings as the click found them; the resumed request uses the same */
     readonly settings: ReplySettingsSnapshot;
 }
@@ -101,7 +96,6 @@ const sameToolsAndPrompt = (
             api,
         }),
         plan.settings.toolOverrides,
-        plan.access,
         undefined,
         capabilities
     );
@@ -173,14 +167,7 @@ export const checkContinue = async (
     if (isCallbackChatPaused(ctx)) return keep(PAUSED_CALLBACK_NOTICE);
 
     const settings = snapshotReplySettings(response.chatId);
-    // In an access group the click itself proves membership; elsewhere this asks Telegram
-    const access = await resolveAccessTier(ctx.from?.id ?? null, response.chatId);
-    const plan: ResumePlan = { model: effectiveReplyModel(access, settings.model), access, settings };
-    // The presser's trial spend cap (design 2026-1116-1500 §D7 #4): a used-up
-    // quota keeps the checkpoint and the buttons, so a later click can still
-    // continue once the owner has raised it
-    const trialSpend = await checkTrialQuota(access, ctx.from?.id ?? null);
-    if (trialSpend !== null && trialSpend.exceeded) return keep(TRIAL_QUOTA_CONTINUE_NOTICE);
+    const plan: ResumePlan = { model: settings.model, settings };
     // Thought signatures belong to the model that wrote them
     if (plan.model !== entry.request.model) return keep(MODEL_CHANGED_NOTICE);
     const traits: RuntimeTraits = resolveRuntimeTraits(plan.model);

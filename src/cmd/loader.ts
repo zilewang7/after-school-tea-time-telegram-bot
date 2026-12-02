@@ -9,7 +9,6 @@ import {
     registerModelCommand,
     registerContextCommand,
     registerPanelCommand,
-    registerApplyCommand,
     registerWidgetCommands,
     registerWebCommand,
     registerShareCommand,
@@ -43,7 +42,7 @@ export const cmdLoad = async (bot: Bot) => {
     if (isTestInstance()) {
         // Register only inside the allowed test chats: members of shared
         // groups never see the test bot's commands when they type "/"
-        for (const chatId of getAllowedChatIds() ?? []) {
+        for (const chatId of getAllowedChatIds()) {
             bot.api.setMyCommands(commands, {
                 scope: { type: 'chat', chat_id: chatId },
             });
@@ -58,7 +57,6 @@ export const cmdLoad = async (bot: Bot) => {
     registerModelCommand(bot);
     registerContextCommand(bot);
     registerPanelCommand(bot);
-    registerApplyCommand(bot);
     registerWebCommand(bot);
     // Always registered so a disabled command answers OFF_TEXT instead of
     // falling through to the AI reply path; only the menu entry is gated.

@@ -24,7 +24,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 process.env.OWNER_USER_ID = String(OWNER_ID);
 process.env.BOT_USER_ID = String(BOT_USER_ID);
 process.env.DEFAULT_MODEL = 'gemini-4-argon';
-delete process.env.ALLOWED_CHAT_IDS;
+process.env.ALLOWED_CHAT_IDS = String(GROUP);
 delete process.env.LUOXU_PREVIEW_URL;
 
 const db = await setupOfflineDb();

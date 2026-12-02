@@ -30,7 +30,6 @@ import {
     type ModelCatalogEntry,
 } from '../config/model-catalog.js';
 import { GEMINI_IMAGE_MODEL, OPENAI_IMAGE_MODEL } from '../config/models.js';
-import { TRIAL_MODEL } from '../config/trial-access.js';
 import { isJsonObject } from '../shared/json-object.js';
 import { isNewerVersionOfSameLine } from '../shared/model-line.js';
 import { getGlobalDefaultModel } from './chat-settings-cache.js';
@@ -297,7 +296,6 @@ export const ensureReferenceCatalogRows = async (
         ...capabilitySeedIds(),
         OPENAI_IMAGE_MODEL,
         GEMINI_IMAGE_MODEL,
-        TRIAL_MODEL,
         getGlobalDefaultModel(),
         ...(process.env.DEFAULT_MODEL && process.env.DEFAULT_MODEL.trim() !== ''
             ? [process.env.DEFAULT_MODEL.trim()]

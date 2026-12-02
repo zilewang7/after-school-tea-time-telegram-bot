@@ -51,7 +51,21 @@ const GROUP_PREVIEW = -1001000000007;
 process.env.OWNER_USER_ID = String(OWNER_ID);
 process.env.DEFAULT_MODEL = 'env-default-model';
 process.env.BOT_USER_NAME = 'AfterSchoolTeatimeBot';
-delete process.env.ALLOWED_CHAT_IDS;
+process.env.ALLOWED_CHAT_IDS = [
+    OWNER_ID,
+    GROUP_MAIN,
+    GROUP_OTHER,
+    GROUP_AUDIT,
+    GROUP_BUDGET,
+    GROUP_LOCK,
+    GROUP_LEFT,
+    GROUP_PREVIEW,
+    -6101,
+    -6201,
+    -6202,
+    -7001,
+    -8001,
+].join(',');
 
 // The reply case talks to a MiMo-shaped stub; the platform reads its URL once,
 // when the platforms are created

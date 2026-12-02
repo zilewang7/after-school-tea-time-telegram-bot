@@ -151,72 +151,22 @@ const addendumSection = (addendum: string): string[] => [
 ];
 
 /**
- * Who triggered this reply, as the runtime block reports it. Only trial turns
- * carry the line; the static head explains what the tier may and may not use.
- */
-export interface TriggerAccessNote {
-    readonly userId: number | null;
-    readonly name: string | null;
-    /** pending / rejected / approved; null = no application yet */
-    readonly applicationStatus: 'pending' | 'approved' | 'rejected' | null;
-    readonly applicationComment: string | null;
-    /**
-     * The trial spend cap's amounts (USD), from the same quota check the gate
-     * used; absent when the quota feature is off. Display only: the enforcement
-     * is the gate's.
-     */
-    readonly usedUsd?: number | null;
-    readonly limitUsd?: number | null;
-}
-
-/** One line's worth of text: newlines would forge extra prompt lines */
-const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
-
-/** The spend-cap part of the trigger line; empty when the quota is not reported */
-const triggerSpendText = (trigger: TriggerAccessNote): string => {
-    const used = trigger.usedUsd;
-    const limit = trigger.limitUsd;
-    if (typeof used !== 'number' || typeof limit !== 'number') return '';
-    return `，体验额度：已用约 $${used.toFixed(2)} / $${limit.toFixed(2)}`;
-};
-
-const triggerAccessLine = (trigger: TriggerAccessNote): string => {
-    const who = oneLine(trigger.name ?? (trigger.userId === null ? '未知用户' : `用户 ${trigger.userId}`));
-    const id = trigger.userId === null ? 'id 未知' : `id ${trigger.userId}`;
-    const comment =
-        trigger.applicationComment === null ? '' : `，机主留言：${oneLine(trigger.applicationComment)}`;
-    // 'approved' only reaches a trial turn after a revoke: the grant is gone,
-    // so the model must not tell the user they already have full access
-    const application =
-        trigger.applicationStatus === null
-            ? '未申请'
-            : trigger.applicationStatus === 'pending'
-              ? '待审核'
-              : trigger.applicationStatus === 'rejected'
-                ? `已拒绝${comment}`
-                : '已通过（准入已被取消）';
-    return `- 本次回复的触发用户：${who}（${id}，体验用户；准入申请：${application}）${triggerSpendText(trigger)}`;
-};
-
-/**
  * Render the runtime block for the newest message. Humans come first, bots
  * last, so an automated account is never mistaken for a person mid-list.
  *
  * `chatTitle` names the group/channel this reply happens in; private chats have
  * none and are reported as such. `chatAddendum` is appended verbatim as its
  * own section; empty or blank leaves the block exactly as without it.
- * `triggerAccess` is present on trial turns only. `legends` adds conditional
- * format explanations for markers emitted in this context (before reactions and
- * addendum). `reactions` adds the message reaction section before the addendum;
- * absent/empty `legends` and `reactions` leave the block byte-identical to
- * before.
+ * `legends` adds conditional format explanations for markers emitted in this
+ * context (before reactions and addendum). `reactions` adds the message
+ * reaction section before the addendum; absent/empty `legends` and `reactions`
+ * leave the block byte-identical to before.
  */
 export const buildRuntimeContext = (
     model: string,
     contextUsers: ContextUser[],
     chatTitle?: string | null,
     chatAddendum?: string | null,
-    triggerAccess?: TriggerAccessNote | null,
     reactions?: readonly RuntimeReactionGroup[] | null,
     legends?: readonly LegendKey[] | null
 ): string => {
@@ -231,10 +181,6 @@ export const buildRuntimeContext = (
         const humans = contextUsers.filter((user) => user.isBot !== true);
         const bots = contextUsers.filter((user) => user.isBot === true);
         lines.push('- 本次回复涉及的用户：', ...humans.map(rosterLine), ...bots.map(rosterLine));
-    }
-
-    if (triggerAccess !== null && triggerAccess !== undefined) {
-        lines.push(triggerAccessLine(triggerAccess));
     }
 
     const legendBlock = legends && legends.length > 0 ? renderFormatLegend(legends) : null;

@@ -107,7 +107,7 @@ const { getLastCleanupRun } = await import('../../src/services/cleanup-status.js
 const { createUsageSink } = await import('../../src/ai/usage/index.js');
 const { classifyErrorKind, summarizeErrorMessage } = await import('../../src/shared/error-kind.js');
 const { AppError } = await import('../../src/shared/errors.js');
-const { aggregateUsageByModelRoute, findReplyMetricsByReply, findReplyMetricsInWindow, findTrialReplyMetricsByUser, insertReplyMetric } = await import(
+const { aggregateUsageByModelRoute, findReplyMetricsByReply, findReplyMetricsInWindow, insertReplyMetric } = await import(
     '../../src/db/queries/reply-metrics.js'
 );
 const { listReplyMetricsByReply } = await import('../../src/panel/views/reply-metrics-view.js');
@@ -244,23 +244,10 @@ const NO_THINKING_COLUMNS = {
     thinkingEffortFallback: null,
 };
 
-/** The trial-quota columns: the trigger user's tier and the attempt's image generations */
-const trialQuotaColumnsOf = (
-    row:
-        | {
-              readonly accessTier: string | null;
-              readonly imageGenerationUsage: readonly unknown[];
-          }
-        | undefined
-) => ({
-    accessTier: row?.accessTier ?? null,
-    imageGenerationUsage: row?.imageGenerationUsage ?? [],
-});
-
-const NO_TRIAL_QUOTA_COLUMNS = {
-    accessTier: null,
-    imageGenerationUsage: [],
-};
+/** The image-generation usage column of a reply metric row */
+const imageUsageOf = (
+    row: { readonly imageGenerationUsage: readonly unknown[] } | undefined
+) => row?.imageGenerationUsage ?? [];
 
 /** A stored row with every column given; tokens of one round with usage */
 const storedRow = (chatId: number, firstMessageId: number, fields: Partial<ReplyMetricInput>): ReplyMetricInput => ({
@@ -838,47 +825,26 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             await insertReplyMetric(
                 storedRow(chatId, 9201, {
                     triggerUserId: quotaUserId,
-                    accessTier: 'trial',
                     startedAt: new Date(Date.now() - 60_000),
                     imageGenerationUsage: imageGenerations,
                 })
             );
             const [row] = await findReplyMetricsByReply(chatId, 9201);
             expect(
-                json(trialQuotaColumnsOf(row)) === json({ accessTier: 'trial', imageGenerationUsage: imageGenerations }),
-                `the row keeps the tier and every model's generations (got ${json(trialQuotaColumnsOf(row))})`
+                json(imageUsageOf(row)) === json(imageGenerations),
+                `the row keeps every model's generations (got ${json(imageUsageOf(row))})`
             );
 
-            // A row from before the quota (and a caller that named no tier) stays NULL/empty
+            // A row without image generations stays empty
             await insertReplyMetric(storedRow(chatId, 9203, { triggerUserId: quotaUserId }));
             const [legacy] = await findReplyMetricsByReply(chatId, 9203);
             expect(
-                json(trialQuotaColumnsOf(legacy)) === json(NO_TRIAL_QUOTA_COLUMNS),
-                `a row from before the quota carries NULL and no generations (got ${json(trialQuotaColumnsOf(legacy))})`
-            );
-
-            // The quota query: one user's trial rows only, oldest first
-            await insertReplyMetric(
-                storedRow(chatId, 9205, {
-                    triggerUserId: quotaUserId,
-                    accessTier: 'trial',
-                    startedAt: new Date(Date.now() - 120_000),
-                })
-            );
-            await insertReplyMetric(
-                storedRow(chatId, 9207, { triggerUserId: quotaUserId, accessTier: 'full' })
-            );
-            await insertReplyMetric(
-                storedRow(chatId, 9209, { triggerUserId: 9912, accessTier: 'trial' })
-            );
-            const trialRows = await findTrialReplyMetricsByUser(quotaUserId);
-            expect(
-                json(trialRows.map((trialRow) => trialRow.firstMessageId)) === json([9205, 9201]),
-                `only this user's trial rows, oldest first (got ${json(trialRows.map((trialRow) => trialRow.firstMessageId))})`
+                json(imageUsageOf(legacy)) === json([]),
+                `a row without generations carries empty image usage (got ${json(imageUsageOf(legacy))})`
             );
 
             // A malformed stored JSON reads as "drew nothing" instead of failing the row
-            await insertReplyMetric(storedRow(chatId, 9211, { triggerUserId: quotaUserId, accessTier: 'trial' }));
+            await insertReplyMetric(storedRow(chatId, 9211, { triggerUserId: quotaUserId }));
             await sequelize.query(
                 `UPDATE reply_metrics SET imageGenerationUsage = 'not-json' WHERE firstMessageId = 9211`
             );

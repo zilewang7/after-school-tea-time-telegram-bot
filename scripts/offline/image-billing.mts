@@ -131,7 +131,7 @@ const noNetworkFetch: ImageFetch = async () => ({ ok: false, error: 'offline: no
 const NO_CONTEXT: ContextIndex = new Map();
 
 const draftFor = (): ReplyMetricsDraft =>
-    createReplyMetricsDraft({ model: 'gemini-4-hydrogen', commandType: 'chat', triggerUserId: USER_ID, accessTier: 'trial' });
+    createReplyMetricsDraft({ model: 'gemini-4-hydrogen', commandType: 'chat', triggerUserId: USER_ID });
 
 const toolFor = (
     draft: ReplyMetricsDraft | null,

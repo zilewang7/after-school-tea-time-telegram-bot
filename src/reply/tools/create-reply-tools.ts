@@ -16,7 +16,6 @@ import { createTurnTools } from '../../ai/tools/turn-tools.js';
 import type { ToolHandler, TurnTools } from '../../ai/tools/tool-types.js';
 import { getToolConfig } from '../../config/tool-config.js';
 import { findTelegramUserIdByUsername } from '../../db/queries/user-queries.js';
-import type { AccessTier } from '../../services/access-tier.js';
 import { fetchImageBytes } from '../../services/image-fetch-service.js';
 import { searchImages } from '../../services/image-search-service.js';
 import { createHistoryService } from '../../services/luoxu-history-service.js';
@@ -77,8 +76,6 @@ export const createReplyTools = (
     context: ReplyToolContext,
     /** The chat's panel switches, taken with the rest of the reply settings */
     toolOverrides: ToolOverrides | null = null,
-    /** The trigger user's tier: a trial turn loses the paid tools (design D3) */
-    access: AccessTier = 'full',
     /** The state of the version a continue picks up; absent = a fresh one */
     carriedToolState?: ReplyToolState,
     /** Pre-resolved capabilities so every caller in the reply sees one snapshot */
@@ -91,7 +88,6 @@ export const createReplyTools = (
         context.chatId,
         config,
         toolOverrides,
-        access,
         capabilities
     );
     const toolState =
@@ -127,8 +123,6 @@ export const createReplyTools = (
                       ...(availability.sticker
                           ? { sticker: { setName: config.stickerSetName, api: context.api } }
                           : {}),
-                      // Trial users may draw, but only with banana (design D3)
-                      ...(access === 'trial' ? { bananaOnly: true } : {}),
                       // Drawn pictures are priced into this attempt's metrics row
                       ...(context.recordImageGeneration === undefined
                           ? {}

@@ -11,9 +11,6 @@ interface ChatSettingsViewProps {
     // The viewer's Telegram user id, to name the creator of someone else's template
     viewerId: number;
     isOwner: boolean;
-    // Trial users see the fixed trial model and cannot change it
-    isTrial: boolean;
-    trialModel: string;
     models: readonly string[];
     justSaved: boolean;
     onSaved: (settings: ChatSettings) => void;
@@ -24,8 +21,6 @@ export const ChatSettingsView = ({
     detail,
     viewerId,
     isOwner,
-    isTrial,
-    trialModel,
     models,
     justSaved,
     onSaved,
@@ -68,8 +63,6 @@ export const ChatSettingsView = ({
                 chatTemplates={chatTemplates}
                 viewerId={viewerId}
                 isOwner={isOwner}
-                isTrial={isTrial}
-                trialModel={trialModel}
                 writable={writable}
                 justSaved={justSaved}
                 onSaved={handleSaved}

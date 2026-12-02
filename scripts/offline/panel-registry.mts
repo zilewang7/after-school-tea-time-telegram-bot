@@ -294,6 +294,13 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const SILENT_PRIVATE = 8202;
             const BROKEN_GROUP = -4555;
             const ALREADY_NAMED = -1005550000002;
+            process.env.ALLOWED_CHAT_IDS = [
+                NAMED_BY_LOOKUP,
+                ROSTER_PRIVATE,
+                SILENT_PRIVATE,
+                BROKEN_GROUP,
+                ALREADY_NAMED,
+            ].join(',');
             const insertUntitled = (chatId: number, type: string): Promise<unknown> =>
                 sequelize.query(
                     `INSERT INTO chats (chatId, type, title, username, firstSeenAt, lastSeenAt)

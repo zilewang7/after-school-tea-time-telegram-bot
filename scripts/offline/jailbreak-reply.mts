@@ -19,7 +19,6 @@ import { startStubServer } from './support/stub-server.mts';
 const OWNER_ID = 4242;
 
 process.env.OWNER_USER_ID = String(OWNER_ID);
-process.env.ACCESS_TIERS = '0';
 process.env.BOT_USER_NAME = 'AfterSchoolTeatimeBot';
 delete process.env.ALLOWED_CHAT_IDS;
 
@@ -92,7 +91,7 @@ results.push(
         await saveUserMessage(CHAT, messageId, text);
         const command = parseJbCommand(text);
         if (command === null) throw new Error('the command did not parse');
-        await quietly(() => handleJbCommand(replyCtx(CHAT, messageId, text), command, 'full'));
+        await quietly(() => handleJbCommand(replyCtx(CHAT, messageId, text), command));
 
         expect(stub.requests.length === 1, `the tree reply reached the model once (got ${stub.requests.length})`);
         const body = bodyOf(stub, 0);
@@ -138,7 +137,7 @@ results.push(
         await saveUserMessage(REPLY_CHAT, 701, text, 700);
         const command = parseJbCommand(text);
         if (command === null) throw new Error('the command did not parse');
-        await quietly(() => handleJbCommand(replyCtx(REPLY_CHAT, 701, text), command, 'full'));
+        await quietly(() => handleJbCommand(replyCtx(REPLY_CHAT, 701, text), command));
 
         expect(stub.requests.length === 1, 'the replied command reached the model');
         const session = await readJailbreakSession(REPLY_CHAT, 700);

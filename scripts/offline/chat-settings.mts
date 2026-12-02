@@ -854,7 +854,6 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const member = resolveChatSettingsPatch(current, { thinkingEffort: 'high' }, {
                 actorIsOwner: false,
                 geminiPriorityCanEnable: false,
-                actorIsTrial: false,
             });
             expect(
                 member.kind === 'resolved' &&
@@ -862,21 +861,6 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                         JSON.stringify([{ key: 'thinkingEffort', oldValue: null, newValue: 'high' }]),
                 `a member resolves, one change in the documented audit format (got ${JSON.stringify(member)})`
             );
-            const trial = resolveChatSettingsPatch(current, { thinkingEffort: 'high' }, {
-                actorIsOwner: false,
-                geminiPriorityCanEnable: false,
-                actorIsTrial: true,
-            });
-            expect(
-                trial.kind === 'rejected' && trial.code === 'trial' && trial.message.includes('思考等级'),
-                `a trial user is refused with a message about the level (got ${JSON.stringify(trial)})`
-            );
-            const trialPause = resolveChatSettingsPatch(current, { paused: true }, {
-                actorIsOwner: false,
-                geminiPriorityCanEnable: false,
-                actorIsTrial: true,
-            });
-            expect(trialPause.kind === 'resolved', 'a trial user can still change other keys');
             const locked = resolveChatSettingsPatch({ ...current, settingsLocked: true }, { thinkingEffort: 'high' }, {
                 actorIsOwner: false,
                 geminiPriorityCanEnable: false,
@@ -886,7 +870,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 actorIsOwner: true,
                 geminiPriorityCanEnable: false,
             });
-            expect(owner.kind === 'resolved', 'the owner is not bound by the trial rule');
+            expect(owner.kind === 'resolved', 'the owner resolves as well');
             const invalid = resolveChatSettingsPatch(current, { thinkingEffort: 'turbo' }, {
                 actorIsOwner: true,
                 geminiPriorityCanEnable: false,
@@ -972,23 +956,18 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 thinkingEffort: null,
                 richReplies: false,
             };
-            const trialActor = { actorIsOwner: false, geminiPriorityCanEnable: false, actorIsTrial: true };
-            const trial = resolveChatSettingsPatch(current, { richReplies: true }, trialActor);
+            const memberActor = { actorIsOwner: false, geminiPriorityCanEnable: false };
+            const member = resolveChatSettingsPatch(current, { richReplies: true }, memberActor);
             expect(
-                trial.kind === 'resolved' &&
-                    JSON.stringify(trial.changes) ===
+                member.kind === 'resolved' &&
+                    JSON.stringify(member.changes) ===
                         JSON.stringify([{ key: 'richReplies', oldValue: 'false', newValue: 'true' }]),
-                `a trial user resolves, one change in the audit format (got ${JSON.stringify(trial)})`
+                `a member resolves, one change in the audit format (got ${JSON.stringify(member)})`
             );
-            const trialLocked = resolveChatSettingsPatch({ ...current, settingsLocked: true }, { richReplies: true }, trialActor);
+            const memberLocked = resolveChatSettingsPatch({ ...current, settingsLocked: true }, { richReplies: true }, memberActor);
             expect(
-                trialLocked.kind === 'rejected' && trialLocked.code === 'locked',
-                'a locked chat refuses a trial user as well'
-            );
-            const trialWithModel = resolveChatSettingsPatch(current, { richReplies: true, model: 'gpt-6-astra' }, trialActor);
-            expect(
-                trialWithModel.kind === 'rejected' && trialWithModel.code === 'trial',
-                'next to a model change the whole patch is refused, as before'
+                memberLocked.kind === 'rejected' && memberLocked.code === 'locked',
+                'a locked chat refuses a member as well'
             );
         },
     },

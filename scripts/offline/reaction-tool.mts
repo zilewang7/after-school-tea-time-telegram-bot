@@ -34,7 +34,6 @@ const { resolveToolAvailability } = await import('../../src/reply/tools/tool-ava
 const { isTimeFreeToolName, REACT_TO_MESSAGE_TOOL_NAME } = await import('../../src/reply/tools/tool-names.js');
 const { getToolConfig, readToolConfig } = await import('../../src/config/tool-config.js');
 const { GEMINI_IMAGE_MODEL } = await import('../../src/config/models.js');
-const { TRIAL_MODEL } = await import('../../src/config/trial-access.js');
 const { toolRoundNotice } = await import('../../src/ai/tools/tool-round.js');
 const { buildStaticSystemPrompt } = await import('../../src/ai/system-prompt/index.js');
 const { buildToolMatrix } = await import('../../src/panel/views/tool-matrix.js');
@@ -574,8 +573,6 @@ results.push(
             addedLines[0]?.startsWith('- `react_to_message` 轻量加/改/删 reaction'),
             'the capability line opens with its purpose'
         );
-        const trialHead = buildStaticSystemPrompt(TRIAL_MODEL, { trial: true });
-        expect(trialHead.includes('历史检索、reaction 等'), 'the trial free-tool list includes reaction');
     })
 );
 
@@ -597,10 +594,6 @@ results.push(
         expect(
             resolveToolAvailability('gemini-4-argon', CHAT, defaultConfig, { reaction: true }).reaction,
             'and on again where the panel allows it'
-        );
-        expect(
-            resolveToolAvailability('gemini-4-argon', CHAT, defaultConfig, null, 'trial').reaction,
-            'a trial turn keeps the free tool'
         );
         expect(
             !resolveToolAvailability(GEMINI_IMAGE_MODEL, CHAT, defaultConfig).reaction,

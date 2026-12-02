@@ -43,7 +43,6 @@ const { resolveChatModel } = await import('../../src/services/chat-model.js');
 const { registerModelCommand } = await import('../../src/cmd/commands/model.js');
 const { menuLoad } = await import('../../src/cmd/menu.js');
 const { createPanelApp } = await import('../../src/panel/app.js');
-const { TRIAL_CALLBACK_REFUSAL_TEXT } = await import('../../src/reply/commands/trial-refusal.js');
 const { listSettingsAudit } = await import('../../src/db/queries/settings-audit.js');
 
 type ModelCatalogEntry = import('../../src/config/model-catalog.js').ModelCatalogEntry;
@@ -532,24 +531,8 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'a trial user is refused, and a locked chat refuses a member',
+        name: 'a locked chat refuses a member',
         body: async () => {
-            const trialChat = -7011;
-            await setModelFor(trialChat, 'gemini-4-hydrogen');
-            process.env.ACCESS_TIERS = '1';
-            delete process.env.ACCESS_GROUP_IDS;
-            delete process.env.TOOL_CHAT_IDS;
-            try {
-                await press(trialChat, MEMBER.id, 'thk:high');
-                expect(
-                    lastToastOf(telegram) === TRIAL_CALLBACK_REFUSAL_TEXT,
-                    `a trial user is told no (got ${String(lastToastOf(telegram))})`
-                );
-                expect(thinkingOf(trialChat) === null, 'nothing was stored for a trial user');
-            } finally {
-                process.env.ACCESS_TIERS = '0';
-            }
-
             const lockedChat = -7012;
             await setModelFor(lockedChat, 'gemini-4-hydrogen');
             await service.updateChatSettings({

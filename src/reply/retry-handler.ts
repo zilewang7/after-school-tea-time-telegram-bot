@@ -28,17 +28,7 @@ import { resolveContextRoot } from './context-root.js';
 import { buildReplyToolContext, createReplyTools } from './tools/index.js';
 import { snapshotReplySettings } from '../services/chat-settings-service.js';
 import { resolveReplyAddendum } from '../services/prompt-templates-service.js';
-import {
-    effectiveReplyModel,
-    resolveAccessTier,
-    resolveTriggerAccess,
-    type AccessTier,
-} from '../services/access-tier.js';
-import { formatUserDisplayName } from '../shared/user-display-name.js';
-import { sendBotNotice } from '../services/bot-notice-service.js';
-import { TRIAL_COMMAND_REFUSAL_TEXT, refuseTrialQuota } from './commands/trial-refusal.js';
 import { refuseImageChatModel } from './image-model-refusal.js';
-import { triggerAccessNoteOf } from './trigger-access-note.js';
 import { buildStaticPromptOptions } from './static-prompt-options.js';
 import { countCodePoints } from '../shared/code-points.js';
 import { to } from '../shared/result.js';
@@ -50,7 +40,6 @@ import {
     recordThinkingEffort,
     setCatalogVersion,
 } from '../services/reply-metrics-draft.js';
-import { checkTrialQuota, type TrialSpend } from '../services/trial-quota.js';
 import {
     createChatContextForRetry,
     processStream,
@@ -89,23 +78,11 @@ export const handleRetryRequest = async (
     const metadata = botResponse.getMetadata();
     const commandType: CommandType = metadata.commandType || 'chat';
 
-    // A retry re-generates and re-bills: the tier is whoever pressed the
-    // button (design §9.3), so a trial user cannot rerun a paid image reply
-    const access = await resolveAccessTier(ctx.from?.id ?? null, chatId);
-    if (access === 'trial' && (commandType === 'picgpt' || commandType === 'picgrok')) {
-        await sendBotNotice(ctx, TRIAL_COMMAND_REFUSAL_TEXT);
-        return;
-    }
-    // The spend cap is the presser's too (design 2026-1116-1500 §D7 #3): a
-    // trial user whose cap is used up starts no retry at all
-    const trialSpend = await checkTrialQuota(access, ctx.from?.id ?? null);
-    if (await refuseTrialQuota(ctx, trialSpend)) return;
-
     return match(commandType)
-        .with('picbanana', () => handlePicbananaRetry(ctx, botResponse, access))
-        .with('picgpt', () => handlePicgptRetry(ctx, botResponse, access))
-        .with('picgrok', () => handlePicgrokRetry(ctx, botResponse, access))
-        .with('chat', () => handleChatRetry(ctx, botResponse, access, trialSpend))
+        .with('picbanana', () => handlePicbananaRetry(ctx, botResponse))
+        .with('picgpt', () => handlePicgptRetry(ctx, botResponse))
+        .with('picgrok', () => handlePicgrokRetry(ctx, botResponse))
+        .with('chat', () => handleChatRetry(ctx, botResponse))
         .exhaustive();
 };
 
@@ -114,17 +91,15 @@ export const handleRetryRequest = async (
  */
 const handlePicbananaRetry = async (
     ctx: Context,
-    botResponse: Awaited<ReturnType<typeof getBotResponse>>,
-    access: AccessTier
+    botResponse: Awaited<ReturnType<typeof getBotResponse>>
 ): Promise<void> => {
     if (!botResponse || !ctx.chat) return;
 
     const chatId = ctx.chat.id;
 
-    // Start retry session; the attempt records the presser's tier
+    // Start retry session
     const session = await startRetry(ctx, botResponse.messageId, {
         model: GEMINI_IMAGE_MODEL,
-        accessTier: access,
     });
     if (!session) {
         console.error('[retry-handler] Failed to create retry session for picbanana');
@@ -208,17 +183,15 @@ const handlePicbananaRetry = async (
  */
 const handlePicgptRetry = async (
     ctx: Context,
-    botResponse: Awaited<ReturnType<typeof getBotResponse>>,
-    access: AccessTier
+    botResponse: Awaited<ReturnType<typeof getBotResponse>>
 ): Promise<void> => {
     if (!botResponse || !ctx.chat) return;
 
     const chatId = ctx.chat.id;
 
-    // Start retry session; the attempt records the presser's tier
+    // Start retry session
     const session = await startRetry(ctx, botResponse.messageId, {
         model: OPENAI_IMAGE_MODEL,
-        accessTier: access,
     });
     if (!session) {
         console.error('[retry-handler] Failed to create retry session for picgpt');
@@ -300,17 +273,15 @@ const handlePicgptRetry = async (
  */
 const handlePicgrokRetry = async (
     ctx: Context,
-    botResponse: Awaited<ReturnType<typeof getBotResponse>>,
-    access: AccessTier
+    botResponse: Awaited<ReturnType<typeof getBotResponse>>
 ): Promise<void> => {
     if (!botResponse || !ctx.chat) return;
 
     const chatId = ctx.chat.id;
 
-    // Start retry session; the attempt records the presser's tier
+    // Start retry session
     const session = await startRetry(ctx, botResponse.messageId, {
         model: GROK_IMAGE_MODEL,
-        accessTier: access,
     });
     if (!session) {
         console.error('[retry-handler] Failed to create retry session for picgrok');
@@ -349,28 +320,23 @@ const handlePicgrokRetry = async (
  */
 const handleChatRetry = async (
     ctx: Context,
-    botResponse: Awaited<ReturnType<typeof getBotResponse>>,
-    access: AccessTier,
-    /** The quota check made by the caller, reused for the runtime tail */
-    trialSpend: TrialSpend | null
+    botResponse: Awaited<ReturnType<typeof getBotResponse>>
 ): Promise<void> => {
     if (!botResponse || !ctx.chat) return;
 
     const chatId = ctx.chat.id;
 
     // The chat's settings at the moment retry was pressed; the model the
-    // original version used is never carried over. A trial presser gets the
-    // cheap model whatever the chat says (design D2).
+    // original version used is never carried over.
     const settings = snapshotReplySettings(chatId);
     // A retry inside a `/jb` tree keeps that tree's policy and model override
     const rootId = await resolveContextRoot(chatId, botResponse.userMessageId);
-    const jbSession = access === 'trial' ? null : await readJailbreakSession(chatId, rootId);
+    const jbSession = await readJailbreakSession(chatId, rootId);
     const jbPolicy = jbSession === null ? null : await jailbreakPolicyText(jbSession);
     const model =
         jbSession?.model !== null && jbSession?.model !== undefined && jbPolicy !== null
             ? jbSession.model
-            : effectiveReplyModel(access, settings.model);
-    // The presser's tier can swap the model, and the combination follows the model
+            : settings.model;
     const addendum = await resolveReplyAddendum(
         chatId,
         {
@@ -390,16 +356,9 @@ const handleChatRetry = async (
     if (await refuseImageChatModel(ctx, model, traits)) return;
     logReplyTraits(traits);
     const capabilities = capabilitiesOf(traits);
-    // The presser's tier was decided above; reuse it so the two cannot disagree
-    const triggerAccess = await resolveTriggerAccess(
-        ctx.from?.id ?? null,
-        ctx.from ? formatUserDisplayName({ firstName: ctx.from.first_name, lastName: ctx.from.last_name }) : null,
-        chatId,
-        access
-    );
 
-    // Start retry session; the attempt records the presser's tier
-    const session = await startRetry(ctx, botResponse.messageId, { model, accessTier: access });
+    // Start retry session
+    const session = await startRetry(ctx, botResponse.messageId, { model });
     if (!session) {
         console.error('[retry-handler] Failed to create retry session');
         return;
@@ -423,7 +382,6 @@ const handleChatRetry = async (
         chatTitle: chatTitleOf(ctx.chat),
         chatAddendum: addendum.text,
         excludeMessageIds: [botResponse.messageId], // Exclude the bot response we're retrying
-        triggerAccess: triggerAccessNoteOf(triggerAccess, trialSpend),
     }));
     if (ctxErr || !builtContext) {
         console.error('[retry-handler] Failed to build context:', ctxErr);
@@ -457,7 +415,6 @@ const handleChatRetry = async (
                 recordImageGeneration(session.metrics, imageModel, usage),
         }),
         settings.toolOverrides,
-        access,
         undefined,
         capabilities
     );
@@ -525,7 +482,7 @@ const handleChatRetry = async (
             usageSink: session.metrics.usage,
             checkpointSink: checkpointSinkFor(chatContext),
             traits,
-            ...priorityRequestOf(access, settings.geminiPriority),
+            ...priorityRequestOf(settings.geminiPriority),
             ...thinking.platform,
         })
     );

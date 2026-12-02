@@ -416,7 +416,7 @@ p {
     cursor: default;
 }
 
-/* A row of action buttons, e.g. approve / reject or resend / revoke */
+/* A row of action buttons */
 .button-row {
     display: flex;
     flex-wrap: wrap;
@@ -664,13 +664,6 @@ a.button {
 .issue-list.refreshing {
     opacity: 0.5;
     pointer-events: none;
-}
-
-/* Access review list: rows plus the load-more button */
-.access-list {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
 }
 
 .issue-title {

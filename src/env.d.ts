@@ -151,6 +151,8 @@ declare global {
             DB_PATH?: string
             /** How long the pool keeps an idle connection, in ms; tests only, unset in production */
             DB_POOL_IDLE_MS?: string
+            /** Comma-separated allowlisted chat/user ids (Fail-Closed; empty = owner DM only) */
+            ALLOWED_CHAT_IDS?: string
             /** '1' marks the dev/test instance */
             TEST_INSTANCE?: string
         }

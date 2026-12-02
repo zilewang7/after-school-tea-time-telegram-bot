@@ -533,15 +533,12 @@ const migrateChatSettingsPromptTemplates = async (transaction: Transaction): Pro
 };
 
 /**
- * The trial quota's columns of reply_metrics (design 2026-1116-1500): the
- * trigger user's tier and the attempt's image-generation usage. All nullable
- * (NULL/empty = nothing recorded), so old rows need no backfill and the quota
- * only counts rows the feature wrote. A fresh database gets them from the DTO
- * at sync time.
+ * Image-generation usage column of reply_metrics (design 2026-1116-1500):
+ * records each attempt's generate_image calls for billing. Nullable (NULL =
+ * drew nothing); a fresh database gets it from the DTO at sync time.
  */
-const migrateReplyMetricsTrialQuotaColumns = async (transaction: Transaction): Promise<void> => {
+const migrateReplyMetricsImageUsageColumn = async (transaction: Transaction): Promise<void> => {
   if (!(await tableExists('reply_metrics', transaction))) return;
-  await ensureColumn('reply_metrics', 'accessTier', 'VARCHAR(255) DEFAULT NULL', transaction);
   await ensureColumn('reply_metrics', 'imageGenerationUsage', 'TEXT DEFAULT NULL', transaction);
 };
 
@@ -837,19 +834,6 @@ export const ensureCapabilityProposalIndexes = async (): Promise<void> => {
     `CREATE UNIQUE INDEX IF NOT EXISTS model_capability_proposals_pending_model
        ON model_capability_proposals(model)
      WHERE status = 'pending'`
-  );
-};
-
-/**
- * The trial quota's lookup index. sequelize.sync() does not add an index to a
- * table that already exists, so an existing database needs this statement; on
- * a fresh one the DTO created the same index and this is a no-op. Runs after
- * sequelize.sync(), idempotent.
- */
-export const ensureReplyMetricUserIndex = async (): Promise<void> => {
-  await sequelize.query(
-    `CREATE INDEX IF NOT EXISTS reply_metrics_trigger_user
-       ON reply_metrics (triggerUserId, accessTier, startedAt)`
   );
 };
 
@@ -1268,7 +1252,7 @@ export const runSchemaMigrations = async (): Promise<void> => {
     await migrateRichRepliesColumn(transaction);
     await migrateChatSettingsPromptTemplates(transaction);
     await migrateJailbreakSessions(transaction);
-    await migrateReplyMetricsTrialQuotaColumns(transaction);
+    await migrateReplyMetricsImageUsageColumn(transaction);
     await migrateReplyMetricsCapabilityColumns(transaction);
     await migrateMessageDeletedAt(transaction);
     await migrateMessageKindColumns(transaction);
@@ -1423,7 +1407,7 @@ export const runSchemaMigrations = async (): Promise<void> => {
        VALUES ('20261114_chat_settings_rich_replies', :appliedAt)`,
       { replacements: { appliedAt: new Date().toISOString() }, transaction }
     );
-    // reply_metrics gained the trial-quota columns (migrateReplyMetricsTrialQuotaColumns)
+    // reply_metrics gained imageGenerationUsage (migrateReplyMetricsImageUsageColumn)
     await sequelize.query(
       `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
        VALUES ('20261116_trial_quota_metrics', :appliedAt)`,

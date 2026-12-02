@@ -31,9 +31,6 @@ interface ChatSettingsFormProps {
     // The viewer's Telegram user id, to name the creator of someone else's template
     viewerId: number;
     isOwner: boolean;
-    // Trial users keep the fixed trial model: the picker and the thinking level are disabled
-    isTrial: boolean;
-    trialModel: string;
     writable: boolean;
     justSaved: boolean;
     onSaved: (settings: ChatSettings) => void;
@@ -52,8 +49,6 @@ export const ChatSettingsForm = ({
     chatTemplates,
     viewerId,
     isOwner,
-    isTrial,
-    trialModel,
     writable,
     justSaved,
     onSaved,
@@ -98,23 +93,18 @@ export const ChatSettingsForm = ({
                     draft={form.modelDraft}
                     unsetLabel={`跟随全局默认（当前为 ${globalDefaultModel}）`}
                     error={form.modelError}
-                    disabled={disabled || isTrial}
+                    disabled={disabled}
                     onChange={form.setModelDraft}
                 />
-                {isTrial ? (
-                    <p className="hint">体验用户固定使用 {trialModel}，不能修改模型；可在「准入」页申请完整功能。</p>
-                ) : (
-                    <p className="hint">当前生效：{effectiveModel}</p>
-                )}
+                <p className="hint">当前生效：{effectiveModel}</p>
             </div>
 
             <ThinkingEffortField
                 view={thinkingEffortView}
                 choice={form.thinkingEffort}
-                disabled={disabled || isTrial}
+                disabled={disabled}
                 onChange={form.setThinkingEffort}
             />
-            {isTrial && <p className="hint">体验用户不能修改思考等级；可在「准入」页申请完整功能。</p>}
 
             <AddendumEditor
                 chatId={chatId}

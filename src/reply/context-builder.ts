@@ -40,7 +40,7 @@ import { readStoredChatCommand } from './commands/chat-command-parser.js';
 import { buildOcrFallbackPart } from '../services/luoxu-ocr-service.js';
 import { applyModelCapabilities } from '../ai/message-transformer.js';
 import { renderFormatLegend } from '../ai/system-prompt/format-legend.js';
-import { buildRuntimeContext, type TriggerAccessNote } from '../ai/system-prompt/runtime-context.js';
+import { buildRuntimeContext } from '../ai/system-prompt/runtime-context.js';
 import { isFormatLegendEnabled } from '../config/prompt-disclosure.js';
 import { getRepliesInFlight, isBotReplyInFlight, setContextNumbering } from '../state.js';
 import { getGlobalDefaultModel } from '../services/chat-settings-service.js';
@@ -1019,11 +1019,6 @@ export interface BuildContextOptions {
      */
     dryRun?: boolean;
     /**
-     * The trigger user's tier note for the runtime block (trial turns only).
-     * Passed in by the handler so the builder never reads the access cache.
-     */
-    triggerAccess?: TriggerAccessNote | null;
-    /**
      * Text the trigger turn is built from instead of the stored message text.
      * `/jb` uses it: the command line (policy/model options) must not reach the
      * model, only the prompt that followed it.
@@ -1042,7 +1037,6 @@ const isBuildContextOptions = (
         'model' in value ||
         'chatTitle' in value ||
         'chatAddendum' in value ||
-        'triggerAccess' in value ||
         'dryRun' in value);
 
 /** Assembled context: the model-facing turns plus the user roster they involve */
@@ -1296,7 +1290,6 @@ export const buildContext = async (
             contextUsers,
             opts.chatTitle ?? null,
             chatAddendum,
-            opts.triggerAccess ?? null,
             runtimeReactions,
             legendKeys
         ),

@@ -2,11 +2,10 @@
  * POST /api/chats/:chatId/settings/preview
  * { promptAddendum?, promptTemplateIds?, promptTemplatesAuto? }: the runtime
  * block a reply in this chat would carry with the draft values, rendered with
- * the model the requester's next reply would actually use (a trial user is
- * pinned to the trial model; templates auto-load by that model, not the chat's
- * setting) and the requester as a sample roster (the real roster is built per
- * reply). Omitted keys fall back to the chat's saved values, so an old Mini App
- * that only sends `promptAddendum` still works. Stores nothing.
+ * the chat's effective model and the requester as a sample roster (the real
+ * roster is built per reply). Omitted keys fall back to the chat's saved
+ * values, so an old Mini App that only sends `promptAddendum` still works.
+ * Stores nothing.
  *
  * `estimatedTokens` is an upper bound at 1.3 tokens per character.
  */
@@ -14,12 +13,10 @@ import type { Hono } from 'hono';
 import { buildRuntimeContext } from '../../ai/system-prompt/runtime-context.js';
 import type { ContextUser } from '../../ai/types.js';
 import { resolveChatModel } from '../../services/chat-model.js';
-import { effectiveReplyModel } from '../../services/access-tier.js';
 import { normalizePromptAddendum } from '../../services/chat-settings-service.js';
 import { normalizeTemplateIdList } from '../../services/prompt-template-ids.js';
 import { resolveReplyAddendum } from '../../services/prompt-templates-service.js';
 import { countCodePoints } from '../../shared/code-points.js';
-import { resolvePanelAccessTier } from '../access/panel-tier.js';
 import { requireChatAccess } from '../access/require-access.js';
 import { requireAuth, type PanelEnv } from '../context.js';
 import { checkBodyKeys, invalid, parseChatId, readJsonObject } from '../request.js';
@@ -73,10 +70,7 @@ export const registerSettingsPreviewRoute = (app: Hono<PanelEnv>): void => {
         }
         const draftAuto = typeof rawAuto === 'boolean' ? rawAuto : saved.promptTemplatesAuto;
 
-        // The same model the requester's next reply would send, so auto-loaded
-        // templates are shown against the model they would really see.
-        const tier = await resolvePanelAccessTier(auth);
-        const model = effectiveReplyModel(tier, resolveChatModel(chatId));
+        const model = resolveChatModel(chatId);
         const composed = await resolveReplyAddendum(
             chatId,
             { custom: draftAddendum.value, templateIds: draftTemplateIds.value, auto: draftAuto },

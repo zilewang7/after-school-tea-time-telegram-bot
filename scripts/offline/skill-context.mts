@@ -363,7 +363,6 @@ cases.push(
                 api: createUnusedApi(),
             }),
             null,
-            'full',
             undefined,
             capabilities
         );

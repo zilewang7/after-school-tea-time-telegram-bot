@@ -27,7 +27,7 @@ process.env.WIDGET_RENDER_URL = '';
 process.env.WEBAPP_SHARE_SECRET = 'offline-share-secret';
 // Captured web previews are read from the cache only; the URL is a placeholder
 process.env.LUOXU_PREVIEW_URL = 'http://luoxu.test';
-delete process.env.ALLOWED_CHAT_IDS;
+process.env.ALLOWED_CHAT_IDS = String(GROUP);
 
 const offlineDb = await setupOfflineDb();
 const registry = await import('../../src/db/queries/panel-registry.js');

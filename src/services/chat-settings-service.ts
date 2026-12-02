@@ -13,7 +13,6 @@ import { withBusyRetry } from '../db/busy-retry.js';
 import { ChatSettingsRecord } from '../db/chatSettingsDTO.js';
 import { chatAuditScope, writeSettingsAudit } from '../db/queries/settings-audit.js';
 import { resolveChatModel } from './chat-model.js';
-import { resolveAccessTier } from './access-tier.js';
 import {
     canEnableGeminiPriority,
     getChatSettings,
@@ -246,8 +245,7 @@ const persistChatSettings = async (
  * `forbidden` when a non-owner touches settingsLocked, the sms tool switch or
  * the Priority PayGo switch, or when Priority PayGo is switched on where it
  * cannot take effect (global switch off, chat not in TOOL_CHAT_IDS),
- * `invalid` for a malformed value, `trial` when a trial user changes the model
- * or the thinking level, `conflict` when `expectedUpdatedAt` is given
+ * `invalid` for a malformed value, `conflict` when `expectedUpdatedAt` is given
  * and no longer matches (checked inside the write queue, so two editors of one
  * version cannot both win). Unchanged keys are dropped; with nothing left,
  * nothing is written and changedKeys is empty.
@@ -265,14 +263,9 @@ export const updateChatSettings = (input: {
         // template cache must be loaded before the patch is judged
         await ensurePromptTemplatesCacheLoaded();
         const current = getChatSettings(input.chatId) ?? defaultChatSettings(input.chatId);
-        // The actor's tier needs a membership lookup; resolved here because the
-        // chat being edited is the trigger chat for both /model and the panel
-        const actorIsTrial =
-            !input.actor.isOwner && (await resolveAccessTier(input.actor.userId, input.chatId)) === 'trial';
         const resolution = resolveChatSettingsPatch(current, input.patch, {
             actorIsOwner: input.actor.isOwner,
             geminiPriorityCanEnable: canEnableGeminiPriority(input.chatId),
-            actorIsTrial,
         });
         if (resolution.kind === 'rejected') {
             throw new ChatSettingsError(resolution.code, resolution.message);

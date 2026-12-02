@@ -56,7 +56,7 @@ const results: CaseResult[] = [];
 
 results.push(
     await runCase('a widget turn hands the widget budget to the workspace tools', async () => {
-        const turn = createReplyTools('gemini-4-argon', contextOf(), null, 'full');
+        const turn = createReplyTools('gemini-4-argon', contextOf(), null);
         expect(turn.availability.workspace, 'the workspace tools are offered');
         expect(turn.availability.widget, 'send_widget is offered');
 
@@ -90,7 +90,7 @@ results.push(
 
 results.push(
     await runCase('every html draft of a write or edit batch reports its widget size', async () => {
-        const turn = createReplyTools('gemini-4-argon', contextOf(), null, 'full');
+        const turn = createReplyTools('gemini-4-argon', contextOf(), null);
         const first = '<div class="a">一</div>';
         const second = '<div class="b">二</div>';
         const written = await callTool(turn.tools, 'workspace', {

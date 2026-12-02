@@ -62,18 +62,18 @@ export interface ChatSettingsPatch {
     /**
      * Thinking level; null = the model default, 'off' = thinking off, else a
      * graded effort. A free string here (like model): the rules narrow it to
-     * the closed set. Members may change it; trial users may not.
+     * the closed set.
      */
     thinkingEffort?: string | null;
     /**
      * Experimental rich replies. Presentation only and free, so the same rule
-     * as paused: any member while the chat is unlocked, trial users included.
+     * as paused: any member while the chat is unlocked.
      */
     richReplies?: boolean;
 }
 
 /** `conflict`: the caller edited a version that someone else has since replaced */
-export type ChatSettingsErrorCode = 'invalid' | 'forbidden' | 'locked' | 'conflict' | 'trial' | 'not_found';
+export type ChatSettingsErrorCode = 'invalid' | 'forbidden' | 'locked' | 'conflict' | 'not_found';
 
 /** The values a patch can change */
 export interface ChatSettingValues {
@@ -95,8 +95,6 @@ export interface PatchContext {
     actorIsOwner: boolean;
     /** Priority PayGo may be switched on here: the global switch is on, or the chat is in TOOL_CHAT_IDS */
     geminiPriorityCanEnable: boolean;
-    /** The actor is a trial user (access design D1-B); the owner is never one. Absent = not trial */
-    actorIsTrial?: boolean;
 }
 
 /** The panel shows it next to the disabled "on" choice as well */
@@ -264,9 +262,7 @@ const smsChanged = (current: ToolOverrides | null, next: ToolOverrides | null): 
  * 3. a value is malformed → invalid;
  * 4. a non-owner changes the sms switch → forbidden;
  * 5. a non-owner changes the Priority PayGo switch → forbidden;
- * 6. the Priority PayGo switch changes to on where it cannot take effect → forbidden;
- * 7. a trial user changes the model → trial (the model is the biggest cost);
- * 8. a trial user changes the thinking level → trial (it changes the cost too).
+ * 6. the Priority PayGo switch changes to on where it cannot take effect → forbidden.
  * Keys whose normalized value equals the current one are not changes, so a
  * stored "on" the global switch no longer allows does not block other keys.
  */
@@ -276,7 +272,6 @@ export const resolveChatSettingsPatch = (
     context: PatchContext
 ): PatchResolution => {
     const { actorIsOwner } = context;
-    const actorIsTrial = context.actorIsTrial === true;
     if (current.settingsLocked && !actorIsOwner) {
         return { kind: 'rejected', code: 'locked', message: '本聊天的设置已被机主锁定' };
     }
@@ -304,21 +299,5 @@ export const resolveChatSettingsPatch = (
     const changes = CHAT_SETTING_KEYS
         .filter((key) => CHANGED[key](current, next))
         .map((key) => ({ key, oldValue: oldValues[key], newValue: newValues[key] }));
-    if (!actorIsOwner && actorIsTrial) {
-        if (changes.some((change) => change.key === 'model')) {
-            return {
-                kind: 'rejected',
-                code: 'trial',
-                message: '体验用户不能修改本聊天的模型；申请准入后可以修改',
-            };
-        }
-        if (changes.some((change) => change.key === 'thinkingEffort')) {
-            return {
-                kind: 'rejected',
-                code: 'trial',
-                message: '体验用户不能修改本聊天的思考等级；申请准入后可以修改',
-            };
-        }
-    }
     return { kind: 'resolved', next, changes };
 };

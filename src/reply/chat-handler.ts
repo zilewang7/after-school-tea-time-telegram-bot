@@ -63,14 +63,9 @@ import { findCatalogRow } from '../services/model-catalog-service.js';
 import { chatTitleOf } from '../telegram/chat-title.js';
 import { snapshotReplySettings } from '../services/chat-settings-service.js';
 import { resolveReplyAddendum } from '../services/prompt-templates-service.js';
-import { effectiveReplyModel, resolveAccessTier, resolveTriggerAccess, type AccessTier } from '../services/access-tier.js';
-import { checkTrialQuota } from '../services/trial-quota.js';
-import { formatUserDisplayName } from '../shared/user-display-name.js';
 import { buildStaticPromptOptions } from './static-prompt-options.js';
 import { formatMediaFailureForUser, isFailedMediaHint } from './media-hint.js';
-import { refuseTrialGeneration, refuseTrialQuota } from './commands/trial-refusal.js';
 import { refuseImageChatModel } from './image-model-refusal.js';
-import { triggerAccessNoteOf } from './trigger-access-note.js';
 import { stopIfChatPaused } from './chat-pause.js';
 import {
     markRequestStarted,
@@ -83,12 +78,6 @@ import { checkpointSinkFor } from './resume/keep-checkpoint.js';
 import { captureResumeFacts } from './resume/resume-facts.js';
 import { priorityRequestOf } from './priority-request.js';
 import { thinkingRequestOf } from './thinking-request.js';
-
-/** The generation command this text is, if any (denied ones are refused for trial users) */
-const generationCommandName = (text: string): string | null => {
-    const match = /^\/(picbanana|picgpt|picgrok|picunsafe|vidunsafe|pic|vid)(@\S+)?(\s|$)/.exec(text.trim());
-    return match?.[1] ?? null;
-};
 
 /** A `/chat <link>` splice only gets a reaction back, never a message */
 const acknowledgeSilently = async (ctx: Context): Promise<void> => {
@@ -351,26 +340,17 @@ export const handleReply = async (
     const chatId = ctx.chat.id;
     const userMessageId = ctx.message.message_id;
     // Taken once: a settings change during the media wait or the stream only
-    // affects later replies. The trigger user decides the tier and, for a trial
-    // user, replaces the chat's model with the cheap one (design D1-C/D2).
+    // affects later replies.
     const settings = snapshotReplySettings(chatId);
-    const triggerAccess = await resolveTriggerAccess(
-        ctx.from?.id ?? null,
-        ctx.from ? formatUserDisplayName({ firstName: ctx.from.first_name, lastName: ctx.from.last_name }) : null,
-        chatId
-    );
-    const access = triggerAccess.tier;
     // The reply tree this turn belongs to; a `/jb` root makes the tree run under
-    // its policy (design 2026-1128-0045). Trial users never get it: the command
-    // itself is refused for them, and a session is re-checked here so a tier
-    // change cannot leak a policy into their turns.
+    // its policy (design 2026-1128-0045).
     const rootId = await resolveContextRoot(chatId, userMessageId);
-    const jbSession = access === 'trial' ? null : await readJailbreakSession(chatId, rootId);
+    const jbSession = await readJailbreakSession(chatId, rootId);
     const jbPolicy = jbSession === null ? null : await jailbreakPolicyText(jbSession);
     const model =
         jbSession?.model !== null && jbSession?.model !== undefined && jbPolicy !== null
             ? jbSession.model
-            : effectiveReplyModel(access, settings.model);
+            : settings.model;
     // The addendum is frozen here with the other settings: templates can change
     // mid-reply (and the session auto switch can pull more of them in), but this
     // attempt keeps the combination it started with.
@@ -388,12 +368,6 @@ export const handleReply = async (
             `[chat-handler] addendum templates: ${addendum.applied.map((template) => template.name).join(', ')} (chat ${chatId}, model ${model})`
         );
     }
-    // The trial spend cap, decided before the media wait, the typing indicator
-    // and the placeholder: a used-up quota costs the user one notice and
-    // nothing else (design 2026-1116-1500 §D7 #1). The same value fills the
-    // runtime tail of a reply that is allowed to start.
-    const trialSpend = await checkTrialQuota(access, ctx.from?.id ?? null);
-    if (await refuseTrialQuota(ctx, trialSpend)) return;
     const traits = resolveRuntimeTraits(model);
     // Before the media wait and the placeholder: nothing about this reply starts
     if (await refuseImageChatModel(ctx, model, traits)) return;
@@ -416,7 +390,6 @@ export const handleReply = async (
     const chatContext = await createChatContext(ctx, {
         model,
         richReplies: settings.richReplies,
-        accessTier: access,
     });
     if (!chatContext) {
         console.error('[chat-handler] Failed to create chat context');
@@ -442,7 +415,6 @@ export const handleReply = async (
         model,
         chatTitle: chatTitleOf(ctx.chat),
         chatAddendum: addendum.text,
-        triggerAccess: triggerAccessNoteOf(triggerAccess, trialSpend),
         ...(options?.jbPrompt === undefined ? {} : { triggerText: options.jbPrompt }),
     }));
     if (isErr(ctxResult)) {
@@ -475,7 +447,6 @@ export const handleReply = async (
                 recordImageGeneration(chatContext.session.metrics, imageModel, usage),
         }),
         settings.toolOverrides,
-        access,
         undefined,
         capabilities
     );
@@ -549,7 +520,7 @@ export const handleReply = async (
             usageSink: chatContext.session.metrics.usage,
             checkpointSink: checkpointSinkFor(chatContext),
             traits,
-            ...priorityRequestOf(access, settings.geminiPriority),
+            ...priorityRequestOf(settings.geminiPriority),
             ...thinking.platform,
         })
     );
@@ -580,15 +551,13 @@ const JB_USAGE_TEXT =
     '/jb off — 在当前树内撤销\n' +
     '/jb list — 列出本聊天里还在生效的破甲会话';
 
-const JB_NO_PERMISSION_TEXT = '破甲会话只对 owner 与完整权限用户开放。';
-
 const replyToTrigger = async (ctx: Context, text: string): Promise<void> => {
     const messageId = ctx.message?.message_id;
     await ctx.reply(text, messageId === undefined ? {} : { reply_parameters: { message_id: messageId } });
 };
 
 /** `/jb …`: register (or clear) this message's tree and, for a start, run the reply */
-export const handleJbCommand = async (ctx: Context, command: JbCommand, access: AccessTier): Promise<void> => {
+export const handleJbCommand = async (ctx: Context, command: JbCommand): Promise<void> => {
     if (!ctx.chat || !ctx.message) return;
     const chatId = ctx.chat.id;
     const messageId = ctx.message.message_id;
@@ -599,10 +568,6 @@ export const handleJbCommand = async (ctx: Context, command: JbCommand, access: 
 
     if (command.kind === 'help') {
         await replyToTrigger(ctx, JB_USAGE_TEXT);
-        return;
-    }
-    if (access === 'trial') {
-        await replyToTrigger(ctx, JB_NO_PERMISSION_TEXT);
         return;
     }
     if (command.kind === 'off') {
@@ -690,8 +655,7 @@ export const registerChatHandler = (bot: Bot): void => {
                 // reply path (like /chat) rather than as a grammy command
                 const jbCommand = parseJbCommand(text);
                 if (jbCommand !== null) {
-                    const jbAccess = await resolveAccessTier(ctx.from?.id ?? null, ctx.chat?.id ?? null);
-                    await handleJbCommand(ctx, jbCommand, jbAccess);
+                    await handleJbCommand(ctx, jbCommand);
                     return;
                 }
                 const isGenerationCommand =
@@ -700,14 +664,6 @@ export const registerChatHandler = (bot: Bot): void => {
                     isVidCommandText(text);
 
                 if (isGenerationCommand) {
-                    // The trigger user's tier decides both the trial spend cap
-                    // and the denied commands; both stop before the media wait
-                    const access = await resolveAccessTier(ctx.from?.id ?? null, ctx.chat?.id ?? null);
-                    // The cap first: a used-up quota is the trial user's current
-                    // situation, and it also stops the commands they may not run
-                    if (await refuseTrialQuota(ctx, await checkTrialQuota(access, ctx.from?.id ?? null))) return;
-                    const generationCommand = generationCommandName(text);
-                    if (generationCommand !== null && (await refuseTrialGeneration(ctx, access, generationCommand))) return;
                     // These read reference images during the check, so wait for
                     // the current + reply target media first (with feedback).
                     await awaitMediaWithFeedback(ctx, collectImmediateMediaIds(ctx));
@@ -724,17 +680,17 @@ export const registerChatHandler = (bot: Bot): void => {
 
                     const [, picbananaData] = await checkPicbananaCommand(ctx);
                     if (picbananaData) {
-                        await handlePicbananaCommand(ctx, picbananaData, access);
+                        await handlePicbananaCommand(ctx, picbananaData);
                         return;
                     }
                     const [, picgptData] = await checkPicgptCommand(ctx);
                     if (picgptData) {
-                        await handlePicgptCommand(ctx, picgptData, access);
+                        await handlePicgptCommand(ctx, picgptData);
                         return;
                     }
                     const [, picgrokData] = await checkPicgrokCommand(ctx);
                     if (picgrokData) {
-                        await handlePicgrokCommand(ctx, picgrokData, access);
+                        await handlePicgrokCommand(ctx, picgrokData);
                         return;
                     }
                     return;

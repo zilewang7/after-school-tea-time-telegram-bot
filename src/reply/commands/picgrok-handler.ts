@@ -15,7 +15,6 @@ import { GROK_IMAGE_MODEL } from '../../config/models.js';
 import { to, isErr } from '../../shared/result.js';
 import type { AIResponse } from '../../ai/types.js';
 import { sniffMediaMime } from '../../ai/image-generation/image-mime.js';
-import { type AccessTier } from '../../services/access-tier.js';
 import { markRequestStarted } from '../../services/reply-metrics-draft.js';
 import { sendBotNotice } from '../../services/bot-notice-service.js';
 import {
@@ -212,14 +211,11 @@ export const checkPicgrokCommand = async (
 };
 
 /**
- * Handle /picgrok. `access` is the trigger user's tier the caller already
- * resolved (the command branch gated on it); it rides into the attempt so the
- * metrics row knows whether the spend was a trial user's.
+ * Handle /picgrok.
  */
 export const handlePicgrokCommand = async (
     ctx: Context,
     commandData: PicgrokCommandData,
-    access: AccessTier | null = null,
     dependencies: PicgrokGenerationDependencies = {}
 ): Promise<void> => {
     if (!ctx.message || !ctx.chat) return;
@@ -229,7 +225,6 @@ export const handlePicgrokCommand = async (
     const chatContext = await createChatContext(ctx, {
         model: GROK_IMAGE_MODEL,
         commandType: 'picgrok',
-        ...(access === null ? {} : { accessTier: access }),
     });
     if (!chatContext) {
         console.error('[picgrok] Failed to create chat context');

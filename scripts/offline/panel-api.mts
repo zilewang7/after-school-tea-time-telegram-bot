@@ -38,7 +38,18 @@ process.env.OWNER_USER_ID = String(OWNER_ID);
 // Read once into the tool config, before src is imported
 process.env.TOOL_CHAT_IDS = String(GROUP_PRIORITY_LISTED);
 process.env.DEFAULT_MODEL = 'env-default-model';
-delete process.env.ALLOWED_CHAT_IDS;
+process.env.ALLOWED_CHAT_IDS = [
+    OWNER_ID,
+    ALICE.id,
+    BOB.id,
+    GROUP_MAIN,
+    GROUP_LEFT,
+    GROUP_THROTTLED,
+    GROUP_TOOLS,
+    GROUP_PRIORITY_LISTED,
+    GROUP_PRIORITY_UNLISTED,
+    GROUP_RICH,
+].join(',');
 
 await setupOfflineDb();
 const registry = await import('../../src/db/queries/panel-registry.js');

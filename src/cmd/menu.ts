@@ -17,10 +17,8 @@ import type { RenderedMessage } from 'telegram-md-entities';
 import { listModelCatalog } from '../config/model-catalog.js';
 import { resolveChatModel } from '../services/chat-model.js';
 import { isOwnerUser } from '../config/owner.js';
-import { resolveAccessTier } from '../services/access-tier.js';
 import { resolveRuntimeTraits } from '../ai/model-traits.js';
 import { isImageOutputModel } from '../ai/model-kinds.js';
-import { TRIAL_CALLBACK_REFUSAL_TEXT, TRIAL_MODEL_REFUSAL_TEXT } from '../reply/commands/trial-refusal.js';
 import {
     THINKING_EFFORT_LABELS,
     THINKING_EFFORT_OFF,
@@ -162,7 +160,6 @@ const refusalNoticeOf = (code: ChatSettingsErrorCode): string =>
         .with('forbidden', () => '没有权限修改本聊天的设置')
         // /model never sends an expected version, kept for exhaustiveness
         .with('conflict', () => '设置刚被他人修改，请重试')
-        .with('trial', () => '体验用户不能修改模型；申请准入后可以修改')
         // /model never targets a template; kept for exhaustiveness
         .with('not_found', () => '目标不存在，请刷新后重试')
         .exhaustive();
@@ -173,7 +170,6 @@ const thinkingRefusalNoticeOf = (code: ChatSettingsErrorCode): string =>
         .with('invalid', () => '思考等级无效')
         .with('forbidden', () => '没有权限修改本聊天的设置')
         .with('conflict', () => '设置刚被他人修改，请重试')
-        .with('trial', () => '体验用户不能修改思考等级；申请准入后可以修改')
         .with('not_found', () => '目标不存在，请刷新后重试')
         .exhaustive();
 
@@ -276,20 +272,12 @@ const replyWithModelText = async (ctx: Context, text: RenderedMessage): Promise<
 
 export const sendModelMsg = async (ctx: Context): Promise<void> => {
     if (!ctx.chat) return;
-    if ((await resolveAccessTier(ctx.from?.id ?? null, ctx.chat.id)) === 'trial') {
-        await sendBotNotice(ctx, TRIAL_MODEL_REFUSAL_TEXT);
-        return;
-    }
     await replyWithModelText(ctx, renderModelOverview(chatMenuViewOf(ctx.chat.id)));
 };
 
 /** `/model <id>`; `requested` is already trimmed and non-empty */
 export const changeModel = async (ctx: Context, requested: string): Promise<void> => {
     if (!ctx.chat || !ctx.from) return;
-    if ((await resolveAccessTier(ctx.from.id, ctx.chat.id)) === 'trial') {
-        await sendBotNotice(ctx, TRIAL_MODEL_REFUSAL_TEXT);
-        return;
-    }
     const outcome = await applyModelChange(ctx.chat.id, ctx.from.id, requested);
     await match(outcome)
         .with({ kind: 'refused' }, ({ notice }) => sendBotNotice(ctx, notice))
@@ -301,10 +289,6 @@ export const changeModel = async (ctx: Context, requested: string): Promise<void
 const handleModelButton = async (ctx: Context, requested: string): Promise<void> => {
     if (!ctx.chat || !ctx.from) {
         await ctx.answerCallbackQuery();
-        return;
-    }
-    if ((await resolveAccessTier(ctx.from.id, ctx.chat.id)) === 'trial') {
-        await ctx.answerCallbackQuery({ text: TRIAL_CALLBACK_REFUSAL_TEXT });
         return;
     }
     const outcome = await applyModelChange(ctx.chat.id, ctx.from.id, requested);
@@ -355,10 +339,6 @@ const handleThinkingButton = async (ctx: Context, action: string): Promise<void>
     if (requested === undefined) {
         // A stale or unknown button: the menu moved on, nothing to store
         await ctx.answerCallbackQuery();
-        return;
-    }
-    if ((await resolveAccessTier(ctx.from.id, ctx.chat.id)) === 'trial') {
-        await ctx.answerCallbackQuery({ text: TRIAL_CALLBACK_REFUSAL_TEXT });
         return;
     }
     const outcome = await applyThinkingChange(ctx.chat.id, ctx.from.id, requested);

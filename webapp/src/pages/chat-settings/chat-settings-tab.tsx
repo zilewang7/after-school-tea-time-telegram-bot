@@ -57,8 +57,6 @@ export const ChatSettingsTab = () => {
                 detail={data}
                 viewerId={me.user.id}
                 isOwner={me.isOwner}
-                isTrial={me.accessTier === 'trial'}
-                trialModel={me.trialModel}
                 models={me.models}
                 justSaved={justSaved}
                 onSaved={handleSaved}

@@ -30,7 +30,7 @@ process.env.WEBAPP_PUBLIC_URL = 'https://miniapp.test';
 process.env.BOT_USER_NAME = 'k_on_test_bot';
 process.env.BOT_USER_ID = String(BOT_USER_ID);
 process.env.WIDGET_RENDER_URL = '';
-delete process.env.ALLOWED_CHAT_IDS;
+process.env.ALLOWED_CHAT_IDS = String(GROUP);
 
 await setupOfflineDb();
 const registry = await import('../../src/db/queries/panel-registry.js');

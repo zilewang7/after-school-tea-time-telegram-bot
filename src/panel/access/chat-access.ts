@@ -1,19 +1,24 @@
 /**
- * Who may see which chat in the panel (design §4.3).
+ * Who may see which chat in the panel (design §4.3 + W2 allowlist parity).
  *
- * Order: the instance's chat allow-list (the HTTP path bypasses grammy's
- * gate), then the user's own private chat (member even before a chats row
- * exists; the row is created from initData), then the registry (unknown chat
- * = none, never distinguished from "not yours"), then the Bot API membership.
- * Only an `unknown` membership (network / 5xx) falls back to "spoke here in
- * the last 30 days"; a 429 makes the chat temporarily unanswerable. Everyone
- * else who is not a member is `none`, except the owner, who observes.
+ * Order:
+ * - Group/channel chats (< 0): must pass the instance's static ALLOWED_CHAT_IDS
+ *   allowlist (Fail-Closed), then exist in the registry, then pass Bot API
+ *   membership (with 30-day spoke fallback only on `unknown`; 429 -> 503; owner
+ *   observes non-member groups).
+ * - Private chats (> 0):
+ *   - Own private chat (chatId === user.id): allowed if owner, explicitly
+ *     listed in ALLOWED_CHAT_IDS, or verified as a current member of any
+ *     whitelisted group (with 30-day spoke fallback on `unknown`). Only then is
+ *     the private chats row created from initData.
+ *   - Someone else's private chat: non-owner -> `none`; owner -> `observer`
+ *     when the chat exists in the registry.
  *
  * A resolver lives for one request and memoizes per chat; nothing negative is
  * kept across requests.
  */
 import { match } from 'ts-pattern';
-import { isChatAllowed } from '../../config/instance.js';
+import { getAllowedGroupIds, isChatAllowed } from '../../config/instance.js';
 import {
     ensurePrivateChatRow,
     findChat,
@@ -41,22 +46,45 @@ export class MembershipUnavailableError extends Error {
 
 const accessWithoutMembership = (user: PanelUser): ChatAccess => (user.isOwner ? 'observer' : 'none');
 
+/** Whether `userId` belongs to any whitelisted group (< 0), matching W2 */
+const isWhitelistedGroupMember = async (userId: number, checker: MembershipChecker): Promise<boolean> => {
+    for (const groupId of getAllowedGroupIds()) {
+        const membership = await checker.checkMembership({ chatId: groupId, type: 'supergroup' }, userId);
+        if (membership === 'member') return true;
+        if (membership === 'unknown' && (await spokeWithinDays(groupId, userId, SPOKEN_FALLBACK_DAYS))) {
+            return true;
+        }
+    }
+    return false;
+};
+
 /** One chat's access level for one user; throws MembershipUnavailableError on a Bot API 429 */
 export const resolveChatAccess = async (
     user: PanelUser,
     chatId: number,
     checker: MembershipChecker
 ): Promise<ChatAccess> => {
-    if (!isChatAllowed(chatId)) return 'none';
-    if (chatId === user.id) {
-        await ensurePrivateChatRow({
-            id: user.id,
-            first_name: user.firstName,
-            last_name: user.lastName ?? undefined,
-            username: user.username ?? undefined,
-        });
-        return 'member';
+    if (chatId === 0) return 'none';
+
+    if (chatId > 0) {
+        if (chatId === user.id) {
+            const allowed =
+                user.isOwner || isChatAllowed(user.id) || (await isWhitelistedGroupMember(user.id, checker));
+            if (!allowed) return 'none';
+            await ensurePrivateChatRow({
+                id: user.id,
+                first_name: user.firstName,
+                last_name: user.lastName ?? undefined,
+                username: user.username ?? undefined,
+            });
+            return 'member';
+        }
+        if (!user.isOwner) return 'none';
+        const chat = await findChat(chatId);
+        return chat === null ? 'none' : 'observer';
     }
+
+    if (!isChatAllowed(chatId)) return 'none';
     const chat = await findChat(chatId);
     if (chat === null) return 'none';
 
@@ -133,8 +161,8 @@ export const listAccessibleChats = async (
     hintChatId: number | null = null
 ): Promise<AccessibleChat[]> => {
     const user = resolver.user;
-    // First, so the private chat's row exists before the registry is read
-    if (isChatAllowed(user.id)) await resolveForList(resolver, user.id);
+    // First, so an allowed user's private chat row exists before the registry is read
+    await resolveForList(resolver, user.id);
 
     const registered = await listChats();
     const candidates = user.isOwner

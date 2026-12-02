@@ -1554,11 +1554,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 widget: true,
                 reaction: true,
             });
-            const trial = buildStaticSystemPrompt('gemini-4-hydrogen', {
-                ...allVisionOptions,
-                sms: false,
-                trial: true,
-            });
 
             expect(
                 allVision === buildStaticSystemPrompt('gemini-4-argon', allVisionOptions) &&
@@ -1585,10 +1580,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             expect(
                 chars(nonVision) <= 3_500 && nonVision.includes('OCR'),
                 `non-vision static head <= 3500 chars with OCR note (got ${chars(nonVision)})`
-            );
-            expect(
-                trial.includes('# 体验用户') && chars(trial) <= 4_100,
-                `trial static head includes trial rules and stays bounded (got ${chars(trial)})`
             );
 
             // Measure full 16-tool createReplyTools + all-tools vision static head (with a

@@ -180,14 +180,14 @@ cases.push(
             );
 
             // Through real createReplyTools: both active and 0-skill chats keep load_skill_2
-            const withSkills = createReplyTools(MODEL, makeContext(ACTIVE_CHAT_ID), null, 'full');
+            const withSkills = createReplyTools(MODEL, makeContext(ACTIVE_CHAT_ID), null);
             const withSkillNames = withSkills.tools.definitions.map((definition) => definition.name);
             expect(
                 withSkillNames.includes('load_skill_2') && withSkillNames.includes('load_skill'),
                 `active chat keeps MCP load_skill_2 alongside built-in load_skill (${withSkillNames.join(',')})`
             );
 
-            const withoutSkills = createReplyTools(MODEL, makeContext(NO_TOOLS_CHAT_ID), null, 'full');
+            const withoutSkills = createReplyTools(MODEL, makeContext(NO_TOOLS_CHAT_ID), null);
             const withoutSkillNames = withoutSkills.tools.definitions.map((definition) => definition.name);
             expect(
                 withoutSkillNames.includes('load_skill_2') && !withoutSkillNames.includes('load_skill'),
@@ -203,7 +203,7 @@ cases.push(
 
 cases.push(
     await runCase('createReplyTools omits load_skill at 0 skills and keeps its fixed slot when active', async () => {
-        const activeTurn = createReplyTools(MODEL, makeContext(ACTIVE_CHAT_ID), null, 'full');
+        const activeTurn = createReplyTools(MODEL, makeContext(ACTIVE_CHAT_ID), null);
         const activeNames = activeTurn.tools.definitions.map((definition) => definition.name);
         expect(activeTurn.availableSkills.length === 4, `all 4 skills available (got ${activeTurn.availableSkills.length})`);
         const widgetIdx = activeNames.indexOf('send_widget');
@@ -218,8 +218,7 @@ cases.push(
         const gatedOut = createReplyTools(
             MODEL,
             makeContext(ACTIVE_CHAT_ID),
-            { widget: false, workspace: false, harnessIssues: false },
-            'full'
+            { widget: false, workspace: false, harnessIssues: false }
         );
         expect(gatedOut.availableSkills.length === 0, 'no skills pass gating when dependent tools are off');
         expect(
@@ -228,7 +227,7 @@ cases.push(
         );
 
         // A chat outside TOOL_CHAT_IDS gets 0 skills -> load_skill omitted
-        const plainChat = createReplyTools(MODEL, makeContext(NO_TOOLS_CHAT_ID), null, 'full');
+        const plainChat = createReplyTools(MODEL, makeContext(NO_TOOLS_CHAT_ID), null);
         expect(plainChat.availableSkills.length === 0, 'non-whitelisted chat has 0 available skills');
         expect(
             !plainChat.tools.definitions.some((definition) => definition.name === 'load_skill'),
@@ -240,7 +239,7 @@ cases.push(
         process.env.SKILLS_DIR = EMPTY_SKILLS_DIR;
         resetSkillRegistryCache();
         try {
-            const emptyDirTurn = createReplyTools(MODEL, makeContext(ACTIVE_CHAT_ID), null, 'full');
+            const emptyDirTurn = createReplyTools(MODEL, makeContext(ACTIVE_CHAT_ID), null);
             expect(emptyDirTurn.availableSkills.length === 0, 'empty SKILLS_DIR yields 0 skills');
             expect(
                 !emptyDirTurn.tools.definitions.some((definition) => definition.name === 'load_skill'),
@@ -299,8 +298,7 @@ cases.push(
         const panelOffTurn = createReplyTools(
             MODEL,
             makeContext(ACTIVE_CHAT_ID),
-            normalizedOff.ok ? normalizedOff.value : null,
-            'full'
+            normalizedOff.ok ? normalizedOff.value : null
         );
         expect(!panelOffTurn.availability.skills, 'skills override=false disables availability.skills');
         expect(panelOffTurn.availableSkills.length === 0, 'skills override=false yields 0 availableSkills');
@@ -309,7 +307,7 @@ cases.push(
             'skills override=false omits load_skill from createReplyTools'
         );
 
-        const matrix = buildToolMatrix(MODEL, ACTIVE_CHAT_ID, { skills: false }, 'full');
+        const matrix = buildToolMatrix(MODEL, ACTIVE_CHAT_ID, { skills: false });
         const skillsGroup = matrix.find((entry) => entry.key === 'skills');
         expect(
             skillsGroup !== undefined &&
@@ -372,7 +370,7 @@ cases.push(
         );
 
         // Direct carriedToolState reuse preserves SkillToolState
-        const resumedTurn = createReplyTools(MODEL, makeContext(ACTIVE_CHAT_ID), null, 'full', loadedState);
+        const resumedTurn = createReplyTools(MODEL, makeContext(ACTIVE_CHAT_ID), null, loadedState);
         const repeat = await resumedTurn.tools.execute(
             { id: 'c1', name: 'load_skill', argumentsJson: JSON.stringify({ names: ['widget-a2ui'] }) },
             new AbortController().signal

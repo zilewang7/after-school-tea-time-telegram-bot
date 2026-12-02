@@ -65,27 +65,18 @@ import { GENERATE_IMAGE_TOOL_NAME } from './tool-names.js';
 
 export { IMAGE_ASPECT_RATIOS } from './image-tool-args.js';
 
-const descriptionOf = (hasSticker: boolean, bananaOnly: boolean): string =>
+const descriptionOf = (hasSticker: boolean): string =>
     `生图或改图，返回 g1/g2…（不自动发出，用 send_image 发送，每回复最多10张；最多生成 ${MAX_GENERATED_IMAGES} 张）。` +
     `上下文图（含预览/历史，GIF取首帧）用 references；本回复图用 web_references（g1/img1/sN${hasSticker ? '/贴纸' : ''}）。` +
-    (bananaOnly
-        ? '仅限 banana 模型（支持 aspect_ratio 与 Google 图片参考）。'
-        : '默认 banana（支持 aspect_ratio 与 Google 图片参考）；gpt 不支持这两项。');
+    '默认 banana（支持 aspect_ratio 与 Google 图片参考）；gpt 不支持这两项。';
 
-const modelSchemaOf = (bananaOnly: boolean) =>
-    bananaOnly
-        ? {
-              type: 'string',
-              enum: ['banana'],
-              description: '仅 banana（体验限制）',
-          }
-        : {
-              type: 'string',
-              enum: IMAGE_MODEL_CHOICES,
-              description: 'banana（默认）/ gpt（不支持比例与搜图参考）',
-          };
+const MODEL_SCHEMA = {
+    type: 'string',
+    enum: IMAGE_MODEL_CHOICES,
+    description: 'banana（默认）/ gpt（不支持比例与搜图参考）',
+};
 
-const inputSchemaOf = (hasSticker: boolean, bananaOnly: boolean) => ({
+const inputSchemaOf = (hasSticker: boolean) => ({
     type: 'object',
     properties: {
         prompt: {
@@ -120,7 +111,7 @@ const inputSchemaOf = (hasSticker: boolean, bananaOnly: boolean) => ({
                 },
             },
         },
-        model: modelSchemaOf(bananaOnly),
+        model: MODEL_SCHEMA,
         aspect_ratio: {
             type: 'string',
             enum: IMAGE_ASPECT_RATIOS,
@@ -148,8 +139,6 @@ export interface GenerateImageToolOptions {
     readonly dependencies?: GenerateImageToolDependencies;
     /** Absent: the schema has no sticker field and references to stickers are refused */
     readonly sticker?: StickerReferenceSource;
-    /** Trial turn: banana is the only model on offer (design D3) */
-    readonly bananaOnly?: boolean;
     /**
      * Where every successful generation is reported: the image model id and
      * its round usage (null for call-billed models, which report no tokens).
@@ -307,14 +296,13 @@ export const createGenerateImageTool = (
 ): ToolHandler => {
     const dependencies = options.dependencies ?? PRODUCTION_DEPENDENCIES;
     const hasSticker = options.sticker !== undefined;
-    const bananaOnly = options.bananaOnly === true;
     const recordImageGeneration = options.recordImageGeneration;
 
     return {
         definition: {
             name: GENERATE_IMAGE_TOOL_NAME,
-            description: descriptionOf(hasSticker, bananaOnly),
-            inputSchema: inputSchemaOf(hasSticker, bananaOnly),
+            description: descriptionOf(hasSticker),
+            inputSchema: inputSchemaOf(hasSticker),
         },
         statusText: '🎨 正在画图…',
         chatAction: 'upload_photo',
@@ -335,10 +323,6 @@ export const createGenerateImageTool = (
             const parsed = parseGenerateImageArgs(rawArgs);
             if (!parsed.ok) return imageToolError(parsed.error);
             const { args } = parsed;
-            // The narrowed schema already hides gpt; a stale or hand-written call is refused here
-            if (bananaOnly && args.model !== 'banana') {
-                return imageToolError('体验用户只能使用 banana 生图；gpt 生图需要申请完整功能后才能使用。');
-            }
 
             const references = await resolveImageReferences(args.references, {
                 chatId: context.chatId,

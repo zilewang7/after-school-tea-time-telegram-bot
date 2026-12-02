@@ -34,7 +34,6 @@ import {
 import { startStubServer } from './support/stub-server.mts';
 
 const FULL_USER_ID = 5150;
-const TRIAL_USER_ID = 6161;
 const OWNER_ID = 4242;
 const BOT_USER_ID = 7777;
 const GROUP_CHAT_ID = -1005200000100;
@@ -44,11 +43,7 @@ process.env.BOT_NAME = 'OfflineBot';
 process.env.BOT_USER_NAME = 'AfterSchoolTeatimeBot';
 process.env.OWNER_USER_ID = String(OWNER_ID);
 process.env.DEFAULT_MODEL = 'gemini-4-argon';
-// Tiering is off in the harness by default; the routing cases need the real tiers.
-process.env.ACCESS_TIERS = '1';
-// A positive entry is an explicitly full user; no group entries, so a stranger is trial
 process.env.TOOL_CHAT_IDS = String(FULL_USER_ID);
-delete process.env.ACCESS_GROUP_IDS;
 delete process.env.WEBAPP_PUBLIC_URL;
 
 const PNG_BYTES = Buffer.from(
@@ -115,7 +110,6 @@ const { checkPicgrokCommand, handlePicgrokCommand } = await import(
 const { handleRetryRequest } = await import('../../src/reply/retry-handler.js');
 const { registerChatHandler } = await import('../../src/reply/chat-handler.js');
 const { listActiveSessions, stopResponse } = await import('../../src/services/bot-message-service.js');
-const { TRIAL_COMMAND_REFUSAL_TEXT } = await import('../../src/reply/commands/trial-refusal.js');
 const { GROK_IMAGE_MODEL } = await import('../../src/config/models.js');
 
 const results: CaseResult[] = [];
@@ -210,7 +204,7 @@ const runCommand = async (input: {
     const [mention, data] = await checkPicgrokCommand(ctx);
     expect(mention === true, 'the command is recognized');
     if (!data) throw new Error('the command carried no prompt');
-    await quietly(() => handlePicgrokCommand(ctx, data, 'full'));
+    await quietly(() => handlePicgrokCommand(ctx, data));
     const response = await BotResponse.findOne({ where: { chatId: input.chatId, userMessageId } });
     if (response === null) throw new Error('the reply was not stored');
     return { userMessageId, telegram, response };
@@ -439,7 +433,7 @@ results.push(
             telegram
         );
         const handler = quietly(() =>
-            handlePicgrokCommand(ctx, { prompt: '会被停止的猫' }, 'full', {
+            handlePicgrokCommand(ctx, { prompt: '会被停止的猫' }, {
                 generateImage: (_prompt, signal) => {
                     // The stop may land before this call: an already aborted
                     // signal never fires the listener, so reject up front
@@ -506,32 +500,6 @@ results.push(
             `the routed command produced one stored version (got ${json(response.getMetadata())})`
         );
         routedReply = { chatId, userMessageId, messageId: response.messageId };
-    })
-);
-
-results.push(
-    await runCase('chat-handler refuses a trial user’s /picgrok before any generation', async () => {
-        const chatId = GROUP_CHAT_ID - 16;
-        const userMessageId = await seedCommandMessage(chatId, TRIAL_USER_ID, '/picgrok 一只猫');
-        const generationRequestsBefore = stubRequests.length;
-        const { bot, telegram } = createFakeBot();
-        registerChatHandler(bot);
-        await quietly(() =>
-            bot.handleUpdate(
-                messageUpdate({ chatId, messageId: userMessageId, userId: TRIAL_USER_ID, text: '/picgrok 一只猫' })
-            )
-        );
-        await waitForValue('the trial refusal', async () =>
-            callsOf(telegram, 'sendMessage').some((call) => textOf(call) === TRIAL_COMMAND_REFUSAL_TEXT)
-                ? true
-                : null
-        );
-        expect(callsOf(telegram, 'sendPhoto').length === 0, 'nothing is generated');
-        expect(
-            (await BotResponse.findOne({ where: { chatId, userMessageId } })) === null,
-            'no reply row is created'
-        );
-        expect(stubRequests.length === generationRequestsBefore, 'xAI is never called');
     })
 );
 
@@ -608,28 +576,6 @@ results.push(
             json(fieldsOf(errorEdit.at(-1)?.payload.reply_markup)).includes('resp:retry'),
             'the retry button is offered again'
         );
-    })
-);
-
-results.push(
-    await runCase('a trial user cannot retry a /picgrok reply', async () => {
-        const reply = routedReply;
-        if (reply === null) throw new Error('the routing case did not deliver a reply');
-        const before = await BotResponse.findOne({ where: { chatId: reply.chatId, messageId: reply.messageId } });
-        const versionCount = before?.getVersions().length ?? 0;
-        const telegram = createFakeTelegram();
-        const ctx = contextOf(
-            callbackUpdate({ chatId: reply.chatId, messageId: reply.messageId, userId: TRIAL_USER_ID, data: 'resp:retry' }),
-            telegram
-        );
-        await quietly(() => handleRetryRequest(ctx, reply.messageId));
-        expect(
-            callsOf(telegram, 'sendMessage').some((call) => textOf(call) === TRIAL_COMMAND_REFUSAL_TEXT),
-            'the trial refusal is sent'
-        );
-        expect(callsOf(telegram, 'sendPhoto').length === 0, 'nothing is generated');
-        const after = await BotResponse.findOne({ where: { chatId: reply.chatId, messageId: reply.messageId } });
-        expect(after?.getVersions().length === versionCount, 'no new version is created');
     })
 );
 

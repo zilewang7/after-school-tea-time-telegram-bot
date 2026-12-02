@@ -1,15 +1,13 @@
 /**
  * Which tools one turn gets — the only place DISABLED_TOOLS is applied.
  *
- * Decided from the model, the chat, the trigger user's tier, startup
- * configuration and the chat's panel switches — never from what the messages
- * say — so the same (model, chat, tier, settings) always declares the same
- * tools, byte for byte (implicit prompt caching), and the system prompt line
- * about SMS is present exactly when the tool is. The panel's per-chat switches
- * override only the chat whitelists; env kill switches, URLs, model
- * capabilities and the test instance's SMS guard remain hard prerequisites.
- * A trial turn additionally loses the paid/unknown-cost tools (SMS, MCP); its
- * free tools keep following the chat switches.
+ * Decided from the model, the chat, startup configuration and the chat's panel
+ * switches — never from what the messages say — so the same (model, chat,
+ * settings) always declares the same tools, byte for byte (implicit prompt
+ * caching), and the system prompt line about SMS is present exactly when the
+ * tool is. The panel's per-chat switches override only the chat whitelists;
+ * env kill switches, URLs, model capabilities and the test instance's SMS
+ * guard remain hard prerequisites.
  */
 import { getModelCapabilities } from '../../ai/platform-factory.js';
 import { platformTypeOf } from '../../ai/platform-routing.js';
@@ -21,7 +19,6 @@ import {
     WORKSPACE_PREVIEW_DISABLE_KEY,
     type ToolConfig,
 } from '../../config/tool-config.js';
-import type { AccessTier } from '../../services/access-tier.js';
 import { isTgsConverterConfigured } from '../../services/tgs-client.js';
 import { toolOverrideOf, type ToolGroupKey, type ToolOverrides } from '../../services/tool-overrides.js';
 import {
@@ -44,8 +41,6 @@ import {
 } from './tool-names.js';
 
 export interface ToolAvailability {
-    /** The trigger user is a trial user: the prompt carries the trial section */
-    readonly trial: boolean;
     /** Connected MCP servers this turn draws tools from, in config order */
     readonly mcpServers: readonly string[];
     /** Whether an MCP tool, by its original MCP name, is left on */
@@ -89,7 +84,6 @@ export interface ToolAvailability {
 }
 
 const NO_TOOLS: ToolAvailability = {
-    trial: false,
     mcpServers: [],
     isMcpToolEnabled: () => false,
     sms: false,
@@ -112,20 +106,15 @@ const NO_TOOLS: ToolAvailability = {
     skills: false,
 };
 
-/** No client tools this turn; `trial` still rides along so the prompt stays honest */
-const noToolsFor = (trial: boolean): ToolAvailability => (trial ? { ...NO_TOOLS, trial } : NO_TOOLS);
-
 export const resolveToolAvailability = (
     model: string,
     chatId: number,
     config: ToolConfig = getToolConfig(),
     overrides: ToolOverrides | null = null,
-    access: AccessTier = 'full',
     resolvedCapabilities?: ModelCapabilities
 ): ToolAvailability => {
-    const trial = access === 'trial';
     const capabilities = resolvedCapabilities ?? getModelCapabilities(model);
-    if (capabilities.supportsClientTools !== true) return noToolsFor(trial);
+    if (capabilities.supportsClientTools !== true) return NO_TOOLS;
 
     const isEnabled = (name: string): boolean => !config.disabledTools.has(name);
     const platformType = platformTypeOf(model);
@@ -166,15 +155,12 @@ export const resolveToolAvailability = (
     const handoff = workspace && isEnabled(LEAVE_HANDOFF_TOOL_NAME);
 
     // A server is out when excluded for this platform, disabled by its key, or
-    // left with no enabled tool. Trial users get none at all: MCP servers can
-    // reach paid or unknown-cost services (design D3).
-    const mcpServers = trial
-        ? []
-        : listMcpServers()
-              .filter((server) => !(server.config.excludePlatforms ?? []).includes(platformType))
-              .filter((server) => isEnabled(server.name))
-              .filter((server) => server.tools.some((tool) => isEnabled(tool.name)))
-              .map((server) => server.name);
+    // left with no enabled tool.
+    const mcpServers = listMcpServers()
+        .filter((server) => !(server.config.excludePlatforms ?? []).includes(platformType))
+        .filter((server) => isEnabled(server.name))
+        .filter((server) => server.tools.some((tool) => isEnabled(tool.name)))
+        .map((server) => server.name);
 
     // The one layer the panel may override: which chats are offered the tools
     // with side effects. Everything else below stays a hard prerequisite.
@@ -222,11 +208,9 @@ export const resolveToolAvailability = (
         isEnabled(LOAD_SKILL_TOOL_NAME);
 
     return {
-        trial,
         mcpServers,
         isMcpToolEnabled: isEnabled,
         sms:
-            !trial &&
             sideEffectGate('sms') &&
             config.ownerSmsUrl !== '' &&
             smsInstanceAllowed &&

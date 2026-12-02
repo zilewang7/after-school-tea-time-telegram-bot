@@ -25,7 +25,6 @@ import {
     roundOf,
     stalledRound,
     takeChatId,
-    TRIAL_USER_ID,
     visibleEditsOf,
     webLookup,
     type AskedReply,
@@ -48,69 +47,12 @@ const { captureResumeFacts } = await import('../../src/reply/resume/resume-facts
 const { createReplyToolState } = await import('../../src/reply/tools/reply-tool-state.js');
 const { CHECKPOINT_REGISTRY_LIMITS } = await import('../../src/reply/resume/checkpoint-registry.js');
 const { Message } = await import('../../src/db/messageDTO.js');
-const { setAccessMembershipLookup } = await import('../../src/services/access-membership.js');
-const { TRIAL_MODEL } = await import('../../src/config/trial-access.js');
-const { insertReplyMetric } = await import('../../src/db/queries/reply-metrics.js');
-const { TRIAL_QUOTA_CONTINUE_NOTICE } = await import('../../src/reply/commands/trial-refusal.js');
 
 const OWNER = { userId: OWNER_USER_ID, isOwner: true };
-/** An access group that is none of the bench's chats */
-const ROSTER_GROUP_ID = -1007699999999;
 const CLAIMED_NOTICE = '正在处理';
 /** The Priority PayGo request header, as fetch saw it (lower-cased) */
 const PRIORITY_HEADER = 'x-vertex-ai-llm-shared-request-type';
 const BUSY_NOTICE = '正在处理，请稍后再点';
-
-/** One trial-tier spend row worth `costUsd` ($1.5 per 1M hydrogen input tokens) */
-const insertTrialSpendRow = async (userId: number, costUsd: number): Promise<void> => {
-    const row: import('../../src/db/queries/reply-metrics.js').ReplyMetricInput = {
-        chatId: -1007700000001,
-        userMessageId: 1,
-        firstMessageId: 2,
-        versionId: 1,
-        triggerUserId: userId,
-        accessTier: 'trial',
-        model: TRIAL_MODEL,
-        platform: 'gemini',
-        route: null,
-        commandType: 'chat',
-        isRetry: false,
-        startedAt: new Date('2026-11-15T00:00:00Z'),
-        requestStartedAt: null,
-        firstChunkAt: null,
-        finishedAt: new Date(),
-        outcome: 'ok',
-        errorKind: null,
-        errorSummary: null,
-        rounds: 1,
-        toolCalls: 0,
-        toolFailures: 0,
-        toolUsage: [],
-        promptTokens: Math.round((costUsd / 1.5) * 1_000_000),
-        cachedTokens: 0,
-        cacheWriteTokens: null,
-        outputTokens: 0,
-        thoughtsTokens: null,
-        imageOutputTokens: null,
-        contextMessages: 1,
-        contextImages: 0,
-        textChars: 1,
-        thinkingChars: 0,
-        hasImage: false,
-        imageCount: 0,
-        hasSticker: false,
-        hasFile: false,
-        roundRetries: null,
-        tierRequested: null,
-        priorityRounds: null,
-        priorityPromptTokens: null,
-        priorityCachedTokens: null,
-        priorityOutputTokens: null,
-        resumedRounds: null,
-        checkpointRounds: null,
-    };
-    await insertReplyMetric(row);
-};
 
 const kept = (reply: AskedReply): boolean => bench.entryOf(reply) !== undefined && bench.markOf(reply) !== undefined;
 
@@ -690,107 +632,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         }),
     },
     {
-        name: 'case 13: the checks of a 继续 click run off the update loop: a slow membership lookup holds up nothing else',
+        name: 'Priority PayGo with the chat switch on: replies and retries ask for priority',
         body: quietCase(async () => {
-            process.env.ACCESS_TIERS = '1';
-            process.env.ACCESS_GROUP_IDS = String(ROSTER_GROUP_ID);
-            const asked = gate();
-            const answered = gate();
-            setAccessMembershipLookup(async () => {
-                asked.open();
-                await answered.opened;
-                return { status: 'left' };
-            });
-            try {
-                const reply = await failedReply();
-                const other = await failedReply();
-                telegram.reset();
-                // Telegram is slow to say whether the presser is a member
-                await bench.deliverPress(reply, 'resp:continue', TRIAL_USER_ID);
-                await asked.opened;
-                expect(bench.toasts().length === 0, 'the update handler returned before the lookup answered');
-                expect(bench.state.isReplyRerunClaimed(reply.chatId, reply.firstMessageId), 'the click holds its claim meanwhile');
-
-                // Other updates are handled in the meantime
-                await bench.press(reply, 'resp:stop');
-                expect(json(bench.toasts()) === json([BUSY_NOTICE]), `a stop on the same reply is answered (got ${json(bench.toasts())})`);
-                await expectContinues(other, 'another reply meanwhile');
-
-                telegram.reset();
-                answered.open();
-                await bench.settled(reply, 'the click to end');
-                expect(json(bench.toasts()) === json([checks.MODEL_CHANGED_NOTICE]), `then the click gets its notice (got ${json(bench.toasts())})`);
-                expect(kept(reply), 'and the checkpoint stays');
-            } finally {
-                answered.open();
-                process.env.ACCESS_TIERS = '0';
-                delete process.env.ACCESS_GROUP_IDS;
-                setAccessMembershipLookup(null);
-            }
-        }),
-    },
-    {
-        name: 'access tiers: outside the access groups a trial presser gets the model notice; in an access group any member continues',
-        body: quietCase(async () => {
-            process.env.ACCESS_TIERS = '1';
-            // The roster is a group none of the bench's chats is, and nobody is its member
-            process.env.ACCESS_GROUP_IDS = String(ROSTER_GROUP_ID);
-            setAccessMembershipLookup(async () => ({ status: 'left' }));
-            try {
-                const reply = await failedReply();
-                await expectNoticeOnly(reply, checks.MODEL_CHANGED_NOTICE, 'trial presser', TRIAL_USER_ID);
-                await expectContinues(reply, 'full presser');
-
-                // The chat itself is an access group: the click proves membership,
-                // so a user nobody listed continues another member's reply
-                const groupChatId = takeChatId();
-                process.env.ACCESS_GROUP_IDS = String(groupChatId);
-                const groupReply = await failedReply(groupChatId);
-                await expectContinues(groupReply, 'access group member', TRIAL_USER_ID);
-            } finally {
-                process.env.ACCESS_TIERS = '0';
-                delete process.env.ACCESS_GROUP_IDS;
-                setAccessMembershipLookup(null);
-            }
-        }),
-    },
-    {
-        name: 'the trial spend cap: over it a continue click only toasts and keeps the checkpoint; raising it continues',
-        body: quietCase(async () => {
-            process.env.ACCESS_TIERS = '1';
-            process.env.ACCESS_GROUP_IDS = String(ROSTER_GROUP_ID);
-            setAccessMembershipLookup(async () => ({ status: 'left' }));
-            const previousLimit = process.env.TRIAL_SPEND_LIMIT_USD;
-            try {
-                // The question itself is a trial turn; it fails after round 1 so
-                // its checkpoint is kept (the cap is still the default here)
-                const reply = await bench.failedAfterRound1(
-                    { label: 'cap', thinking: ['先查一下'], calls: [webLookup('k-on')] },
-                    { userId: TRIAL_USER_ID }
-                );
-                await insertTrialSpendRow(TRIAL_USER_ID, 1);
-
-                process.env.TRIAL_SPEND_LIMIT_USD = '0.5';
-                await expectNoticeOnly(reply, TRIAL_QUOTA_CONTINUE_NOTICE, 'over the cap', TRIAL_USER_ID);
-
-                // The owner raises the cap: the same click continues the checkpoint
-                process.env.TRIAL_SPEND_LIMIT_USD = '1000';
-                await expectContinues(reply, 'cap raised', TRIAL_USER_ID);
-            } finally {
-                if (previousLimit === undefined) delete process.env.TRIAL_SPEND_LIMIT_USD;
-                else process.env.TRIAL_SPEND_LIMIT_USD = previousLimit;
-                process.env.ACCESS_TIERS = '0';
-                delete process.env.ACCESS_GROUP_IDS;
-                setAccessMembershipLookup(null);
-            }
-        }),
-    },
-    {
-        name: 'Priority PayGo with the chat switch on: a full turn asks for it; a trial turn, and a continue or retry a trial user presses, do not',
-        body: quietCase(async () => {
-            process.env.ACCESS_TIERS = '1';
-            process.env.ACCESS_GROUP_IDS = String(ROSTER_GROUP_ID);
-            setAccessMembershipLookup(async () => ({ status: 'left' }));
             const chatId = takeChatId();
             await updateChatSettings({ chatId, patch: { geminiPriority: true }, actor: OWNER });
             const headersSent = (): Array<string | null> => vertex.requests.map((request) => request.headers[PRIORITY_HEADER] ?? null);
@@ -798,41 +641,14 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             try {
                 vertex.reset([answer('全员的回答。')]);
                 const full = await bench.ask(chatId, '@AfterSchoolTeatimeBot 问一下');
-                expect(json(headersSent()) === json(['priority']), `a full turn asks for priority (got ${json(headersSent())})`);
+                expect(json(headersSent()) === json(['priority']), `a turn asks for priority (got ${json(headersSent())})`);
                 expect((await lastRowTier(full)) === 'priority', `and its row says so (got ${json(await lastRowTier(full))})`);
 
-                // A trial user's question runs on the cheap model; it fails after round 1 so it can be continued
-                const trial = await bench.failedAfterRound1(
-                    { label: 't1', calls: [{ name: 'send_file', args: { file_name: 'a.md', content: '# A' } }] },
-                    { chatId, userId: TRIAL_USER_ID }
-                );
-                expect(bench.configs.at(-1)?.model === TRIAL_MODEL, `the trial turn runs ${TRIAL_MODEL} (got ${bench.configs.at(-1)?.model})`);
-                expect(json(headersSent()) === json([null, null]), `a trial turn asks for nothing (got ${json(headersSent())})`);
-                expect((await lastRowTier(trial)) === null, `its row has no tier (got ${json(await lastRowTier(trial))})`);
-
-                vertex.reset([answer('试用用户接着说完。')]);
-                telegram.reset();
-                await bench.continueReply(trial, TRIAL_USER_ID);
-                expect(
-                    bench.toasts().includes('继续中...') && (await bench.latestVersion(trial)).text.includes('试用用户接着说完。'),
-                    `the trial user continues their own reply (got ${json(bench.toasts())})`
-                );
-                expect(json(headersSent()) === json([null]), `the continue asks for nothing (got ${json(headersSent())})`);
-                expect((await lastRowTier(trial)) === null, 'nor does its row');
-
-                vertex.reset([answer('试用用户重试。')]);
-                await bench.retryReply(trial, TRIAL_USER_ID);
-                expect(json(headersSent()) === json([null]), `a retry the trial user presses asks for nothing (got ${json(headersSent())})`);
-                expect((await lastRowTier(trial)) === null, 'nor does its row');
-
                 vertex.reset([answer('全员重试。')]);
-                await bench.retryReply(trial);
-                expect(json(headersSent()) === json(['priority']), `the same retry pressed by a full user asks (got ${json(headersSent())})`);
-                expect((await lastRowTier(trial)) === 'priority', 'and its row says so');
+                await bench.retryReply(full);
+                expect(json(headersSent()) === json(['priority']), `a retry asks for priority too (got ${json(headersSent())})`);
+                expect((await lastRowTier(full)) === 'priority', 'and its row says so');
             } finally {
-                process.env.ACCESS_TIERS = '0';
-                delete process.env.ACCESS_GROUP_IDS;
-                setAccessMembershipLookup(null);
                 await updateChatSettings({ chatId, patch: { geminiPriority: null }, actor: OWNER });
             }
         }),

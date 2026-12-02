@@ -222,14 +222,9 @@ cases.push(
 );
 
 cases.push(
-    await runCase('runtime block placement: triggerAccess -> formatLegend -> reaction -> addendum', async () => {
+    await runCase('runtime block placement: formatLegend -> reaction -> addendum', async () => {
         const baseline = normalizeTime(
-            buildRuntimeContext(MODEL, [], '测试群', '附加提示', {
-                userId: ALICE_ID,
-                name: 'Alice',
-                applicationStatus: null,
-                applicationComment: null,
-            })
+            buildRuntimeContext(MODEL, [], '测试群', '附加提示')
         );
         const withEmpty = normalizeTime(
             buildRuntimeContext(
@@ -237,12 +232,6 @@ cases.push(
                 [],
                 '测试群',
                 '附加提示',
-                {
-                    userId: ALICE_ID,
-                    name: 'Alice',
-                    applicationStatus: null,
-                    applicationComment: null,
-                },
                 [],
                 []
             )
@@ -256,22 +245,15 @@ cases.push(
             [],
             '测试群',
             '严格遵循此条。',
-            {
-                userId: ALICE_ID,
-                name: 'Alice',
-                applicationStatus: null,
-                applicationComment: null,
-            },
             [{ number: 1, parts: [{ label: null, entries: [{ emoji: '👍', actors: ['Alice'], moreActors: 0 }] }] }],
             ['service']
         );
-        const triggerPos = full.indexOf('- 本次回复的触发用户：');
         const legendPos = full.indexOf(FORMAT_LEGEND_TITLE);
         const reactionPos = full.indexOf('# 消息 reaction');
         const addendumPos = full.indexOf('# 本聊天的附加提示词');
         expect(
-            triggerPos >= 0 && legendPos > triggerPos && reactionPos > legendPos && addendumPos > reactionPos,
-            `section order is trigger -> legend -> reaction -> addendum (got ${JSON.stringify(full)})`
+            legendPos >= 0 && reactionPos > legendPos && addendumPos > reactionPos,
+            `section order is legend -> reaction -> addendum (got ${JSON.stringify(full)})`
         );
         expect(
             full.includes('以下列出本段上下文中各消息上的 reaction 与反应者'),
