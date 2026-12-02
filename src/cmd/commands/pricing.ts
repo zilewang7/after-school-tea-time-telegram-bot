@@ -1,11 +1,13 @@
 /**
- * `/pricing`: the owner's manual trigger of the price watcher (design §5.5).
+ * `/pricing`: the owner's manual trigger to fetch and refresh prices and model
+ * capabilities on demand (Phase 1.1 Sub-design B).
  *
- * Hidden from the command menu and silent for everybody else: only the owner in
- * a private chat gets an answer, in their own chat. The handler does no
- * fetching itself — it drives the same `runPriceWatchNow` the daily timer uses,
- * so a manual run and a scheduled one cannot diverge, and it relays the run's
- * own summary.
+ * Hidden from the public command menu and silent for everybody else: only the
+ * owner in a private chat gets an answer. Supports:
+ * - `/pricing` — fetch upstream catalogs and apply changes directly
+ * - `/pricing dry` — preview upstream diffs without writing to SQLite
+ * - `/pricing status` — show table/catalog versions, freshness, next changes,
+ *   unpriced models, and code-vs-data reconciliation summary
  */
 import type { Bot, Context } from 'grammy';
 import { match } from 'ts-pattern';
@@ -13,19 +15,19 @@ import { reconcileCatalogTraits, type CatalogTraitsReconciliation } from '../../
 import { isOwnerUser } from '../../config/owner.js';
 import { sendBotNotice } from '../../services/bot-notice-service.js';
 import {
-    formatPriceStatusText,
-    runPriceWatchNow,
-    watchRunSummary,
-} from '../../services/price-watch-service.js';
+    formatPricingStatusText,
+    formatRefreshSummaryText,
+    refreshCatalogAndPrices,
+} from '../../services/catalog-refresh-service.js';
 
 /** Two manual runs closer together than this would only repeat the fetch */
 const MANUAL_RUN_DEBOUNCE_MS = 2 * 60 * 1000;
 
-const USAGE_TEXT = '用法：/pricing 立即巡检一次；/pricing status 查看价目状态';
-const RUN_FAILED_TEXT = '巡检失败，详见日志。';
+const USAGE_TEXT = '用法：/pricing 拉取并刷新价格与能力；/pricing dry 仅预览变更；/pricing status 查看状态';
+const RUN_FAILED_TEXT = '刷新失败，详见日志。';
 const STATUS_FAILED_TEXT = '读取价目状态失败，见日志。';
 
-/** When the owner last triggered a run by hand; null before the first one */
+/** When the owner last triggered a refresh by hand; null before the first one */
 let lastManualRunAt: number | null = null;
 
 /** Only for tests: forget the debounce clock so cases do not depend on each other */
@@ -40,23 +42,23 @@ const reply = async (ctx: Context, text: string): Promise<void> => {
     await sendBotNotice(ctx, text);
 };
 
-const runNow = async (ctx: Context): Promise<void> => {
+const runRefresh = async (ctx: Context, actorId: number, dryRun: boolean): Promise<void> => {
     const now = Date.now();
     const previous = lastManualRunAt;
-    if (previous !== null && now - previous < MANUAL_RUN_DEBOUNCE_MS) {
-        await reply(ctx, `刚刚已经跑过（上次 ${utcHourMinute(previous)} UTC）`);
+    if (!dryRun && previous !== null && now - previous < MANUAL_RUN_DEBOUNCE_MS) {
+        await reply(ctx, `刚刚已经刷新过（上次 ${utcHourMinute(previous)} UTC）`);
         return;
     }
-    lastManualRunAt = now;
+    if (!dryRun) lastManualRunAt = now;
     try {
-        const result = await runPriceWatchNow(ctx.api, { trigger: 'manual' });
-        // A busy or disabled run fetched nothing: the next /pricing may try again
-        if (result.outcome === 'busy' || result.outcome === 'disabled') lastManualRunAt = previous;
-        await reply(ctx, watchRunSummary(result));
+        const result = await refreshCatalogAndPrices(actorId, { dryRun });
+        if (!dryRun && (result.outcome === 'busy' || result.outcome === 'failed')) {
+            lastManualRunAt = previous;
+        }
+        await reply(ctx, formatRefreshSummaryText(result));
     } catch (error: unknown) {
-        // A failure before the run's own guards (the run row, the DB) still owes
-        // the owner an answer
-        console.error('[pricing] the manual price watch failed:', error);
+        if (!dryRun) lastManualRunAt = previous;
+        console.error('[pricing] manual refresh failed:', error);
         await reply(ctx, RUN_FAILED_TEXT);
     }
 };
@@ -85,7 +87,7 @@ export const formatReconciliationSummary = (reconciliation: CatalogTraitsReconci
 
 const showStatus = async (ctx: Context): Promise<void> => {
     try {
-        const baseStatus = await formatPriceStatusText();
+        const baseStatus = await formatPricingStatusText();
         const reconciliationText = formatReconciliationSummary(reconcileCatalogTraits());
         await reply(ctx, `${baseStatus}\n${reconciliationText}`);
     } catch (error: unknown) {
@@ -103,7 +105,8 @@ const handlePricing = async (ctx: Context): Promise<void> => {
     const userId = ctx.from?.id;
     if (userId === undefined || !isOwnerUser(userId)) return;
     await match(argumentOf(ctx))
-        .with('', () => runNow(ctx))
+        .with('', () => runRefresh(ctx, userId, false))
+        .with('dry', () => runRefresh(ctx, userId, true))
         .with('status', () => showStatus(ctx))
         .otherwise(() => reply(ctx, USAGE_TEXT));
 };

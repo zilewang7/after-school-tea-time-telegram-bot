@@ -33,7 +33,6 @@ const { insertReplyMetric } = await import('../../src/db/queries/reply-metrics.j
 const { listReplyMetricsByReply } = await import('../../src/panel/views/reply-metrics-view.js');
 const { mergeUsageGroupRows, priceUsageGroup } = await import('../../src/services/usage-cost.js');
 const { priceSegmentsOf } = await import('../../src/services/usage-price-segments.js');
-const { PriceChangeProposal } = await import('../../src/db/priceChangeProposalDTO.js');
 
 type ReplyMetricInput = import('../../src/db/queries/reply-metrics.js').ReplyMetricInput;
 type UsageGroupRow = import('../../src/db/queries/reply-metrics.js').UsageGroupRow;
@@ -338,7 +337,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'pricing metadata: fixed clock, owner-only pending count, unpriced models',
+        name: 'pricing metadata: fixed clock, next changes, unpriced models',
         body: async () => {
             await insertRow({
                 chatId: UNPRICED_CHAT,
@@ -346,51 +345,34 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 platform: 'openai',
                 startedAt: new Date('2026-11-12T09:00:00Z'),
             });
-            const pending = await PriceChangeProposal.create({
-                kind: 'update',
-                model: 'gemini-4-argon',
-                tier: 'standard',
-                effectiveFrom: new Date('2026-12-01T00:00:00Z'),
-                payload: '{}',
-                detectedAt: new Date('2026-11-13T00:00:00Z'),
-                status: 'pending',
-            });
-            try {
-                const now = new Date('2026-11-13T12:00:00Z');
-                const anonymous = await buildStats({ chatId: EMPTY_CHAT, range: '7d', now });
-                const owner = await buildStats({ chatId: EMPTY_CHAT, range: '7d', now, isOwner: true });
-                expect(anonymous.cost.costUsd === null && anonymous.kpis.replies === 0, 'an empty window has no cost, never $0');
+            const now = new Date('2026-11-13T12:00:00Z');
+            const stats = await buildStats({ chatId: EMPTY_CHAT, range: '7d', now });
+            expect(stats.cost.costUsd === null && stats.kpis.replies === 0, 'an empty window has no cost, never $0');
 
-                const meta = anonymous.pricing;
-                expect(meta.version === priceTableVersion(), `the registry version (got ${meta.version})`);
-                expect(
-                    typeof meta.checkedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.checkedOn),
-                    `the oldest checkedOn date (got ${json(meta.checkedOn)})`
-                );
-                expect(
-                    meta.sources.length > 0 && meta.sources.every((source) => typeof source.checkedOn === 'string'),
-                    `the source list (got ${json(meta.sources)})`
-                );
-                expect(
-                    json(meta.nextChanges.map((change) => [change.at, change.model, change.tier])) ===
-                        json([
-                            ['2026-12-01T00:00:00.000Z', 'gemini-4-argon', 'standard'],
-                            ['2026-12-01T00:00:00.000Z', 'gemini-4-argon', 'priority'],
-                            ['2026-12-01T00:00:00.000Z', 'gemini-4-carbon', 'standard'],
-                            ['2026-12-01T00:00:00.000Z', 'gemini-4-carbon', 'priority'],
-                        ]),
-                    `windows starting within 30 days, in time order (got ${json(meta.nextChanges)})`
-                );
-                expect(
-                    meta.unpricedModels.includes('my-unpriced-model') && !meta.unpricedModels.includes('gemini-4-argon'),
-                    `recent replies of a model without a price (got ${json(meta.unpricedModels)})`
-                );
-                expect(meta.pendingProposals === 0, `a non-owner sees no pending proposals (got ${meta.pendingProposals})`);
-                expect(owner.pricing.pendingProposals === 1, `the owner sees the pending proposal (got ${owner.pricing.pendingProposals})`);
-                expect(json(owner.pricing.nextChanges) === json(meta.nextChanges), 'the rest of the block does not depend on the owner');
-            } finally {
-                await pending.destroy();
-            }
+            const meta = stats.pricing;
+            expect(meta.version === priceTableVersion(), `the registry version (got ${meta.version})`);
+            expect(
+                typeof meta.checkedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.checkedOn),
+                `the oldest checkedOn date (got ${json(meta.checkedOn)})`
+            );
+            expect(
+                meta.sources.length > 0 && meta.sources.every((source) => typeof source.checkedOn === 'string'),
+                `the source list (got ${json(meta.sources)})`
+            );
+            expect(
+                json(meta.nextChanges.map((change) => [change.at, change.model, change.tier])) ===
+                    json([
+                        ['2026-12-01T00:00:00.000Z', 'gemini-4-argon', 'standard'],
+                        ['2026-12-01T00:00:00.000Z', 'gemini-4-argon', 'priority'],
+                        ['2026-12-01T00:00:00.000Z', 'gemini-4-carbon', 'standard'],
+                        ['2026-12-01T00:00:00.000Z', 'gemini-4-carbon', 'priority'],
+                    ]),
+                `windows starting within 30 days, in time order (got ${json(meta.nextChanges)})`
+            );
+            expect(
+                meta.unpricedModels.includes('my-unpriced-model') && !meta.unpricedModels.includes('gemini-4-argon'),
+                `recent replies of a model without a price (got ${json(meta.unpricedModels)})`
+            );
         },
     },
 ];

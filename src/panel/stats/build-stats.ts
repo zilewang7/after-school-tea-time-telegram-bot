@@ -13,7 +13,7 @@ import {
     type ReplyMetricRecord,
 } from '../../db/queries/reply-metrics.js';
 import { listChats, type ChatRow } from '../../db/queries/panel-registry.js';
-import { loadPriceTableMeta, type PriceTableMeta } from '../../services/model-price-service.js';
+import { loadPriceTableMeta } from '../../services/model-price-service.js';
 import {
     mergePricedUsageGroups,
     rollupCostByModel,
@@ -21,7 +21,7 @@ import {
     type PricedUsageGroup,
 } from '../../services/usage-cost.js';
 import { pricedUsageGroupsInWindow } from '../../services/usage-price-segments.js';
-import { roundRatio, roundUsd, type ChatStatsRow, type CostGroupView, type PricingMeta, type StatsResponse } from '../views/stats-view.js';
+import { roundRatio, roundUsd, type ChatStatsRow, type CostGroupView, type StatsResponse } from '../views/stats-view.js';
 import { buildImageCostGroups } from './image-cost.js';
 import { groupRowsBy } from './metric-samples.js';
 import {
@@ -41,18 +41,9 @@ export interface StatsRequest {
     readonly chatId: number | null;
     readonly range: StatsRangeKey;
     readonly now: Date;
-    /** The owner sees the pending price proposals count; everyone else gets 0 */
-    readonly isOwner?: boolean;
     /** Only these bot replies (one conversation's); undefined = every reply of the scope */
     readonly firstMessageIds?: readonly number[];
 }
-
-/** The pricing block as this API shows it: the proposal count is the owner's */
-const pricingOf = async (now: Date, isOwner: boolean): Promise<PricingMeta> => {
-    const meta: PriceTableMeta = await loadPriceTableMeta(now);
-    if (isOwner) return meta;
-    return { ...meta, pendingProposals: 0 };
-};
 
 const toCostGroupView = ({ group, costUsd, pricing, priorityAtStandardPrice }: PricedUsageGroup): CostGroupView => ({
     model: group.model,
@@ -116,7 +107,7 @@ export const buildStats = async (request: StatsRequest): Promise<StatsResponse> 
         findReplyMetricsInWindow(rowWindow),
         pricedUsageGroupsInWindow(metricWindow, windowUntil),
         chatDirectoryFor(request.chatId),
-        pricingOf(request.now, request.isOwner === true),
+        loadPriceTableMeta(request.now),
     ]);
 
     // One row per (model, route) whatever the price did inside the window

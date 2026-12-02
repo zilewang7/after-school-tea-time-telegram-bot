@@ -13,7 +13,6 @@ import {
     registerWebCommand,
     registerShareCommand,
     registerPricingCommand,
-    registerProbeCommand,
 } from "./commands/index.js";
 
 const COMMANDS: BotCommand[] = [
@@ -63,8 +62,6 @@ export const cmdLoad = async (bot: Bot) => {
     registerShareCommand(bot);
     // Owner-only, hidden from the command menu: widget readiness and probe
     registerWidgetCommands(bot);
-    // Owner-only, hidden from the command menu: run the price watcher by hand
+    // Owner-only, hidden from the command menu: refresh prices and capabilities on demand
     registerPricingCommand(bot);
-    // Owner-only, hidden from the command menu: import thinking-effort probe results
-    registerProbeCommand(bot);
 };

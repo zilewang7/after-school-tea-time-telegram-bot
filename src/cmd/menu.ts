@@ -46,12 +46,10 @@ import {
     type ChatThinkingView,
 } from './model-menu-text.js';
 import {
-    registerCapabilityApprovalCallbacks,
     registerGenerationCallbacks,
     registerResponseCallbacks,
     setRetryHandler,
 } from './menus/index.js';
-import { registerPriceApprovalCallbacks } from './menus/price-approval-menu.js';
 import { handleRetryRequest } from '../reply/retry-handler.js';
 
 const MODEL_PREFIX = 'mdl:';
@@ -409,7 +407,5 @@ export const menuLoad = (bot: Bot): void => {
     registerThinkingCallbacks(bot);
     registerGenerationCallbacks(bot);
     registerResponseCallbacks(bot);
-    registerPriceApprovalCallbacks(bot);
-    registerCapabilityApprovalCallbacks(bot);
     setRetryHandler(handleRetryRequest);
 };

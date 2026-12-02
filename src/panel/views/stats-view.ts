@@ -220,8 +220,7 @@ export interface PricingNextChange {
 /**
  * The price table behind the estimate (design §4.3): which table version the
  * numbers were priced with, when it was last checked, what changes next and
- * which models still have no price. `pendingProposals` is the owner's count;
- * everyone else sees 0.
+ * which models still have no price.
  */
 export interface PricingMeta {
     readonly version: string;
@@ -231,7 +230,6 @@ export interface PricingMeta {
     readonly nextChanges: readonly PricingNextChange[];
     /** Models seen in the last 30 days of replies that still have no price row */
     readonly unpricedModels: readonly string[];
-    readonly pendingProposals: number;
 }
 
 export interface StatsResponse {

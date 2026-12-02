@@ -1,41 +1,78 @@
 /**
- * The model catalog storage (pricing design §P6): what the menu may offer and
- * which models are candidates.
+ * Model catalog storage and lifecycle (Phase 1.1 Sub-design B: R1 seed sync +
+ * owner manual refresh).
  *
- * The table is seeded from the menu constants on a fresh database, then
- * extended automatically by the price watcher when it sees a new model of a
- * known family (the owner decided "same family enters the menu automatically";
- * its price still needs the owner's approval). Rows are never deleted by a
- * watch run: `enabled=0` is how a model leaves the menu.
+ * On startup `loadModelCatalog()` idempotently syncs code seeds (`modelConfigs`
+ * menu rows + `capabilitySeedIds()` reference rows) into `model_catalog`:
+ * - inserts missing models (`enabled=1` for menu models, `enabled=0` for
+ *   reference-only seed models);
+ * - never overwrites `enabled` on existing rows and never touches non-seed rows;
+ * - merges `capabilities` at field-level provenance + `checkedOn` so fresher
+ *   manual-refresh / probe / manual values are preserved, and performs zero DB
+ *   writes when the row is already up to date.
+ *
+ * Manual refreshes write directly via `applyCapabilityUpdates()` inside one
+ * transaction with `settings_audit` (`scope='model-catalog'`).
  */
 import { createHash } from 'node:crypto';
+import { sequelize } from '../db/config.js';
 import { ModelCatalogEntryRow } from '../db/modelCatalogDTO.js';
 import { writeSettingsAudit } from '../db/queries/settings-audit.js';
 import {
     deriveFieldProvenance,
     emptyModelCapabilities,
-    isModelEffort,
+    fieldProvenanceOf,
     normalizeModelCapabilities,
+    type CapabilityFieldProvenance,
     type CapabilityProvenanceMap,
-    type ModelEffort,
+    type ModelCatalogCapabilities,
+    type ModelCatalogModalities,
+    type ModelCatalogReasoning,
+    type ModelCapabilitySource,
+    type PlatformLaneFingerprints,
 } from '../config/model-capabilities.js';
-import { capabilitySeedIds, capabilitySeedOf } from '../config/model-capability-seed.js';
+import { capabilitySeedOf } from '../config/model-capability-seed.js';
 import {
-    fallbackCapabilitiesOf,
-    findModelCatalogEntry,
-    platformOfModelId,
     seedModelCatalogEntries,
     setModelCatalog,
-    type ModelCatalogCapabilities,
     type ModelCatalogEntry,
 } from '../config/model-catalog.js';
-import { GEMINI_IMAGE_MODEL, OPENAI_IMAGE_MODEL } from '../config/models.js';
-import { isJsonObject } from '../shared/json-object.js';
-import { isNewerVersionOfSameLine } from '../shared/model-line.js';
-import { getGlobalDefaultModel } from './chat-settings-cache.js';
+
+export interface LoadModelCatalogOptions {
+    /** Override seed entries in tests */
+    readonly seedEntries?: readonly ModelCatalogEntry[];
+}
+
+export interface CapabilityUpdateInput {
+    readonly model: string;
+    readonly capabilities: ModelCatalogCapabilities;
+}
+
+export interface ApplyCapabilityUpdatesResult {
+    readonly applied: number;
+    readonly unchanged: number;
+    readonly skipped: number;
+}
 
 const readRows = async (): Promise<ModelCatalogEntryRow[]> =>
     ModelCatalogEntryRow.findAll({ order: [['id', 'ASC']] });
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Structural equality for JSON-shaped capability values (key order irrelevant) */
+const deepEqual = (first: unknown, second: unknown): boolean => {
+    if (first === second) return true;
+    if (Array.isArray(first) || Array.isArray(second)) {
+        if (!Array.isArray(first) || !Array.isArray(second) || first.length !== second.length) return false;
+        return first.every((item, index) => deepEqual(item, second[index]));
+    }
+    if (!isRecord(first) || !isRecord(second)) return false;
+    const firstKeys = Object.keys(first).filter((key) => first[key] !== undefined);
+    const secondKeys = Object.keys(second).filter((key) => second[key] !== undefined);
+    if (firstKeys.length !== secondKeys.length) return false;
+    return firstKeys.every((key) => Object.hasOwn(second, key) && deepEqual(first[key], second[key]));
+};
 
 /** Parse one row's capabilities JSON through the single reader; problems only warn */
 const capabilitiesOf = (json: string, modelId: string): ModelCatalogCapabilities => {
@@ -101,8 +138,8 @@ const rowValuesOf = (entry: ModelCatalogEntry): NewCatalogRow => ({
 
 /**
  * The version the panel and /api/health report: a content hash of the rows and
- * their capabilities JSON, not a timestamp, so applying a capability proposal
- * moves it even on the same day (design §6).
+ * their capabilities JSON, not a timestamp, so applying a capability update
+ * moves it even on the same day.
  */
 const versionOf = (rows: readonly ModelCatalogEntryRow[]): string => {
     if (rows.length === 0) return 'seed';
@@ -114,20 +151,229 @@ const versionOf = (rows: readonly ModelCatalogEntryRow[]): string => {
     return `m${hash.digest('hex').slice(0, 12)}-${rows.length}`;
 };
 
+const withExplicitProvenance = (capabilities: ModelCatalogCapabilities): ModelCatalogCapabilities =>
+    capabilities.provenance !== undefined
+        ? capabilities
+        : { ...capabilities, provenance: deriveFieldProvenance(capabilities) };
+
 /**
- * Load the catalog into the in-memory registry, seeding a fresh database from
- * the menu constants. Never throws: on failure the registry keeps the built-in
- * fallback (the menu as it ships in code).
+ * Whether a code seed field should replace the database's value:
+ * - local-only facts (`toolsMixing`, `nativeTools.*`) sync unless DB is `'manual'`;
+ * - other fields update if missing or `'code'`-sourced in DB, or if the seed's
+ *   `checkedOn` is strictly newer than the DB field's `checkedOn` and the DB
+ *   field is neither `'manual'` nor `'probe'`.
  */
-export const loadModelCatalog = async (): Promise<void> => {
-    try {
-        let rows = await readRows();
-        if (rows.length === 0) {
-            const seed = seedModelCatalogEntries();
-            await ModelCatalogEntryRow.bulkCreate(seed.map((entry) => rowValuesOf(entry)));
-            rows = await readRows();
-            console.log(`[catalog] seeded ${rows.length} models`);
+const shouldTakeSeedField = (
+    field: string,
+    dbField: CapabilityFieldProvenance | undefined,
+    seedField: CapabilityFieldProvenance | undefined
+): boolean => {
+    if (seedField === undefined) return false;
+    if (field === 'toolsMixing' || field === 'nativeTools.imageSearchGrounding') {
+        return dbField?.source !== 'manual';
+    }
+    if (dbField === undefined || dbField.source === 'code') return true;
+    if (dbField.source === 'manual' || dbField.source === 'probe') return false;
+    const seedCheckedOn = seedField.checkedOn ?? '';
+    const dbCheckedOn = dbField.checkedOn ?? '';
+    return seedCheckedOn > dbCheckedOn;
+};
+
+/**
+ * Field-level provenance merge of code seed into an existing catalog row's
+ * capabilities. Returns `current` unchanged when nothing differs so steady-state
+ * restarts execute zero writes.
+ */
+const mergeSeedCapabilities = (
+    seedRaw: ModelCatalogCapabilities,
+    current: ModelCatalogCapabilities
+): ModelCatalogCapabilities => {
+    const seed = withExplicitProvenance(seedRaw);
+    if (current.schema !== 1) return seed;
+
+    const currentProv = current.provenance ?? deriveFieldProvenance(current);
+    const seedProv = seed.provenance ?? deriveFieldProvenance(seed);
+    const nextProv: Record<string, CapabilityFieldProvenance | undefined> = { ...currentProv };
+
+    const take = (field: string): boolean => {
+        if (!shouldTakeSeedField(field, currentProv[field], seedProv[field])) return false;
+        nextProv[field] = seedProv[field];
+        return true;
+    };
+
+    const kind = take('kind') ? seed.kind : current.kind;
+    const vision = take('vision') ? seed.vision : current.vision;
+    const imageOutput = take('imageOutput') ? seed.imageOutput : current.imageOutput;
+    const tools = take('tools') ? seed.tools : current.tools;
+    const contextTokens = take('contextTokens') ? seed.contextTokens : current.contextTokens;
+    const outputTokens = take('outputTokens') ? seed.outputTokens : current.outputTokens;
+
+    const nextInput = take('modalities.input') ? seed.modalities?.input : current.modalities?.input;
+    const nextOutput = take('modalities.output') ? seed.modalities?.output : current.modalities?.output;
+    const modalities: ModelCatalogModalities | undefined =
+        nextInput === undefined && nextOutput === undefined
+            ? undefined
+            : {
+                  ...(nextInput === undefined ? {} : { input: nextInput }),
+                  ...(nextOutput === undefined ? {} : { output: nextOutput }),
+              };
+
+    const apis = take('apis') ? seed.apis : current.apis;
+    const toolsMixing = take('toolsMixing') ? seed.toolsMixing : current.toolsMixing;
+    const nextImageSearchGrounding = take('nativeTools.imageSearchGrounding')
+        ? seed.nativeTools?.imageSearchGrounding
+        : current.nativeTools?.imageSearchGrounding;
+    const nativeTools =
+        nextImageSearchGrounding === undefined ? undefined : { imageSearchGrounding: nextImageSearchGrounding };
+
+    let reasoning: ModelCatalogReasoning | undefined = current.reasoning;
+    if (seed.reasoning !== undefined) {
+        const takeSupported = take('reasoning.supported');
+        const takeToggle = take('reasoning.toggle');
+        const takeEfforts = take('reasoning.efforts');
+        const takeDefaultEffort = take('reasoning.defaultEffort');
+        const takeDefaultEnabled = take('reasoning.defaultEnabled');
+        const anyReasoningTaken =
+            takeSupported || takeToggle || takeEfforts || takeDefaultEffort || takeDefaultEnabled;
+        const supported = takeSupported ? seed.reasoning.supported : (current.reasoning?.supported ?? seed.reasoning.supported);
+        const toggle = takeToggle ? seed.reasoning.toggle : current.reasoning?.toggle;
+        const efforts = supported
+            ? (takeEfforts ? seed.reasoning.efforts : current.reasoning?.efforts)
+            : [];
+        const rawDefaultEffort = supported
+            ? (takeDefaultEffort ? (seed.reasoning.defaultEffort ?? null) : (current.reasoning?.defaultEffort ?? null))
+            : null;
+        const defaultEffort =
+            rawDefaultEffort !== null && efforts !== undefined && !efforts.includes(rawDefaultEffort)
+                ? null
+                : rawDefaultEffort;
+        const defaultEnabled = supported
+            ? (takeDefaultEnabled ? (seed.reasoning.defaultEnabled ?? null) : (current.reasoning?.defaultEnabled ?? null))
+            : null;
+        const reasoningMeta =
+            anyReasoningTaken && (current.reasoning === undefined || current.reasoning.source === 'code')
+                ? {
+                      ...(seed.reasoning.source === undefined ? {} : { source: seed.reasoning.source }),
+                      ...(seed.reasoning.checkedOn === undefined ? {} : { checkedOn: seed.reasoning.checkedOn }),
+                      ...(seed.reasoning.confidence === undefined ? {} : { confidence: seed.reasoning.confidence }),
+                  }
+                : {
+                      ...(current.reasoning?.source === undefined ? {} : { source: current.reasoning.source }),
+                      ...(current.reasoning?.checkedOn === undefined ? {} : { checkedOn: current.reasoning.checkedOn }),
+                      ...(current.reasoning?.confidence === undefined ? {} : { confidence: current.reasoning.confidence }),
+                  };
+        reasoning = {
+            supported,
+            ...(toggle === undefined ? {} : { toggle }),
+            ...(efforts === undefined ? {} : { efforts }),
+            defaultEffort,
+            defaultEnabled,
+            ...reasoningMeta,
+        };
+    }
+
+    const merged: ModelCatalogCapabilities = {
+        schema: 1,
+        kind,
+        vision,
+        imageOutput,
+        tools,
+        reasoningEffort: reasoning?.efforts ?? current.reasoningEffort,
+        contextTokens,
+        outputTokens,
+        ...(modalities === undefined ? {} : { modalities }),
+        ...(reasoning === undefined ? {} : { reasoning }),
+        ...(apis === undefined ? {} : { apis }),
+        ...(toolsMixing === undefined ? {} : { toolsMixing }),
+        ...(nativeTools === undefined ? {} : { nativeTools }),
+        ...(current.source === undefined
+            ? seed.source === undefined
+                ? {}
+                : { source: seed.source }
+            : { source: current.source }),
+        ...(current.checkedOn === undefined
+            ? seed.checkedOn === undefined
+                ? {}
+                : { checkedOn: seed.checkedOn }
+            : { checkedOn: current.checkedOn }),
+        ...(current.confidence === undefined
+            ? seed.confidence === undefined
+                ? {}
+                : { confidence: seed.confidence }
+            : { confidence: current.confidence }),
+        provenance: nextProv,
+        ...(current.laneFingerprints === undefined ? {} : { laneFingerprints: current.laneFingerprints }),
+    };
+
+    // Preserve exact provenance shape when existing row omitted explicit map and nothing semantic moved.
+    if (current.provenance === undefined) {
+        const currentWithDerived: ModelCatalogCapabilities = { ...current, provenance: currentProv };
+        if (deepEqual(merged, currentWithDerived)) return current;
+    }
+    return merged;
+};
+
+/**
+ * R1 idempotent startup sync:
+ * - inserts missing menu models (`seedModelCatalogEntries()`) into `model_catalog`;
+ * - for any existing row that has a code seed (menu row or existing reference
+ *   row), merges updated seed capabilities without touching `enabled`, non-seed
+ *   rows, or fresher manual/probe/manual-refresh fields;
+ * - performs zero DB writes at steady state.
+ */
+export const syncSeedCatalog = async (
+    seeds?: readonly ModelCatalogEntry[]
+): Promise<number> => {
+    const menuSeeds = seeds ?? seedModelCatalogEntries();
+    const menuSeedById = new Map(menuSeeds.map((entry) => [entry.id, entry]));
+    const existingRows = await readRows();
+    const existingById = new Map(existingRows.map((row) => [row.id, row]));
+
+    const toCreate: NewCatalogRow[] = [];
+    const toUpdate: { readonly row: ModelCatalogEntryRow; readonly capabilities: string }[] = [];
+
+    for (const seed of menuSeeds) {
+        if (!existingById.has(seed.id)) {
+            toCreate.push(rowValuesOf(seed));
         }
+    }
+
+    for (const existing of existingRows) {
+        const seedCaps =
+            menuSeedById.get(existing.id)?.capabilities ??
+            (seeds === undefined ? capabilitySeedOf(existing.id) : null);
+        if (seedCaps === null) continue;
+        const current = capabilitiesOf(existing.capabilities, existing.id);
+        const merged = mergeSeedCapabilities(seedCaps, current);
+        if (deepEqual(merged, current)) continue;
+        toUpdate.push({ row: existing, capabilities: JSON.stringify(merged) });
+    }
+
+    const totalChanges = toCreate.length + toUpdate.length;
+    if (totalChanges === 0) return 0;
+
+    await sequelize.transaction(async (transaction) => {
+        if (toCreate.length > 0) {
+            await ModelCatalogEntryRow.bulkCreate(toCreate, { transaction });
+        }
+        for (const item of toUpdate) {
+            await item.row.update({ capabilities: item.capabilities }, { transaction });
+        }
+    });
+    console.log(
+        `[catalog] synced seed catalog (+${toCreate.length} inserted, ${toUpdate.length} updated)`
+    );
+    return totalChanges;
+};
+
+/**
+ * Load the catalog into the in-memory registry after idempotently syncing seed
+ * rows. Never throws: on failure the registry keeps the built-in fallback.
+ */
+export const loadModelCatalog = async (options: LoadModelCatalogOptions = {}): Promise<void> => {
+    try {
+        await syncSeedCatalog(options.seedEntries);
+        const rows = await readRows();
         setModelCatalog(rows.map(entryOfRow), versionOf(rows));
         console.log(`[catalog] loaded ${rows.length} models`);
     } catch (error: unknown) {
@@ -135,7 +381,7 @@ export const loadModelCatalog = async (): Promise<void> => {
     }
 };
 
-/** Every row, enabled or not (the panel's candidate list) */
+/** Every row, enabled or not (the panel's inventory list) */
 export const listCatalogRows = async (): Promise<readonly ModelCatalogEntry[]> =>
     (await readRows()).map(entryOfRow);
 
@@ -144,221 +390,130 @@ export const findCatalogRow = async (id: string): Promise<ModelCatalogEntry | nu
     return row === null ? null : entryOfRow(row);
 };
 
+// ---------------------------------------------------------------------------
+// Direct manual-refresh capability updates (provenance-guarded, audited)
+// ---------------------------------------------------------------------------
+
+/** Locally maintained sources that upstream manual refreshes must not overwrite */
+const isProtectedLocalSource = (source: ModelCapabilitySource | undefined): boolean =>
+    source === 'manual' || source === 'official' || source === 'probe';
+
+const mergedFieldProvenance = (
+    incoming: ModelCatalogCapabilities,
+    current: ModelCatalogCapabilities
+): CapabilityProvenanceMap | undefined => {
+    if (incoming.provenance === undefined && current.provenance === undefined) return undefined;
+    const base = current.provenance ?? deriveFieldProvenance(current);
+    const next: Record<string, CapabilityFieldProvenance | undefined> = { ...base };
+    for (const [field, entry] of Object.entries(incoming.provenance ?? {})) {
+        if (entry === undefined) continue;
+        if (isProtectedLocalSource(base[field]?.source) && !isProtectedLocalSource(entry.source)) {
+            continue;
+        }
+        next[field] = entry;
+    }
+    return next;
+};
+
+const mergedLaneFingerprints = (
+    incoming: ModelCatalogCapabilities,
+    current: ModelCatalogCapabilities
+): PlatformLaneFingerprints | undefined => {
+    if (incoming.laneFingerprints === undefined && current.laneFingerprints === undefined) return undefined;
+    return {
+        ...current.laneFingerprints,
+        ...incoming.laneFingerprints,
+    };
+};
+
 /**
- * The rows a new model replaces: when a newer version of one product line
- * enters, the older version leaves the menu (`enabled=0`) — the owner's "a
- * minor version upgrades itself" decision. The row stays for history and price
- * data, and a different line (another persona) is untouched.
+ * Merge a compiled upstream capability update onto the current row while
+ * preserving locally maintained fields (`manual`/`official`/`probe`) and
+ * seed-only local facts (`toolsMixing`, `nativeTools`).
  */
-const retireSuperseded = async (candidate: ModelCatalogEntry, actorId: number | null): Promise<void> => {
-    const enabledRows = await ModelCatalogEntryRow.findAll({ where: { enabled: 1 } });
-    for (const row of enabledRows) {
-        if (row.id === candidate.id) continue;
-        if (!isNewerVersionOfSameLine(candidate.id, row.id)) continue;
-        await row.update({ enabled: 0 });
-        if (actorId !== null) {
-            await writeSettingsAudit({
-                actorId,
-                scope: 'model-catalog',
-                key: `${row.id}:enabled`,
-                oldValue: 'true',
-                newValue: 'false',
-            });
-        }
-    }
-};
-
-/**
- * Auto-add models the watcher found (the owner approved "same family enters the
- * menu automatically"). Existing rows are left alone, so a manually disabled
- * model never comes back by itself. Returns the ids actually added.
- */
-export const addCatalogModels = async (
-    candidates: readonly ModelCatalogEntry[],
-    actorId: number | null
-): Promise<readonly string[]> => {
-    const added: string[] = [];
-    for (const candidate of candidates) {
-        if (findModelCatalogEntry(candidate.id) !== null) continue;
-        const existing = await ModelCatalogEntryRow.findByPk(candidate.id);
-        if (existing !== null) continue;
-        await ModelCatalogEntryRow.create(rowValuesOf(candidate));
-        if (actorId !== null) {
-            await writeSettingsAudit({
-                actorId,
-                scope: 'model-catalog',
-                key: candidate.id,
-                oldValue: null,
-                newValue: JSON.stringify(candidate.capabilities),
-            });
-        }
-        await retireSuperseded(candidate, actorId);
-        added.push(candidate.id);
-    }
-    if (added.length > 0) await loadModelCatalog();
-    return added;
-};
-
-const REFERENCE_DISCOVERY_PROVIDERS: readonly string[] = [
-    'openai',
-    'anthropic',
-    'google-vertex',
-    'deepseek',
-    'xai',
-    'xiaomi',
-];
-
-const REFERENCE_CATALOG_KEYS: Readonly<Record<string, string>> = {
-    'gemini-3.8-flash': 'google-vertex/gemini-3.8-flash',
-    'gemini-4-argon': 'google-vertex/gemini-4-argon',
-    'gemini-nano-banana-2.1': 'google-vertex/gemini-nano-banana-2.1',
-};
-
-const findApiJsonReference = (
-    modelId: string,
-    apiJsonRoot: Readonly<Record<string, unknown>> | null
-): { readonly catalogKey: string; readonly modelNode: Readonly<Record<string, unknown>> } | null => {
-    if (apiJsonRoot === null) return null;
-    for (const providerId of REFERENCE_DISCOVERY_PROVIDERS) {
-        const provider = apiJsonRoot[providerId];
-        if (!isJsonObject(provider)) continue;
-        const models = provider.models;
-        if (!isJsonObject(models)) continue;
-        const direct = models[modelId];
-        if (isJsonObject(direct)) {
-            return { catalogKey: `${providerId}/${modelId}`, modelNode: direct };
-        }
-    }
-    return null;
-};
-
-const referenceCapabilitiesFromApiJson = (
-    node: Readonly<Record<string, unknown>>,
-    checkedOn: string
+const mergeUpdatedCapabilities = (
+    incoming: ModelCatalogCapabilities,
+    current: ModelCatalogCapabilities
 ): ModelCatalogCapabilities => {
-    const modalitiesNode = isJsonObject(node.modalities) ? node.modalities : null;
-    const input = Array.isArray(modalitiesNode?.input)
-        ? modalitiesNode.input.filter((item): item is string => typeof item === 'string')
-        : [];
-    const output = Array.isArray(modalitiesNode?.output)
-        ? modalitiesNode.output.filter((item): item is string => typeof item === 'string')
-        : [];
-    const limitNode = isJsonObject(node.limit) ? node.limit : null;
-    const contextTokens = typeof limitNode?.context === 'number' ? limitNode.context : null;
-    const outputTokens = typeof limitNode?.output === 'number' ? limitNode.output : null;
-    const reasoningOptions = Array.isArray(node.reasoning_options) ? node.reasoning_options : [];
-    const effortValues: ModelEffort[] = [];
-    for (const option of reasoningOptions) {
-        if (!isJsonObject(option) || option.type !== 'effort' || !Array.isArray(option.values)) continue;
-        for (const value of option.values) {
-            if (isModelEffort(value)) effortValues.push(value);
-        }
+    const provenance = mergedFieldProvenance(incoming, current);
+    const laneFingerprints = mergedLaneFingerprints(incoming, current);
+    const isReasoningProtected =
+        current.provenance === undefined
+            ? isProtectedLocalSource(current.reasoning?.source)
+            : isProtectedLocalSource(fieldProvenanceOf(current, 'reasoning.efforts')?.source);
+    const reasoning = isReasoningProtected ? current.reasoning : (incoming.reasoning ?? current.reasoning);
+    if (isProtectedLocalSource(current.source) && current.provenance === undefined) {
+        const keptEfforts = reasoning?.efforts ?? current.reasoningEffort;
+        return {
+            ...current,
+            schema: 1,
+            reasoningEffort: keptEfforts,
+            ...(reasoning === undefined ? {} : { reasoning }),
+            ...(provenance === undefined ? {} : { provenance }),
+            ...(laneFingerprints === undefined ? {} : { laneFingerprints }),
+        };
     }
-    const normalized = normalizeModelCapabilities({
+    const toolsMixing = current.toolsMixing ?? incoming.toolsMixing;
+    const nativeTools = current.nativeTools ?? incoming.nativeTools;
+    return {
+        ...incoming,
         schema: 1,
-        kind: output.includes('image') || node.type === 'image' ? 'image' : 'chat',
-        vision: input.includes('image'),
-        imageOutput: output.includes('image'),
-        tools: node.tool_call === true,
-        reasoningEffort: effortValues,
-        contextTokens,
-        outputTokens,
-        ...(input.length > 0 || output.length > 0
-            ? { modalities: { ...(input.length > 0 ? { input } : {}), ...(output.length > 0 ? { output } : {}) } }
-            : {}),
-        source: 'models-dev',
-        checkedOn,
-        confidence: 'medium',
-    }).capabilities;
-    const provenance: CapabilityProvenanceMap = deriveFieldProvenance(normalized);
-    return { ...normalized, provenance };
+        ...(toolsMixing === undefined ? {} : { toolsMixing }),
+        ...(nativeTools === undefined ? {} : { nativeTools }),
+        ...(reasoning === undefined ? {} : { reasoning }),
+        reasoningEffort: reasoning?.efforts ?? incoming.reasoningEffort,
+        ...(provenance === undefined ? {} : { provenance }),
+        ...(laneFingerprints === undefined ? {} : { laneFingerprints }),
+    };
 };
 
-export interface EnsureReferenceCatalogOptions {
-    /** Active model ids from recent traffic (`reply_metrics` + `imageGenerationUsage`) */
-    readonly activeModels?: readonly string[];
-    /** Parsed models.dev `api.json` aggregate to enrich unknown active ids */
-    readonly apiJsonRoot?: Readonly<Record<string, unknown>> | null;
-    readonly now?: Date;
-}
-
 /**
- * Ensure `enabled=0` reference rows exist for runtime-referenced, seed, and
- * 30-day-active models that are not in the menu (design 2026-1114-0510 §3.4).
- * Existing rows are never overwritten and menu selection (`enabled=1`) is untouched.
+ * Apply manual-refresh capability updates directly to `model_catalog`, keeping
+ * protected local provenance and local-only facts intact, writing one
+ * `settings_audit` entry per changed row, and reloading the in-memory catalog.
  */
-export const ensureReferenceCatalogRows = async (
-    options: EnsureReferenceCatalogOptions = {}
-): Promise<readonly string[]> => {
-    const now = options.now ?? new Date();
-    const checkedOn = now.toISOString().slice(0, 10);
-    const candidateIds = new Set<string>([
-        ...capabilitySeedIds(),
-        OPENAI_IMAGE_MODEL,
-        GEMINI_IMAGE_MODEL,
-        getGlobalDefaultModel(),
-        ...(process.env.DEFAULT_MODEL && process.env.DEFAULT_MODEL.trim() !== ''
-            ? [process.env.DEFAULT_MODEL.trim()]
-            : []),
-        ...(options.activeModels ?? []),
-    ]);
+export const applyCapabilityUpdates = async (
+    updates: readonly CapabilityUpdateInput[],
+    actorId: number
+): Promise<ApplyCapabilityUpdatesResult> => {
+    if (updates.length === 0) return { applied: 0, unchanged: 0, skipped: 0 };
+    let applied = 0;
+    let unchanged = 0;
+    let skipped = 0;
 
-    const added: string[] = [];
-    for (const rawId of candidateIds) {
-        const id = rawId.trim();
-        if (id === '') continue;
-        const existing = await ModelCatalogEntryRow.findByPk(id);
-        if (existing !== null) continue;
-
-        const apiMatch = findApiJsonReference(id, options.apiJsonRoot ?? null);
-        const catalogKey = REFERENCE_CATALOG_KEYS[id] ?? apiMatch?.catalogKey;
-        const seed = capabilitySeedOf(id);
-
-        let capabilities: ModelCatalogCapabilities;
-        let source: ModelCatalogEntry['source'];
-        let confidence: ModelCatalogEntry['confidence'];
-        let entryCheckedOn = checkedOn;
-
-        if (seed !== null) {
-            capabilities = seed.provenance !== undefined ? seed : { ...seed, provenance: deriveFieldProvenance(seed) };
-            source = 'manual';
-            confidence = seed.confidence ?? 'high';
-            entryCheckedOn = seed.checkedOn ?? checkedOn;
-        } else if (apiMatch !== null) {
-            capabilities = referenceCapabilitiesFromApiJson(apiMatch.modelNode, checkedOn);
-            source = 'models-dev';
-            confidence = 'medium';
-        } else {
-            const fallback = fallbackCapabilitiesOf(id);
-            capabilities = {
-                ...fallback,
-                source: 'code',
-                checkedOn,
-                confidence: 'low',
-                provenance: deriveFieldProvenance({ ...fallback, source: 'code', checkedOn, confidence: 'low' }),
-            };
-            source = 'catalog';
-            confidence = 'low';
+    await sequelize.transaction(async (transaction) => {
+        for (const update of updates) {
+            if (update.capabilities.schema !== 1) {
+                throw new Error(`capability update for ${update.model} payload is not schema-1 JSON`);
+            }
+            const catalogRow = await ModelCatalogEntryRow.findByPk(update.model, { transaction });
+            if (catalogRow === null) {
+                skipped += 1;
+                continue;
+            }
+            const oldValue = catalogRow.capabilities;
+            const current = capabilitiesOf(oldValue, catalogRow.id);
+            const merged = mergeUpdatedCapabilities(update.capabilities, current);
+            if (deepEqual(merged, current)) {
+                unchanged += 1;
+                continue;
+            }
+            const newValue = JSON.stringify(merged);
+            await catalogRow.update({ capabilities: newValue }, { transaction });
+            await writeSettingsAudit(
+                {
+                    actorId,
+                    scope: 'model-catalog',
+                    key: `${catalogRow.id}:capabilities`,
+                    oldValue,
+                    newValue,
+                },
+                { transaction }
+            );
+            applied += 1;
         }
+    });
 
-        const labelNode = apiMatch?.modelNode.name;
-        const label = typeof labelNode === 'string' && labelNode.trim() !== '' ? labelNode.trim() : id;
-        const entry: ModelCatalogEntry = {
-            id,
-            label,
-            platform: platformOfModelId(id),
-            ...(catalogKey === undefined ? {} : { catalogKey }),
-            enabled: false,
-            capabilities,
-            source,
-            ...(catalogKey === undefined ? {} : { sourceUrl: `https://models.dev/?model=${encodeURIComponent(catalogKey)}` }),
-            checkedOn: entryCheckedOn,
-            confidence,
-            note: 'reference row (non-menu)',
-        };
-        await ModelCatalogEntryRow.create(rowValuesOf(entry));
-        added.push(id);
-    }
-    if (added.length > 0) await loadModelCatalog();
-    return added;
+    if (applied > 0) await loadModelCatalog();
+    return { applied, unchanged, skipped };
 };

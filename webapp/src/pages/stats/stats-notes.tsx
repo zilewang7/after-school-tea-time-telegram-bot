@@ -48,9 +48,6 @@ const pricingNotesOf = (pricing: PricingMeta, nowMs: number): readonly string[] 
     if (pricing.unpricedModels.length > 0) {
         notes.push(`近 30 天出现但未定价：${pricing.unpricedModels.join('、')}。`);
     }
-    if (pricing.pendingProposals > 0) {
-        notes.push(`有 ${pricing.pendingProposals} 条调价提案待机主审批。`);
-    }
     return notes;
 };
 

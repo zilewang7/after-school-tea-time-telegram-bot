@@ -25,6 +25,7 @@ import {
     modelSourceLabelOf,
     modelTraitsOriginLabelOf,
     reconciliationSummaryTextOf,
+    refreshResultSummaryOf,
     toggleTextOf,
 } from '../../webapp/src/pages/model-catalog/model-catalog-format.ts';
 
@@ -161,18 +162,53 @@ results.push(
         expect(apisTextOf(undefined) === '未知', 'unknown APIs');
         const meta = modelCatalogMetaTextOf({
             catalogVersion: 'mabc123-13',
-            pendingProposals: 2,
             models: [entryFixture(), entryFixture({ id: 'gpt-6-luna' }), entryFixture({ id: 'deepseek-flash' })],
         });
         expect(meta.includes('目录 mabc123-13'), `meta names the version (got ${meta})`);
-        expect(meta.includes('待确认能力提案 2 条'), 'meta names the pending count');
+        expect(!meta.includes('提案'), 'meta no longer mentions proposals');
         expect(meta.includes('3 个模型'), 'meta names the row count');
         const metaWithRefs = modelCatalogMetaTextOf({
             catalogVersion: 'mabc123-13',
-            pendingProposals: 1,
             models: [entryFixture(), entryFixture({ id: 'gemini-3.8-flash', enabled: false })],
         });
         expect(metaWithRefs.includes('菜单 1 + 参考行 1 个模型'), `meta distinguishes menu vs reference rows (got ${metaWithRefs})`);
+
+        const noChangeSummary = refreshResultSummaryOf({
+            outcome: 'ok',
+            dryRun: false,
+            priceTableVersion: 'p20261202-30',
+            catalogVersion: 'mabc-17',
+            pricesApplied: 0,
+            pricesSkipped: 0,
+            capabilitiesApplied: 0,
+            capabilitiesSkipped: 0,
+            priceChanges: [],
+            capabilityChanges: [],
+            warnings: [],
+            errors: [],
+        });
+        expect(noChangeSummary === '刷新完成：价格与能力均无变更', `no-change refresh summary (got ${noChangeSummary})`);
+
+        const updatedSummary = refreshResultSummaryOf({
+            outcome: 'ok',
+            dryRun: false,
+            priceTableVersion: 'p20261202-31',
+            catalogVersion: 'mdef-17',
+            pricesApplied: 2,
+            pricesSkipped: 0,
+            capabilitiesApplied: 1,
+            capabilitiesSkipped: 0,
+            priceChanges: [],
+            capabilityChanges: [],
+            warnings: ['one warning'],
+            errors: [],
+        });
+        expect(
+            updatedSummary.includes('已更新价格 2 条') &&
+                updatedSummary.includes('已更新能力 1 个模型') &&
+                updatedSummary.includes('警告 1 条'),
+            `updated refresh summary (got ${updatedSummary})`
+        );
     })
 );
 

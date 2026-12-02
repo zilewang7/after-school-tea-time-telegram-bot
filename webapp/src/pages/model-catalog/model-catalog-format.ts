@@ -11,6 +11,7 @@ import type {
     ModelCapabilityReasoning,
     ModelCatalogEntryView,
     ModelCatalogKind,
+    ModelCatalogRefreshResponse,
     ModelCatalogResponse,
     ModelModalityName,
     ModelTraitReconciliationRow,
@@ -239,9 +240,9 @@ export const capabilityFactsOf = (entry: ModelCatalogEntryView): readonly Capabi
     ];
 };
 
-/** The page header's one line: catalog content version, pending proposals, menu vs reference counts */
+/** The page header's one line: catalog content version and menu vs reference counts */
 export const modelCatalogMetaTextOf = (
-    response: Pick<ModelCatalogResponse, 'catalogVersion' | 'pendingProposals' | 'models'>
+    response: Pick<ModelCatalogResponse, 'catalogVersion' | 'models'>
 ): string => {
     const menuCount = response.models.filter((entry) => entry.enabled).length;
     const referenceCount = response.models.length - menuCount;
@@ -249,7 +250,32 @@ export const modelCatalogMetaTextOf = (
         referenceCount > 0
             ? `菜单 ${formatCount(menuCount)} + 参考行 ${formatCount(referenceCount)} 个模型`
             : `${formatCount(response.models.length)} 个模型`;
-    return `目录 ${response.catalogVersion} · 待确认能力提案 ${formatCount(response.pendingProposals)} 条 · ${countText}`;
+    return `目录 ${response.catalogVersion} · ${countText}`;
+};
+
+/** Concise one-line summary for an owner manual refresh response */
+export const refreshResultSummaryOf = (result: ModelCatalogRefreshResponse): string => {
+    if (result.outcome === 'busy') return '刷新正在进行中，请稍候';
+    if (result.outcome === 'failed') return `刷新失败：${result.errors[0] ?? '未知错误'}`;
+    const prefix = result.dryRun ? '预览完成（未写入）' : '刷新完成';
+    const prices = result.dryRun ? result.priceChanges.length : result.pricesApplied;
+    const capabilities = result.dryRun ? result.capabilityChanges.length : result.capabilitiesApplied;
+    const parts: string[] = [];
+    if (prices === 0 && capabilities === 0) {
+        parts.push('价格与能力均无变更');
+    } else {
+        if (prices > 0) parts.push(`${result.dryRun ? '预计更新' : '已更新'}价格 ${formatCount(prices)} 条`);
+        if (capabilities > 0) {
+            parts.push(`${result.dryRun ? '预计更新' : '已更新'}能力 ${formatCount(capabilities)} 个模型`);
+        }
+    }
+    if (result.warnings.length > 0) {
+        parts.push(`警告 ${formatCount(result.warnings.length)} 条`);
+    }
+    if (result.errors.length > 0) {
+        parts.push(`上游错误 ${formatCount(result.errors.length)} 条`);
+    }
+    return `${prefix}：${parts.join('，')}`;
 };
 
 const hasProbeOrTraffic = (capabilities: ModelCapabilitiesView, source: 'probe' | 'traffic'): boolean => {

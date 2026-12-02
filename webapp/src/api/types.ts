@@ -1131,8 +1131,6 @@ export interface PricingMeta {
     nextChanges: PricingNextChange[];
     // Models seen in the last 30 days of replies that still have no price row
     unpricedModels: string[];
-    // The owner's pending proposal count; everyone else sees 0
-    pendingProposals: number;
 }
 
 export interface StatsResponse {
@@ -1191,17 +1189,6 @@ export interface ProcessStatus {
     // Connected MCP servers only
     mcpServers: Array<{ name: string; toolCount: number }>;
     lastCleanup: { finishedAt: string; elapsedMs: number; summary: string } | null;
-    // The price watcher and its pending proposals; null when unavailable
-    pricing: {
-        version: string;
-        // ISO instant of the last watch run; null when none ran
-        lastRunAt: string | null;
-        // 'ok' | 'failed' | 'skipped'; null when none ran
-        lastOutcome: string | null;
-        pendingProposals: number;
-        capabilityProposals?: number;
-        warnings?: readonly string[];
-    } | null;
 }
 
 /** preparing: waiting for media / building the context; waiting: request out, no chunk yet; streaming */
@@ -1576,10 +1563,37 @@ export interface ModelCatalogEntryView {
     capabilities: ModelCapabilitiesView;
 }
 
-/** GET /api/model-catalog (owner only): catalog version, pending proposals, reconciliation, rows */
+/** GET /api/model-catalog (owner only): catalog version, reconciliation, rows */
 export interface ModelCatalogResponse {
     catalogVersion: string;
-    pendingProposals: number;
     reconciliation?: CatalogTraitsReconciliation;
     models: readonly ModelCatalogEntryView[];
+}
+
+export interface ModelCatalogPriceChangeSummary {
+    model: string;
+    tier: 'standard' | 'priority';
+    summary: string;
+}
+
+export interface ModelCatalogCapabilityChangeSummary {
+    model: string;
+    summary: string;
+    fields: readonly string[];
+}
+
+/** POST /api/model-catalog/refresh (owner only): manual upstream price & capability refresh */
+export interface ModelCatalogRefreshResponse {
+    outcome: 'ok' | 'failed' | 'busy';
+    dryRun: boolean;
+    priceTableVersion: string;
+    catalogVersion: string;
+    pricesApplied: number;
+    pricesSkipped: number;
+    capabilitiesApplied: number;
+    capabilitiesSkipped: number;
+    priceChanges: readonly ModelCatalogPriceChangeSummary[];
+    capabilityChanges: readonly ModelCatalogCapabilityChangeSummary[];
+    warnings: readonly string[];
+    errors: readonly string[];
 }

@@ -26,10 +26,7 @@ import './settingsAuditDTO.js';
 import './contextExclusionDTO.js';
 import './replyMetricDTO.js';
 import './modelPriceDTO.js';
-import './priceChangeProposalDTO.js';
-import './priceWatchRunDTO.js';
 import './modelCatalogDTO.js';
-import './modelCapabilityProposalDTO.js';
 import { getBlob } from "../util.js";
 import { addAsyncFileSaveTask, removeAsyncFileSaveTask, findFirstMessageIdByContinuation } from '../state.js';
 import {
@@ -39,7 +36,7 @@ import {
     listMessageMediaForMessages,
     replaceMessageMedia,
 } from './queries/message-media-queries.js';
-import { backfillAnimationMediaKind, backfillCatalogCapabilities, backfillCatalogLabels, backfillCatalogProvenance, backfillCatalogSeedsOnly, backfillCatalogSuperseded, backfillGptImagePrice, backfillNeonMenuSwap, backfillPanelRegistry, ensureCapabilityProposalIndexes, ensureModelPriceIndexes, runSchemaMigrations } from './schema-migrations.js';
+import { backfillAnimationMediaKind, backfillCatalogCapabilities, backfillCatalogLabels, backfillCatalogProvenance, backfillCatalogSeedsOnly, backfillCatalogSuperseded, backfillGptImagePrice, backfillNeonMenuSwap, backfillPanelRegistry, runSchemaMigrations } from './schema-migrations.js';
 
 // sync database (the imports above ensure every table is registered before sync)
 // Exported so callers can await schema readiness instead of racing the migration;
@@ -51,9 +48,6 @@ import { backfillAnimationMediaKind, backfillCatalogCapabilities, backfillCatalo
 export const dbReady = enableWriteAheadLog()
     .then(() => runSchemaMigrations())
     .then(() => sequelize.sync())
-    // Partial unique indexes for pending proposals; the DTOs created the tables above
-    .then(() => ensureModelPriceIndexes())
-    .then(() => ensureCapabilityProposalIndexes())
     // The relay-only GPT image price row: existing databases have no seed row for it
     .then(() => backfillGptImagePrice())
     // One-off: the first catalog watch auto-added old models; keep the seeded menu

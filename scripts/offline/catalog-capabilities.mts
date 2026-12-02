@@ -33,7 +33,6 @@ const { capabilitySeedIds, capabilitySeedOf } = await import('../../src/config/m
 const { seedModelCatalogEntries } = await import('../../src/config/model-catalog.js');
 const {
     compileCapabilityObservations,
-    compileTrafficContradictions,
     diffCapabilityCandidates,
 } = await import('../../src/services/capability-catalog-compile.js');
 const {
@@ -626,8 +625,8 @@ results.push(
         const compiled = compileOf();
         const diff = diffCapabilityCandidates(compiled.candidates, seedModelCatalogEntries(), { now: NOW });
         expect(
-            diff.drafts.length === 0,
-            `no draft (got ${diff.drafts.map((draft) => `${draft.model}:${draft.changes.map((change) => change.field).join('+')}`).join(', ')})`
+            diff.changes.length === 0,
+            `no draft (got ${diff.changes.map((draft) => `${draft.model}:${draft.changes.map((change) => change.field).join('+')}`).join(', ')})`
         );
         expect(diff.warnings.length === 0, `no warning (got ${diff.warnings.join(' / ')})`);
     })
@@ -642,8 +641,8 @@ results.push(
                 : entry
         );
         const diff = diffCapabilityCandidates(compiled.candidates, entries, { now: NOW });
-        expect(diff.drafts.length === 1, `exactly one draft (got ${diff.drafts.length}: ${diff.drafts.map((draft) => draft.model).join(', ')})`);
-        const draft = diff.drafts[0];
+        expect(diff.changes.length === 1, `exactly one draft (got ${diff.changes.length}: ${diff.changes.map((draft) => draft.model).join(', ')})`);
+        const draft = diff.changes[0];
         if (draft === undefined) throw new Error('no draft');
         expect(draft.model === 'grok-4.7', `the draft is grok-4.7 (got ${draft.model})`);
         expect(
@@ -663,13 +662,13 @@ results.push(
         const hydrogen = requireCandidate(compiled, 'gemini-4-hydrogen');
         const seed = seedModelCatalogEntries();
         const diff = diffCapabilityCandidates([hydrogen], seed, { now: NOW });
-        expect(diff.drafts.length === 0, `no draft (got ${diff.drafts.length})`);
+        expect(diff.changes.length === 0, `no draft (got ${diff.changes.length})`);
         expect(diff.warnings.length === 0, 'no warnings either');
         const unchanged: CapabilityCandidate = {
             ...hydrogen,
             patch: { contextTokens: 1_048_576, tools: true, kind: 'chat' },
         };
-        expect(diffCapabilityCandidates([unchanged], seed, { now: NOW }).drafts.length === 0, 'equal values never draft');
+        expect(diffCapabilityCandidates([unchanged], seed, { now: NOW }).changes.length === 0, 'equal values never draft');
     })
 );
 
@@ -688,8 +687,8 @@ results.push(
             contextTokens: 2_000_000,
         });
         const diff = diffCapabilityCandidates([candidate], [current], { now: NOW });
-        expect(diff.drafts.length === 1, 'the change is drafted');
-        const draft = diff.drafts[0];
+        expect(diff.changes.length === 1, 'the change is drafted');
+        const draft = diff.changes[0];
         if (draft === undefined) throw new Error('no draft');
         expect(draft.payload.contextTokens === 2_000_000, 'the asserted limit is replaced');
         expect(draft.payload.toolsMixing === 'allowed', 'toolsMixing is never proposed away');
@@ -729,8 +728,8 @@ results.push(
             },
         };
         const diff = diffCapabilityCandidates([patchOf('gpt-6-luna', { contextTokens: 1_050_000 })], [current], { now: NOW });
-        expect(diff.drafts.length === 1, 'the asserted limit drafts');
-        const draft = diff.drafts[0];
+        expect(diff.changes.length === 1, 'the asserted limit drafts');
+        const draft = diff.changes[0];
         if (draft === undefined) throw new Error('no draft');
         expect(draft.payload.schema === 1, 'the payload is schema 1');
         expect(draft.payload.contextTokens === 1_050_000, 'the asserted limit is written');
@@ -739,7 +738,7 @@ results.push(
 );
 
 results.push(
-    await runCase('risk controls: retired rows, auto-added rows and unknown rows are not drafted', async () => {
+    await runCase('risk controls: retired rows and unknown rows are skipped', async () => {
         const compiled = compileOf();
         const disabled = seedModelCatalogEntries().map((entry) =>
             entry.id === 'gemini-4-hydrogen' ? { ...entry, enabled: false } : entry
@@ -749,32 +748,27 @@ results.push(
             disabled,
             { now: NOW }
         );
-        expect(disabledDiff.drafts.length === 0, 'a disabled row is never proposed');
-        const addedDiff = diffCapabilityCandidates([patchOf('gemini-4-hydrogen', { contextTokens: 999 })], seedModelCatalogEntries(), {
-            now: NOW,
-            justAddedModels: ['gemini-4-hydrogen'],
-        });
-        expect(addedDiff.drafts.length === 0, 'a just auto-added row waits a run');
+        expect(disabledDiff.changes.length === 0, 'a disabled row is never updated');
         const unknownDiff = diffCapabilityCandidates([patchOf('no-such-model', { tools: false })], seedModelCatalogEntries(), {
             now: NOW,
         });
-        expect(unknownDiff.drafts.length === 0, 'a candidate that is not a catalog row is skipped');
+        expect(unknownDiff.changes.length === 0, 'a candidate that is not a catalog row is skipped');
         const seedOnly = candidateOf(compiled, 'gemini-nano-banana-2.1');
         if (seedOnly === undefined) throw new Error('no nano-banana candidate');
         expect(candidateOf(compiled, 'gemini-3.8-flash') !== undefined, 'a seed-only id still gets a candidate');
         expect(
-            diffCapabilityCandidates([seedOnly], seedModelCatalogEntries(), { now: NOW }).drafts.length === 0,
+            diffCapabilityCandidates([seedOnly], seedModelCatalogEntries(), { now: NOW }).changes.length === 0,
             'a candidate with no catalog row has nothing to write'
         );
     })
 );
 
 results.push(
-    await runCase('risk controls: at most eight proposals per run', async () => {
+    await runCase('risk controls: optional maxChanges cap truncates and warns', async () => {
         const entries = seedModelCatalogEntries().slice(0, 10);
         const candidates = entries.map((entry, index) => patchOf(entry.id, { contextTokens: index + 1 }));
-        const diff = diffCapabilityCandidates(candidates, seedModelCatalogEntries(), { now: NOW });
-        expect(diff.drafts.length === 8, `the cap holds (got ${diff.drafts.length})`);
+        const diff = diffCapabilityCandidates(candidates, seedModelCatalogEntries(), { now: NOW, maxChanges: 8 });
+        expect(diff.changes.length === 8, `the cap holds (got ${diff.changes.length})`);
         expect(
             diff.warnings.some((warning) => warning.includes('上限')),
             `the truncation is warned about (got ${diff.warnings.join(' / ')})`
@@ -790,7 +784,7 @@ results.push(
         const manualDiff = diffCapabilityCandidates([patchOf('gemini-4-hydrogen', { contextTokens: 999 })], [manualRow], {
             now: NOW,
         });
-        expect(manualDiff.drafts.length === 0, 'a manual row is not drafted');
+        expect(manualDiff.changes.length === 0, 'a manual row is not drafted');
         expect(
             manualDiff.warnings.some((warning) => warning.includes('上游与本地覆盖不一致')),
             'the inconsistency is logged'
@@ -808,8 +802,8 @@ results.push(
             [probeReasoning],
             { now: NOW }
         );
-        expect(mixedDiff.drafts.length === 1, 'the non-reasoning field still drafts');
-        const draft = mixedDiff.drafts[0];
+        expect(mixedDiff.changes.length === 1, 'the non-reasoning field still drafts');
+        const draft = mixedDiff.changes[0];
         if (draft === undefined) throw new Error('no draft');
         expect(
             JSON.stringify(draft.changes.map((change) => change.field)) === '["contextTokens"]',
@@ -833,7 +827,7 @@ results.push(
             [officialRow],
             { now: NOW }
         );
-        expect(officialDiff.drafts.length === 0, 'an official row is not drafted (design §2.1: official = 人工 seed, 不进巡检)');
+        expect(officialDiff.changes.length === 0, 'an official row is not drafted (design §2.1: official = 人工 seed, 不进巡检)');
         expect(
             officialDiff.warnings.some(
                 (warning) => warning.includes('官方文档') && warning.includes('上游与本地覆盖不一致')
@@ -910,12 +904,12 @@ results.push(
             [entry],
             { now: NOW, currentLaneFingerprints: { gemini: 'vertex@old' } }
         );
-        expect(sameLaneDiff.drafts.length === 1, 'unblocked field still drafts');
+        expect(sameLaneDiff.changes.length === 1, 'unblocked field still drafts');
         expect(
-            JSON.stringify(sameLaneDiff.drafts[0]?.payload.reasoning?.efforts) === '["low","medium","high","xhigh"]',
+            JSON.stringify(sameLaneDiff.changes[0]?.payload.reasoning?.efforts) === '["low","medium","high","xhigh"]',
             'matching-lane probe efforts stay protected'
         );
-        expect(sameLaneDiff.drafts[0]?.payload.reasoning?.defaultEffort === 'medium', 'code-sourced defaultEffort updates');
+        expect(sameLaneDiff.changes[0]?.payload.reasoning?.defaultEffort === 'medium', 'code-sourced defaultEffort updates');
 
         const changedLaneDiff = diffCapabilityCandidates(
             [patchOf('gemini-4-hydrogen', { reasoning: { efforts: ['low', 'medium'] } })],
@@ -923,72 +917,13 @@ results.push(
             { now: NOW, currentLaneFingerprints: { gemini: 'vertex@new' } }
         );
         expect(
-            JSON.stringify(changedLaneDiff.drafts[0]?.payload.reasoning?.efforts) === '["low","medium"]',
+            JSON.stringify(changedLaneDiff.changes[0]?.payload.reasoning?.efforts) === '["low","medium"]',
             'lane change unfreezes probe efforts'
         );
         expect(
             changedLaneDiff.warnings.some((warning) => warning.includes('通道指纹已变更')),
             `lane drift emits warning (got ${JSON.stringify(changedLaneDiff.warnings)})`
         );
-    })
-);
-
-results.push(
-    await runCase('compileTrafficContradictions emits traffic drafts and protects manual fields', async () => {
-        const hydrogen = entryOf('gemini-4-hydrogen');
-        const claude = entryOf('claude-sonnet-5-5', {
-            capabilities: {
-                ...requireSeedCapabilities('claude-sonnet-5-5'),
-                provenance: { outputTokens: { source: 'manual', checkedOn: '2026-11-13' } },
-            },
-        });
-        const contradiction = compileTrafficContradictions(
-            [
-                {
-                    id: 1,
-                    model: 'gemini-4-hydrogen',
-                    platform: 'gemini',
-                    route: null,
-                    catalogVersion: 'v1',
-                    startedAt: NOW,
-                    thinkingEffortSent: 'xhigh',
-                    capabilityEvents: [
-                        { kind: 'effort_rejected', effort: 'xhigh', fallback: 'high' },
-                        { kind: 'tools_rejected' },
-                        { kind: 'media_rejected', modality: 'video' },
-                        { kind: 'output_truncated', limit: 65_536 },
-                    ],
-                },
-                {
-                    id: 2,
-                    model: 'claude-sonnet-5-5',
-                    platform: 'anthropic',
-                    route: null,
-                    catalogVersion: 'v1',
-                    startedAt: NOW,
-                    thinkingEffortSent: null,
-                    capabilityEvents: [{ kind: 'max_tokens_downgraded', from: 128_000, to: 16_000 }],
-                },
-            ],
-            [hydrogen, claude],
-            { now: NOW, currentLaneFingerprints: { gemini: 'vertex@live' } }
-        );
-        expect(contradiction.drafts.length === 1, `only non-manual contradiction drafts (got ${contradiction.drafts.length})`);
-        const draft = contradiction.drafts[0];
-        expect(draft?.model === 'gemini-4-hydrogen', 'gemini draft built');
-        expect(
-            JSON.stringify(draft?.payload.reasoning?.efforts) === '["low","medium","high"]',
-            `rejected effort removed (got ${JSON.stringify(draft?.payload.reasoning?.efforts)})`
-        );
-        expect(draft?.payload.toolsMixing === 'denied', 'gemini tools rejection proposes toolsMixing=denied');
-        expect(
-            draft?.payload.modalities?.input?.includes('video') === false,
-            'rejected media modality removed from input'
-        );
-        expect(draft?.payload.provenance?.['reasoning.efforts']?.source === 'traffic', 'traffic provenance recorded');
-        expect(draft?.payload.laneFingerprints?.gemini === 'vertex@live', 'live lane captured');
-        expect(contradiction.warnings.some((warning) => warning.includes('被截断')), 'truncation produces a warning');
-        expect(contradiction.warnings.some((warning) => warning.includes('max_tokens 降级')), 'manual outputTokens still warns');
     })
 );
 

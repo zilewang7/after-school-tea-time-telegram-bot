@@ -25,6 +25,7 @@ import type {
     IssueStatus,
     LinkSpliceResponse,
     MeResponse,
+    ModelCatalogRefreshResponse,
     ModelCatalogResponse,
     ModelView,
     PromptTemplateCreateRequest,
@@ -185,12 +186,19 @@ export const createApi = (initData: string) => {
     const requestPublic = createPublicRequester();
     return {
         getHealth: (signal?: AbortSignal) => request<HealthResponse>({ method: 'GET', path: '/api/health', signal }),
-        // Owner only; read-only model catalog with normalized capabilities and the pending count
+        // Owner only; model catalog with normalized capabilities and reconciliation table
         getModelCatalog: (includeDisabled: boolean, signal?: AbortSignal) =>
             request<ModelCatalogResponse>({
                 method: 'GET',
                 path: includeDisabled ? '/api/model-catalog?includeDisabled=1' : '/api/model-catalog',
                 signal,
+            }),
+        // Owner only; fetch upstream prices and capabilities and apply directly (or dry-run)
+        refreshModelCatalog: (options?: { dryRun?: boolean }) =>
+            request<ModelCatalogRefreshResponse>({
+                method: 'POST',
+                path: '/api/model-catalog/refresh',
+                body: options ?? {},
             }),
         getWebConfig: (signal?: AbortSignal) =>
             requestPublic<WebConfigResponse>({ method: 'GET', path: '/api/public/web-config', signal }),

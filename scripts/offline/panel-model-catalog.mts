@@ -32,12 +32,13 @@ delete process.env.ALLOWED_CHAT_IDS;
 await setupOfflineDb();
 
 const catalogService = await import('../../src/services/model-catalog-service.js');
-const capabilityService = await import('../../src/services/model-capability-service.js');
+const refreshService = await import('../../src/services/catalog-refresh-service.js');
 const catalogConfig = await import('../../src/config/model-catalog.js');
-const capabilitiesConfig = await import('../../src/config/model-capabilities.js');
 const { createPanelApp } = await import('../../src/panel/app.js');
 const { ModelCatalogEntryRow } = await import('../../src/db/modelCatalogDTO.js');
-const { ModelCapabilityProposal } = await import('../../src/db/modelCapabilityProposalDTO.js');
+const { ModelPriceEntry } = await import('../../src/db/modelPriceDTO.js');
+const priceService = await import('../../src/services/model-price-service.js');
+const pricingConfig = await import('../../src/config/model-pricing.js');
 
 type MembershipLookup = import('../../src/panel/access/membership.js').MembershipLookup;
 type PanelApp = ReturnType<typeof createPanelApp>;
@@ -67,10 +68,19 @@ const authDate = Math.floor(nowMs / 1000);
 
 const initDataFor = (user: InitDataUserInput): string => signInitData({ botToken: BOT_TOKEN, user, authDate });
 
-const call = async (path: string, user: InitDataUserInput | null): Promise<Response> => {
+const call = async (
+    path: string,
+    user: InitDataUserInput | null,
+    options: { readonly method?: 'GET' | 'POST'; readonly body?: string } = {}
+): Promise<Response> => {
     const headers = new Headers();
     if (user !== null) headers.set('X-Init-Data', initDataFor(user));
-    return app.request(path, { method: 'GET', headers });
+    if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+    return app.request(path, {
+        method: options.method ?? 'GET',
+        headers,
+        ...(options.body === undefined ? {} : { body: options.body }),
+    });
 };
 
 const jsonOf = async (response: Response): Promise<Record<string, unknown>> => {
@@ -101,10 +111,11 @@ const modelsOf = (body: Record<string, unknown>): readonly Record<string, unknow
 const modelById = (body: Record<string, unknown>, id: string): Record<string, unknown> | null =>
     modelsOf(body).find((entry) => entry['id'] === id) ?? null;
 
-/** Put the scratch catalog and proposals back to the seeded state */
+/** Put the scratch catalog and prices back to the seeded state */
 const reseed = async (): Promise<void> => {
-    await ModelCapabilityProposal.destroy({ where: {} });
     await ModelCatalogEntryRow.destroy({ where: {} });
+    await ModelPriceEntry.destroy({ where: {} });
+    await priceService.loadModelPrices();
     await catalogService.loadModelCatalog();
 };
 
@@ -149,20 +160,19 @@ const runAuthCases = async (): Promise<void> => {
 // ---------------------------------------------------------------------------
 
 const runShapeCases = async (): Promise<void> => {
-    results.push(await runCase('shape: the owner gets the catalog version, pending count and every enabled row', async () => {
+    results.push(await runCase('shape: the owner gets the catalog version and every enabled row', async () => {
         await reseed();
         const response = await catalogOf();
         expect(response.status === 200, `200 (got ${response.status})`);
         const body = await jsonOf(response);
         expect(typeof body['catalogVersion'] === 'string' && String(body['catalogVersion']) !== '', 'catalogVersion is a non-empty string');
-        expect(typeof body['pendingProposals'] === 'number', 'pendingProposals is a number');
+        expect(!('pendingProposals' in body), 'pendingProposals removed');
         const rows = await catalogService.listCatalogRows();
         const enabled = rows.filter((row) => row.enabled);
         expect(modelsOf(body).length === enabled.length, `every enabled row (got ${modelsOf(body).length}, expected ${enabled.length})`);
         expect(modelsOf(body).every((entry) => entry['enabled'] === true), 'the default view has no disabled row');
         expect(new Set(modelsOf(body).map((entry) => String(entry['id']))).size === modelsOf(body).length, 'ids are unique');
         expect(body['catalogVersion'] === catalogConfig.modelCatalogVersion(), 'catalogVersion is the in-memory content hash');
-        expect(body['pendingProposals'] === (await capabilityService.countPendingCapabilityProposals()), 'pending count is the service count');
     }));
 
     results.push(await runCase('shape: a row carries the documented fields and normalized capabilities', async () => {
@@ -197,21 +207,34 @@ const runShapeCases = async (): Promise<void> => {
 
     results.push(await runCase('normalization: a schema-less row is answered in the normalized legacy shape', async () => {
         await reseed();
-        await writeCapabilities('gemini-4-carbon', {
-            kind: 'chat',
-            vision: true,
-            imageOutput: false,
-            tools: true,
-            reasoningEffort: ['low', 'bogus', 'high'],
-            contextTokens: 4096,
-            outputTokens: null,
-            apiKey: 'must-not-leak',
+        const now = new Date();
+        await ModelCatalogEntryRow.create({
+            id: 'legacy-custom-model',
+            label: 'Legacy Custom Model',
+            enabled: 1,
+            capabilities: JSON.stringify({
+                kind: 'chat',
+                vision: true,
+                imageOutput: false,
+                tools: true,
+                reasoningEffort: ['low', 'bogus', 'high'],
+                contextTokens: 4096,
+                outputTokens: null,
+                apiKey: 'must-not-leak',
+            }),
+            platform: 'openai',
+            source: 'models-dev',
+            checkedOn: '2026-11-13',
+            confidence: 'medium',
+            createdAt: now,
+            updatedAt: now,
         });
+        await catalogService.loadModelCatalog();
         const body = await jsonOf(await catalogOf());
-        const carbon = modelById(body, 'gemini-4-carbon');
-        expect(carbon !== null, 'carbon is listed');
-        if (carbon === null) return;
-        const capabilities = carbon['capabilities'];
+        const custom = modelById(body, 'legacy-custom-model');
+        expect(custom !== null, 'legacy custom row is listed');
+        if (custom === null) return;
+        const capabilities = custom['capabilities'];
         expect(typeof capabilities === 'object' && capabilities !== null, 'capabilities present');
         if (typeof capabilities !== 'object' || capabilities === null) return;
         const stats = Object.fromEntries(Object.entries(capabilities));
@@ -229,9 +252,13 @@ const runShapeCases = async (): Promise<void> => {
         const reasoning = current['reasoning'];
         const nextReasoning =
             typeof reasoning === 'object' && reasoning !== null
-                ? { ...Object.fromEntries(Object.entries(reasoning)), efforts: ['low', 'bogus', 'high'] }
-                : { supported: true, efforts: ['low', 'bogus', 'high'] };
-        await writeCapabilities('gemini-4-hydrogen', { ...current, reasoning: nextReasoning });
+                ? { ...Object.fromEntries(Object.entries(reasoning)), efforts: ['low', 'bogus', 'high'], source: 'manual' }
+                : { supported: true, efforts: ['low', 'bogus', 'high'], source: 'manual' };
+        await writeCapabilities('gemini-4-hydrogen', {
+            ...current,
+            reasoning: nextReasoning,
+            provenance: { 'reasoning.efforts': { source: 'manual', checkedOn: '2026-12-01' } },
+        });
         const body = await jsonOf(await catalogOf());
         const hydrogen = modelById(body, 'gemini-4-hydrogen');
         const capabilities = hydrogen?.['capabilities'];
@@ -294,35 +321,75 @@ const runVisibilityCases = async (): Promise<void> => {
 };
 
 // ---------------------------------------------------------------------------
-// 4. Pending capability proposals
+// 4. Manual refresh (POST /api/model-catalog/refresh) and reconciliation
 // ---------------------------------------------------------------------------
 
-const runPendingCases = async (): Promise<void> => {
-    results.push(await runCase('pendingProposals: reflects the approval queue', async () => {
+const runRefreshAndReconciliationCases = async (): Promise<void> => {
+    results.push(await runCase('refresh: unauthenticated gets 401 and non-owner gets 403', async () => {
+        const anon = await call('/api/model-catalog/refresh', null, { method: 'POST', body: '{}' });
+        expect(anon.status === 401, `401 (got ${anon.status})`);
+        const nonOwner = await call('/api/model-catalog/refresh', ALICE, { method: 'POST', body: '{}' });
+        expect(nonOwner.status === 403, `403 (got ${nonOwner.status})`);
+        expect((await errorCodeOf(nonOwner)) === 'forbidden', 'forbidden for non-owner');
+        const badBody = await call('/api/model-catalog/refresh', OWNER, {
+            method: 'POST',
+            body: JSON.stringify({ dryRun: 'yes' }),
+        });
+        expect(badBody.status === 400, `400 on invalid dryRun (got ${badBody.status})`);
+    }));
+
+    results.push(await runCase('refresh: owner dryRun previews and direct apply updates price and capability', async () => {
         await reseed();
-        const current = await capabilitiesConfig.normalizeModelCapabilities(await capabilitiesOfModel('gemini-4-carbon')).capabilities;
-        const firstId = await capabilityService.upsertCapabilityProposal({
-            model: 'gemini-4-carbon',
-            payload: { ...current, schema: 1 },
-            baseline: current,
-            note: 'offline test proposal',
-            checkedOn: '2026-11-13',
+        const updatedToml = `schema = 2
+
+[cost.text.input]
+price = 0.25
+cache = { read = 0.025 }
+
+[cost.text.output]
+price = 1.25
+
+[capabilities]
+tools = { supported = true }
+reasoning = { supported = true, effort = ["low", "medium"] }
+`;
+        refreshService.setCatalogRefreshFetcher(async (url) => {
+            if (url.endsWith('/openai/models/gpt-6-luna.toml')) {
+                return { status: 200, body: updatedToml };
+            }
+            return { status: 200, body: url.endsWith('.toml') ? '' : '{}' };
         });
-        const secondId = await capabilityService.upsertCapabilityProposal({
-            model: 'gemini-4-hydrogen',
-            payload: { ...current, schema: 1 },
-            baseline: current,
-            note: 'offline test proposal',
-            checkedOn: '2026-11-13',
-        });
-        const withTwo = await jsonOf(await catalogOf());
-        expect(withTwo['pendingProposals'] === 2, `two pending (got ${String(withTwo['pendingProposals'])})`);
-        await capabilityService.rejectCapabilityProposals([firstId], OWNER_ID);
-        const withOne = await jsonOf(await catalogOf());
-        expect(withOne['pendingProposals'] === 1, `one pending after a rejection (got ${String(withOne['pendingProposals'])})`);
-        await capabilityService.rejectCapabilityProposals([secondId], OWNER_ID);
-        const withNone = await jsonOf(await catalogOf());
-        expect(withNone['pendingProposals'] === 0, 'zero after the second rejection');
+        try {
+            const dryResp = await call('/api/model-catalog/refresh', OWNER, {
+                method: 'POST',
+                body: JSON.stringify({ dryRun: true }),
+            });
+            expect(dryResp.status === 200, `dryRun 200 (got ${dryResp.status})`);
+            const dry = await jsonOf(dryResp);
+            expect(dry['outcome'] === 'ok' && dry['dryRun'] === true, 'dryRun ok');
+            expect(dry['pricesApplied'] === 0 && dry['capabilitiesApplied'] === 0, 'dryRun writes nothing');
+            expect(Array.isArray(dry['priceChanges']) && dry['priceChanges'].length === 1, 'dryRun previews 1 price change');
+            expect(Array.isArray(dry['capabilityChanges']) && dry['capabilityChanges'].length === 1, 'dryRun previews 1 capability change');
+            expect(pricingConfig.findModelPrice('gpt-6-luna')?.inputPerM === 0.1, 'dryRun leaves price untouched');
+
+            const applyResp = await call('/api/model-catalog/refresh', OWNER, {
+                method: 'POST',
+                body: '{}',
+            });
+            expect(applyResp.status === 200, `apply 200 (got ${applyResp.status})`);
+            const applied = await jsonOf(applyResp);
+            expect(applied['outcome'] === 'ok' && applied['dryRun'] === false, 'apply ok');
+            expect(applied['pricesApplied'] === 1, `1 price applied (got ${String(applied['pricesApplied'])})`);
+            expect(applied['capabilitiesApplied'] === 1, `1 capability applied (got ${String(applied['capabilitiesApplied'])})`);
+            expect(pricingConfig.findModelPrice('gpt-6-luna')?.inputPerM === 0.25, 'price updated in memory');
+            const luna = await catalogService.findCatalogRow('gpt-6-luna');
+            expect(
+                JSON.stringify(luna?.capabilities.reasoning?.efforts) === JSON.stringify(['low', 'medium']),
+                `capability updated in DB (got ${JSON.stringify(luna?.capabilities.reasoning?.efforts)})`
+            );
+        } finally {
+            refreshService.setCatalogRefreshFetcher(null);
+        }
     }));
 
     results.push(await runCase('reconciliation table and field-level provenance are returned in /api/model-catalog', async () => {
@@ -356,7 +423,7 @@ const runPendingCases = async (): Promise<void> => {
 await runAuthCases();
 await runShapeCases();
 await runVisibilityCases();
-await runPendingCases();
+await runRefreshAndReconciliationCases();
 
 await reseed();
 reportResults(results);

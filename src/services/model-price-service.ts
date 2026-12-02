@@ -1,22 +1,18 @@
 /**
- * Price table storage and lifecycle (pricing design 2026-1113-1150).
+ * Price table storage and lifecycle (Phase 1.1 Sub-design B: R1 seed sync +
+ * owner manual refresh).
  *
  * The table lives in SQLite (`model_price_entries`), rows are append-only and
- * carry exclusive UTC windows. This service is the only writer: it seeds a
- * fresh database from the built-in rows, loads the registry `src/config/
- * model-pricing.ts` reads, records watcher proposals and applies the ones the
- * owner approves. Every write is audited in settings_audit with scope
- * 'pricing' (one row per model·tier), so the panel's audit page shows who
- * changed what and when.
- *
- * Nothing here talks to the network: the watcher passes in proposals and the
- * approval command passes in ids.
+ * carry exclusive UTC windows. On startup `loadModelPrices()` idempotently
+ * syncs the code seed (`src/config/model-pricing.ts`) into SQLite without
+ * overwriting historical billing windows or fresher manual-refresh rows.
+ * On-demand manual refreshes write through `applyPriceEntries()`, keeping
+ * windows disjoint and auditing every change in `settings_audit` (scope
+ * 'pricing').
  */
-import { Op, QueryTypes, type Transaction } from '@sequelize/core';
+import { QueryTypes, type Transaction } from '@sequelize/core';
 import { sequelize } from '../db/config.js';
 import { ModelPriceEntry, isPriceConfidence, isPriceSource } from '../db/modelPriceDTO.js';
-import { PriceChangeProposal } from '../db/priceChangeProposalDTO.js';
-import { PriceWatchRun } from '../db/priceWatchRunDTO.js';
 import { writeSettingsAudit } from '../db/queries/settings-audit.js';
 import { isJsonObject } from '../shared/json-object.js';
 import {
@@ -26,32 +22,9 @@ import {
     seedPriceEntries,
     setPriceEntries,
     type PriceEntry,
-    type PriceConfidence,
     type PriceSource,
     type PriceTier,
 } from '../config/model-pricing.js';
-import type { ProposalDraft } from './price-catalog-types.js';
-
-/** Pending proposals are re-reminded after this interval without an owner decision */
-const REMINDER_INTERVAL_MS = 3 * 24 * 3600 * 1000;
-
-/** A proposal as the approval UI sees it (payload already parsed) */
-export interface PriceProposalView {
-    readonly id: number;
-    readonly kind: 'update' | 'new_model' | 'expiry';
-    readonly model: string;
-    readonly tier: PriceTier;
-    readonly effectiveFrom: Date;
-    readonly effectiveTo: Date | null;
-    readonly payload: PriceEntry;
-    readonly baseline: PriceEntry | null;
-    readonly detectedAt: Date;
-    readonly status: string;
-    readonly runId: number | null;
-    readonly messageId: number | null;
-    readonly lastNotifiedAt: Date | null;
-    readonly note: string | null;
-}
 
 /** One price origin the panel shows, with the newest date it was checked */
 export interface PriceSourceMeta {
@@ -69,7 +42,7 @@ export interface NextPriceChange {
     readonly summary: string;
 }
 
-/** Metadata the panel and the approval message read */
+/** Metadata the panel and `/pricing status` read */
 export interface PriceTableMeta {
     readonly version: string;
     /** The oldest checkedOn in the table; null for an empty table */
@@ -78,23 +51,15 @@ export interface PriceTableMeta {
     readonly nextChanges: readonly NextPriceChange[];
     /** Models seen in the last 30 days of replies that still have no row */
     readonly unpricedModels: readonly string[];
-    readonly pendingProposals: number;
 }
 
-/** Process status of the watcher, for /api/status and `/pricing status` */
-export interface PriceWatchStatus {
-    readonly version: string;
-    readonly lastRunAt: string | null;
-    readonly lastOutcome: string | null;
-    readonly lastError: string | null;
-    readonly pendingProposals: number;
-    readonly lastCapabilityProposals: number;
-    readonly lastWarnings: readonly string[];
+export interface LoadModelPricesOptions {
+    /** Override seed rows in tests */
+    readonly seedEntries?: readonly PriceEntry[];
 }
 
-export interface ApplyProposalsResult {
+export interface ApplyPriceEntriesResult {
     readonly applied: number;
-    readonly skipped: number;
 }
 
 const OPEN_END = Number.POSITIVE_INFINITY;
@@ -102,10 +67,7 @@ const OPEN_END = Number.POSITIVE_INFINITY;
 const isoOrNull = (date: Date | null | undefined): string | null =>
     date === undefined || date === null ? null : date.toISOString();
 
-/** Narrow a stored source/confidence string; unknown values degrade, never guess */
-const readSource = (value: string): PriceSource => (isPriceSource(value) ? value : 'manual');
-const readConfidence = (value: string): PriceConfidence =>
-    isPriceConfidence(value) ? value : 'low';
+const isSeedOwnedSource = (source: string): boolean => source === 'manual' || source === 'seed';
 
 const entryOfRow = (row: ModelPriceEntry): PriceEntry => ({
     model: row.model,
@@ -169,70 +131,6 @@ const serializeEntry = (entry: PriceEntry): string =>
         effectiveTo: isoOrNull(entry.effectiveTo),
     });
 
-const deserializeEntry = (json: string): PriceEntry => {
-    const raw: unknown = JSON.parse(json);
-    if (!isJsonObject(raw)) throw new Error('a price entry must be an object');
-    const record = raw;
-    const number = (key: string): number => {
-        const value = record[key];
-        if (typeof value !== 'number') throw new Error(`price entry.${key} must be a number`);
-        return value;
-    };
-    const text = (key: string): string => {
-        const value = record[key];
-        if (typeof value !== 'string') throw new Error(`price entry.${key} must be a string`);
-        return value;
-    };
-    const optionalNumber = (key: string): number | undefined => {
-        const value = record[key];
-        return typeof value === 'number' ? value : undefined;
-    };
-    const optionalText = (key: string): string | undefined => {
-        const value = record[key];
-        return typeof value === 'string' ? value : undefined;
-    };
-    const from = new Date(text('effectiveFrom'));
-    const to = optionalText('effectiveTo');
-    return {
-        model: text('model'),
-        tier: text('tier') === 'priority' ? 'priority' : 'standard',
-        inputPerM: number('inputPerM'),
-        cachedInputPerM: number('cachedInputPerM'),
-        outputPerM: number('outputPerM'),
-        ...(optionalNumber('cacheWritePerM') === undefined
-            ? {}
-            : { cacheWritePerM: optionalNumber('cacheWritePerM') }),
-        ...(optionalNumber('imageOutputPerM') === undefined
-            ? {}
-            : { imageOutputPerM: optionalNumber('imageOutputPerM') }),
-        ...(optionalNumber('perImageUsd') === undefined ? {} : { perImageUsd: optionalNumber('perImageUsd') }),
-        effectiveFrom: from,
-        ...(to === undefined ? {} : { effectiveTo: new Date(to) }),
-        source: readSource(text('source')),
-        ...(optionalText('sourceUrl') === undefined ? {} : { sourceUrl: optionalText('sourceUrl') }),
-        checkedOn: text('checkedOn'),
-        confidence: readConfidence(text('confidence')),
-        ...(optionalText('note') === undefined ? {} : { note: optionalText('note') }),
-    };
-};
-
-const proposalViewOf = (row: PriceChangeProposal): PriceProposalView => ({
-    id: row.id,
-    kind: row.kind === 'new_model' ? 'new_model' : row.kind === 'expiry' ? 'expiry' : 'update',
-    model: row.model,
-    tier: row.tier === 'priority' ? 'priority' : 'standard',
-    effectiveFrom: row.effectiveFrom,
-    effectiveTo: row.effectiveTo,
-    payload: deserializeEntry(row.payload),
-    baseline: row.baseline === null ? null : deserializeEntry(row.baseline),
-    detectedAt: row.detectedAt,
-    status: row.status,
-    runId: row.runId,
-    messageId: row.messageId,
-    lastNotifiedAt: row.lastNotifiedAt,
-    note: row.note,
-});
-
 /** pYYYYMMDD-<rows>: stable enough to show, changes whenever the table does */
 const versionOf = (rows: readonly ModelPriceEntry[]): string => {
     if (rows.length === 0) return 'seed';
@@ -266,326 +164,8 @@ const readRows = async (): Promise<ModelPriceEntry[]> =>
         ],
     });
 
-const seedIfEmpty = async (): Promise<void> => {
-    const count = await ModelPriceEntry.count();
-    if (count > 0) return;
-    const rows = seedPriceEntries().map((entry) => rowValuesOf(entry));
-    await ModelPriceEntry.bulkCreate(rows);
-    console.log(`[pricing] seeded ${rows.length} rows into model_price_entries`);
-};
-
 /**
- * Load the table into the in-memory registry. Never throws: on a failure the
- * registry keeps the built-in seed, which is exactly the pre-feature behavior.
- */
-export const loadModelPrices = async (): Promise<void> => {
-    try {
-        await seedIfEmpty();
-        const rows = await readRows();
-        const entries = rows.map(entryOfRow);
-        setPriceEntries(entries, versionOf(rows));
-        loadedSources = sourcesOf(entries);
-        console.log(`[pricing] loaded ${entries.length} rows (${priceTableVersion()})`);
-    } catch (error: unknown) {
-        console.error('[pricing] loading the price table failed, using the built-in rows:', error);
-    }
-};
-
-/** Every row in force, oldest window first (the watcher diffs against it) */
-export const currentPriceRows = async (): Promise<readonly PriceEntry[]> => (await readRows()).map(entryOfRow);
-
-const formatPrice = (price: { inputPerM: number; cachedInputPerM: number; outputPerM: number }): string =>
-    `${price.inputPerM}/${price.cachedInputPerM}/${price.outputPerM}`;
-
-const tierLabel = (tier: PriceTier): string => (tier === 'priority' ? 'priority' : '标准价');
-
-/** Windows starting (or ending) within `days`, with the change in one line */
-export const nextPriceChangesOf = (now: Date, days = 30): readonly NextPriceChange[] => {
-    const until = new Date(now.getTime() + days * 24 * 3600 * 1000);
-    return allCurrentEntries()
-        .flatMap((entry) => {
-            const from = entry.effectiveFrom.getTime();
-            if (from <= now.getTime() || from > until.getTime()) return [];
-            const previous = findPriceAt(entry.model, new Date(from - 1));
-            const before = previous === null ? '未定价' : formatPrice(previous);
-            return [
-                {
-                    model: entry.model,
-                    tier: entry.tier,
-                    at: entry.effectiveFrom.toISOString(),
-                    summary: `${tierLabel(entry.tier)} ${before} → ${formatPrice(entry)}`,
-                },
-            ];
-        })
-        .sort((first, second) => first.at.localeCompare(second.at));
-};
-
-/** Every row of the registry (the watcher's diff and the panel meta use it) */
-export const allCurrentEntries = (): readonly PriceEntry[] => allPriceEntries();
-
-export const countPendingProposals = async (): Promise<number> =>
-    PriceChangeProposal.count({ where: { status: 'pending' } });
-
-const unpricedModelsSince = async (since: Date): Promise<readonly string[]> => {
-    const rows: unknown[] = await sequelize.query(
-        'SELECT DISTINCT model FROM reply_metrics WHERE startedAt >= :since',
-        { replacements: { since }, type: QueryTypes.SELECT }
-    );
-    const seen = rows.flatMap((row) => {
-        const model = isJsonObject(row) ? row.model : undefined;
-        return typeof model === 'string' ? [model] : [];
-    });
-    const now = new Date();
-    return seen
-        .filter((model) => findPriceAt(model, now) === null)
-        .sort((first, second) => first.localeCompare(second));
-};
-
-/** Everything the panel's pricing block shows (one DB round trip for unpriced) */
-export const loadPriceTableMeta = async (now: Date): Promise<PriceTableMeta> => {
-    const entries = allCurrentEntries();
-    const checkedOn =
-        entries.length === 0
-            ? null
-            : entries.reduce(
-                  (oldest, entry) => (entry.checkedOn < oldest ? entry.checkedOn : oldest),
-                  entries[0]!.checkedOn
-              );
-    const [unpricedModels, pendingProposals] = await Promise.all([
-        unpricedModelsSince(new Date(now.getTime() - 30 * 24 * 3600 * 1000)),
-        countPendingProposals(),
-    ]);
-    return {
-        version: priceTableVersion(),
-        checkedOn,
-        sources: loadedSources.length === 0 ? sourcesOf(entries) : loadedSources,
-        nextChanges: nextPriceChangesOf(now),
-        unpricedModels,
-        pendingProposals,
-    };
-};
-
-const parseStoredWarnings = (raw: string | null): readonly string[] => {
-    if (raw === null || raw.trim() === '') return [];
-    try {
-        const parsed: unknown = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return [];
-        return parsed.filter((item): item is string => typeof item === 'string');
-    } catch {
-        return [];
-    }
-};
-
-/** The owner-facing status line (`/pricing status`, /api/status) */
-export const priceWatchStatus = async (): Promise<PriceWatchStatus> => {
-    const [lastRun, pendingProposals] = await Promise.all([
-        PriceWatchRun.findOne({ order: [['startedAt', 'DESC']] }),
-        countPendingProposals(),
-    ]);
-    return {
-        version: priceTableVersion(),
-        lastRunAt: lastRun === null ? null : lastRun.startedAt.toISOString(),
-        lastOutcome: lastRun === null ? null : lastRun.outcome,
-        lastError: lastRun?.error ?? null,
-        pendingProposals,
-        lastCapabilityProposals: lastRun?.capabilityProposals ?? 0,
-        lastWarnings: parseStoredWarnings(lastRun?.warnings ?? null),
-    };
-};
-
-export interface RefreshPriceProposalsOptions {
-    /** Models whose sources compiled on this run; pending rows not re-drafted are withdrawn */
-    readonly evaluatedModels?: ReadonlySet<string>;
-    readonly now?: Date;
-}
-
-const sameOptionalDate = (first: Date | undefined, second: Date | undefined): boolean =>
-    (first?.getTime() ?? null) === (second?.getTime() ?? null);
-
-const sameSemanticPriceEntry = (first: PriceEntry, second: PriceEntry): boolean =>
-    first.model === second.model &&
-    first.tier === second.tier &&
-    first.inputPerM === second.inputPerM &&
-    first.cachedInputPerM === second.cachedInputPerM &&
-    first.cacheWritePerM === second.cacheWritePerM &&
-    first.outputPerM === second.outputPerM &&
-    first.imageOutputPerM === second.imageOutputPerM &&
-    first.perImageUsd === second.perImageUsd &&
-    sameOptionalDate(first.effectiveTo, second.effectiveTo) &&
-    first.source === second.source &&
-    first.sourceUrl === second.sourceUrl &&
-    first.confidence === second.confidence;
-
-const priceProposalUnchanged = (
-    existing: PriceChangeProposal,
-    payload: string,
-    baseline: string | null,
-    draft: ProposalDraft,
-    isCurrentWindow: boolean
-): boolean => {
-    if (existing.payload === payload && existing.baseline === baseline && existing.note === draft.note) {
-        return true;
-    }
-    if (!isCurrentWindow || existing.note !== draft.note) return false;
-    try {
-        const storedPayload = deserializeEntry(existing.payload);
-        if (!sameSemanticPriceEntry(storedPayload, draft.entry)) return false;
-        if (existing.baseline === null && draft.baseline === null) return true;
-        if (existing.baseline === null || draft.baseline === null) return false;
-        const storedBaseline = deserializeEntry(existing.baseline);
-        return (
-            sameSemanticPriceEntry(storedBaseline, draft.baseline) &&
-            storedBaseline.effectiveFrom.getTime() === draft.baseline.effectiveFrom.getTime()
-        );
-    } catch {
-        return false;
-    }
-};
-
-/** Whether a pending price proposal has never been sent or is due for a 3-day reminder */
-export const isPriceProposalDueForNotification = (
-    proposal: Pick<PriceProposalView, 'lastNotifiedAt'>,
-    now: Date = new Date()
-): boolean =>
-    proposal.lastNotifiedAt === null || now.getTime() - proposal.lastNotifiedAt.getTime() >= REMINDER_INTERVAL_MS;
-
-/**
- * Insert or refresh the proposals one watch run produced; returns the pending count.
- * Preserves `detectedAt` and `lastNotifiedAt` when the proposal content is unchanged,
- * and marks pending rows for evaluated models as `withdrawn` when no longer drafted.
- */
-export const createOrRefreshProposals = async (
-    drafts: readonly ProposalDraft[],
-    runId: number | null,
-    options: RefreshPriceProposalsOptions = {}
-): Promise<number> => {
-    const now = options.now ?? new Date();
-    const matchedIds = new Set<number>();
-    for (const draft of drafts) {
-        const payload = serializeEntry(draft.entry);
-        const baseline = draft.baseline === null ? null : serializeEntry(draft.baseline);
-        const isCurrentWindow = draft.entry.effectiveFrom.getTime() <= now.getTime();
-        let existing = await PriceChangeProposal.findOne({
-            where: {
-                kind: draft.kind,
-                model: draft.model,
-                tier: draft.tier,
-                effectiveFrom: draft.entry.effectiveFrom,
-                status: 'pending',
-            },
-        });
-        if (existing === null && isCurrentWindow) {
-            existing = await PriceChangeProposal.findOne({
-                where: {
-                    kind: draft.kind,
-                    model: draft.model,
-                    tier: draft.tier,
-                    effectiveFrom: { [Op.lte]: now },
-                    status: 'pending',
-                },
-                order: [['detectedAt', 'DESC']],
-            });
-        }
-        if (existing === null) {
-            const created = await PriceChangeProposal.create({
-                kind: draft.kind,
-                model: draft.model,
-                tier: draft.tier,
-                effectiveFrom: draft.entry.effectiveFrom,
-                effectiveTo: draft.entry.effectiveTo ?? null,
-                payload,
-                baseline,
-                detectedAt: now,
-                status: 'pending',
-                runId,
-                lastNotifiedAt: null,
-                note: draft.note,
-            });
-            matchedIds.add(created.id);
-        } else {
-            matchedIds.add(existing.id);
-            if (!priceProposalUnchanged(existing, payload, baseline, draft, isCurrentWindow)) {
-                await existing.update({
-                    effectiveFrom: draft.entry.effectiveFrom,
-                    effectiveTo: draft.entry.effectiveTo ?? null,
-                    payload,
-                    baseline,
-                    detectedAt: now,
-                    lastNotifiedAt: null,
-                    runId,
-                    note: draft.note,
-                });
-            }
-        }
-    }
-    if (options.evaluatedModels !== undefined && options.evaluatedModels.size > 0) {
-        const pendingForEvaluated = await PriceChangeProposal.findAll({
-            where: {
-                status: 'pending',
-                model: { [Op.in]: [...options.evaluatedModels] },
-            },
-        });
-        for (const row of pendingForEvaluated) {
-            if (matchedIds.has(row.id)) continue;
-            await row.update({ status: 'withdrawn', decidedAt: now });
-        }
-    }
-    return countPendingProposals();
-};
-
-/** Newest first, pending only */
-export const listPendingProposals = async (): Promise<readonly PriceProposalView[]> => {
-    const rows = await PriceChangeProposal.findAll({
-        where: { status: 'pending' },
-        order: [
-            ['detectedAt', 'DESC'],
-            ['id', 'ASC'],
-        ],
-    });
-    return rows.map(proposalViewOf);
-};
-
-/** Pending proposals carried by one approval message, so bulk buttons only decide that message */
-export const listPendingProposalsByMessageId = async (messageId: number): Promise<readonly PriceProposalView[]> => {
-    const rows = await PriceChangeProposal.findAll({
-        where: { status: 'pending', messageId },
-        order: [
-            ['detectedAt', 'DESC'],
-            ['id', 'ASC'],
-        ],
-    });
-    return rows.map(proposalViewOf);
-};
-
-export const findProposal = async (id: number): Promise<PriceProposalView | null> => {
-    const row = await PriceChangeProposal.findByPk(id);
-    return row === null ? null : proposalViewOf(row);
-};
-
-/** Remember which private message carries each proposal and when it was sent */
-export const attachProposalMessageIds = async (
-    ids: readonly number[],
-    messageId: number,
-    notifiedAt: Date = new Date()
-): Promise<void> => {
-    if (ids.length === 0) return;
-    await PriceChangeProposal.update(
-        { messageId, lastNotifiedAt: notifiedAt },
-        { where: { id: { [Op.in]: [...ids] }, status: 'pending' } }
-    );
-};
-
-/** Pending proposals older than 14 days stop being actionable */
-export const expireStaleProposals = async (now: Date): Promise<number> => {
-    const cutoff = new Date(now.getTime() - 14 * 24 * 3600 * 1000);
-    return PriceChangeProposal.update(
-        { status: 'expired', decidedAt: now },
-        { where: { status: 'pending', detectedAt: { [Op.lt]: cutoff } } }
-    ).then(([affected]) => affected);
-};
-
-/**
- * Write one approved row into the table, keeping the windows disjoint:
+ * Write one row into the table, keeping the windows disjoint:
  * a row starting before it is closed at its start, rows covered by it are
  * removed, a row with the same start is replaced. Runs inside the caller's
  * transaction.
@@ -640,103 +220,274 @@ const applyEntry = async (entry: PriceEntry, transaction: Transaction): Promise<
     await ModelPriceEntry.create(rowValuesOf(entry), { transaction });
 };
 
-/** Apply the owner's approval: write the rows, mark the proposals, audit, reload */
-export const applyProposals = async (
-    ids: readonly number[],
-    actorId: number
-): Promise<ApplyProposalsResult> => {
-    if (ids.length === 0) return { applied: 0, skipped: 0 };
-    const decidedAt = new Date();
-    let applied = 0;
-    await sequelize.transaction(async (transaction) => {
-        const rows = await PriceChangeProposal.findAll({
-            where: { id: { [Op.in]: [...ids] }, status: 'pending' },
-            transaction,
-        });
-        for (const row of rows) {
-            const payload = deserializeEntry(row.payload);
-            if (row.kind !== 'expiry') {
-                await applyEntry(payload, transaction);
+/** Compare stored values against a seed entry without looking at `effectiveTo` */
+const rowDiffersFromSeed = (row: ModelPriceEntry, seed: PriceEntry): boolean => {
+    const target = rowValuesOf(seed);
+    return (
+        row.inputPerM !== target.inputPerM ||
+        row.cachedInputPerM !== target.cachedInputPerM ||
+        row.cacheWritePerM !== target.cacheWritePerM ||
+        row.outputPerM !== target.outputPerM ||
+        row.imageOutputPerM !== target.imageOutputPerM ||
+        row.perImageUsd !== target.perImageUsd ||
+        row.source !== target.source ||
+        row.sourceUrl !== target.sourceUrl ||
+        row.checkedOn !== target.checkedOn ||
+        row.confidence !== target.confidence ||
+        row.note !== target.note
+    );
+};
+
+/** True when a fresher manual-refresh row already covers or supersedes `seed` */
+const shadowedByFresherRefresh = (existingRows: readonly ModelPriceEntry[], seed: PriceEntry): boolean => {
+    const seedFrom = seed.effectiveFrom.getTime();
+    const seedTo = seed.effectiveTo?.getTime() ?? OPEN_END;
+    return existingRows.some((row) => {
+        if (isSeedOwnedSource(row.source)) return false;
+        if (row.checkedOn <= seed.checkedOn) return false;
+        const rowFrom = row.effectiveFrom.getTime();
+        const rowTo = row.effectiveTo?.getTime() ?? OPEN_END;
+        return rowFrom >= seedFrom || (rowFrom < seedTo && seedFrom < rowTo);
+    });
+};
+
+interface SeedPricePlan {
+    readonly bulkInsert: NewPriceRow[];
+    readonly inPlaceUpdates: { readonly row: ModelPriceEntry; readonly seed: PriceEntry }[];
+    readonly applyWindows: PriceEntry[];
+}
+
+const planSeedPriceSync = (
+    seeds: readonly PriceEntry[],
+    existing: readonly ModelPriceEntry[]
+): SeedPricePlan => {
+    const existingByKey = new Map<string, ModelPriceEntry[]>();
+    for (const row of existing) {
+        const key = `${row.model}|${row.tier}`;
+        const list = existingByKey.get(key) ?? [];
+        list.push(row);
+        existingByKey.set(key, list);
+    }
+    const seedsByKey = new Map<string, PriceEntry[]>();
+    for (const entry of seeds) {
+        const key = `${entry.model}|${entry.tier}`;
+        const list = seedsByKey.get(key) ?? [];
+        list.push(entry);
+        seedsByKey.set(key, list);
+    }
+
+    const bulkInsert: NewPriceRow[] = [];
+    const inPlaceUpdates: { readonly row: ModelPriceEntry; readonly seed: PriceEntry }[] = [];
+    const applyWindows: PriceEntry[] = [];
+
+    for (const [key, seedGroup] of seedsByKey) {
+        const sortedSeeds = [...seedGroup].sort(
+            (first, second) => first.effectiveFrom.getTime() - second.effectiveFrom.getTime()
+        );
+        const existingGroup = existingByKey.get(key) ?? [];
+        if (existingGroup.length === 0) {
+            for (const entry of sortedSeeds) bulkInsert.push(rowValuesOf(entry));
+            continue;
+        }
+        for (const seed of sortedSeeds) {
+            const exact = existingGroup.find(
+                (row) => row.effectiveFrom.getTime() === seed.effectiveFrom.getTime()
+            );
+            if (exact !== undefined) {
+                if (isSeedOwnedSource(exact.source)) {
+                    if (seed.checkedOn >= exact.checkedOn && rowDiffersFromSeed(exact, seed)) {
+                        inPlaceUpdates.push({ row: exact, seed });
+                    }
+                } else if (seed.checkedOn > exact.checkedOn && rowDiffersFromSeed(exact, seed)) {
+                    inPlaceUpdates.push({ row: exact, seed });
+                }
+                continue;
             }
-            await row.update({ status: 'approved', decidedAt, decidedBy: actorId }, { transaction });
+            if (!shadowedByFresherRefresh(existingGroup, seed)) {
+                applyWindows.push(seed);
+            }
+        }
+    }
+    return { bulkInsert, inPlaceUpdates, applyWindows };
+};
+
+/**
+ * R1 idempotent startup sync: insert new seed windows, update changed seed rows
+ * in place without touching `effectiveTo` (preserves historical billing splits),
+ * and apply newly added seed windows without clobbering fresher manual-refresh
+ * rows. Performs zero writes when the database is already in sync.
+ */
+export const syncSeedPrices = async (
+    seeds: readonly PriceEntry[] = seedPriceEntries()
+): Promise<number> => {
+    const existing = await readRows();
+    const plan = planSeedPriceSync(seeds, existing);
+    const totalChanges =
+        plan.bulkInsert.length + plan.inPlaceUpdates.length + plan.applyWindows.length;
+    if (totalChanges === 0) return 0;
+
+    await sequelize.transaction(async (transaction) => {
+        if (plan.bulkInsert.length > 0) {
+            await ModelPriceEntry.bulkCreate(plan.bulkInsert, { transaction });
+        }
+        for (const { row, seed } of plan.inPlaceUpdates) {
+            const target = rowValuesOf(seed);
+            // Never overwrite `effectiveTo`: a later window may have closed this row.
+            await row.update(
+                {
+                    inputPerM: target.inputPerM,
+                    cachedInputPerM: target.cachedInputPerM,
+                    cacheWritePerM: target.cacheWritePerM,
+                    outputPerM: target.outputPerM,
+                    imageOutputPerM: target.imageOutputPerM,
+                    perImageUsd: target.perImageUsd,
+                    source: target.source,
+                    sourceUrl: target.sourceUrl,
+                    checkedOn: target.checkedOn,
+                    confidence: target.confidence,
+                    note: target.note,
+                },
+                { transaction }
+            );
+        }
+        for (const entry of plan.applyWindows) {
+            await applyEntry(entry, transaction);
+        }
+    });
+    console.log(
+        `[pricing] synced seed prices (+${plan.bulkInsert.length} inserted, ${plan.inPlaceUpdates.length} updated, ${plan.applyWindows.length} windows applied)`
+    );
+    return totalChanges;
+};
+
+/**
+ * Load the table into the in-memory registry after idempotently syncing seed
+ * rows. Never throws: on a failure the registry keeps the built-in seed.
+ */
+export const loadModelPrices = async (options: LoadModelPricesOptions = {}): Promise<void> => {
+    try {
+        await syncSeedPrices(options.seedEntries);
+        const rows = await readRows();
+        const entries = rows.map(entryOfRow);
+        setPriceEntries(entries, versionOf(rows));
+        loadedSources = sourcesOf(entries);
+        console.log(`[pricing] loaded ${entries.length} rows (${priceTableVersion()})`);
+    } catch (error: unknown) {
+        console.error('[pricing] loading the price table failed, using the built-in rows:', error);
+    }
+};
+
+/** Every row in force, oldest window first */
+export const currentPriceRows = async (): Promise<readonly PriceEntry[]> => (await readRows()).map(entryOfRow);
+
+const formatPrice = (price: { inputPerM: number; cachedInputPerM: number; outputPerM: number }): string =>
+    `${price.inputPerM}/${price.cachedInputPerM}/${price.outputPerM}`;
+
+const tierLabel = (tier: PriceTier): string => (tier === 'priority' ? 'priority' : '标准价');
+
+/** Windows starting (or ending) within `days`, with the change in one line */
+export const nextPriceChangesOf = (now: Date, days = 30): readonly NextPriceChange[] => {
+    const until = new Date(now.getTime() + days * 24 * 3600 * 1000);
+    return allCurrentEntries()
+        .flatMap((entry) => {
+            const from = entry.effectiveFrom.getTime();
+            if (from <= now.getTime() || from > until.getTime()) return [];
+            const previous = findPriceAt(entry.model, new Date(from - 1));
+            const before = previous === null ? '未定价' : formatPrice(previous);
+            return [
+                {
+                    model: entry.model,
+                    tier: entry.tier,
+                    at: entry.effectiveFrom.toISOString(),
+                    summary: `${tierLabel(entry.tier)} ${before} → ${formatPrice(entry)}`,
+                },
+            ];
+        })
+        .sort((first, second) => first.at.localeCompare(second.at));
+};
+
+/** Every row of the registry */
+export const allCurrentEntries = (): readonly PriceEntry[] => allPriceEntries();
+
+const unpricedModelsSince = async (since: Date): Promise<readonly string[]> => {
+    const rows: unknown[] = await sequelize.query(
+        'SELECT DISTINCT model FROM reply_metrics WHERE startedAt >= :since',
+        { replacements: { since }, type: QueryTypes.SELECT }
+    );
+    const seen = rows.flatMap((row) => {
+        const model = isJsonObject(row) ? row.model : undefined;
+        return typeof model === 'string' ? [model] : [];
+    });
+    const now = new Date();
+    return seen
+        .filter((model) => findPriceAt(model, now) === null)
+        .sort((first, second) => first.localeCompare(second));
+};
+
+/** Everything the panel's pricing block shows (one DB round trip for unpriced) */
+export const loadPriceTableMeta = async (now: Date): Promise<PriceTableMeta> => {
+    const entries = allCurrentEntries();
+    const checkedOn =
+        entries.length === 0
+            ? null
+            : entries.reduce(
+                  (oldest, entry) => (entry.checkedOn < oldest ? entry.checkedOn : oldest),
+                  entries[0]!.checkedOn
+              );
+    const unpricedModels = await unpricedModelsSince(new Date(now.getTime() - 30 * 24 * 3600 * 1000));
+    return {
+        version: priceTableVersion(),
+        checkedOn,
+        sources: loadedSources.length === 0 ? sourcesOf(entries) : loadedSources,
+        nextChanges: nextPriceChangesOf(now),
+        unpricedModels,
+    };
+};
+
+const baselineEntryFor = (
+    rows: readonly PriceEntry[],
+    model: string,
+    tier: PriceTier,
+    at: Date
+): PriceEntry | null => {
+    const instant = at.getTime();
+    let found: PriceEntry | null = null;
+    for (const row of rows) {
+        if (row.model !== model || row.tier !== tier) continue;
+        if (row.effectiveFrom.getTime() > instant) continue;
+        if (row.effectiveTo !== undefined && row.effectiveTo.getTime() <= instant) continue;
+        if (found === null || row.effectiveFrom.getTime() > found.effectiveFrom.getTime()) found = row;
+    }
+    return found;
+};
+
+/**
+ * Apply manual-refresh price entries directly into `model_price_entries`: keeps
+ * windows disjoint via `applyEntry`, records each change in `settings_audit`
+ * (`scope='pricing'`), and reloads the in-memory registry.
+ */
+export const applyPriceEntries = async (
+    entries: readonly PriceEntry[],
+    actorId: number
+): Promise<ApplyPriceEntriesResult> => {
+    if (entries.length === 0) return { applied: 0 };
+    const snapshot = allCurrentEntries();
+    await sequelize.transaction(async (transaction) => {
+        for (const entry of entries) {
+            const baseline = baselineEntryFor(snapshot, entry.model, entry.tier, entry.effectiveFrom);
+            await applyEntry(entry, transaction);
             await writeSettingsAudit(
                 {
                     actorId,
                     scope: 'pricing',
-                    key: `${row.model}:${row.tier}`,
-                    oldValue: row.baseline,
-                    newValue: row.payload,
+                    key: `${entry.model}:${entry.tier}`,
+                    oldValue: baseline === null ? null : serializeEntry(baseline),
+                    newValue: serializeEntry(entry),
                 },
                 { transaction }
             );
-            applied += 1;
         }
     });
     await loadModelPrices();
-    return { applied, skipped: ids.length - applied };
-};
-
-/** Reject without writing anything; kept for the audit trail */
-export const rejectProposals = async (ids: readonly number[], actorId: number): Promise<number> => {
-    if (ids.length === 0) return 0;
-    const decidedAt = new Date();
-    let rejected = 0;
-    await sequelize.transaction(async (transaction) => {
-        const rows = await PriceChangeProposal.findAll({
-            where: { id: { [Op.in]: [...ids] }, status: 'pending' },
-            transaction,
-        });
-        for (const row of rows) {
-            await row.update({ status: 'rejected', decidedAt, decidedBy: actorId }, { transaction });
-            await writeSettingsAudit(
-                {
-                    actorId,
-                    scope: 'pricing',
-                    key: `${row.model}:${row.tier}`,
-                    oldValue: row.payload,
-                    newValue: 'rejected',
-                },
-                { transaction }
-            );
-            rejected += 1;
-        }
-    });
-    return rejected;
-};
-
-/** Record the start of a watch run; failures are the caller's to log */
-export const startWatchRun = async (): Promise<number> => {
-    const run = await PriceWatchRun.create({
-        startedAt: new Date(),
-        outcome: 'skipped',
-        proposals: 0,
-        capabilityProposals: 0,
-    });
-    return run.id;
-};
-
-export const finishWatchRun = async (
-    runId: number,
-    input: {
-        readonly outcome: 'ok' | 'failed' | 'skipped';
-        readonly proposals?: number;
-        readonly capabilityProposals?: number;
-        readonly warnings?: readonly string[];
-        readonly notifiedMessageId?: number | null;
-        readonly error?: string | null;
-    }
-): Promise<void> => {
-    const warnings = input.warnings !== undefined && input.warnings.length > 0 ? JSON.stringify(input.warnings) : null;
-    await PriceWatchRun.update(
-        {
-            finishedAt: new Date(),
-            outcome: input.outcome,
-            proposals: input.proposals ?? 0,
-            capabilityProposals: input.capabilityProposals ?? 0,
-            warnings,
-            notifiedMessageId: input.notifiedMessageId ?? null,
-            error: input.error ?? null,
-        },
-        { where: { id: runId } }
-    );
+    return { applied: entries.length };
 };

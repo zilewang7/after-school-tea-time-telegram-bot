@@ -1,8 +1,8 @@
 /**
- * Contracts of the capability half of the watch run (thinking-effort design
- * 2026-1113-1742 §2.3): what one upstream document asserts about one model, the
- * candidate those documents merge into, and the proposal draft the differ
- * returns for owner approval.
+ * Contracts of the capability half of the manual refresh pipeline (Phase 1.1
+ * Sub-design B): what one upstream document asserts about one model, the
+ * candidate those documents merge into, and the capability change the differ
+ * returns for direct application.
  *
  * `CapabilityPatch` is deliberately narrower than `ModelCatalogCapabilities`: it
  * can only express the fields upstream catalogs assert and it has no
@@ -80,7 +80,7 @@ export interface CapabilityCompileResult {
     readonly warnings: readonly string[];
 }
 
-/** One changed field as the approval message renders it, e.g. 上下文上限 1,048,576 → 1,000,000 */
+/** One changed field, e.g. 上下文上限 1,048,576 → 1,000,000 */
 export interface CapabilityFieldChange {
     /** `contextTokens`, `reasoning.efforts`, `apis.responses.tools`, ... */
     readonly field: string;
@@ -88,10 +88,10 @@ export interface CapabilityFieldChange {
     readonly newValue: string;
 }
 
-/** One change the watcher asks the owner to approve */
-export interface CapabilityProposalDraft {
+/** One capability change computed for direct refresh */
+export interface CapabilityRefreshChange {
     readonly model: string;
-    /** Full schema-1 object to write after approval: the current data overlaid with the candidate */
+    /** Full schema-1 object to write: the current data overlaid with the candidate */
     readonly payload: ModelCatalogCapabilities;
     /** The row's current capabilities; null = no capability data before */
     readonly baseline: ModelCatalogCapabilities | null;
@@ -104,20 +104,15 @@ export interface CapabilityProposalDraft {
 export interface CapabilityDiffOptions {
     /** Fixed clock in tests; the run's start time in production */
     readonly now: Date;
-    /** Per-run cap; defaults to `MAX_CAPABILITY_PROPOSALS_PER_RUN` */
-    readonly maxProposals?: number;
-    /** Rows the same run just auto-added: their capabilities wait for the next run */
-    readonly justAddedModels?: readonly string[];
+    /** Optional safety cap on changes per run */
+    readonly maxChanges?: number;
 }
 
 export interface CapabilityDiffResult {
-    readonly drafts: readonly CapabilityProposalDraft[];
+    readonly changes: readonly CapabilityRefreshChange[];
     readonly warnings: readonly string[];
 }
 
-/** Risk control: at most this many capability proposals per watch run */
-export const MAX_CAPABILITY_PROPOSALS_PER_RUN = 8;
-
-/** Every upstream-only proposal is attributed to models.dev with medium confidence */
+/** Every upstream capability update is attributed to models.dev with medium confidence */
 export const CAPABILITY_UPSTREAM_SOURCE = 'models-dev';
-export const CAPABILITY_PROPOSAL_CONFIDENCE: ModelCatalogConfidence = 'medium';
+export const CAPABILITY_UPDATE_CONFIDENCE: ModelCatalogConfidence = 'medium';

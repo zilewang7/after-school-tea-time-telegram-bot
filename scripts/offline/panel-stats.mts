@@ -60,7 +60,6 @@ const { markRequestStarted } = await import('../../src/services/reply-metrics-dr
 const { STATS_TIME_ZONE } = await import('../../src/panel/stats/time-buckets.js');
 const { modelCatalogVersion } = await import('../../src/config/model-catalog.js');
 const { findModelPrice, priceTableVersion } = await import('../../src/config/model-pricing.js');
-const { PriceChangeProposal } = await import('../../src/db/priceChangeProposalDTO.js');
 const { listReplyMetricsByReply } = await import('../../src/panel/views/reply-metrics-view.js');
 
 type MembershipLookup = import('../../src/panel/access/membership.js').MembershipLookup;
@@ -492,11 +491,8 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                     facts.globalDefaultModelSource === 'env' &&
                     Array.isArray(facts.mcpServers) &&
                     facts.lastCleanup === null &&
-                    facts.pricing?.version === priceTableVersion() &&
-                    facts.pricing.lastRunAt === null &&
-                    facts.pricing.lastOutcome === null &&
-                    facts.pricing.pendingProposals === 0,
-                `process facts and the price watcher's (got ${json(facts)})`
+                    !('pricing' in facts),
+                `process facts without removed watcher block (got ${json(facts)})`
             );
             const active = owner.body.active;
             expect(active.length === 3, `all three live replies (got ${active.length})`);
@@ -843,57 +839,43 @@ cases.push({
 });
 
 cases.push({
-    name: 'pricing metadata on /api/stats: version, freshness, next changes, unpriced models, owner-only pending count',
+    name: 'pricing metadata on /api/stats: version, freshness, next changes, unpriced models',
     body: async () => {
-        const pending = await PriceChangeProposal.create({
-            kind: 'update',
-            model: 'gemini-4-argon',
-            tier: 'standard',
-            effectiveFrom: new Date('2026-12-01T00:00:00Z'),
-            payload: '{}',
-            detectedAt: new Date(),
-            status: 'pending',
-        });
-        try {
-            const member = await quietly(() => call(`/api/stats?chatId=${GROUP_MAIN}&range=7d`, ALICE));
-            expect(member.status === 200 && member.body.pricing !== undefined, '200 with the pricing block');
-            const meta = member.body.pricing;
-            expect(meta.version === priceTableVersion(), `the price table version (got ${json(meta.version)})`);
-            expect(
-                typeof meta.checkedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.checkedOn),
-                `the oldest checkedOn (got ${json(meta.checkedOn)})`
-            );
-            expect(
-                meta.sources.length > 0 &&
-                    meta.sources.every((source: any) =>
-                        ['manual', 'models-dev', 'official', 'ephone'].includes(source.kind) && typeof source.checkedOn === 'string'
-                    ),
-                `the source list (got ${json(meta.sources)})`
-            );
-            expect(
-                Array.isArray(meta.nextChanges) &&
-                    meta.nextChanges.every((change: any) => typeof change.at === 'string' && typeof change.summary === 'string'),
-                `the next price changes (got ${json(meta.nextChanges)})`
-            );
-            expect(
-                meta.unpricedModels.includes('my-own-model'),
-                `a model of the window without a price (got ${json(meta.unpricedModels)})`
-            );
-            expect(meta.pendingProposals === 0, `a member sees no pending proposals (got ${meta.pendingProposals})`);
+        const member = await quietly(() => call(`/api/stats?chatId=${GROUP_MAIN}&range=7d`, ALICE));
+        expect(member.status === 200 && member.body.pricing !== undefined, '200 with the pricing block');
+        const meta = member.body.pricing;
+        expect(meta.version === priceTableVersion(), `the price table version (got ${json(meta.version)})`);
+        expect(
+            typeof meta.checkedOn === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(meta.checkedOn),
+            `the oldest checkedOn (got ${json(meta.checkedOn)})`
+        );
+        expect(
+            meta.sources.length > 0 &&
+                meta.sources.every((source: any) =>
+                    ['manual', 'models-dev', 'official', 'ephone'].includes(source.kind) && typeof source.checkedOn === 'string'
+                ),
+            `the source list (got ${json(meta.sources)})`
+        );
+        expect(
+            Array.isArray(meta.nextChanges) &&
+                meta.nextChanges.every((change: any) => typeof change.at === 'string' && typeof change.summary === 'string'),
+            `the next price changes (got ${json(meta.nextChanges)})`
+        );
+        expect(
+            meta.unpricedModels.includes('my-own-model'),
+            `a model of the window without a price (got ${json(meta.unpricedModels)})`
+        );
+        expect(!('pendingProposals' in meta), 'pendingProposals removed from pricing metadata');
 
-            const owner = await quietly(() => call('/api/stats?range=7d', OWNER));
-            expect(owner.status === 200, '200 for the owner');
-            expect(owner.body.pricing.pendingProposals === 1, `the owner sees the pending proposal (got ${owner.body.pricing.pendingProposals})`);
-            expect(
-                json(owner.body.pricing.nextChanges) === json(meta.nextChanges),
-                'the rest of the block does not depend on who asks'
-            );
+        const owner = await quietly(() => call('/api/stats?range=7d', OWNER));
+        expect(owner.status === 200, '200 for the owner');
+        expect(
+            json(owner.body.pricing.nextChanges) === json(meta.nextChanges),
+            'the pricing block does not depend on who asks'
+        );
 
-            const stranger = await quietly(() => call(`/api/stats?chatId=${GROUP_MAIN}&range=7d`, BOB));
-            expect(stranger.status === 403 && stranger.body?.pricing === undefined, 'no metadata for a non-member');
-        } finally {
-            await pending.destroy();
-        }
+        const stranger = await quietly(() => call(`/api/stats?chatId=${GROUP_MAIN}&range=7d`, BOB));
+        expect(stranger.status === 403 && stranger.body?.pricing === undefined, 'no metadata for a non-member');
     },
 });
 
@@ -914,7 +896,6 @@ cases.push({
             typeof body.catalogVersion === 'string' && body.catalogVersion.length > 0,
             'a catalog version is always reported'
         );
-        await PriceChangeProposal.destroy({ where: { status: 'pending' } });
         const again = await app.request('/api/health');
         const againBody = await jsonObjectOf(again);
         expect(againBody.priceTableVersion === priceTableVersion(), 'it is the memory value, not a DB read');

@@ -27,7 +27,6 @@ import { installMimoMediaHooks } from './services/mimo-media-hooks.js';
 import { startPanel, stopPanel } from './panel/index.js';
 import { loadModelPrices } from './services/model-price-service.js';
 import { loadModelCatalog } from './services/model-catalog-service.js';
-import { startPriceWatch } from './services/price-watch-service.js';
 import { startDeletedMessageWatch } from './services/luoxu-deleted-service.js';
 
 if (!process.env.BOT_TOKEN) {
@@ -222,9 +221,6 @@ async function main() {
     console.log('[mcp] Initialization complete');
     // Listening before "Bot started" is logged: e2e treats that line as ready
     await startPanel({ api: bot.api, clientConfig: botConfig?.client });
-    // Daily price watch: fetch catalogs, propose changes to the owner's DM.
-    // Non-blocking and disabled by PRICE_WATCH=0 / the test instance.
-    startPriceWatch(bot.api);
     // Test instance: never react to updates queued while it was offline
     // (it shares a group with the production bot)
     // onStart fires when long polling actually begins; the promise bot.start()

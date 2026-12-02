@@ -1,19 +1,14 @@
 /**
- * GET /api/model-catalog?includeDisabled=1: the owner's read-only view of the
- * model catalog (thinking-effort design 2026-1113-1742 §5).
+ * GET /api/model-catalog?includeDisabled=1 & POST /api/model-catalog/refresh:
+ * owner-only model catalog view and on-demand upstream refresh (Phase 1.1
+ * Sub-design B).
  *
- * One row per catalog model with the normalized capabilities JSON the runtime
- * would read, plus where that row and its reasoning data came from, when they
- * were checked and with what confidence. `traitsOrigin` names what the runtime
- * actually resolves for the id right now (catalog row, code seed or fallback),
- * which is how the owner can tell "the data says X" from "the code still says
- * Y". Editing stays out of the panel: capability changes go through the private
- * approval buttons, so this route only reads.
- *
- * Owner only (requireOwner). Disabled rows are hidden by default: they left the
- * menu; `includeDisabled=1` shows them too, marked as disabled. No environment
- * value or secret is part of the answer — only catalog columns and the
- * normalized capabilities object.
+ * GET returns one row per catalog model with the normalized capabilities JSON
+ * the runtime reads, its provenance, `traitsOrigin`, and the code-vs-data
+ * reconciliation table.
+ * POST /api/model-catalog/refresh fetches upstream prices and capabilities
+ * (models.dev TOMLs + Vertex official pricing + ephone + LiteLLM + api.json)
+ * and applies valid changes directly (or previews when `{ dryRun: true }`).
  */
 import type { Hono } from 'hono';
 import {
@@ -22,9 +17,15 @@ import {
     type CatalogTraitsReconciliation,
 } from '../../ai/model-traits.js';
 import { modelCatalogVersion, type ModelCatalogCapabilities } from '../../config/model-catalog.js';
-import { countPendingCapabilityProposals } from '../../services/model-capability-service.js';
+import {
+    refreshCatalogAndPrices,
+    type CatalogRefreshResult,
+} from '../../services/catalog-refresh-service.js';
 import { listCatalogRows } from '../../services/model-catalog-service.js';
-import { requireAuth, requireOwner, type PanelEnv } from '../context.js';
+import { requireAuth, requireOwner, type PanelContext, type PanelEnv } from '../context.js';
+import { PANEL_MESSAGES, PanelError } from '../errors.js';
+import { isJsonRecord, parseJson } from '../json.js';
+import { checkBodyKeys, invalid } from '../request.js';
 
 /** Where the runtime resolves a model's traits from right now */
 export type ModelTraitsOrigin = 'catalog' | 'seed' | 'code';
@@ -48,27 +49,37 @@ export interface ModelCatalogEntryView {
 export interface ModelCatalogResponse {
     /** The in-memory catalog content hash (same value /api/health reports) */
     readonly catalogVersion: string;
-    /** Capability proposals waiting for the owner's approval */
-    readonly pendingProposals: number;
     /** Deterministic code-vs-data reconciliation table across catalog and seed models */
     readonly reconciliation: CatalogTraitsReconciliation;
     readonly models: readonly ModelCatalogEntryView[];
 }
 
+export type ModelCatalogRefreshResponse = CatalogRefreshResult;
+
+const REFRESH_BODY_KEYS: ReadonlySet<string> = new Set(['dryRun']);
+
 /** `1`/`true` shows retired/reference rows too; anything else keeps the default (enabled only) */
 const includeDisabledOf = (raw: string | undefined): boolean => raw === '1' || raw === 'true';
+
+/** Empty body defaults to `{ dryRun: false }`; invalid JSON or non-boolean `dryRun` is 400 */
+const parseRefreshOptions = async (context: PanelContext): Promise<{ readonly dryRun: boolean }> => {
+    const text = (await context.req.text()).trim();
+    if (text === '') return { dryRun: false };
+    const parsed = parseJson(text);
+    if (!isJsonRecord(parsed)) throw invalid(PANEL_MESSAGES.invalidJson);
+    checkBodyKeys(parsed, REFRESH_BODY_KEYS);
+    if (parsed.dryRun !== undefined && typeof parsed.dryRun !== 'boolean') {
+        throw invalid('dryRun 必须是布尔值');
+    }
+    return { dryRun: parsed.dryRun === true };
+};
 
 export const registerModelCatalogRoute = (app: Hono<PanelEnv>): void => {
     app.get('/api/model-catalog', async (context) => {
         const auth = requireAuth(context);
         requireOwner(auth);
         const includeDisabled = includeDisabledOf(context.req.query('includeDisabled'));
-        // listCatalogRows reads every row; disabled ones are filtered below, so
-        // the owner's default view stays the menu the bot offers
-        const [rows, pendingProposals] = await Promise.all([
-            listCatalogRows(),
-            countPendingCapabilityProposals(),
-        ]);
+        const rows = await listCatalogRows();
         const models: ModelCatalogEntryView[] = rows
             .filter((row) => includeDisabled || row.enabled)
             .map((row) => ({
@@ -84,10 +95,20 @@ export const registerModelCatalogRoute = (app: Hono<PanelEnv>): void => {
             }));
         const response: ModelCatalogResponse = {
             catalogVersion: modelCatalogVersion(),
-            pendingProposals,
             reconciliation: reconcileCatalogTraits(),
             models,
         };
         return context.json(response);
+    });
+
+    app.post('/api/model-catalog/refresh', async (context) => {
+        const auth = requireAuth(context);
+        requireOwner(auth);
+        const { dryRun } = await parseRefreshOptions(context);
+        const result = await refreshCatalogAndPrices(auth.user.id, { dryRun });
+        if (result.outcome === 'busy') {
+            throw new PanelError('conflict', '价格与能力刷新正在进行中，请稍候');
+        }
+        return context.json(result);
     });
 };

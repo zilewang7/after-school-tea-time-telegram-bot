@@ -1,8 +1,8 @@
 /**
- * The compiler and differ of the price watcher (pricing design 2026-1113-1150
- * §5.2): turns the downloaded catalogs into `PriceCandidate` rows, then
- * compares those with the rows the database has in force and returns the
- * `ProposalDraft`s the owner approves from a private chat.
+ * The compiler and differ of the pricing pipeline (Phase 1.1 Sub-design B):
+ * turns the downloaded catalogs into `PriceCandidate` rows, then compares those
+ * with the rows the database has in force and returns `PriceRefreshChange`s for
+ * the owner's manual refresh.
  *
  * Sources and precedence:
  * - models.dev provider TOMLs are the baseline (base prices, cache prices,
@@ -35,7 +35,7 @@ import {
     type CompileOptions,
     type CompileResult,
     type PriceCandidate,
-    type ProposalDraft,
+    type PriceRefreshChange,
 } from './price-catalog-types.js';
 import {
     catalogModelRefs,
@@ -1301,19 +1301,20 @@ const sanityProblemOf = (baseline: PriceEntry | null, entry: PriceEntry): string
 const sourceNoteOf = (candidate: PriceCandidate): string => candidate.note ?? SOURCE_LABELS[candidate.sourceKind];
 
 /**
- * Compares candidates with the rows in force and returns what the owner should
- * approve. Only prices are compared, never row identities: an approved
- * historical window is not "different", and a row whose `effectiveTo` merely
- * moves is not a change either. Rows the sources did not cover at all are
- * reported as warnings, not proposals.
+ * Compares candidates with the rows in force and returns the price changes a
+ * manual refresh should apply. Only prices are compared, never row identities:
+ * an existing historical window is not "different", and a row whose
+ * `effectiveTo` merely moves is not a change either. Rows the sources did not
+ * cover at all or windows expiring without a successor are reported as
+ * warnings.
  */
 export const diffPriceCandidates = (
     candidates: readonly PriceCandidate[],
     current: readonly PriceEntry[],
     options: CompileOptions
-): { readonly drafts: readonly ProposalDraft[]; readonly warnings: readonly string[] } => {
+): { readonly changes: readonly PriceRefreshChange[]; readonly warnings: readonly string[] } => {
     const warnings: string[] = [];
-    const drafts: ProposalDraft[] = [];
+    const changes: PriceRefreshChange[] = [];
     const now = options.now;
     const checkedOn = isoDay(now);
     const from = runFrom(now);
@@ -1328,11 +1329,11 @@ export const diffPriceCandidates = (
         }
     }
     const modelHasEntries = (model: string): boolean => current.some((row) => row.model === model);
-    const push = (draft: ProposalDraft): void => {
-        const key = `${draft.kind}|${draft.model}|${draft.tier}|${draft.entry.effectiveFrom.getTime()}`;
+    const push = (change: PriceRefreshChange): void => {
+        const key = `${change.kind}|${change.model}|${change.tier}|${change.entry.effectiveFrom.getTime()}`;
         if (seen.has(key)) return;
         seen.add(key);
-        drafts.push(draft);
+        changes.push(change);
     };
     for (const candidate of chosen.values()) {
         const entry = candidate.entry;
@@ -1341,16 +1342,16 @@ export const diffPriceCandidates = (
             warnings.push(`${entry.model}/${entry.tier}：候选当前档的起点不是本次运行时刻，跳过`);
             continue;
         }
-        // A row at the exact same start is what a re-run of this proposal wrote
+        // A row at the exact same start is what a re-run of this refresh wrote
         const exact = exactRowAt(current, entry.model, entry.tier, entry.effectiveFrom);
         const baseline = exact ?? entryInForceAt(current, entry.model, entry.tier, isCurrent ? now : entry.effectiveFrom);
         if (baseline !== null && priceDifferences(baseline, entry).length === 0) continue;
         const sanity = sanityProblemOf(baseline, entry);
         if (sanity !== null) {
-            warnings.push(`${entry.model}/${entry.tier}：${sanity}，跳过该提案`);
+            warnings.push(`${entry.model}/${entry.tier}：${sanity}，跳过该项更新`);
             continue;
         }
-        const proposal = proposalEntryOf(candidate, baseline, checkedOn);
+        const updatedEntry = proposalEntryOf(candidate, baseline, checkedOn);
         const source = sourceNoteOf(candidate);
         const timing = isCurrent ? '' : `（${isoDay(entry.effectiveFrom)} 起生效）`;
         if (baseline === null) {
@@ -1359,7 +1360,7 @@ export const diffPriceCandidates = (
             const otherTierInForce = entryInForceAt(current, entry.model, otherTier(entry.tier), now) !== null;
             // No row in force at the run instant: a new model (or one whose
             // windows are all over). A future window of a priced model is just
-            // a scheduled change, and a tier never seen before is an new tier.
+            // a scheduled change, and a tier never seen before is a new tier.
             const kind: 'update' | 'new_model' = isCurrent ? (hasModelRows && otherTierInForce ? 'update' : 'new_model') : hasModelRows ? 'update' : 'new_model';
             const label = kind === 'new_model' ? '新模型' : !hasTierRows ? '新增档位' : null;
             const suffix = label === null ? '' : `（${label}）`;
@@ -1367,9 +1368,9 @@ export const diffPriceCandidates = (
                 kind,
                 model: entry.model,
                 tier: entry.tier,
-                entry: proposal,
+                entry: updatedEntry,
                 baseline: null,
-                note: `${entry.model} · ${entry.tier}${timing}${suffix}：${priceSummary(proposal)}（${source}）`,
+                note: `${entry.model} · ${entry.tier}${timing}${suffix}：${priceSummary(updatedEntry)}（${source}）`,
             });
             continue;
         }
@@ -1377,13 +1378,13 @@ export const diffPriceCandidates = (
             kind: 'update',
             model: entry.model,
             tier: entry.tier,
-            entry: proposal,
+            entry: updatedEntry,
             baseline,
-            note: `${entry.model} · ${entry.tier}${timing}：${priceSummary(baseline)} → ${priceSummary(proposal)}（${source}）`,
+            note: `${entry.model} · ${entry.tier}${timing}：${priceSummary(baseline)} → ${priceSummary(updatedEntry)}（${source}）`,
         });
     }
 
-    // Expiring rows without a successor: a reminder, never a write
+    // Expiring rows without a successor: warn so the owner notices during refresh
     for (const row of current) {
         const end = row.effectiveTo?.getTime();
         if (end === undefined || end <= now.getTime() || end > now.getTime() + EXPIRY_HORIZON_MS) continue;
@@ -1396,14 +1397,7 @@ export const diffPriceCandidates = (
                     candidate.entry.effectiveFrom.getTime() >= end
             );
         if (hasSuccessor) continue;
-        push({
-            kind: 'expiry',
-            model: row.model,
-            tier: row.tier,
-            entry: row,
-            baseline: null,
-            note: `${row.model} · ${row.tier}：现价 ${priceSummary(row)} 将于 ${isoDay(new Date(end))} 到期，目录没有后继价`,
-        });
+        warnings.push(`${row.model} · ${row.tier}：现价 ${priceSummary(row)} 将于 ${isoDay(new Date(end))} 到期，目录没有后继价`);
     }
 
     // Current rows no source covered at all: the table keeps them, the owner should know
@@ -1419,5 +1413,5 @@ export const diffPriceCandidates = (
         warnings.push(`${tierKey}：目录没有该模型的价（源缺价），保留现有行`);
     }
 
-    return { drafts, warnings };
+    return { changes, warnings };
 };

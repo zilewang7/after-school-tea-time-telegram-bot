@@ -21,11 +21,8 @@ export const conversationReplyIds = async (chatId: number, rootId: number): Prom
 export const buildConversationStats = async (
     chatId: number,
     rootId: number,
-    now: Date,
-    isOwner: boolean
+    now: Date
 ): Promise<StatsResponse> => {
     const firstMessageIds = await conversationReplyIds(chatId, rootId);
-    // The pricing block shows pending proposals to the owner only; the route
-    // knows who asked, so pass it through instead of silently dropping it.
-    return buildStats({ chatId, range: 'all', now, firstMessageIds, isOwner });
+    return buildStats({ chatId, range: 'all', now, firstMessageIds });
 };

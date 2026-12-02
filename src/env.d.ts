@@ -127,14 +127,6 @@ declare global {
             SKILLS_DIR?: string
             /** '0' turns off the /share and /shareone commands */
             SHARE_COMMAND?: string
-            /** '0' turns off the price watcher (daily catalog run + the owner's /pricing) */
-            PRICE_WATCH?: string
-            /** Minutes after startup before the first price watch run (default 10) */
-            PRICE_WATCH_INITIAL_DELAY_MIN?: string
-            /** Hours between automatic price watch runs (default 24) */
-            PRICE_WATCH_INTERVAL_HOURS?: string
-            /** Per-source HTTP timeout of a price watch run, ms (default 8000) */
-            PRICE_WATCH_TIMEOUT_MS?: string
             /** '1' compares catalog capability data with the code heuristics (shadow only, default off) */
             MODEL_TRAITS_SHADOW?: string
             /** '0' turns off the long-thinking link pages and the link mode */

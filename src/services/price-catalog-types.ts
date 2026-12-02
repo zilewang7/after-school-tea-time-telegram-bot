@@ -9,7 +9,8 @@
  *   `PriceCandidate` rows (models.dev TOML is the baseline, official Vertex
  *   values win over it, LiteLLM/ephone only warn or fill gaps);
  * - the differ (`price-catalog-compile.ts`) compares the candidates with the
- *   rows currently in force and returns `ProposalDraft`s for the watcher.
+ *   rows currently in force and returns `PriceRefreshChange`s for the manual
+ *   refresh service.
  */
 import type { PriceConfidence, PriceEntry, PriceSource, PriceTier } from '../config/model-pricing.js';
 
@@ -82,17 +83,17 @@ export interface CompileResult {
     readonly warnings: readonly string[];
 }
 
-/** One change the watcher wants the owner to approve */
-export interface ProposalDraft {
+/** One price change compiled by a manual refresh run */
+export interface PriceRefreshChange {
     /** update = replace/close a window; new_model = a model we never priced */
-    readonly kind: 'update' | 'new_model' | 'expiry';
+    readonly kind: 'update' | 'new_model';
     readonly model: string;
     readonly tier: PriceTier;
-    /** The row the proposal would write */
+    /** The row the refresh will write */
     readonly entry: PriceEntry;
-    /** The row it replaces (null for a new model or an expiry reminder) */
+    /** The row it replaces (null for a new model) */
     readonly baseline: PriceEntry | null;
-    /** One line for the Telegram message */
+    /** One concise Chinese summary line */
     readonly note: string;
 }
 

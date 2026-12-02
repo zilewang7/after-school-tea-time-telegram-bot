@@ -120,8 +120,8 @@ const requireCandidate = (candidates: readonly PriceCandidate[], model: string, 
 const isNear = (actual: number | undefined, expected: number): boolean =>
     actual !== undefined && Math.abs(actual - expected) < 1e-9;
 
-const draftsOf = (drafts: readonly import('../../src/services/price-catalog-types.js').ProposalDraft[], model: string) =>
-    drafts.filter((draft) => draft.model === model);
+const changesOf = (changes: readonly import('../../src/services/price-catalog-types.js').PriceRefreshChange[], model: string) =>
+    changes.filter((change) => change.model === model);
 
 const rowOf = (
     model: string,
@@ -288,7 +288,7 @@ results.push(
             manual !== undefined && manual.perImageUsd === 0.1048 && manual.source === 'manual',
             'the manual per-image row is in the table'
         );
-        expect(diff.drafts.every((draft) => draft.model !== 'gpt-image-2.5-dev'), 'no draft touches the manual row');
+        expect(diff.changes.every((draft) => draft.model !== 'gpt-image-2.5-dev'), 'no draft touches the manual row');
         expect(
             diff.warnings.some((warning) => warning.includes('gpt-image-2.5-dev') && warning.includes('保留现有行')),
             `the watcher says it keeps the row (got ${diff.warnings.join(' | ')})`
@@ -319,7 +319,7 @@ results.push(
         expect(isNear(candidate.entry.perImageUsd, 0.06), `the per-call price becomes perImageUsd (got ${String(candidate.entry.perImageUsd)})`);
         const current = seedPriceEntries();
         const diff = diffPriceCandidates(pipeline.candidates, current, { now: NOW });
-        const draft = diff.drafts.find((candidateDraft) => candidateDraft.model === 'gpt-image-2.5-dev');
+        const draft = diff.changes.find((candidateDraft) => candidateDraft.model === 'gpt-image-2.5-dev');
         expect(
             draft?.kind === 'update' && draft.baseline !== null && draft.baseline.perImageUsd === 0.1048,
             'the manual row becomes an update proposal that names it as the baseline'
@@ -419,16 +419,16 @@ results.push(
     await runCase('diff: today matches the table, so nothing is proposed', async () => {
         const pipeline = await runPipeline();
         const diff = diffPriceCandidates(pipeline.candidates, seedPriceEntries(), { now: NOW });
-        const proposed = diff.drafts.map((draft) => `${draft.model}/${draft.tier}`).sort();
+        const proposed = diff.changes.map((draft) => `${draft.model}/${draft.tier}`).sort();
         // Only Gemini is ever served at the priority tier, and the seed already
         // has those rows, so a matching catalog proposes nothing at all.
         expect(proposed.length === 0, `no proposal when the table already matches (got ${proposed.join(', ')})`);
-        for (const draft of diff.drafts) {
+        for (const draft of diff.changes) {
             expect(draft.kind === 'update' && draft.baseline === null, `${draft.model}/${draft.tier} is a new tier, not a replacement`);
             expect(draft.entry.effectiveFrom.getTime() === RUN_FROM.getTime(), 'starts at the run instant');
             expect(draft.note.includes('新增档位'), `the note says new tier (got ${draft.note})`);
         }
-        expect(draftsOf(diff.drafts, 'gemini-4-argon').length === 0, 'the matching 12-01 window already in the table is not re-proposed');
+        expect(changesOf(diff.changes, 'gemini-4-argon').length === 0, 'the matching 12-01 window already in the table is not re-proposed');
         expect(
             diff.warnings.some((warning) => warning.includes('deepseek-flash') && warning.includes('源缺价')),
             'the model no source could price is reported'
@@ -444,7 +444,7 @@ results.push(
             { ...rowOf('gemini-4-hydrogen', 'standard', { input: 0.75, cached: 0.075, output: 3.75 }, new Date('1970-01-01T00:00:00Z'), undefined) },
         ];
         const diff = diffPriceCandidates(pipeline.candidates, current, { now: NOW });
-        const hydrogen = draftsOf(diff.drafts, 'gemini-4-hydrogen');
+        const hydrogen = changesOf(diff.changes, 'gemini-4-hydrogen');
         const standard = hydrogen.find((draft) => draft.tier === 'standard');
         expect(standard !== undefined, 'the drifted standard price is proposed');
         expect(standard?.kind === 'update' && standard.baseline !== null, 'it replaces the in-force row');
@@ -468,8 +468,8 @@ results.push(
             new Date('2025-06-01T00:00:00Z')
         );
         const diff = diffPriceCandidates(pipeline.candidates, [...seedPriceEntries(), historical], { now: NOW });
-        expect(draftsOf(diff.drafts, 'gemini-4-hydrogen').length === 0, 'the closed 2025 window raises no proposal');
-        expect(diff.drafts.every((draft) => draft.entry.effectiveFrom.getTime() >= RUN_FROM.getTime()), 'no proposal writes into the past');
+        expect(changesOf(diff.changes, 'gemini-4-hydrogen').length === 0, 'the closed 2025 window raises no proposal');
+        expect(diff.changes.every((draft) => draft.entry.effectiveFrom.getTime() >= RUN_FROM.getTime()), 'no proposal writes into the past');
     })
 );
 
@@ -480,7 +480,7 @@ results.push(
         const diff = diffPriceCandidates(pipeline.candidates, withoutFuture, { now: NOW });
         for (const model of ['gemini-4-argon', 'gemini-4-carbon']) {
             for (const tier of ['standard', 'priority'] as const) {
-                const draft = draftsOf(diff.drafts, model).find(
+                const draft = changesOf(diff.changes, model).find(
                     (candidate) => candidate.tier === tier && candidate.entry.effectiveFrom.getTime() === DECEMBER_EVENT.getTime()
                 );
                 if (draft === undefined) throw new Error(`${model}/${tier} 12-01 window is missing`);
@@ -489,7 +489,7 @@ results.push(
                 expect(draft.entry.effectiveTo === undefined, 'open-ended');
             }
         }
-        const argonStandard = draftsOf(diff.drafts, 'gemini-4-argon').find(
+        const argonStandard = changesOf(diff.changes, 'gemini-4-argon').find(
             (draft) => draft.tier === 'standard' && draft.entry.effectiveFrom.getTime() === DECEMBER_EVENT.getTime()
         );
         expect(argonStandard?.baseline === null, 'no row is in force at the exclusive boundary, so nothing is replaced');
@@ -502,7 +502,7 @@ results.push(
         const pipeline = await runPipeline();
         const seeded = seedPriceEntries();
         const consistent = diffPriceCandidates(pipeline.candidates, seeded, { now: NOW });
-        expect(draftsOf(consistent.drafts, 'gemini-4-argon').length === 0, 'the row already at 12-01 matches');
+        expect(changesOf(consistent.changes, 'gemini-4-argon').length === 0, 'the row already at 12-01 matches');
 
         const changed = seeded.map((row) =>
             row.model === 'gemini-4-argon' && row.tier === 'standard' && row.effectiveFrom.getTime() === DECEMBER_EVENT.getTime()
@@ -510,7 +510,7 @@ results.push(
                 : row
         );
         const diff = diffPriceCandidates(pipeline.candidates, changed, { now: NOW });
-        const draft = draftsOf(diff.drafts, 'gemini-4-argon').find((candidate) => candidate.tier === 'standard');
+        const draft = changesOf(diff.changes, 'gemini-4-argon').find((candidate) => candidate.tier === 'standard');
         expect(draft !== undefined && draft.kind === 'update', 'the wrong future row is replaced');
         expect(draft?.baseline?.inputPerM === 9, 'the baseline is the row at the same start');
         expect(draft?.entry.effectiveFrom.getTime() === DECEMBER_EVENT.getTime(), 'the replacement keeps the boundary');
@@ -522,7 +522,7 @@ results.push(
         const pipeline = await runPipeline();
         const withoutSonnet = seedPriceEntries().filter((row) => row.model !== 'claude-sonnet-5-5');
         const diff = diffPriceCandidates(pipeline.candidates, withoutSonnet, { now: NOW });
-        const draft = draftsOf(diff.drafts, 'claude-sonnet-5-5').find((candidate) => candidate.tier === 'standard');
+        const draft = changesOf(diff.changes, 'claude-sonnet-5-5').find((candidate) => candidate.tier === 'standard');
         expect(draft !== undefined && draft.kind === 'new_model', 'a never-priced model is new_model');
         expect(draft?.baseline === null, 'nothing to replace');
         expect(draft?.entry.effectiveFrom.getTime() === RUN_FROM.getTime(), 'starts at the run instant');
@@ -531,20 +531,20 @@ results.push(
 );
 
 results.push(
-    await runCase('diff: an expiring window without a successor becomes a reminder', async () => {
+    await runCase('diff: an expiring window without a successor emits a warning', async () => {
         const pipeline = await runPipeline();
         const current = [
             ...seedPriceEntries().filter((row) => row.model !== 'gpt-6-luna'),
             { ...rowOf('gpt-6-luna', 'standard', { input: 0.1, cached: 0.01, output: 0.5 }, new Date('1970-01-01T00:00:00Z'), new Date('2026-11-16T00:00:00Z')) },
         ];
         const diff = diffPriceCandidates(pipeline.candidates, current, { now: NOW });
-        const expiry = diff.drafts.find((draft) => draft.kind === 'expiry' && draft.model === 'gpt-6-luna');
-        expect(expiry !== undefined, 'the expiring row is reported');
-        expect(expiry?.tier === 'standard' && expiry.baseline === null, 'a reminder has no baseline');
-        expect(expiry?.note.includes('到期') === true, `the note says so (got ${String(expiry?.note)})`);
         expect(
-            diff.drafts.every((draft) => draft.kind !== 'expiry' || draft.model !== 'gemini-4-argon'),
-            'a row with a known successor is not an expiry'
+            diff.warnings.some((warning) => warning.includes('gpt-6-luna') && warning.includes('到期')),
+            `the expiring row is warned about (got ${diff.warnings.join(' | ')})`
+        );
+        expect(
+            diff.warnings.every((warning) => !warning.includes('gemini-4-argon') || !warning.includes('到期')),
+            'a row with a known successor does not emit an expiry warning'
         );
     })
 );
@@ -556,7 +556,7 @@ results.push(
         const nudged: PriceCandidate = { ...base, entry: { ...base.entry, inputPerM: 2.008 } };
         const candidates = pipeline.candidates.map((candidate) => (candidate === base ? nudged : candidate));
         const diff = diffPriceCandidates(candidates, seedPriceEntries(), { now: NOW });
-        const argonAtNow = draftsOf(diff.drafts, 'gemini-4-argon').filter((draft) => draft.entry.effectiveFrom.getTime() === RUN_FROM.getTime());
+        const argonAtNow = changesOf(diff.changes, 'gemini-4-argon').filter((draft) => draft.entry.effectiveFrom.getTime() === RUN_FROM.getTime());
         expect(argonAtNow.length === 0, 'a 0.4% drift stays under the tolerance');
     })
 );
@@ -568,7 +568,7 @@ results.push(
         const inflated: PriceCandidate = { ...base, entry: { ...base.entry, inputPerM: 150, outputPerM: 750 } };
         const candidates = pipeline.candidates.map((candidate) => (candidate === base ? inflated : candidate));
         const diff = diffPriceCandidates(candidates, seedPriceEntries(), { now: NOW });
-        expect(draftsOf(diff.drafts, 'gemini-4-hydrogen').length === 0, 'no hydrogen proposal');
+        expect(changesOf(diff.changes, 'gemini-4-hydrogen').length === 0, 'no hydrogen proposal');
         expect(
             diff.warnings.some((warning) => warning.includes('gemini-4-hydrogen') && warning.includes('涨幅超过')),
             `the jump is warned about (got ${diff.warnings.join(' | ')})`

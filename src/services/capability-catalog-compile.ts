@@ -21,11 +21,9 @@ import {
     fieldProvenanceOf,
     isModelEffort,
     MODEL_APIS,
-    MODEL_MODALITIES,
     normalizeEffortList,
     tokenLimitOf,
     type CapabilityFieldProvenance,
-    type CapabilityProvenanceMap,
     type ModelApiName,
     type ModelCatalogApiCapabilities,
     type ModelCatalogApis,
@@ -35,17 +33,14 @@ import {
     type ModelCatalogReasoning,
     type ModelCapabilitySource,
     type ModelEffort,
-    type ModelModality,
     type PlatformLaneFingerprints,
 } from '../config/model-capabilities.js';
 import { platformOfModelId, type ModelCatalogEntry } from '../config/model-catalog.js';
-import type { ReplyMetricCapabilityEventRow } from '../db/queries/reply-metrics.js';
 import { catalogModelRefs } from './price-catalog-fetch.js';
 import type { CatalogDocuments, CatalogModelRef } from './price-catalog-types.js';
 import {
-    CAPABILITY_PROPOSAL_CONFIDENCE,
+    CAPABILITY_UPDATE_CONFIDENCE,
     CAPABILITY_UPSTREAM_SOURCE,
-    MAX_CAPABILITY_PROPOSALS_PER_RUN,
     type CapabilityCandidate,
     type CapabilityCompileOptions,
     type CapabilityCompileResult,
@@ -54,8 +49,8 @@ import {
     type CapabilityFieldChange,
     type CapabilityObservationOrigin,
     type CapabilityPatch,
-    type CapabilityProposalDraft,
     type CapabilityReasoningPatch,
+    type CapabilityRefreshChange,
 } from './capability-catalog-types.js';
 
 type TomlNode = Readonly<Record<string, unknown>>;
@@ -615,8 +610,8 @@ const overlayReasoning = (
         checkedOn: reasoningSource === CAPABILITY_UPSTREAM_SOURCE ? checkedOn : (current?.checkedOn ?? checkedOn),
         confidence:
             reasoningSource === CAPABILITY_UPSTREAM_SOURCE
-                ? CAPABILITY_PROPOSAL_CONFIDENCE
-                : (current?.confidence ?? CAPABILITY_PROPOSAL_CONFIDENCE),
+                ? CAPABILITY_UPDATE_CONFIDENCE
+                : (current?.confidence ?? CAPABILITY_UPDATE_CONFIDENCE),
     };
 };
 
@@ -645,7 +640,7 @@ const overlayApis = (patch: ModelCatalogApis | undefined, current: ModelCatalogA
 const upstreamProvenanceEntry = (checkedOn: string): CapabilityFieldProvenance => ({
     source: CAPABILITY_UPSTREAM_SOURCE,
     checkedOn,
-    confidence: CAPABILITY_PROPOSAL_CONFIDENCE,
+    confidence: CAPABILITY_UPDATE_CONFIDENCE,
 });
 
 const assertedPatchFieldsOf = (patch: CapabilityPatch): readonly string[] => {
@@ -682,7 +677,7 @@ const overlayCapabilities = (
         ? {
               source: CAPABILITY_UPSTREAM_SOURCE,
               checkedOn,
-              confidence: CAPABILITY_PROPOSAL_CONFIDENCE,
+              confidence: CAPABILITY_UPDATE_CONFIDENCE,
           }
         : {
               ...(current.source === undefined ? {} : { source: current.source }),
@@ -885,13 +880,13 @@ const filterPatchByProvenance = (
 const fieldNameForChange = (field: string): string =>
     field.startsWith('apis.') ? 'apis' : field;
 
-const draftOf = (
+const changeOf = (
     candidate: CapabilityCandidate,
     entry: ModelCatalogEntry,
     checkedOn: string,
     warnings: string[],
     liveLane: string | undefined
-): CapabilityProposalDraft | null => {
+): CapabilityRefreshChange | null => {
     const current = entry.capabilities;
     const unfilteredChanges = changesOf(overlayCapabilities(candidate.patch, current, checkedOn), current);
     const blockedFields = new Set<string>();
@@ -910,12 +905,12 @@ const draftOf = (
     for (const staleWarning of staleWarnings) warnings.push(staleWarning);
     for (const source of blockedReasoningSources) {
         warnings.push(
-            `${entry.id}：思考档位由 ${localSourceLabelOf(source)} 维护，不提案（上游与本地覆盖不一致）`
+            `${entry.id}：思考档位由 ${localSourceLabelOf(source)} 维护，跳过更新（上游与本地覆盖不一致）`
         );
     }
     for (const source of blockedOtherSources) {
         warnings.push(
-            `${entry.id}：能力字段由 ${localSourceLabelOf(source)} 维护，不提案（上游与本地覆盖不一致）`
+            `${entry.id}：能力字段由 ${localSourceLabelOf(source)} 维护，跳过更新（上游与本地覆盖不一致）`
         );
     }
     const { filled, blockedReasoningFields } = filterPatchByProvenance(candidate.patch, blockedFields);
@@ -934,9 +929,9 @@ const draftOf = (
 };
 
 /**
- * Overlay the candidates onto the catalog rows and draft the changes: enabled
- * rows only, local overrides preserved, at most `MAX_CAPABILITY_PROPOSALS_PER_RUN`
- * drafts per run, zero drafts when nothing changed. Never throws.
+ * Overlay the candidates onto the catalog rows and compute the changes:
+ * enabled rows only, local overrides preserved, zero changes when nothing
+ * moved. Never throws.
  */
 export const diffCapabilityCandidates = (
     candidates: readonly CapabilityCandidate[],
@@ -944,319 +939,24 @@ export const diffCapabilityCandidates = (
     options: CapabilityDiffOptions & { readonly currentLaneFingerprints?: PlatformLaneFingerprints }
 ): CapabilityDiffResult => {
     const warnings: string[] = [];
-    const maxProposals = options.maxProposals ?? MAX_CAPABILITY_PROPOSALS_PER_RUN;
-    const justAdded = new Set(options.justAddedModels ?? []);
     const entries = new Map(currentEntries.map((entry) => [entry.id, entry]));
     const checkedOn = isoDay(options.now);
-    const drafts: CapabilityProposalDraft[] = [];
+    const changes: CapabilityRefreshChange[] = [];
     for (const candidate of candidates) {
         const entry = entries.get(candidate.model);
-        // Not a catalog row (a price-table-only or seed-only id): nothing to approve
+        // Not a catalog row (a price-table-only or seed-only id): nothing to update
         if (entry === undefined) continue;
         // A retired row is never written back into the menu
         if (!entry.enabled) continue;
-        // Auto-added rows wait one run so the owner sees their real data first
-        if (justAdded.has(candidate.model)) continue;
         const liveLane = options.currentLaneFingerprints?.[platformOfModelId(entry.id)];
-        const draft = draftOf(candidate, entry, checkedOn, warnings, liveLane);
-        if (draft !== null) drafts.push(draft);
+        const change = changeOf(candidate, entry, checkedOn, warnings, liveLane);
+        if (change !== null) changes.push(change);
     }
-    if (drafts.length > maxProposals) {
-        warnings.push(`本次能力提案 ${drafts.length} 条，超过上限 ${maxProposals}，只保留前 ${maxProposals} 条`);
-        return { drafts: drafts.slice(0, maxProposals), warnings };
+    if (options.maxChanges !== undefined && changes.length > options.maxChanges) {
+        warnings.push(
+            `本次能力变更 ${changes.length} 条，超过上限 ${options.maxChanges}，只保留前 ${options.maxChanges} 条`
+        );
+        return { changes: changes.slice(0, options.maxChanges), warnings };
     }
-    return { drafts, warnings };
-};
-
-// ---------------------------------------------------------------------------
-// Live-traffic contradiction scanner (design 2026-1114-0510 §3.3)
-// ---------------------------------------------------------------------------
-
-export interface TrafficContradictionOptions {
-    readonly now: Date;
-    readonly currentLaneFingerprints?: PlatformLaneFingerprints;
-}
-
-export interface TrafficContradictionResult {
-    readonly drafts: readonly CapabilityProposalDraft[];
-    readonly warnings: readonly string[];
-}
-
-const MODALITIES_SET: ReadonlySet<string> = new Set(MODEL_MODALITIES);
-const isKnownModality = (value: string): value is ModelModality => MODALITIES_SET.has(value);
-
-/**
- * Scan recent `reply_metrics.capabilityEvents` against the catalog and emit
- * `'traffic'` capability drafts when runtime rejections contradict catalog claims.
- */
-export const compileTrafficContradictions = (
-    eventRows: readonly ReplyMetricCapabilityEventRow[],
-    currentEntries: readonly ModelCatalogEntry[],
-    options: TrafficContradictionOptions
-): TrafficContradictionResult => {
-    const warnings: string[] = [];
-    const drafts: CapabilityProposalDraft[] = [];
-    const checkedOn = isoDay(options.now);
-    const entries = new Map(currentEntries.map((entry) => [entry.id, entry]));
-    const byModel = new Map<string, ReplyMetricCapabilityEventRow[]>();
-    for (const row of eventRows) {
-        const list = byModel.get(row.model);
-        if (list === undefined) byModel.set(row.model, [row]);
-        else list.push(row);
-    }
-
-    for (const [model, rows] of byModel) {
-        const entry = entries.get(model);
-        if (entry === undefined) continue;
-        const current = entry.capabilities;
-        const platform = platformOfModelId(model);
-        const liveLane = options.currentLaneFingerprints?.[platform];
-
-        const effortRejections = new Map<ModelEffort, number>();
-        let budgetFallbackCount = 0;
-        let toolsRejectedCount = 0;
-        const mediaRejections = new Map<string, number>();
-        const downgradedMaxTokens: number[] = [];
-        let outputTruncatedCount = 0;
-
-        for (const row of rows) {
-            for (const event of row.capabilityEvents) {
-                if (event.kind === 'effort_rejected') {
-                    if (isModelEffort(event.effort)) {
-                        effortRejections.set(event.effort, (effortRejections.get(event.effort) ?? 0) + 1);
-                    }
-                } else if (event.kind === 'thinking_budget_fallback') {
-                    if (event.from !== undefined && event.from !== null && isModelEffort(event.from)) {
-                        effortRejections.set(event.from, (effortRejections.get(event.from) ?? 0) + 1);
-                    } else {
-                        budgetFallbackCount += 1;
-                    }
-                } else if (event.kind === 'tools_rejected') {
-                    toolsRejectedCount += 1;
-                } else if (event.kind === 'media_rejected') {
-                    const key = event.modality ?? 'non-image';
-                    mediaRejections.set(key, (mediaRejections.get(key) ?? 0) + 1);
-                } else if (event.kind === 'max_tokens_downgraded') {
-                    downgradedMaxTokens.push(event.to);
-                } else if (event.kind === 'output_truncated') {
-                    outputTruncatedCount += 1;
-                }
-            }
-        }
-
-        const trafficEntry: CapabilityFieldProvenance = {
-            source: 'traffic',
-            checkedOn,
-            confidence: 'high',
-            ...(liveLane === undefined ? {} : { lane: liveLane }),
-        };
-        const nextProvenance: Record<string, CapabilityFieldProvenance | undefined> = {
-            ...(current.provenance ?? deriveFieldProvenance(current)),
-        };
-        let next: ModelCatalogCapabilities = { ...current };
-        const summaryParts: string[] = [];
-
-        // 1. Effort rejections contradicting reasoning.efforts
-        const currentEfforts = current.reasoning?.efforts ?? [];
-        const contradictedEfforts = [...effortRejections.keys()].filter((effort) => currentEfforts.includes(effort));
-        if (contradictedEfforts.length > 0) {
-            const totalCount = contradictedEfforts.reduce(
-                (sum, effort) => sum + (effortRejections.get(effort) ?? 0),
-                0
-            );
-            warnings.push(
-                `${model}：线上流量 ${totalCount} 次拒绝档位 ${contradictedEfforts.join('、')}，与目录冲突`
-            );
-            if (fieldProvenanceOf(current, 'reasoning.efforts')?.source !== 'manual') {
-                const nextEfforts = currentEfforts.filter((effort) => !contradictedEfforts.includes(effort));
-                const keptDefault = current.reasoning?.defaultEffort ?? null;
-                const nextDefault =
-                    keptDefault !== null && !nextEfforts.includes(keptDefault) ? null : keptDefault;
-                const nextReasoning: ModelCatalogReasoning = {
-                    ...(current.reasoning ?? { supported: true }),
-                    efforts: nextEfforts,
-                    defaultEffort: nextDefault,
-                    source: 'traffic',
-                    checkedOn,
-                    confidence: 'high',
-                };
-                nextProvenance['reasoning.efforts'] = trafficEntry;
-                next = {
-                    ...next,
-                    schema: 1,
-                    reasoningEffort: nextEfforts,
-                    reasoning: nextReasoning,
-                };
-                summaryParts.push(`${totalCount} 次拒绝档位 ${contradictedEfforts.join('/')}`);
-            }
-        }
-
-        if (budgetFallbackCount > 0 && current.reasoning?.supported !== false) {
-            warnings.push(
-                `${model}：线上流量 ${budgetFallbackCount} 次触发 thinkingBudget 降级，请核对思考支持能力`
-            );
-        }
-
-        // 2. Tools rejected (Gemini toolsMixing vs tools)
-        if (toolsRejectedCount > 0) {
-            if (platform === 'gemini' && current.toolsMixing !== 'denied' && current.tools !== false) {
-                warnings.push(`${model}：线上流量 ${toolsRejectedCount} 次拒绝函数声明，与目录冲突（toolsMixing）`);
-                if (fieldProvenanceOf(current, 'toolsMixing')?.source !== 'manual') {
-                    nextProvenance['toolsMixing'] = trafficEntry;
-                    next = { ...next, schema: 1, toolsMixing: 'denied' };
-                    summaryParts.push(`${toolsRejectedCount} 次拒绝混合工具`);
-                }
-            } else if (current.tools) {
-                warnings.push(`${model}：线上流量 ${toolsRejectedCount} 次拒绝工具调用，与目录冲突（tools）`);
-                if (fieldProvenanceOf(current, 'tools')?.source !== 'manual') {
-                    nextProvenance['tools'] = trafficEntry;
-                    next = { ...next, schema: 1, tools: false };
-                    summaryParts.push(`${toolsRejectedCount} 次拒绝工具调用`);
-                }
-            }
-        }
-
-        // 3. Media rejected (modalities.input)
-        if (mediaRejections.size > 0) {
-            const totalMediaCount = [...mediaRejections.values()].reduce((sum, count) => sum + count, 0);
-            const currentInput = current.modalities?.input ?? [];
-            const nonImageModalities = currentInput.filter((item) => item !== 'text' && item !== 'image');
-            const toRemove = new Set<ModelModality>();
-            for (const key of mediaRejections.keys()) {
-                if (isKnownModality(key) && currentInput.includes(key)) {
-                    toRemove.add(key);
-                } else if (key === 'non-image' && nonImageModalities.length === 1 && nonImageModalities[0] !== undefined) {
-                    toRemove.add(nonImageModalities[0]);
-                }
-            }
-            warnings.push(
-                `${model}：线上流量 ${totalMediaCount} 次拒绝媒体输入（${[...mediaRejections.keys()].join('、')}）`
-            );
-            if (toRemove.size > 0 && fieldProvenanceOf(current, 'modalities.input')?.source !== 'manual') {
-                const nextInput = currentInput.filter((item) => !toRemove.has(item));
-                const nextModalities: ModelCatalogModalities = {
-                    ...current.modalities,
-                    input: nextInput,
-                };
-                nextProvenance['modalities.input'] = trafficEntry;
-                if (toRemove.has('image') && current.vision) {
-                    nextProvenance['vision'] = trafficEntry;
-                    next = { ...next, vision: false };
-                }
-                next = { ...next, schema: 1, modalities: nextModalities };
-                summaryParts.push(`${totalMediaCount} 次拒绝媒体 ${[...toRemove].join('/')}`);
-            }
-        }
-
-        // 4. max_tokens downgraded (outputTokens ceiling)
-        if (downgradedMaxTokens.length > 0) {
-            const minTo = Math.min(...downgradedMaxTokens);
-            if (current.outputTokens === null || current.outputTokens > minTo) {
-                warnings.push(
-                    `${model}：线上流量 ${downgradedMaxTokens.length} 次触发 max_tokens 降级至 ${minTo}，与目录上限冲突`
-                );
-                if (fieldProvenanceOf(current, 'outputTokens')?.source !== 'manual') {
-                    nextProvenance['outputTokens'] = trafficEntry;
-                    next = { ...next, schema: 1, outputTokens: minTo };
-                    summaryParts.push(`${downgradedMaxTokens.length} 次 max_tokens 降级至 ${minTo}`);
-                }
-            }
-        }
-
-        if (outputTruncatedCount > 0) {
-            warnings.push(`${model}：线上流量 ${outputTruncatedCount} 次因输出达上限被截断`);
-        }
-
-        if (summaryParts.length === 0) continue;
-        const payload: ModelCatalogCapabilities = {
-            ...next,
-            provenance: nextProvenance,
-            ...(liveLane === undefined
-                ? {}
-                : { laneFingerprints: { ...current.laneFingerprints, [platform]: liveLane } }),
-        };
-        const changes = changesOf(payload, current);
-        if (changes.length === 0) continue;
-        drafts.push({
-            model,
-            payload,
-            baseline: current,
-            changes,
-            note: `线上流量告警：${summaryParts.join('；')}（traffic，${checkedOn}）`,
-            checkedOn,
-        });
-    }
-
-    return { drafts, warnings };
-};
-
-/** Merge upstream and live-traffic capability drafts for the same model; traffic takes precedence on conflicts */
-export const mergeCapabilityDrafts = (
-    upstreamDrafts: readonly CapabilityProposalDraft[],
-    trafficDrafts: readonly CapabilityProposalDraft[]
-): readonly CapabilityProposalDraft[] => {
-    if (trafficDrafts.length === 0) return upstreamDrafts;
-    if (upstreamDrafts.length === 0) return trafficDrafts;
-    const byModel = new Map<string, CapabilityProposalDraft>();
-    for (const draft of upstreamDrafts) byModel.set(draft.model, draft);
-    for (const traffic of trafficDrafts) {
-        const upstream = byModel.get(traffic.model);
-        if (upstream === undefined) {
-            byModel.set(traffic.model, traffic);
-            continue;
-        }
-        const mergedProvenance: CapabilityProvenanceMap = {
-            ...upstream.payload.provenance,
-            ...traffic.payload.provenance,
-        };
-        const mergedReasoning =
-            traffic.payload.reasoning?.source === 'traffic'
-                ? traffic.payload.reasoning
-                : upstream.payload.reasoning;
-        const mergedModalities =
-            traffic.payload.provenance?.['modalities.input']?.source === 'traffic'
-                ? {
-                      ...upstream.payload.modalities,
-                      ...(traffic.payload.modalities?.input === undefined
-                          ? {}
-                          : { input: traffic.payload.modalities.input }),
-                  }
-                : upstream.payload.modalities;
-        const payload: ModelCatalogCapabilities = {
-            ...upstream.payload,
-            ...(traffic.payload.provenance?.['tools']?.source === 'traffic' ? { tools: traffic.payload.tools } : {}),
-            ...(traffic.payload.provenance?.['toolsMixing']?.source === 'traffic'
-                ? { toolsMixing: traffic.payload.toolsMixing }
-                : {}),
-            ...(traffic.payload.provenance?.['vision']?.source === 'traffic' ? { vision: traffic.payload.vision } : {}),
-            ...(traffic.payload.provenance?.['outputTokens']?.source === 'traffic'
-                ? { outputTokens: traffic.payload.outputTokens }
-                : {}),
-            ...(mergedModalities === undefined ? {} : { modalities: mergedModalities }),
-            ...(mergedReasoning === undefined ? {} : { reasoning: mergedReasoning }),
-            reasoningEffort: mergedReasoning?.efforts ?? upstream.payload.reasoningEffort,
-            provenance: mergedProvenance,
-            ...(traffic.payload.laneFingerprints === undefined
-                ? upstream.payload.laneFingerprints === undefined
-                    ? {}
-                    : { laneFingerprints: upstream.payload.laneFingerprints }
-                : {
-                      laneFingerprints: {
-                          ...upstream.payload.laneFingerprints,
-                          ...traffic.payload.laneFingerprints,
-                      },
-                  }),
-        };
-        const baseline = upstream.baseline ?? traffic.baseline;
-        const changes = baseline === null ? [...upstream.changes, ...traffic.changes] : changesOf(payload, baseline);
-        byModel.set(traffic.model, {
-            model: traffic.model,
-            payload,
-            baseline,
-            changes,
-            note: `${traffic.note}；${upstream.note}`,
-            checkedOn: traffic.checkedOn,
-        });
-    }
-    return [...byModel.values()];
+    return { changes, warnings };
 };

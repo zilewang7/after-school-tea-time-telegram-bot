@@ -817,26 +817,6 @@ export const backfillCatalogSuperseded = async (): Promise<void> => {
     });
 };
 
-export const ensureModelPriceIndexes = async (): Promise<void> => {
-  await sequelize.query(
-    `CREATE UNIQUE INDEX IF NOT EXISTS price_change_proposals_pending_key
-       ON price_change_proposals(model, tier, effectiveFrom, kind)
-     WHERE status = 'pending'`
-  );
-};
-
-/**
- * The pending capability proposal is unique per model (the newest payload
- * replaces an older pending one). Runs after sequelize.sync(), idempotent.
- */
-export const ensureCapabilityProposalIndexes = async (): Promise<void> => {
-  await sequelize.query(
-    `CREATE UNIQUE INDEX IF NOT EXISTS model_capability_proposals_pending_model
-       ON model_capability_proposals(model)
-     WHERE status = 'pending'`
-  );
-};
-
 /**
  * The relay-only GPT image id had no price row until the image-billing design
  * (2026-1116-1500): an existing database has no seed row for it after startup
@@ -1126,24 +1106,6 @@ const migrateReplyMetricsCapabilityColumns = async (transaction: Transaction): P
 };
 
 /**
- * Watch run diagnostics and proposal reminder columns (design 2026-1114-0510 §3.1):
- * `price_watch_runs` keeps per-run warnings and capability proposal counts;
- * proposal tables track `lastNotifiedAt` so unchanged rows are not spammed daily.
- */
-const migratePriceWatchRound1Columns = async (transaction: Transaction): Promise<void> => {
-  if (await tableExists('price_watch_runs', transaction)) {
-    await ensureColumn('price_watch_runs', 'capabilityProposals', 'INTEGER NOT NULL DEFAULT 0', transaction);
-    await ensureColumn('price_watch_runs', 'warnings', 'TEXT DEFAULT NULL', transaction);
-  }
-  if (await tableExists('price_change_proposals', transaction)) {
-    await ensureColumn('price_change_proposals', 'lastNotifiedAt', 'DATETIME DEFAULT NULL', transaction);
-  }
-  if (await tableExists('model_capability_proposals', transaction)) {
-    await ensureColumn('model_capability_proposals', 'lastNotifiedAt', 'DATETIME DEFAULT NULL', transaction);
-  }
-};
-
-/**
  * Correct `claude-opus-5-5` default effort from `high` to `medium` (design
  * 2026-1114-0510 §3.1 #6): probe imported the seed fallback `high` before the
  * official doc value (`medium`) was checked. Owner manual edits stay untouched.
@@ -1258,7 +1220,6 @@ export const runSchemaMigrations = async (): Promise<void> => {
     await migrateMessageKindColumns(transaction);
     await migrateMessageReactionsParts(transaction);
     await migrateBotResponsesCompositeKey(transaction);
-    await migratePriceWatchRound1Columns(transaction);
     await migrateOpusDefaultEffort(transaction);
     await sequelize.query(
       `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)

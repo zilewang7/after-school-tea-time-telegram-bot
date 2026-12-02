@@ -180,11 +180,9 @@ results.push(
         });
         await ModelPriceEntry.destroy({ where: { model: 'gemini-4-neon' } });
         await dropMigrationRecord();
-        await catalogService.loadModelCatalog();
-        await priceService.loadModelPrices();
-        expect(!listModelCatalog().some((entry) => entry.id === 'gemini-4-neon'), 'pre-swap: neon is not in the menu');
-        expect(listModelCatalog().some((entry) => entry.id === 'gemini-4-argon'), 'pre-swap: argon is in the menu');
-        expect(findPriceAt('gemini-4-neon', AT_GA) === null, 'pre-swap: neon has no price');
+        expect((await ModelCatalogEntryRow.findByPk('gemini-4-neon')) === null, 'pre-swap: neon row is absent');
+        expect((await ModelCatalogEntryRow.findByPk('gemini-4-argon')) !== null, 'pre-swap: argon row is present');
+        expect((await neonPriceRows()).length === 0, 'pre-swap: neon has no price rows');
 
         await backfillNeonMenuSwap();
 
