@@ -233,6 +233,17 @@ const migrateLinkPreviewMediaCompleteness = async (transaction: Transaction): Pr
 };
 
 /**
+ * Telegram can settle a link preview in two stages (outer OG card first,
+ * Instant-View cached_page a few seconds later). ivRecheckedAt records the
+ * single upgrade recheck for a ready row that arrived without Instant View,
+ * preventing repeated rechecks on links that genuinely have no Instant View.
+ */
+const migrateLinkPreviewIvRecheckedAt = async (transaction: Transaction): Promise<void> => {
+  if (!(await tableExists('link_preview_cache', transaction))) return;
+  await ensureColumn('link_preview_cache', 'ivRecheckedAt', 'DATETIME', transaction);
+};
+
+/**
  * Video duration (seconds) for cached media, used to pick the model's frame
  * sampling rate. Nullable and left NULL for non-videos and for every row cached
  * before this column existed — the readers treat NULL as "length unknown".
@@ -1200,6 +1211,7 @@ export const runSchemaMigrations = async (): Promise<void> => {
     await migratePreviewOcrRevision(transaction);
     await migrateLinkPreviewUrlFallback(transaction);
     await migrateLinkPreviewMediaCompleteness(transaction);
+    await migrateLinkPreviewIvRecheckedAt(transaction);
     await migrateMediaCacheDurationSeconds(transaction);
     await migrateHarnessIssuePanelColumns(transaction);
     await migrateChatSettingsToolOverrides(transaction);
@@ -1411,6 +1423,12 @@ export const runSchemaMigrations = async (): Promise<void> => {
     await sequelize.query(
       `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
        VALUES ('20261201_link_preview_media_completeness', :appliedAt)`,
+      { replacements: { appliedAt: new Date().toISOString() }, transaction }
+    );
+    // link_preview_cache gained ivRecheckedAt (migrateLinkPreviewIvRecheckedAt)
+    await sequelize.query(
+      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
+       VALUES ('20261203_link_preview_iv_rechecked_at', :appliedAt)`,
       { replacements: { appliedAt: new Date().toISOString() }, transaction }
     );
     // message_reactions gained source/part columns (migrateMessageReactionsParts)

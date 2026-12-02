@@ -52,6 +52,9 @@ export class LinkPreviewCache extends Model<
   // When the last acquisition attempt ended: 'none'/'error' rows are retried
   // after a cooldown measured from it. NULL = row predates the column.
   declare lastAttemptAt: CreationOptional<Date | null>;
+  // When a ready row missing Instant-View content was rechecked once for
+  // two-stage Telegram IV readiness. NULL = not yet rechecked.
+  declare ivRecheckedAt: CreationOptional<Date | null>;
   // 'message' | 'url': which luoxu data source produced this row (diagnostic).
   declare source: CreationOptional<string | null>;
   declare createdAt: CreationOptional<Date>;
@@ -134,6 +137,11 @@ LinkPreviewCache.init({
     defaultValue: null,
   },
   lastAttemptAt: {
+    type: DataTypes.DATE,
+    allowNull: true,
+    defaultValue: null,
+  },
+  ivRecheckedAt: {
     type: DataTypes.DATE,
     allowNull: true,
     defaultValue: null,

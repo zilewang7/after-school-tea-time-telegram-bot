@@ -19,7 +19,11 @@ export interface StubMedia {
 export interface ReadyPreview {
     readonly title: string;
     readonly media: readonly StubMedia[];
+    readonly siteName?: string;
+    readonly fullText?: string | null;
 }
+
+export type MessagePreviewStep = ReadyPreview | 'pending' | null;
 
 export interface AskedRequest {
     readonly path: string;
@@ -36,6 +40,8 @@ export interface LuoxuPreviewStub {
     askedTo(path: string): AskedRequest[];
     /** The card the message path answers; null = that message answers 'none' */
     setMessagePreview(messageId: number, preview: ReadyPreview | null): void;
+    /** Answer successive /preview polls for one message with a sequence (last item repeats) */
+    setMessagePreviewSequence(messageId: number, steps: readonly MessagePreviewStep[]): void;
     /** The card the URL path answers; null = no preview for that URL */
     setUrlPreview(url: string, preview: ReadyPreview | null): void;
     /** Answer /preview-url with an HTTP failure instead of a card */
@@ -56,9 +62,10 @@ const jsonAnswer = (response: import('node:http').ServerResponse, body: unknown)
 
 const readyPayload = (preview: ReadyPreview) => ({
     status: 'ready',
-    site_name: 'example.com',
+    site_name: preview.siteName ?? 'example.com',
     title: preview.title,
     description: '离线预览描述',
+    full_text: preview.fullText ?? null,
     media: preview.media.map((item) => ({
         which: item.which,
         kind: 'image',
@@ -71,6 +78,7 @@ const mediaKey = (owner: string, which: string): string => `${owner}\u0000${whic
 
 export const startLuoxuPreviewStub = async (): Promise<LuoxuPreviewStub> => {
     const messagePreviews = new Map<number, ReadyPreview>();
+    const messageSequences = new Map<number, MessagePreviewStep[]>();
     const urlPreviews = new Map<string, ReadyPreview>();
     const urlFailures = new Map<string, 'http404' | 'http500'>();
     const failedMessageMedia = new Set<string>();
@@ -101,6 +109,23 @@ export const startLuoxuPreviewStub = async (): Promise<LuoxuPreviewStub> => {
         asked.push({ path: parsed.pathname, messageId, url, which });
 
         if (parsed.pathname === '/preview') {
+            if (messageId !== null) {
+                const sequence = messageSequences.get(messageId);
+                if (sequence !== undefined && sequence.length > 0) {
+                    const step = sequence.length > 1 ? sequence.shift()! : sequence[0]!;
+                    if (step === 'pending') {
+                        jsonAnswer(response, { status: 'pending' });
+                        return;
+                    }
+                    if (step === null) {
+                        jsonAnswer(response, { status: 'none' });
+                        return;
+                    }
+                    messagePreviews.set(messageId, step);
+                    jsonAnswer(response, readyPayload(step));
+                    return;
+                }
+            }
             const preview = messageId === null ? undefined : messagePreviews.get(messageId);
             jsonAnswer(response, preview === undefined || preview === null
                 ? { status: 'none' }
@@ -155,8 +180,12 @@ export const startLuoxuPreviewStub = async (): Promise<LuoxuPreviewStub> => {
         asked,
         askedTo: (path) => asked.filter((entry) => entry.path === path),
         setMessagePreview: (messageId, preview) => {
+            messageSequences.delete(messageId);
             if (preview === null) messagePreviews.delete(messageId);
             else messagePreviews.set(messageId, preview);
+        },
+        setMessagePreviewSequence: (messageId, steps) => {
+            messageSequences.set(messageId, [...steps]);
         },
         setUrlPreview: (url, preview) => {
             if (preview === null) urlPreviews.delete(url);

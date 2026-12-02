@@ -63,8 +63,43 @@ const URL_PENDING_TIMEOUT_MS = 15 * 1000;
 const URL_PREVIEW_REQUEST_TIMEOUT_MS = 20 * 1000;
 const MEDIA_DOWNLOAD_TIMEOUT_MS = 120 * 1000;
 
+const parsePositiveIntEnv = (raw: string | undefined, fallback: number): number => {
+    if (raw === undefined || raw.trim() === '') return fallback;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+};
+
 // Poll interval while Telegram is still generating the preview (WebPagePending).
-const POLL_INTERVAL_MS = 1000;
+const POLL_INTERVAL_MS = parsePositiveIntEnv(process.env.LUOXU_PREVIEW_POLL_INTERVAL_MS, 1000);
+
+// Extra bounded wait after first ready frame when a known Instant-View host
+// arrives without cached_page yet (Telegram often populates OG photo first and
+// attaches Instant View 2-5s later).
+const IV_SETTLE_TIMEOUT_MS = parsePositiveIntEnv(process.env.LUOXU_PREVIEW_IV_SETTLE_MS, 4000);
+
+// Minimum age before a ready row missing Instant View gets its single upgrade
+// recheck, avoiding an immediate double-hit right after initial acquisition.
+const IV_RECHECK_COOLDOWN_MS = parsePositiveIntEnv(
+    process.env.LUOXU_PREVIEW_IV_RECHECK_COOLDOWN_MS,
+    10 * 1000
+);
+
+const INSTANT_VIEW_EXPECTED_HOSTS: readonly string[] = [
+    'fxtwitter.com',
+    'fixupx.com',
+    'vxtwitter.com',
+    'fixvx.com',
+    'girlcockx.com',
+    'cunnyx.com',
+    'twittpr.com',
+    'telegra.ph',
+];
+
+const INSTANT_VIEW_SITE_HINTS: readonly string[] = [
+    'fxtwitter',
+    'fixupx',
+    'vxtwitter',
+];
 
 // Same boundary as autoSave: above this, bytes go to GCS instead of inline.
 const INLINE_MAX_BYTES = 20 * 1024 * 1024;
@@ -106,6 +141,46 @@ const urlHostOf = (url: string): string => {
         return 'invalid-url';
     }
 };
+
+const urlHostnameOf = (url: string): string | null => {
+    try {
+        return new URL(url).hostname.toLowerCase();
+    } catch {
+        return null;
+    }
+};
+
+const isInstantViewMediaLocator = (which: string): boolean =>
+    which.startsWith('page_photo_') || which.startsWith('page_doc_');
+
+const isInstantViewExpected = (url: string | null, siteName: string | null): boolean => {
+    if (url !== null) {
+        const hostname = urlHostnameOf(url);
+        if (
+            hostname !== null &&
+            INSTANT_VIEW_EXPECTED_HOSTS.some(
+                (expected) => hostname === expected || hostname.endsWith(`.${expected}`)
+            )
+        ) {
+            return true;
+        }
+    }
+    if (siteName !== null && siteName.trim() !== '') {
+        const normalizedSite = siteName.toLowerCase();
+        if (INSTANT_VIEW_SITE_HINTS.some((hint) => normalizedSite.includes(hint))) {
+            return true;
+        }
+    }
+    return false;
+};
+
+const hasResponseInstantView = (preview: LuoxuPreviewResponse): boolean =>
+    Boolean(preview.full_text?.trim()) ||
+    (preview.media ?? []).some((item) => isInstantViewMediaLocator(item.which));
+
+const hasCachedInstantView = (cached: CachedLinkPreview): boolean =>
+    Boolean(cached.fullText?.trim()) ||
+    cached.mediaItems.some((item) => isInstantViewMediaLocator(item.which));
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -167,6 +242,8 @@ export interface CachedLinkPreview {
     mediaFailed: number;
     /** End of the last acquisition attempt; NULL on rows written before it existed */
     lastAttemptAt: Date | null;
+    /** When this ready row had its single Instant-View upgrade recheck, if any */
+    ivRecheckedAt: Date | null;
     /** 'message' | 'url' — which source produced this row, diagnostic only */
     source: string | null;
 }
@@ -206,6 +283,12 @@ export interface LinkPreviewQueryOptions {
      * the preview the readers already know.
      */
     includeMediaStatus?: boolean;
+    /**
+     * Allow one live /preview-url upgrade check when a ready row for a known
+     * Instant-View domain is still missing cached_page content. Model-context
+     * only: panel and share views stay pure cache reads.
+     */
+    refreshIncompleteIv?: boolean;
 }
 
 const parseMediaItems = (serialized: string | null): PreviewMediaDescriptor[] => {
@@ -237,6 +320,7 @@ const rowToPreview = (row: LinkPreviewCache): CachedLinkPreview => {
         mediaExpected: row.mediaExpected ?? mediaItems.length,
         mediaFailed: row.mediaFailed ?? 0,
         lastAttemptAt: row.lastAttemptAt,
+        ivRecheckedAt: row.ivRecheckedAt,
         source: row.source,
     };
 };
@@ -278,6 +362,19 @@ const isPartialRetryDue = (cached: CachedLinkPreview): boolean =>
     cached.mediaFailed > 0 &&
     (cached.lastAttemptAt === null ||
         Date.now() - cached.lastAttemptAt.getTime() >= PARTIAL_RETRY_MS);
+
+/**
+ * A ready row on a known Instant-View host that arrived before Telegram
+ * attached cached_page gets one upgrade recheck after a short cooldown.
+ * Once ivRecheckedAt is stamped, it is final even if the link truly has no IV.
+ */
+const isIvUpgradeDue = (cached: CachedLinkPreview): boolean =>
+    cached.status === 'ready' &&
+    cached.ivRecheckedAt === null &&
+    isInstantViewExpected(cached.url, cached.siteName) &&
+    !hasCachedInstantView(cached) &&
+    (cached.lastAttemptAt === null ||
+        Date.now() - cached.lastAttemptAt.getTime() >= IV_RECHECK_COOLDOWN_MS);
 
 const isLuoxuPreviewResponse = (value: unknown): value is LuoxuPreviewResponse => {
     if (typeof value !== 'object' || value === null) return false;
@@ -533,7 +630,8 @@ const persistReadyPreview = async (
     preview: LuoxuPreviewResponse,
     source: LinkPreviewSource,
     acquired: readonly PreviewMediaDescriptor[],
-    advertisedExpected: number
+    advertisedExpected: number,
+    markIvRechecked: boolean = false
 ): Promise<CachedLinkPreview | null> => {
     let mediaItems = sortedPreviewMedia(acquired);
     let expected = advertisedExpected;
@@ -551,21 +649,26 @@ const persistReadyPreview = async (
 
     const failed = Math.max(0, expected - mediaItems.length);
     const now = new Date();
+    const resolvedFullText = preview.full_text?.trim()
+        ? preview.full_text
+        : (existing?.fullText ?? null);
+    const resolvedIvRecheckedAt = markIvRechecked ? now : (existing?.ivRecheckedAt ?? null);
     await LinkPreviewCache.upsert({
         url,
         status: 'ready',
-        siteName: preview.site_name ?? null,
-        title: preview.title ?? null,
-        description: preview.description ?? null,
-        previewType: preview.type ?? null,
-        author: preview.author ?? null,
-        embedUrl: preview.embed_url ?? null,
-        fullText: preview.full_text ?? null,
+        siteName: preview.site_name ?? existing?.siteName ?? null,
+        title: preview.title ?? existing?.title ?? null,
+        description: preview.description ?? existing?.description ?? null,
+        previewType: preview.type ?? existing?.previewType ?? null,
+        author: preview.author ?? existing?.author ?? null,
+        embedUrl: preview.embed_url ?? existing?.embedUrl ?? null,
+        fullText: resolvedFullText,
         mediaItems: mediaItems.length ? JSON.stringify(mediaItems) : null,
         mediaExpected: expected,
         mediaFailed: failed,
         source,
         lastAttemptAt: now,
+        ivRecheckedAt: resolvedIvRecheckedAt,
         lastUsedAt: now,
     });
 
@@ -623,14 +726,23 @@ type PreviewAttempt =
     /** This path does not apply to this message/URL (private chat, t.me link) */
     | { readonly kind: 'skipped' };
 
+interface PollPreviewOptions {
+    readonly url?: string;
+    readonly waitForInstantView?: boolean;
+}
+
 /**
  * Poll a preview endpoint until Telegram settles it (ready/none) or the pending
- * timeout passes. Never throws: a transport failure is a transient outcome.
+ * timeout passes. For known Instant-View hosts whose first ready frame has no
+ * cached_page yet, wait a short bounded window for Telegram's second stage; if
+ * a later poll fails or returns 'none' (message deleted), keep the ready card
+ * already captured.
  */
 const pollPreviewUntilSettled = async (
     fetchOnce: () => Promise<LuoxuPreviewResponse>,
     pendingTimeoutMs: number,
-    label: string
+    label: string,
+    options: PollPreviewOptions = {}
 ): Promise<PreviewAttempt> => {
     const deadline = Date.now() + pendingTimeoutMs;
     try {
@@ -642,8 +754,29 @@ const pollPreviewUntilSettled = async (
             await sleep(POLL_INTERVAL_MS);
             preview = await fetchOnce();
         }
-        if (preview.status === 'ready') return { kind: 'ready', preview };
-        return { kind: 'none' };
+        if (preview.status !== 'ready') return { kind: 'none' };
+
+        const shouldWaitForIv =
+            options.waitForInstantView === true &&
+            IV_SETTLE_TIMEOUT_MS > 0 &&
+            !hasResponseInstantView(preview) &&
+            isInstantViewExpected(options.url ?? preview.url ?? null, preview.site_name ?? null);
+        if (!shouldWaitForIv) return { kind: 'ready', preview };
+
+        let best = preview;
+        const ivDeadline = Date.now() + IV_SETTLE_TIMEOUT_MS;
+        while (Date.now() < ivDeadline) {
+            await sleep(POLL_INTERVAL_MS);
+            try {
+                const next = await fetchOnce();
+                if (next.status !== 'ready') break;
+                if (hasResponseInstantView(next)) return { kind: 'ready', preview: next };
+                if ((next.media?.length ?? 0) > (best.media?.length ?? 0)) best = next;
+            } catch {
+                break;
+            }
+        }
+        return { kind: 'ready', preview: best };
     } catch (error) {
         if (error instanceof UrlPreviewEndpointMissingError) {
             return { kind: 'unavailable' };
@@ -655,25 +788,32 @@ const pollPreviewUntilSettled = async (
 /** Message path: read the preview off the message itself (needs a channel id). */
 const attemptMessagePreview = async (
     chatId: number,
-    messageId: number
+    messageId: number,
+    url: string,
+    waitForInstantView: boolean = true
 ): Promise<PreviewAttempt> => {
     const channelId = toLuoxuChannelId(chatId);
     if (channelId === null) return { kind: 'skipped' };
     return pollPreviewUntilSettled(
         () => fetchMessagePreviewJson(channelId, messageId),
         MESSAGE_PENDING_TIMEOUT_MS,
-        'message preview'
+        'message preview',
+        { url, waitForInstantView }
     );
 };
 
 /** URL path: message-free fallback, also the only data source in private chats. */
-const attemptUrlPreview = async (url: string): Promise<PreviewAttempt> => {
+const attemptUrlPreview = async (
+    url: string,
+    waitForInstantView: boolean = false
+): Promise<PreviewAttempt> => {
     if (isTelegramMessageLink(url)) return { kind: 'skipped' };
     if (urlPreviewEndpointMissing) return { kind: 'unavailable' };
     return pollPreviewUntilSettled(
         () => fetchUrlPreviewJson(url),
         URL_PENDING_TIMEOUT_MS,
-        'url preview'
+        'url preview',
+        { url, waitForInstantView }
     );
 };
 
@@ -746,7 +886,8 @@ const persistAcquiredPreview = async (
     preview: LuoxuPreviewResponse,
     source: LinkPreviewSource,
     stored: StoredPreviewMedia,
-    advertised: readonly LuoxuMediaInfo[]
+    advertised: readonly LuoxuMediaInfo[],
+    markIvRechecked: boolean = false
 ): Promise<CachedLinkPreview | null> => {
     let descriptors = stored.descriptors;
     let expected = advertised.length;
@@ -758,14 +899,15 @@ const persistAcquiredPreview = async (
     }
 
     const mediaItems = sortedPreviewMedia(descriptors);
-    return persistReadyPreview(url, preview, source, mediaItems, expected);
+    return persistReadyPreview(url, preview, source, mediaItems, expected, markIvRechecked);
 };
 
 const acquireThroughMessagePath = async (
     url: string,
     chatId: number,
     messageId: number,
-    preview: LuoxuPreviewResponse
+    preview: LuoxuPreviewResponse,
+    markIvRechecked: boolean = false
 ): Promise<CachedLinkPreview | null> => {
     const channelId = toLuoxuChannelId(chatId);
     const advertised = preview.media ?? [];
@@ -776,12 +918,13 @@ const acquireThroughMessagePath = async (
             advertised,
             (which) => fetchPreviewMediaBytes(channelId, messageId, which)
         );
-    return persistAcquiredPreview(url, preview, 'message', stored, advertised);
+    return persistAcquiredPreview(url, preview, 'message', stored, advertised, markIvRechecked);
 };
 
 const acquireThroughUrlPath = async (
     url: string,
-    preview: LuoxuPreviewResponse
+    preview: LuoxuPreviewResponse,
+    markIvRechecked: boolean = false
 ): Promise<CachedLinkPreview | null> => {
     const advertised = preview.media ?? [];
     const stored = await storePreviewMediaItems(
@@ -789,23 +932,31 @@ const acquireThroughUrlPath = async (
         advertised,
         (which) => fetchUrlPreviewMediaBytes(url, which)
     );
-    return persistAcquiredPreview(url, preview, 'url', stored, advertised);
+    return persistAcquiredPreview(url, preview, 'url', stored, advertised, markIvRechecked);
 };
 
 /** One acquisition: message path first, then the URL fallback, then persist. */
 const doAcquireLinkPreview = async (
     chatId: number,
     messageId: number,
-    url: string
+    url: string,
+    markIvRechecked: boolean = false
 ): Promise<CachedLinkPreview | null> => {
-    const messageAttempt = await attemptMessagePreview(chatId, messageId);
+    const waitForIv = !markIvRechecked;
+    const messageAttempt = await attemptMessagePreview(chatId, messageId, url, waitForIv);
     if (messageAttempt.kind === 'ready') {
-        return acquireThroughMessagePath(url, chatId, messageId, messageAttempt.preview);
+        return acquireThroughMessagePath(
+            url,
+            chatId,
+            messageId,
+            messageAttempt.preview,
+            markIvRechecked
+        );
     }
 
-    const urlAttempt = await attemptUrlPreview(url);
+    const urlAttempt = await attemptUrlPreview(url, false);
     if (urlAttempt.kind === 'ready') {
-        return acquireThroughUrlPath(url, urlAttempt.preview);
+        return acquireThroughUrlPath(url, urlAttempt.preview, markIvRechecked);
     }
 
     return match(urlAttempt)
@@ -836,12 +987,11 @@ interface InflightAcquisition {
 /** In-flight acquisitions by URL, so concurrent triggers share one fetch */
 const inflightAcquisitions = new Map<string, InflightAcquisition>();
 
-const startAcquisition = (
-    chatId: number,
+const trackInflightAcquisition = (
+    url: string,
     messageId: number,
-    url: string
+    promise: Promise<CachedLinkPreview | null>
 ): Promise<CachedLinkPreview | null> => {
-    const promise = doAcquireLinkPreview(chatId, messageId, url);
     const entry: InflightAcquisition = { promise, messageId };
     inflightAcquisitions.set(url, entry);
     const clear = (): void => {
@@ -849,6 +999,73 @@ const startAcquisition = (
     };
     void promise.then(clear, clear);
     return promise;
+};
+
+const startAcquisition = (
+    chatId: number,
+    messageId: number,
+    url: string,
+    markIvRechecked: boolean = false
+): Promise<CachedLinkPreview | null> =>
+    trackInflightAcquisition(
+        url,
+        messageId,
+        doAcquireLinkPreview(chatId, messageId, url, markIvRechecked)
+    );
+
+const stampIvRechecked = async (url: string): Promise<CachedLinkPreview | null> => {
+    const existing = await LinkPreviewCache.findByPk(url);
+    if (existing?.status !== 'ready') return null;
+    await existing.update({ ivRecheckedAt: new Date() });
+    return rowToPreview(existing);
+};
+
+/**
+ * Single upgrade recheck for a ready row on a known Instant-View host that
+ * still lacks cached_page content. Uses the message-free /preview-url path and
+ * shares inflightAcquisitions so concurrent context builds only fetch once.
+ */
+const doRecheckIncompleteIv = async (url: string): Promise<CachedLinkPreview | null> => {
+    const existing = await getLinkPreviewFromCache(url);
+    if (existing === null || !isIvUpgradeDue(existing)) return existing;
+
+    const attempt = await attemptUrlPreview(url, false);
+    return match(attempt)
+        .with({ kind: 'ready' }, async ({ preview }) => {
+            const gainedIv = hasResponseInstantView(preview);
+            const gainedMedia = (preview.media?.length ?? 0) > existing.mediaItems.length;
+            if (gainedIv || gainedMedia) {
+                console.log(
+                    `[luoxu-preview] upgrading incomplete IV cache host=${urlHostOf(url)} ` +
+                    `iv=${gainedIv ? 'yes' : 'no'} media=${preview.media?.length ?? 0}`
+                );
+                return acquireThroughUrlPath(url, preview, true);
+            }
+            return stampIvRechecked(url);
+        })
+        .with({ kind: 'none' }, () => stampIvRechecked(url))
+        .with({ kind: 'unavailable' }, () => stampIvRechecked(url))
+        .with({ kind: 'skipped' }, () => stampIvRechecked(url))
+        .with({ kind: 'transient' }, async ({ detail }) => {
+            console.warn(
+                `[luoxu-preview] IV upgrade recheck transient failure host=${urlHostOf(url)} (${detail})`
+            );
+            const row = await LinkPreviewCache.findByPk(url);
+            if (row?.status === 'ready') {
+                await row.update({ lastAttemptAt: new Date() });
+                return rowToPreview(row);
+            }
+            return existing;
+        })
+        .exhaustive();
+};
+
+const recheckIncompleteIvPreview = async (url: string): Promise<CachedLinkPreview | null> => {
+    const inflight = inflightAcquisitions.get(url);
+    if (inflight !== undefined) {
+        return inflight.promise.catch(() => null);
+    }
+    return trackInflightAcquisition(url, 0, doRecheckIncompleteIv(url));
 };
 
 /**
@@ -870,7 +1087,8 @@ export const acquireLinkPreview = async (
     if (!isLuoxuPreviewEnabled()) return null;
 
     const cached = await getLinkPreviewFromCache(url);
-    if (cached?.status === 'ready' && !isPartialRetryDue(cached)) return cached;
+    const ivUpgradeDue = cached !== null && isIvUpgradeDue(cached);
+    if (cached?.status === 'ready' && !isPartialRetryDue(cached) && !ivUpgradeDue) return cached;
     if (cached !== null && isRetryCoolingDown(cached)) return null;
 
     const inflight = inflightAcquisitions.get(url);
@@ -886,7 +1104,7 @@ export const acquireLinkPreview = async (
         if (inflight.messageId === messageId) return null;
     }
 
-    return startAcquisition(chatId, messageId, url);
+    return startAcquisition(chatId, messageId, url, ivUpgradeDue);
 };
 
 /** Render the preview's text fields into one context part. */
@@ -1016,7 +1234,11 @@ export const getLinkPreviewOutcome = async (
     const preview = await getLinkPreviewFromCache(url);
     if (preview === null) return { kind: 'unavailable', reason: 'unknown' };
     if (preview.status === 'ready') {
-        return { kind: 'ready', content: await buildPreviewContent(preview, options) };
+        const resolved =
+            options.refreshIncompleteIv === true && isIvUpgradeDue(preview)
+                ? ((await recheckIncompleteIvPreview(url)) ?? preview)
+                : preview;
+        return { kind: 'ready', content: await buildPreviewContent(resolved, options) };
     }
     // t.me links have their own snapshot block; a status line would only
     // duplicate what that block already says.
