@@ -31,7 +31,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { User } from 'grammy/types';
-import type { GroundingData, ResponseState, UnifiedMessage } from '../../src/ai/types.js';
+import type { GroundingData, ResponseState } from '../../src/ai/types.js';
 
 // Set before importing the gate: it snapshots the env at module load
 process.env.IGNORED_SENDER_IDS = '424242';
@@ -47,11 +47,8 @@ const comfyStub = await startStubServer();
 /** The xAI-shaped stub the storyboard case runs against */
 const grokStub = await startStubServer();
 
-/** The tgs-converter stub the MiMo media case runs against (snapshotted at import) */
-const tgsStub = await startStubServer();
-
-/** The MiMo-shaped stub the content-filter case runs against */
-const mimoStub = await startStubServer();
+/** The DeepSeek-shaped stub the retry static-head case runs against */
+const deepseekStub = await startStubServer();
 
 /**
  * The chat the retry static-head case replies in. On the tool whitelist (read
@@ -68,9 +65,8 @@ process.env.COMFY_FORWARD_URL = comfyStub.url;
 process.env.COMFY_FAST_POLL_MS = '20';
 process.env.GROK_API_URL = `${grokStub.url}/v1`;
 process.env.GROK_API_KEY = 'offline-stub';
-process.env.TGS_CONVERTER_URL = tgsStub.url;
-process.env.MIMO_API_URL = `${mimoStub.url}/v1`;
-process.env.MIMO_API_KEY = 'offline-stub';
+process.env.DEEPSEEK_API_URL = `${deepseekStub.url}/v1`;
+process.env.DEEPSEEK_API_KEY = 'offline-stub';
 const { shouldIgnoreSender } = await import('../../src/config/sender-gate.js');
 
 /** Files a case writes; per process so concurrent runs never share a path */
@@ -1879,9 +1875,9 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const { buildStaticSystemPrompt, buildRuntimeContext } = await import(
                 '../../src/ai/system-prompt/index.js'
             );
-            // gemini sees images, mimo-pro does not — the OCR note must follow
+            // gemini sees images, deepseek-chat does not — the OCR note must follow
             const visionPrompt = buildStaticSystemPrompt('gemini-3.1-pro-preview');
-            const blindPrompt = buildStaticSystemPrompt('mimo-v2.5-pro');
+            const blindPrompt = buildStaticSystemPrompt('deepseek-chat');
             rmSync(promptPath, { force: true });
             process.env.BOT_USER_NAME = ownUserName;
 
@@ -1898,14 +1894,14 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 'a variable outside the allowlist is left verbatim rather than silently dropped'
             );
             const visionRuntime = buildRuntimeContext('gemini-3.1-pro-preview', []);
-            const blindRuntime = buildRuntimeContext('mimo-v2.5-pro', []);
+            const blindRuntime = buildRuntimeContext('deepseek-chat', []);
             expect(
                 /当前时间：\d{4}\/\d{2}\/\d{2} \d{2}:\d{2} 周./.test(visionRuntime),
                 `the current time is injected as YYYY/MM/DD HH:mm 周X (got ${JSON.stringify(visionRuntime.match(/当前时间：[^\n]*/)?.[0])})`
             );
             expect(
                 visionRuntime.includes('当前模型：gemini-3.1-pro-preview') &&
-                    blindRuntime.includes('当前模型：mimo-v2.5-pro'),
+                    blindRuntime.includes('当前模型：deepseek-chat'),
                 'the current model id is injected'
             );
             expect(
@@ -4442,275 +4438,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         },
     },
     {
-        // mimo-v2.6 reads pictures, voice notes and video natively, but only in
-        // mp4-family containers and with no document channel at all. So media has
-        // to be re-encoded before the request, and unsupported parts dropped —
-        // one bad part 400s the whole conversation context.
-        name: 'mimo gets real media parts, with webm re-encoded and documents dropped',
-        body: async () => {
-            const { prepareMimoMedia } = await import('../../src/ai/platforms/mimo-media.js');
-            const { installMimoMediaHooks } = await import('../../src/services/mimo-media-hooks.js');
-            const { transformToMimo } = await import('../../src/ai/message-transformer.js');
-            installMimoMediaHooks();
-
-            const mp4Stub = Buffer.from('mimo-transcoded-mp4');
-            let converterReply: 'ok' | 'reject' = 'ok';
-            let converterUrl = '';
-            tgsStub.handle((request, response) => {
-                converterUrl = request.url ?? '';
-                request.resume();
-                request.on('end', () => {
-                    if (converterReply === 'reject') {
-                        response.writeHead(415).end('unsupported video MIME');
-                        return;
-                    }
-                    response.writeHead(200, { 'Content-Type': 'video/mp4', 'X-Normalized': '1' });
-                    response.end(mp4Stub);
-                });
-            });
-
-            try {
-                const stickerBytes = Buffer.from('webm-sticker-bytes');
-                const messages: UnifiedMessage[] = [
-                    {
-                        role: 'user',
-                        content: [
-                            { type: 'text', text: '#1 tester: 看这个' },
-                            {
-                                type: 'image',
-                                imageData: Buffer.from('webp-bytes').toString('base64'),
-                                mimeType: 'image/webp',
-                                mediaKind: 'sticker',
-                            },
-                            {
-                                type: 'media',
-                                mediaData: Buffer.from('ogg-bytes').toString('base64'),
-                                mimeType: 'audio/ogg',
-                                mediaKind: 'voice',
-                            },
-                            {
-                                type: 'media',
-                                mediaData: stickerBytes.toString('base64'),
-                                mimeType: 'video/webm',
-                                mediaKind: 'video_sticker',
-                            },
-                            {
-                                type: 'media',
-                                mediaData: Buffer.from('%PDF-1.4').toString('base64'),
-                                mimeType: 'application/pdf',
-                            },
-                            {
-                                type: 'media',
-                                mediaData: Buffer.from('mp4-clip-bytes').toString('base64'),
-                                mimeType: 'video/mp4',
-                                mediaKind: 'video',
-                            },
-                        ],
-                    },
-                ];
-
-                const prepared = await prepareMimoMedia(messages);
-                const preparedParts = prepared[0]?.content ?? [];
-
-                expect(
-                    converterUrl.includes('format=mp4') && converterUrl.includes('mime=video%2Fwebm'),
-                    `the converter is asked for an mp4 re-encode (got ${converterUrl})`
-                );
-                const preparedVideos = preparedParts.filter((part) => part.mimeType?.startsWith('video/'));
-                expect(
-                    preparedVideos.length === 2 && preparedVideos.every((part) => part.mimeType === 'video/mp4'),
-                    'the webm sticker becomes mp4 while an mp4 clip is passed through'
-                );
-                expect(
-                    preparedVideos.some((part) => part.mediaData === mp4Stub.toString('base64')),
-                    'the re-encoded bytes are the ones the converter returned'
-                );
-                expect(
-                    !preparedParts.some((part) => part.mimeType === 'application/pdf'),
-                    'a document mimo has no channel for is dropped'
-                );
-                expect(
-                    preparedParts.some((part) => part.type === 'text'),
-                    'the text hint survives the dropped attachment'
-                );
-
-                const transformed = transformToMimo(prepared, {
-                    includeSystemPrompt: true,
-                    systemPrompt: 'sys',
-                });
-                const userTurn = transformed.find((message) => message.role === 'user');
-                const mimoParts = userTurn?.role === 'user' ? userTurn.content : [];
-                const videoParts = mimoParts.filter((part) => part.type === 'video_url');
-                const audioParts = mimoParts.filter((part) => part.type === 'input_audio');
-
-                expect(
-                    mimoParts.some(
-                        (part) => part.type === 'image_url' && part.image_url.url.startsWith('data:image/webp;base64,')
-                    ),
-                    'a picture rides along as an inline image_url data URI'
-                );
-                expect(
-                    audioParts.length === 1 && audioParts[0]!.input_audio.data.startsWith('data:audio/ogg;base64,'),
-                    'a voice note rides along as input_audio (Telegram sends ogg/opus)'
-                );
-                expect(
-                    videoParts.length === 2 &&
-                        videoParts.every((part) => part.video_url.url.startsWith('data:video/mp4;base64,')),
-                    'both videos are video_url parts carrying the mp4 bytes'
-                );
-                expect(
-                    videoParts.some((part) => part.type === 'video_url' && part.fps === 5),
-                    'the sticker clip is sampled denser than a normal video'
-                );
-                expect(
-                    videoParts.filter((part) => part.type === 'video_url' && part.fps === undefined).length === 1,
-                    'a regular video keeps the platform default sampling rate'
-                );
-
-                // Converter outage: the clip is dropped, the reply still goes out.
-                converterReply = 'reject';
-                const degraded = await prepareMimoMedia(messages);
-                const degradedParts = degraded[0]?.content ?? [];
-                expect(
-                    degradedParts.filter((part) => part.mimeType === 'video/mp4').length === 1,
-                    'without a working converter the sticker is dropped instead of sent as webm'
-                );
-                expect(
-                    degradedParts.some((part) => part.type === 'text'),
-                    'and the text hint still reaches the model'
-                );
-
-                // Oversized media is signed into a URL beforehand; both a video and
-                // an image must ride on that URL instead of being dropped.
-                const signed: UnifiedMessage[] = [{
-                    role: 'user',
-                    content: [
-                        { type: 'text', text: '#3 tester: 长视频和一个大图' },
-                        {
-                            type: 'media',
-                            remoteUrl: 'https://example.invalid/signed.mp4',
-                            mimeType: 'video/mp4',
-                            sizeBytes: 50_000_000,
-                            mediaKind: 'video',
-                        },
-                        {
-                            type: 'media',
-                            remoteUrl: 'https://example.invalid/signed.jpg',
-                            mimeType: 'image/jpeg',
-                            sizeBytes: 25_000_000,
-                        },
-                    ],
-                }];
-                const signedTurn = transformToMimo(signed).find((message) => message.role === 'user');
-                const signedParts = signedTurn?.role === 'user' ? signedTurn.content : [];
-                expect(
-                    signedParts.some(
-                        (part) => part.type === 'video_url' && part.video_url.url === 'https://example.invalid/signed.mp4'
-                    ),
-                    'an oversized video rides on its signed URL'
-                );
-                expect(
-                    signedParts.some(
-                        (part) => part.type === 'image_url' && part.image_url.url === 'https://example.invalid/signed.jpg'
-                    ),
-                    'a GCS photo stored as media becomes image_url on its signed URL'
-                );
-            } finally {
-                tgsStub.reset();
-            }
-        },
-    },
-    {
-        // MiMo answers a moderation block with HTTP 200 and
-        // `finish_reason: "content_filter"` whose content is a fixed English
-        // sentence, so the block looks like an ordinary reply. It is not a
-        // parameter the client can switch off (verified), so the platform has to
-        // recognise it — otherwise the bot posts that sentence as its own reply,
-        // which is exactly what happened in production on 2026-09-22.
-        name: 'a mimo content filter block fails the turn instead of becoming the reply',
-        body: async () => {
-            const { MimoPlatform } = await import('../../src/ai/platforms/mimo-platform.js');
-            const { MIMO_CONTENT_FILTER_NOTICE } = await import('../../src/ai/platforms/mimo-content-filter.js');
-
-            let mode: 'blocked' | 'split' | 'normal' = 'blocked';
-            const sse = (payload: unknown): string => `data: ${JSON.stringify(payload)}\n\n`;
-            const chunkOf = (delta: Record<string, unknown>, finishReason: string | null = null) => ({
-                id: 'offline-chunk',
-                object: 'chat.completion.chunk',
-                created: 0,
-                model: 'mimo-v2.6-flash',
-                choices: [{ index: 0, delta, finish_reason: finishReason }],
-            });
-            const blockedBody = (): string[] =>
-                mode === 'blocked'
-                    ? [sse(chunkOf({ content: MIMO_CONTENT_FILTER_NOTICE }, 'content_filter'))]
-                    : mode === 'split'
-                        ? [
-                            sse(chunkOf({ content: 'The request was rej' })),
-                            sse(chunkOf({ content: 'ected because it was considered high risk' }, 'content_filter')),
-                        ]
-                        : [sse(chunkOf({ content: '正常回复' })), sse(chunkOf({}, 'stop'))];
-
-            mimoStub.handle((request, response) => {
-                request.resume();
-                request.on('end', () => {
-                    response.writeHead(200, { 'Content-Type': 'text/event-stream' });
-                    response.end([
-                        sse(chunkOf({ role: 'assistant', content: '' })),
-                        sse(chunkOf({ reasoning_content: '我先想想怎么回…' })),
-                        ...blockedBody(),
-                        'data: [DONE]\n\n',
-                    ].join(''));
-                });
-            });
-
-            const runTurn = async (): Promise<{ text: string; error: string | null }> => {
-                const platform = new MimoPlatform();
-                const stream = await platform.sendMessage(
-                    [{ role: 'user', content: [{ type: 'text', text: '你好' }] }],
-                    { model: 'mimo-v2.6-flash', timeout: 20000 }
-                );
-                let text = '';
-                try {
-                    for await (const chunk of stream) {
-                        if (chunk.type === 'text') text += chunk.content ?? '';
-                    }
-                    return { text, error: null };
-                } catch (error) {
-                    return { text, error: error instanceof Error ? error.message : String(error) };
-                }
-            };
-
-            try {
-                const blocked = await runTurn();
-                expect(
-                    blocked.error !== null && blocked.error.includes('风控'),
-                    `a blocked turn ends as a readable error (got ${JSON.stringify(blocked.error)})`
-                );
-                expect(
-                    blocked.text === '',
-                    `the provider notice never becomes reply text (got ${JSON.stringify(blocked.text)})`
-                );
-
-                mode = 'split';
-                const split = await runTurn();
-                expect(
-                    split.error !== null && split.text === '',
-                    `a notice that streams in pieces is caught too (text=${JSON.stringify(split.text)})`
-                );
-
-                mode = 'normal';
-                const normal = await runTurn();
-                expect(
-                    normal.error === null && normal.text === '正常回复',
-                    `a normal reply still streams through untouched (got ${JSON.stringify(normal)})`
-                );
-            } finally {
-                mimoStub.reset();
-            }
-        },
-    },
-    {
         // Argon is only served by OpenCode Go's own Google-native route, so every
         // SDK request to it is rewritten in flight: same body, different path,
         // mapped model id and auth headers. Breaking this shape breaks every Argon
@@ -5476,9 +5203,9 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
 
             const chatId = TOOL_WHITELISTED_CHAT_ID;
             const userId = 1001;
-            await updateChatSettings({ chatId, patch: { model: 'mimo-v2.6-flash' }, actor: { userId, isOwner: false } });
+            await updateChatSettings({ chatId, patch: { model: 'deepseek-flash' }, actor: { userId, isOwner: false } });
 
-            const stub = await startChatCompletionStub(mimoStub, '第一版');
+            const stub = await startChatCompletionStub(deepseekStub, '第一版');
             try {
                 const userMessageId = takeMessageId();
                 const text = '@AfterSchoolTeatimeBot 在吗';
@@ -5515,5 +5242,5 @@ for (const testCase of cases) {
     results.push(await runCase(testCase.name, testCase.body));
 }
 rmSync(scratchDirectory, { recursive: true, force: true });
-await Promise.all([backfillStub, comfyStub, grokStub, tgsStub, mimoStub].map((stub) => stub.close()));
+await Promise.all([backfillStub, comfyStub, grokStub, deepseekStub].map((stub) => stub.close()));
 reportResults(results);

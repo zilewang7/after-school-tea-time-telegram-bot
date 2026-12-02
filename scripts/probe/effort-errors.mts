@@ -88,7 +88,6 @@ const EFFORT_FINGERPRINTS: Readonly<Record<ProbePlatform, readonly RegExp[]>> = 
     anthropic: [/output_config/i, /effort/i, /thinking[ _.]?type/i, /adaptive/i, /budget_tokens/i],
     grok: [/reasoning/i, /effort/i],
     deepseek: [/reasoning_effort/i, /reasoning/i, /thinking[ _.]?type/i],
-    mimo: [/thinking[ _.]?(type)?/i, /reasoning/i],
 };
 
 /** 400s that name a parameter other than the effort family (tools, media, …) */

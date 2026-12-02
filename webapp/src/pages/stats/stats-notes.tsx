@@ -12,7 +12,7 @@ const COST_NOTES: readonly string[] = [
 ];
 
 const LATENCY_NOTES: readonly string[] = [
-    '首字延迟跨平台不可比：Anthropic 整条缓冲，开工具的 OpenAI / DeepSeek / MiMo 按轮缓冲，「首字」约等于首轮完成。',
+    '首字延迟跨平台不可比：Anthropic 整条缓冲，开工具的 OpenAI / DeepSeek 按轮缓冲，「首字」约等于首轮完成。',
 ];
 
 const COVERAGE_NOTES: readonly string[] = [

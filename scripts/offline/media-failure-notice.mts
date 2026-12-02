@@ -28,8 +28,8 @@ process.env.BOT_USER_NAME = 'AfterSchoolTeatimeBot';
 delete process.env.ALLOWED_CHAT_IDS;
 
 const stubServer = await startStubServer();
-process.env.MIMO_API_URL = `${stubServer.url}/v1`;
-process.env.MIMO_API_KEY = 'offline-stub';
+process.env.DEEPSEEK_API_URL = `${stubServer.url}/v1`;
+process.env.DEEPSEEK_API_KEY = 'offline-stub';
 
 const db = await setupOfflineDb();
 
@@ -52,7 +52,7 @@ const CHAT = -8201;
 
 await settingsService.updateChatSettings({
     chatId: CHAT,
-    patch: { model: 'mimo-v2.6-flash' },
+    patch: { model: 'deepseek-flash' },
     actor: OWNER_ACTOR,
 });
 

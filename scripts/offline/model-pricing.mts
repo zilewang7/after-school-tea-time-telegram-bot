@@ -272,7 +272,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'chat.completions (DeepSeek, MiMo): DeepSeek cache split, OpenAI-shaped details, reasoning by the total',
+        name: 'chat.completions (DeepSeek): DeepSeek cache split, OpenAI-shaped details, reasoning by the total',
         body: async () => {
             expectUsage(
                 normalizeChatCompletionsUsage({
@@ -305,7 +305,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                     total_tokens: 790,
                 }),
                 usage({ promptTokens: 700, cachedTokens: 512, outputTokens: 90, thoughtsTokens: 60 }),
-                'MiMo, OpenAI shape: completion already holds the reasoning'
+                'OpenAI-compatible shape: completion already holds the reasoning'
             );
             expectUsage(
                 normalizeChatCompletionsUsage({
@@ -315,7 +315,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                     total_tokens: 790,
                 }),
                 usage({ promptTokens: 700, outputTokens: 90, thoughtsTokens: 60 }),
-                'MiMo, reasoning outside completion_tokens: added back'
+                'OpenAI-compatible shape, reasoning outside completion_tokens: added back'
             );
             expectUsage(normalizeChatCompletionsUsage(undefined), null, 'a stream without the usage chunk');
         },
@@ -408,8 +408,8 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         body: async () => {
             const entries = Object.entries(MODEL_PRICES);
             expect(
-                entries.length === 18,
-                `the 13 menu ids, three history-only ids and two image ids (got ${entries.length})`
+                entries.length === 16,
+                `the 11 menu ids, three history-only ids and two image ids (got ${entries.length})`
             );
             for (const [model, price] of entries) {
                 if (CALL_BILLED_IMAGE_MODELS.has(model)) continue;

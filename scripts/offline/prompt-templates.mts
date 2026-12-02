@@ -67,11 +67,11 @@ process.env.ALLOWED_CHAT_IDS = [
     -8001,
 ].join(',');
 
-// The reply case talks to a MiMo-shaped stub; the platform reads its URL once,
+// The reply case talks to a DeepSeek-shaped stub; the platform reads its URL once,
 // when the platforms are created
-const mimoStubServer = await startStubServer();
-process.env.MIMO_API_URL = `${mimoStubServer.url}/v1`;
-process.env.MIMO_API_KEY = 'offline-stub';
+const deepseekStubServer = await startStubServer();
+process.env.DEEPSEEK_API_URL = `${deepseekStubServer.url}/v1`;
+process.env.DEEPSEEK_API_KEY = 'offline-stub';
 
 await setupOfflineDb();
 
@@ -2772,7 +2772,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 {
                     name: '回复测试模板',
                     content: 'REPLY_BLOCK_ALPHA',
-                    modelPatterns: ['mimo*'],
+                    modelPatterns: ['deepseek*'],
                     sortOrder: 0,
                     visibility: 'group',
                     enabled: true,
@@ -2783,9 +2783,9 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const setSettings = async (patch: import('../../src/services/chat-settings-service.js').ChatSettingsPatch): Promise<void> => {
                 await settingsService.updateChatSettings({ chatId, patch, actor: member });
             };
-            await setSettings({ model: 'mimo-v2.6-flash', promptTemplateIds: [replyTemplate.id], promptTemplatesAuto: false });
+            await setSettings({ model: 'deepseek-flash', promptTemplateIds: [replyTemplate.id], promptTemplatesAuto: false });
 
-            const stub = await startChatCompletionStub(mimoStubServer, '好的');
+            const stub = await startChatCompletionStub(deepseekStubServer, '好的');
             let messageId = 80_000;
             const sendReply = async (text: string): Promise<void> => {
                 messageId += 1;
@@ -2933,6 +2933,6 @@ const results: CaseResult[] = [];
 for (const testCase of cases) {
     results.push(await runCase(testCase.name, testCase.body));
 }
-await mimoStubServer.close();
+await deepseekStubServer.close();
 endOpenReplies();
 reportResults(results);

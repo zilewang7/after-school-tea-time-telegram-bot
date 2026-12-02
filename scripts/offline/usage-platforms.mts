@@ -2,7 +2,7 @@
  * Offline cases for the usage collection of all six platforms (design
  * appendix B): every finished round reports once into the reply's usage
  * sink — the plain request and each tool loop round alike — a later round
- * that fails keeps the rounds before it, DeepSeek and MiMo ask for the usage
+ * that fails keeps the rounds before it, DeepSeek asks for the usage
  * chunk, Gemini names its lane as the route and reports the tier each round
  * was served at (Priority PayGo).
  *
@@ -56,8 +56,6 @@ process.env.ANTHROPIC_API_URL = `${base}/anthropic`;
 process.env.ANTHROPIC_API_KEY = 'offline-stub';
 process.env.DEEPSEEK_API_URL = `${base}/deepseek/v1`;
 process.env.DEEPSEEK_API_KEY = 'offline-stub';
-process.env.MIMO_API_URL = `${base}/mimo/v1`;
-process.env.MIMO_API_KEY = 'offline-stub';
 process.env.GROK_API_URL = `${base}/grok/v1`;
 process.env.GROK_API_KEY = 'offline-stub';
 // Gemini client tools on, whatever the shell says
@@ -66,7 +64,6 @@ delete process.env.GEMINI_CLIENT_TOOLS;
 const { OpenAIPlatform } = await import('../../src/ai/platforms/openai-platform.js');
 const { AnthropicPlatform } = await import('../../src/ai/platforms/anthropic-platform.js');
 const { DeepSeekPlatform } = await import('../../src/ai/platforms/deepseek-platform.js');
-const { MimoPlatform } = await import('../../src/ai/platforms/mimo-platform.js');
 const { GrokPlatform } = await import('../../src/ai/platforms/grok-platform.js');
 const { GeminiPlatform } = await import('../../src/ai/platforms/gemini-platform.js');
 const { createTurnTools } = await import('../../src/ai/tools/index.js');
@@ -136,7 +133,7 @@ const namedEvent = (event: Record<string, unknown>): string => `event: ${String(
 const ok = (path: string, body: string): ScriptedReply => ({ path, status: 200, body });
 const refused = (path: string): ScriptedReply => ({ path, status: 400, body: '' });
 
-// chat.completions (DeepSeek, MiMo)
+// chat.completions (DeepSeek)
 const chatChunk = (delta: Record<string, unknown>, finishReason: string | null = null) => ({
     id: 'chunk',
     object: 'chat.completion.chunk',
@@ -259,7 +256,6 @@ const geminiEvents = (parts: readonly unknown[], usageMetadata: Record<string, u
 // ---- cases ----
 
 const DEEPSEEK_PATH = '/deepseek/v1/chat/completions';
-const MIMO_PATH = '/mimo/v1/chat/completions';
 const OPENAI_PATH = '/openai/v1/responses';
 const GROK_PATH = '/grok/v1/responses';
 const ANTHROPIC_PATH = '/anthropic/v1/messages';
@@ -303,30 +299,6 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
             expect(failed.error !== null, 'round 2 fails the reply');
             expectTotals(failedSink, { rounds: 1, promptTokens: 300, outputTokens: 10 }, 'round 1 stays counted');
-        },
-    },
-    {
-        name: 'MiMo: the usage chunk on the plain request and on each tool round',
-        body: async () => {
-            const mimo = new MimoPlatform();
-            const plainSink = createUsageSink();
-            reset(ok(MIMO_PATH, chatAnswer('好', { prompt_tokens: 50, prompt_tokens_details: { cached_tokens: 32 }, completion_tokens: 12, completion_tokens_details: { reasoning_tokens: 8 }, total_tokens: 62 })));
-            const plain = await drain(() => mimo.sendMessage(userTurn('你好'), { model: 'mimo-v2.6-flash', timeout: 20000, usageSink: plainSink }));
-            expect(plain.error === null && plain.text === '好', `the reply streams (got ${json(plain)})`);
-            expect(json(recorded[0]?.body.stream_options) === json({ include_usage: true }), 'stream_options.include_usage');
-            expectTotals(plainSink, { rounds: 1, promptTokens: 50, cachedTokens: 32, outputTokens: 12, thoughtsTokens: 8 }, 'one round');
-
-            const loopSink = createUsageSink();
-            reset(
-                ok(MIMO_PATH, chatToolRound({ prompt_tokens: 70, completion_tokens: 5, total_tokens: 75 })),
-                ok(MIMO_PATH, chatAnswer('奥斯陆晴', { prompt_tokens: 90, completion_tokens: 7, total_tokens: 97 }))
-            );
-            const loop = await drain(() =>
-                mimo.sendMessage(userTurn('奥斯陆天气'), { model: 'mimo-v2.6-flash', timeout: 20000, tools: turnTools, usageSink: loopSink })
-            );
-            expect(loop.error === null && loop.text === '奥斯陆晴', `the tool loop answers (got ${json(loop)})`);
-            expect(json(recorded[1]?.body.stream_options) === json({ include_usage: true }), 'tool rounds ask for usage too');
-            expectTotals(loopSink, { rounds: 2, promptTokens: 160, outputTokens: 12 }, 'two rounds summed');
         },
     },
     {

@@ -40,7 +40,6 @@
     "scripts/stickers/refresh-catalog.ts": 1,
     "src/ai/message-transformer.ts": 1,
     "src/ai/platforms/grok-platform.ts": 2,
-    "src/ai/platforms/mimo-platform.ts": 3,
     "src/ai/platforms/openai-platform.ts": 2,
     "src/panel/media/media-content.ts": 3,
     "src/panel/share/signed-media.ts": 1,

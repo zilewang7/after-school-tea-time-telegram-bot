@@ -46,10 +46,6 @@ const NANO_BANANA_MODALITIES: ModelCatalogModalities = {
     output: ['text', 'image'],
 };
 const DEEPSEEK_MODALITIES: ModelCatalogModalities = { input: ['text', 'image'], output: ['text'] };
-const MIMO_MODALITIES: ModelCatalogModalities = {
-    input: ['text', 'image', 'audio', 'video'],
-    output: ['text'],
-};
 
 const EFFORTS_NONE_TO_MAX: readonly ModelEffort[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 const EFFORTS_LOW_TO_MAX: readonly ModelEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -65,7 +61,6 @@ const GEMINI_APIS: readonly ModelApiName[] = ['generate-content'];
 const DEEPSEEK_APIS: readonly ModelApiName[] = ['chat-completions', 'messages'];
 const GROK_APIS: readonly ModelApiName[] = ['responses', 'chat-completions'];
 const GROK_MULTI_AGENT_APIS: readonly ModelApiName[] = ['responses'];
-const MIMO_APIS: readonly ModelApiName[] = ['chat-completions', 'responses', 'messages'];
 
 interface ReasoningSeed {
     readonly efforts: readonly ModelEffort[];
@@ -291,26 +286,6 @@ const MODEL_CAPABILITY_SEEDS: Readonly<Record<string, ModelCatalogCapabilities>>
         reasoningSeed: { efforts: EFFORTS_GROK, defaultEffort: 'high' },
         apis: apisOf(GROK_MULTI_AGENT_APIS, { tools: false }),
     }),
-    'mimo-v2.6-flash': capabilityOf({
-        kind: 'chat',
-        vision: true,
-        tools: true,
-        contextTokens: 1_048_576,
-        outputTokens: 131_072,
-        modalities: MIMO_MODALITIES,
-        reasoningSeed: { efforts: [], defaultEffort: null, toggle: true, defaultEnabled: true },
-        apis: apisOf(MIMO_APIS),
-    }),
-    'mimo-v2.6-pro': capabilityOf({
-        kind: 'chat',
-        vision: true,
-        tools: true,
-        contextTokens: 1_048_576,
-        outputTokens: 131_072,
-        modalities: MIMO_MODALITIES,
-        reasoningSeed: { efforts: [], defaultEffort: null, toggle: true, defaultEnabled: true },
-        apis: apisOf(MIMO_APIS),
-    }),
     // Relay-only image id: no models.dev page, so only the local facts are known
     'gpt-image-2.5-dev': capabilityOf({
         kind: 'image',
@@ -322,7 +297,7 @@ const MODEL_CAPABILITY_SEEDS: Readonly<Record<string, ModelCatalogCapabilities>>
     }),
 };
 
-/** The ids the seed covers (13 menu + 2 image + gemini-3.8-flash) */
+/** The ids the seed covers (11 menu + 2 image + gemini-3.8-flash) */
 export const capabilitySeedIds = (): readonly string[] => Object.keys(MODEL_CAPABILITY_SEEDS);
 
 /** The code seed of one model, null when the snapshot does not cover it */

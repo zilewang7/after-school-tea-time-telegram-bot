@@ -2,7 +2,7 @@
  * Offline cases for the attempts of sendWithRetry on the SDK chat paths, a
  * path for each call site: OpenAI Responses (plain, with an effort, after an
  * effort downgrade, the tool loop), Grok (round 1 and a tool-loop
- * continuation), DeepSeek and MiMo (plain and the tool loop) and Anthropic
+ * continuation), DeepSeek (plain and the tool loop) and Anthropic
  * Messages (plain and after a max_tokens downgrade). The OpenAI image path
  * shares the retry rules.
  *
@@ -165,7 +165,7 @@ const grokToolRound = (): string =>
         .map(namedEvent)
         .join('');
 
-/** chat.completions (DeepSeek, MiMo) */
+/** chat.completions (DeepSeek) */
 const chatChunk = (delta: Readonly<Record<string, unknown>>, finishReason: string | null = null) => ({
     id: 'chunk',
     object: 'chat.completion.chunk',
@@ -294,14 +294,13 @@ stub.handle(route);
 // ---- the paths ----
 
 // Read by the platform constructors, next to the base URL each path sets
-for (const key of ['OPENAI_API_KEY', 'GROK_API_KEY', 'DEEPSEEK_API_KEY', 'MIMO_API_KEY', 'ANTHROPIC_API_KEY']) {
+for (const key of ['OPENAI_API_KEY', 'GROK_API_KEY', 'DEEPSEEK_API_KEY', 'ANTHROPIC_API_KEY']) {
     process.env[key] = 'offline-stub';
 }
 
 const { OpenAIPlatform } = await import('../../src/ai/platforms/openai-platform.js');
 const { GrokPlatform } = await import('../../src/ai/platforms/grok-platform.js');
 const { DeepSeekPlatform } = await import('../../src/ai/platforms/deepseek-platform.js');
-const { MimoPlatform } = await import('../../src/ai/platforms/mimo-platform.js');
 const { AnthropicPlatform } = await import('../../src/ai/platforms/anthropic-platform.js');
 const { createTurnTools } = await import('../../src/ai/tools/index.js');
 const { getRetryWaitTime, isRetryableError } = await import('../../src/shared/errors.js');
@@ -318,10 +317,6 @@ const grokAt = (baseUrl: string): IAIPlatform => {
 const deepSeekAt = (baseUrl: string): IAIPlatform => {
     process.env.DEEPSEEK_API_URL = `${baseUrl}/v1`;
     return new DeepSeekPlatform();
-};
-const mimoAt = (baseUrl: string): IAIPlatform => {
-    process.env.MIMO_API_URL = `${baseUrl}/v1`;
-    return new MimoPlatform();
 };
 const anthropicAt = (baseUrl: string): IAIPlatform => {
     // The SDK adds /v1/messages itself
@@ -372,8 +367,6 @@ const CHAT_PATHS: readonly ChatPath[] = [
     },
     { name: 'deepseek', wire: 'chat', model: 'deepseek-flash', build: deepSeekAt },
     { name: 'deepseek-tool-loop', wire: 'chat', model: 'deepseek-flash', build: deepSeekAt, withTools: true },
-    { name: 'mimo', wire: 'chat', model: 'mimo-v2.6-flash', build: mimoAt },
-    { name: 'mimo-tool-loop', wire: 'chat', model: 'mimo-v2.6-flash', build: mimoAt, withTools: true },
     { name: 'anthropic', wire: 'messages', model: 'claude-sonnet-5-5', build: anthropicAt },
     {
         // openRoundStream's recursion after max_tokens was rejected

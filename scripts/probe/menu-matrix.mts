@@ -116,20 +116,4 @@ export const MENU_MATRIX: readonly MenuMatrixEntry[] = [
         vendorToggle: false,
         vendorDefaultEnabled: null,
     },
-    {
-        model: 'mimo-v2.6-flash',
-        platform: 'mimo',
-        vendorEfforts: [],
-        vendorDefaultEffort: null,
-        vendorToggle: true,
-        vendorDefaultEnabled: true,
-    },
-    {
-        model: 'mimo-v2.6-pro',
-        platform: 'mimo',
-        vendorEfforts: [],
-        vendorDefaultEffort: null,
-        vendorToggle: true,
-        vendorDefaultEnabled: true,
-    },
 ];

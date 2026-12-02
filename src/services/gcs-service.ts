@@ -136,8 +136,8 @@ export const openGcsReadStream = async (
 };
 
 /**
- * Time-limited read URL for an object, for model APIs that fetch remote media
- * themselves (MiMo takes https URLs, not gs://). Signed with the mounted
+ * Time-limited read URL for a GCS object (used by sidecars that fetch remote
+ * media over HTTPS rather than gs://). Signed with the mounted
  * service account key; returns null on any failure so the caller can drop the
  * attachment instead of sending a dead URL.
  */

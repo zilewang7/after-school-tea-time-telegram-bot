@@ -38,7 +38,7 @@ delete process.env.ALLOWED_CHAT_IDS;
 await setupOfflineDb();
 const service = await import('../../src/services/chat-settings-service.js');
 const { modelConfigs } = await import('../../src/config/models.js');
-const { listModelCatalog, setModelCatalog } = await import('../../src/config/model-catalog.js');
+const { listModelCatalog, seedModelCatalogEntries, setModelCatalog } = await import('../../src/config/model-catalog.js');
 const { resolveChatModel } = await import('../../src/services/chat-model.js');
 const { registerModelCommand } = await import('../../src/cmd/commands/model.js');
 const { menuLoad } = await import('../../src/cmd/menu.js');
@@ -220,7 +220,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         body: async () => {
             const entries: ModelCatalogEntry[] = modelConfigs.map((model, index) =>
                 // A label that is not the id must be the button text
-                catalogEntry(model.id, index === modelConfigs.length - 1 ? 'MiMo 2.6 Pro' : model.name)
+                catalogEntry(model.id, index === modelConfigs.length - 1 ? 'Grok 4.20 Multi' : model.name)
             );
             entries.push(catalogEntry('gpt-6-nova', 'GPT-6 Nova'));
             entries.push(catalogEntry('gpt-6-hidden', 'GPT-6 Hidden', false));
@@ -232,7 +232,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 `only enabled entries are listed (got ${json(listModelCatalog().map((entry) => entry.id))})`
             );
             expect(
-                listModelCatalog().find((entry) => entry.id === 'mimo-v2.6-pro')?.label === 'MiMo 2.6 Pro',
+                listModelCatalog().find((entry) => entry.id === 'grok-4.20-multi-agent-0309')?.label === 'Grok 4.20 Multi',
                 'the registry label is kept'
             );
 
@@ -257,7 +257,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 'the disabled model has no button'
             );
             expect(
-                buttons.find((button) => button.data === 'mdl:mimo-v2.6-pro')?.text === 'MiMo 2.6 Pro',
+                buttons.find((button) => button.data === 'mdl:grok-4.20-multi-agent-0309')?.text === 'Grok 4.20 Multi',
                 'an existing model shows its registry label'
             );
 
@@ -382,7 +382,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'deepseek adds 关闭思考 before its efforts; mimo offers only the toggle',
+        name: 'deepseek adds 关闭思考 before its efforts; a toggle-only model offers only the toggle',
         body: async () => {
             const deepseekChat = -7005;
             await setModelFor(deepseekChat, 'deepseek-flash');
@@ -399,23 +399,53 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 'the toggle is offered'
             );
 
-            const mimoChat = -7006;
-            await setModelFor(mimoChat, 'mimo-v2.6-pro');
-            await sendText(mimoChat, MEMBER.id, '/model');
-            await press(mimoChat, MEMBER.id, 'thk:expand');
-            const mimoButtons = lastKeyboardRows().flat();
-            expect(
-                json(mimoButtons.map((button) => button.data)) === json(['thk:off', 'thk:default', 'thk:back']),
-                `toggle-only: 关闭思考, 模型默认, 收起 (got ${json(mimoButtons.map((button) => button.data))})`
-            );
-            expect(
-                !mimoButtons.some((button) => ['thk:low', 'thk:medium', 'thk:high'].includes(button.data)),
-                'a toggle-only model has no graded effort buttons'
-            );
-            expect(
-                mimoButtons.find((button) => button.data === 'thk:default')?.text === '✓ 模型默认（思考开）',
-                `a toggle-only model names its vendor default (got ${json(mimoButtons.find((button) => button.data === 'thk:default')?.text)})`
-            );
+            const deepseekSeed = seedModelCatalogEntries().find((entry) => entry.id === 'deepseek-flash');
+            if (deepseekSeed === undefined) throw new Error('the seed lost deepseek-flash');
+            setModelCatalog([
+                ...seedModelCatalogEntries(),
+                {
+                    ...deepseekSeed,
+                    id: 'deepseek-toggle-only',
+                    label: 'DeepSeek Toggle Only',
+                    capabilities: {
+                        ...deepseekSeed.capabilities,
+                        reasoning: {
+                            ...(deepseekSeed.capabilities.reasoning ?? {
+                                supported: true,
+                                toggle: true,
+                                efforts: [],
+                                defaultEffort: null,
+                                defaultEnabled: true,
+                            }),
+                            efforts: [],
+                            defaultEffort: null,
+                            toggle: true,
+                            defaultEnabled: true,
+                        },
+                    },
+                },
+            ]);
+            try {
+                const toggleChat = -7006;
+                await setModelFor(toggleChat, 'deepseek-toggle-only');
+                await sendText(toggleChat, MEMBER.id, '/model');
+                await press(toggleChat, MEMBER.id, 'thk:expand');
+                const toggleButtons = lastKeyboardRows().flat();
+                expect(
+                    json(toggleButtons.map((button) => button.data)) === json(['thk:off', 'thk:default', 'thk:back']),
+                    `toggle-only: 关闭思考, 模型默认, 收起 (got ${json(toggleButtons.map((button) => button.data))})`
+                );
+                expect(
+                    !toggleButtons.some((button) => ['thk:low', 'thk:medium', 'thk:high'].includes(button.data)),
+                    'a toggle-only model has no graded effort buttons'
+                );
+                expect(
+                    toggleButtons.find((button) => button.data === 'thk:default')?.text === '✓ 模型默认（思考开）',
+                    `a toggle-only model names its vendor default (got ${json(toggleButtons.find((button) => button.data === 'thk:default')?.text)})`
+                );
+            } finally {
+                setModelCatalog([]);
+            }
         },
     },
     {
@@ -518,16 +548,46 @@ const cases: { name: string; body: () => Promise<void> }[] = [
     {
         name: 'a stored graded level on a toggle-only model says the vendor default applies',
         body: async () => {
-            const chatId = -7014;
-            await setModelFor(chatId, 'gemini-4-hydrogen');
-            await setThinkingFor(chatId, 'high');
-            await setModelFor(chatId, 'mimo-v2.6-pro');
-            await sendText(chatId, MEMBER.id, '/model');
-            expect(
-                sentText().includes('思考等级：高（本聊天设置；当前模型不支持该档位，将按厂商默认生效）'),
-                `a toggle-only model cannot clamp to a graded level (got ${json(sentText())})`
-            );
-            expect(thinkingOf(chatId) === 'high', 'the stored value survives the switch');
+            const deepseekSeed = seedModelCatalogEntries().find((entry) => entry.id === 'deepseek-flash');
+            if (deepseekSeed === undefined) throw new Error('the seed lost deepseek-flash');
+            setModelCatalog([
+                ...seedModelCatalogEntries(),
+                {
+                    ...deepseekSeed,
+                    id: 'deepseek-toggle-only',
+                    label: 'DeepSeek Toggle Only',
+                    capabilities: {
+                        ...deepseekSeed.capabilities,
+                        reasoning: {
+                            ...(deepseekSeed.capabilities.reasoning ?? {
+                                supported: true,
+                                toggle: true,
+                                efforts: [],
+                                defaultEffort: null,
+                                defaultEnabled: true,
+                            }),
+                            efforts: [],
+                            defaultEffort: null,
+                            toggle: true,
+                            defaultEnabled: true,
+                        },
+                    },
+                },
+            ]);
+            try {
+                const chatId = -7014;
+                await setModelFor(chatId, 'gemini-4-hydrogen');
+                await setThinkingFor(chatId, 'high');
+                await setModelFor(chatId, 'deepseek-toggle-only');
+                await sendText(chatId, MEMBER.id, '/model');
+                expect(
+                    sentText().includes('思考等级：高（本聊天设置；当前模型不支持该档位，将按厂商默认生效）'),
+                    `a toggle-only model cannot clamp to a graded level (got ${json(sentText())})`
+                );
+                expect(thinkingOf(chatId) === 'high', 'the stored value survives the switch');
+            } finally {
+                setModelCatalog([]);
+            }
         },
     },
     {

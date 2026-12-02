@@ -1,6 +1,6 @@
 /**
- * One tool round on chat.completions, shared by the OpenAI-compatible
- * platforms (DeepSeek, MiMo): merge the streamed tool call deltas, and replay
+ * One tool round on chat.completions, shared by OpenAI-compatible
+ * platforms (DeepSeek): merge the streamed tool call deltas, and replay
  * the round as an assistant message plus one tool message per result.
  */
 import type OpenAI from 'openai';
@@ -14,7 +14,7 @@ import {
     type ToolCall,
 } from '../../tools/index.js';
 
-/** The assistant message of a tool round, plus the DeepSeek / MiMo `reasoning_content` extension */
+/** The assistant message of a tool round, plus the DeepSeek `reasoning_content` extension */
 type AssistantToolCallMessage = OpenAI.Chat.ChatCompletionAssistantMessageParam & {
     reasoning_content?: string;
 };

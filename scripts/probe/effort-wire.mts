@@ -198,39 +198,28 @@ export const buildAnthropicParams = (
     return { ...base, ...extra };
 };
 
-/** chat.completions params plus the `thinking` object DeepSeek/MiMo accept */
+/** chat.completions params plus the `thinking` object DeepSeek accepts */
 export type ChatProbeParams = ChatCompletionCreateParamsStreaming & {
     readonly thinking?: { readonly type: string };
     readonly max_completion_tokens?: number;
 };
 
 /**
- * DeepSeek / MiMo chat request, mirroring the production wire:
+ * DeepSeek chat request, mirroring the production wire:
  * - DeepSeek sends nothing in the default mode, `thinking.type=enabled` plus
  *   `reasoning_effort` for an explicit level, and `thinking.type=disabled` for
- *   off (src/ai/platforms/deepseek-platform.ts thinkingParamsOf);
- * - MiMo always sends the switch (enabled for its default, disabled for off)
- *   and its graded effort is best-effort exactly like production, so a level
- *   candidate sends `reasoning_effort` too.
- * The invalid-shape candidate sends `thinking.type: "low"` to confirm the lane
- * rejects it; the toggle-on candidate is probe-only (production never sends the
+ *   off (src/ai/platforms/deepseek-platform.ts thinkingParamsOf).
+ * The toggle-on candidate is probe-only (production never sends the
  * bare enabled switch).
  */
 export const buildChatParams = (candidate: ProbeCandidate, options: BuildOptions): ChatProbeParams => {
     const extra: { thinking?: { type: string }; max_completion_tokens?: number } = {};
-    if (candidate.platform === 'mimo') {
-        if (candidate.variant === 'toggle-off') extra.thinking = { type: 'disabled' };
-        else if (candidate.variant === 'invalid-shape') extra.thinking = { type: 'low' };
-        else extra.thinking = { type: 'enabled' };
-        extra.max_completion_tokens = options.maxOutputTokens;
-    } else {
-        if (candidate.variant === 'toggle-off') extra.thinking = { type: 'disabled' };
-        else if (candidate.variant === 'toggle-on' || candidate.variant === 'level') extra.thinking = { type: 'enabled' };
-        extra.max_completion_tokens = options.maxOutputTokens;
-    }
+    if (candidate.variant === 'toggle-off') extra.thinking = { type: 'disabled' };
+    else if (candidate.variant === 'toggle-on' || candidate.variant === 'level') extra.thinking = { type: 'enabled' };
+    extra.max_completion_tokens = options.maxOutputTokens;
     const graded = candidate.variant === 'level' && candidate.effort !== null;
     const reasoning: ChatCompletionCreateParamsStreaming['reasoning_effort'] =
-        graded && (candidate.platform === 'deepseek' || candidate.platform === 'mimo')
+        graded && candidate.platform === 'deepseek'
             ? openAiEffortOf(candidate.effort)
             : undefined;
     return {
@@ -425,7 +414,7 @@ export const accumulateAnthropic = (state: StreamState, event: Anthropic.Message
     }
 };
 
-/** chat.completions chunk; `reasoning_content` is the DeepSeek/MiMo extension */
+/** chat.completions chunk; `reasoning_content` is the DeepSeek extension */
 interface ChatReasoningDelta {
     readonly content?: string | null;
     readonly reasoning_content?: string | null;
@@ -497,7 +486,5 @@ export const wireFamilyOf = (candidate: ProbeCandidate): string => {
             return 'xai-reasoning.effort';
         case 'deepseek':
             return variant === 'toggle-off' || variant === 'toggle-on' ? 'deepseek-thinking.type' : 'deepseek-reasoning_effort';
-        case 'mimo':
-            return variant === 'level' ? 'mimo-reasoning_effort' : 'mimo-thinking.type';
     }
 };

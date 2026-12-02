@@ -30,7 +30,6 @@ import { anthropicCodeTraitsOf } from './platforms/anthropic/anthropic-code-trai
 import { deepseekCodeTraitsOf } from './platforms/deepseek/deepseek-code-traits.js';
 import { geminiCodeTraitsOf } from './platforms/gemini/gemini-code-traits.js';
 import { grokCodeTraitsOf } from './platforms/grok/grok-code-traits.js';
-import { mimoCodeTraitsOf } from './platforms/mimo/mimo-code-traits.js';
 import { openaiCodeTraitsOf } from './platforms/openai/openai-code-traits.js';
 import type {
     ModelCapabilities,
@@ -143,26 +142,11 @@ const codeDefaultsOf = (id: string, platform: PlatformType): PlatformCodeDefault
                 supportsVideoToolResult: false,
             };
         })
-        .with('mimo', () => {
-            const traits = mimoCodeTraitsOf(id);
-            return {
-                imageOutput: traits.imageOutput,
-                imageInput: traits.imageInput,
-                mediaInput: traits.mediaInput,
-                clientTools: traits.clientTools,
-                geminiToolsMixing: !traits.imageOutput,
-                imageSearchGrounding: false,
-                xhighThinking: false,
-                requiresMessageMerge: traits.requiresMessageMerge,
-                supportsThinking: traits.supportsThinking,
-                supportsVideoToolResult: false,
-            };
-        })
         .exhaustive();
 
-/** Only Gemini and MiMo encode inline audio/video in their request protocols */
+/** Only Gemini encodes inline audio/video in its request protocol */
 const protocolSupportsMedia = (platform: PlatformType): boolean =>
-    platform === 'gemini' || platform === 'mimo';
+    platform === 'gemini';
 
 /** Build a trait whose active runtime value still follows code (S6) */
 const codeBackedTrait = <T>(codeValue: T, dataValue: T | null): Trait<T> => ({

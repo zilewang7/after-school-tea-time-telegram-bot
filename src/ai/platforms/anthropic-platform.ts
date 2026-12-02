@@ -6,7 +6,7 @@
  * web_search_20260209 — it echoes the user message as the query and dumps raw
  * results as the final text without synthesis (verified 2026-08-31). So this
  * platform runs the client-side tool loop (config.tools: searxng etc.) like
- * deepseek/openai/mimo instead of declaring server tools.
+ * deepseek/openai instead of declaring server tools.
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { BasePlatform } from './base-platform.js';

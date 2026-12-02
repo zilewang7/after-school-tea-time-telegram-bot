@@ -106,7 +106,7 @@ const hostOf = (baseUrl: string): string | null => {
     }
 };
 
-const laneIdForHost = (host: string | null, kind: 'openai' | 'anthropic' | 'grok' | 'deepseek' | 'mimo'): string => {
+const laneIdForHost = (host: string | null, kind: 'openai' | 'anthropic' | 'grok' | 'deepseek'): string => {
     if (kind === 'openai') {
         if (host === null) return 'official-openai';
         if (host.endsWith('ephone.ai')) return 'ephone';
@@ -123,12 +123,8 @@ const laneIdForHost = (host: string | null, kind: 'openai' | 'anthropic' | 'grok
         if (host === null || host.endsWith('x.ai')) return 'official-xai';
         return `grok-relay:${host}`;
     }
-    if (kind === 'deepseek') {
-        if (host === null || host.endsWith('deepseek.com')) return 'official-deepseek';
-        return `deepseek-relay:${host}`;
-    }
-    if (host === null || host.endsWith('xiaomimimo.com')) return 'official-mimo';
-    return `mimo-relay:${host}`;
+    if (host === null || host.endsWith('deepseek.com')) return 'official-deepseek';
+    return `deepseek-relay:${host}`;
 }
 
 /**
@@ -152,7 +148,7 @@ const openAiCompatibleLane = (
     options: {
         readonly urlKey: string;
         readonly keyKey: string;
-        readonly kind: 'openai' | 'anthropic' | 'grok' | 'deepseek' | 'mimo';
+        readonly kind: 'openai' | 'anthropic' | 'grok' | 'deepseek';
         readonly fallbackUrlKey?: string;
         readonly fallbackKeyKey?: string;
         readonly defaultBaseUrl: string;
@@ -346,12 +342,6 @@ export const laneConfigurationsOf = (
             defaultBaseUrl: 'https://api.openai.com/v1',
         }),
         deepseek: deepseekLane(values),
-        mimo: openAiCompatibleLane('mimo', values, {
-            urlKey: 'MIMO_API_URL',
-            keyKey: 'MIMO_API_KEY',
-            kind: 'mimo',
-            defaultBaseUrl: 'https://api.xiaomimimo.com/v1',
-        }),
     };
 };
 
@@ -367,7 +357,6 @@ export const laneFingerprintsOf = (
     anthropic: lanes.anthropic.laneId,
     grok: lanes.grok.laneId,
     deepseek: lanes.deepseek.laneId,
-    mimo: lanes.mimo.laneId,
 });
 
 export interface ProbeGate {

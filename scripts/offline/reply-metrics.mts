@@ -18,9 +18,9 @@ import { expect, reportResults, runCase, setupOfflineDb, takeMessageId, type Cas
 import { callbackUpdate, contextOf, createFakeTelegram, messageUpdate } from './fake-telegram.mts';
 import type { StreamChunk } from '../../src/ai/types.js';
 
-// ---- model stub: MiMo chat completions (with usage) and the OpenAI images API ----
+// ---- model stub: DeepSeek chat completions (with usage) and the OpenAI images API ----
 
-const MIMO_USAGE = {
+const DEEPSEEK_USAGE = {
     prompt_tokens: 812,
     prompt_tokens_details: { cached_tokens: 512 },
     completion_tokens: 40,
@@ -37,7 +37,7 @@ const chatChunk = (delta: Record<string, unknown>, finishReason: string | null =
     id: 'offline-chunk',
     object: 'chat.completion.chunk',
     created: 0,
-    model: 'mimo-v2.6-flash',
+    model: 'deepseek-flash',
     choices: [{ index: 0, delta, finish_reason: finishReason }],
 });
 
@@ -56,7 +56,7 @@ const modelStub = createServer((request, response) => {
                     sse(chatChunk({ reasoning_content: '想一想' })),
                     sse(chatChunk({ content: '好的，收到' })),
                     sse(chatChunk({}, 'stop')),
-                    sse({ ...chatChunk({}), choices: [], usage: MIMO_USAGE }),
+                    sse({ ...chatChunk({}), choices: [], usage: DEEPSEEK_USAGE }),
                     'data: [DONE]\n\n',
                 ].join('')
             );
@@ -78,11 +78,11 @@ if (stubAddress === null || typeof stubAddress === 'string') throw new Error('th
 process.once('exit', () => modelStub.close());
 
 // Read by the platform singletons when they are first imported
-process.env.MIMO_API_URL = `http://127.0.0.1:${stubAddress.port}/v1`;
-process.env.MIMO_API_KEY = 'offline-stub';
+process.env.DEEPSEEK_API_URL = `http://127.0.0.1:${stubAddress.port}/v1`;
+process.env.DEEPSEEK_API_KEY = 'offline-stub';
 process.env.OPENAI_API_URL = `http://127.0.0.1:${stubAddress.port}/v1`;
 process.env.OPENAI_API_KEY = 'offline-stub';
-process.env.DEFAULT_MODEL = 'mimo-v2.6-flash';
+process.env.DEFAULT_MODEL = 'deepseek-flash';
 process.env.BOT_USER_NAME = 'AfterSchoolTeatimeBot';
 
 await setupOfflineDb();
@@ -423,7 +423,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 ['status 429', withFields('Too Many Requests', { status: 429 }), 'rate_limit'],
                 ['status 503', withFields('{"error":{"code":503,"status":"UNAVAILABLE"}}', { status: 503 }), 'upstream'],
                 ['status 400 stays out of upstream', withFields('Bad Request: invalid argument', { status: 400 }), 'other'],
-                ['MiMo content filter', new AppError('这条被 MiMo 的内容风控拦下了', 'CONTENT_FILTER'), 'content_filter'],
+                ['content filter', new AppError('这条被内容风控拦下了', 'CONTENT_FILTER'), 'content_filter'],
                 ["base-platform's attempt timeout", new Error('Timeout'), 'timeout'],
                 ['SDK timeout', withFields('Request timed out.', { name: 'APIConnectionTimeoutError' }), 'timeout'],
                 ['SDK connection error', withFields('Connection error.', { name: 'APIConnectionError' }), 'network'],
@@ -1052,7 +1052,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'the real chat handler and retry: context size, request time and the MiMo usage chunk reach the rows',
+        name: 'the real chat handler and retry: context size, request time and the DeepSeek usage chunk reach the rows',
         body: async () => {
             const chatId = -1005100000010;
             const userMessageId = takeMessageId();
@@ -1065,15 +1065,15 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const firstRequest = stubRequests[0]?.body ?? {};
             expect(
                 json(firstRequest.stream_options) === json({ include_usage: true }),
-                `the MiMo request asks for the usage chunk (got ${json(firstRequest.stream_options)})`
+                `the DeepSeek request asks for the usage chunk (got ${json(firstRequest.stream_options)})`
             );
             const response = await dbIndex.BotResponse.findOne({ where: { chatId, userMessageId } });
             if (!response) throw new Error('the reply was not recorded');
             const [row] = await findReplyMetricsByReply(chatId, response.messageId);
             expect(
                 row !== undefined &&
-                    row.model === 'mimo-v2.6-flash' &&
-                    row.platform === 'mimo' &&
+                    row.model === 'deepseek-flash' &&
+                    row.platform === 'deepseek' &&
                     row.outcome === 'ok' &&
                     row.requestStartedAt !== null &&
                     row.firstChunkAt !== null &&
@@ -1180,7 +1180,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 `the default setting records no explicit level (got ${json(thinkingColumnsOf(plain))})`
             );
 
-            // MiMo supports toggling: the off switch reaches the row
+            // DeepSeek supports toggling: the off switch reaches the row
             await updateChatSettings({ chatId, patch: { thinkingEffort: 'off' }, actor });
             const off = await replyOnce();
             expect(
@@ -1190,13 +1190,13 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
 
             // A graded setting on a ladder model clamps and records the chain
-            const miMo = seedModelCatalogEntries().find((entry) => entry.id === 'mimo-v2.6-flash');
-            if (miMo === undefined) throw new Error('the seed lost mimo');
-            const reasoning = miMo.capabilities.reasoning;
+            const deepSeek = seedModelCatalogEntries().find((entry) => entry.id === 'deepseek-flash');
+            if (deepSeek === undefined) throw new Error('the seed lost deepseek-flash');
+            const reasoning = deepSeek.capabilities.reasoning;
             const gradedEfforts: readonly ModelEffort[] = ['low', 'medium', 'high'];
             setModelCatalog(
                 seedModelCatalogEntries().map((entry) =>
-                    entry.id === 'mimo-v2.6-flash'
+                    entry.id === 'deepseek-flash'
                         ? {
                               ...entry,
                               capabilities: {

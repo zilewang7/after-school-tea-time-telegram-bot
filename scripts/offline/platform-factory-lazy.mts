@@ -25,8 +25,6 @@ const PLATFORM_ENV_KEYS = [
     'DEEPSEEK_API_URL',
     'GROK_API_KEY',
     'GROK_API_URL',
-    'MIMO_API_KEY',
-    'MIMO_API_URL',
     'ANTHROPIC_API_KEY',
     'ANTHROPIC_API_URL',
 ] as const;

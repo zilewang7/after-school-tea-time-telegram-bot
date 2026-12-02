@@ -12,7 +12,7 @@
 import { expect, reportResults, runCase, setupOfflineDb, type CaseResult } from './harness.mts';
 
 // Several project modules read the env at import time; keep the scratch DB honest.
-for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY', 'MIMO_API_KEY']) {
+for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY']) {
     process.env[key] ||= 'offline-placeholder';
 }
 process.env.BOT_TOKEN ||= '123456789:AAFakeOfflineTokenForToolLogLinksTests_0123';

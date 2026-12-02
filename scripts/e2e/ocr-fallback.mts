@@ -20,7 +20,7 @@ import {
 import { resetModelToDefault, setModelByCommand } from './suite-helpers.mts';
 
 /** Text-only: its capabilities have supportsImageInput false */
-const TEXT_ONLY_MODEL = 'mimo-v2.5-pro';
+const TEXT_ONLY_MODEL = 'deepseek-chat';
 
 const FIXTURE = 'ocr-sample.png';
 const FIXTURE_TEXT = 'OCR-TEST-XYZ789';

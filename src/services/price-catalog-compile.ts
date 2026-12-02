@@ -842,8 +842,6 @@ const LITELLM_KEYS: Readonly<Record<string, string>> = {
     'deepseek-flash': 'deepseek-flash',
     'grok-4.7': 'xai/grok-4.7',
     'grok-4.20-multi-agent-0309': 'xai/grok-4.20-multi-agent-0309',
-    'mimo-v2.6-flash': 'xiaomi_mimo/mimo-v2.6-flash',
-    'mimo-v2.6-pro': 'xiaomi_mimo/mimo-v2.6-pro',
 };
 
 // ---------------------------------------------------------------------------

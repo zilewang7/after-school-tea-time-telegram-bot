@@ -345,24 +345,6 @@ export const SEED_SPECS: readonly SeedSpec[] = [
         sourceUrl: 'https://docs.x.ai/docs/models/grok-4.20-multi-agent-0309',
         checkedOn: '2026-11-06',
     },
-    // CNY 1 / 0.02 / 2 on the mainland site; whether the account settles in USD is unknown
-    {
-        model: 'mimo-v2.6-flash',
-        inputPerM: 0.14,
-        cachedInputPerM: 0.0028,
-        outputPerM: 0.28,
-        sourceUrl: 'https://mimo.mi.com/models/mimo-v2.6-flash',
-        checkedOn: '2026-11-06',
-    },
-    // CNY 3 / 0.025 / 6
-    {
-        model: 'mimo-v2.6-pro',
-        inputPerM: 0.435,
-        cachedInputPerM: 0.0036,
-        outputPerM: 0.87,
-        sourceUrl: 'https://mimo.mi.com/models/mimo-v2.6-pro',
-        checkedOn: '2026-11-06',
-    },
 ];
 
 /** Subscription lanes: a flat monthly fee, so a reply costs nothing extra */

@@ -1754,7 +1754,6 @@ details.flat-fold[open] > .flat-bubble-head::after {
     --series-anthropic: #0d9488;
     --series-deepseek: #ca8a04;
     --series-grok: #db2777;
-    --series-mimo: #16a34a;
     --series-other: #6b7280;
     --series-neutral: #64748b;
     --token-uncached: #64748b;
@@ -1769,7 +1768,6 @@ details.flat-fold[open] > .flat-bubble-head::after {
     --series-anthropic: #2dd4bf;
     --series-deepseek: #facc15;
     --series-grok: #f472b6;
-    --series-mimo: #4ade80;
     --series-other: #9ca3af;
     --series-neutral: #94a3b8;
     --token-uncached: #94a3b8;
@@ -1796,10 +1794,6 @@ details.flat-fold[open] > .flat-bubble-head::after {
 
 .series-grok {
     --series-color: var(--series-grok);
-}
-
-.series-mimo {
-    --series-color: var(--series-mimo);
 }
 
 .series-other {

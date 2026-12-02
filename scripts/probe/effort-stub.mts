@@ -45,7 +45,6 @@ export const stubLaneConfigurations = (): Readonly<Record<ProbePlatform, ProbeLa
         anthropic: laneOf('anthropic'),
         grok: laneOf('grok'),
         deepseek: laneOf('deepseek'),
-        mimo: laneOf('mimo'),
     };
     return record;
 };
@@ -74,7 +73,7 @@ interface StubModelBehavior {
     readonly reasoningByEffort: Readonly<Record<string, number>>;
     /** Levels the stub pretends the lane accepts; empty = no graded levels */
     readonly acceptedLevels: readonly string[];
-    /** Toggle behavior (DeepSeek/MiMo): does the stub accept the on/off switch */
+    /** Toggle behavior (DeepSeek): does the stub accept the on/off switch */
     readonly toggle: boolean;
 }
 
@@ -150,21 +149,13 @@ const DEEPSEEK_BEHAVIOR: StubModelBehavior = {
     toggle: true,
 };
 
-const MIMO_BEHAVIOR: StubModelBehavior = {
-    baselineReasoningTokens: 300,
-    reasoningByEffort: { enabled: 300, disabled: 0 },
-    acceptedLevels: [],
-    toggle: true,
-};
-
 const behaviorOf = (platform: ProbePlatform, model: string): StubModelBehavior => {
     const lower = model.toLowerCase();
-    if (platform === 'gemini') return GEMINI_BEHAVIOR[lower] ?? GEMINI_BEHAVIOR['gemini-4-hydrogen'] ?? MIMO_BEHAVIOR;
-    if (platform === 'openai') return OPENAI_BEHAVIOR[lower] ?? OPENAI_BEHAVIOR['gpt-6-luna'] ?? MIMO_BEHAVIOR;
+    if (platform === 'gemini') return GEMINI_BEHAVIOR[lower] ?? GEMINI_BEHAVIOR['gemini-4-hydrogen'] ?? DEEPSEEK_BEHAVIOR;
+    if (platform === 'openai') return OPENAI_BEHAVIOR[lower] ?? OPENAI_BEHAVIOR['gpt-6-luna'] ?? DEEPSEEK_BEHAVIOR;
     if (platform === 'anthropic') return ANTHROPIC_BEHAVIOR;
     if (platform === 'grok') return GROK_BEHAVIOR;
-    if (platform === 'deepseek') return DEEPSEEK_BEHAVIOR;
-    return MIMO_BEHAVIOR;
+    return DEEPSEEK_BEHAVIOR;
 };
 
 /** Which platform the request URL belongs to */
@@ -172,7 +163,6 @@ const platformOfRequest = (url: string, model: string): ProbePlatform => {
     if (url.includes(':streamGenerateContent')) return 'gemini';
     if (url.includes('/responses')) return model.toLowerCase().startsWith('grok') ? 'grok' : 'openai';
     if (url.includes('/messages')) return 'anthropic';
-    if (model.toLowerCase().startsWith('mimo')) return 'mimo';
     return 'deepseek';
 };
 
@@ -248,13 +238,6 @@ const decide = (
         return { reasoningTokens: behavior.reasoningByEffort[effort] ?? behavior.baselineReasoningTokens };
     }
     const thinking = recordOf(body['thinking']);
-    if (platform === 'mimo') {
-        const type = thinking?.['type'];
-        if (type === undefined) return { reasoningTokens: behavior.baselineReasoningTokens };
-        if (type === 'disabled') return { reasoningTokens: 0 };
-        if (type === 'enabled') return { reasoningTokens: behavior.baselineReasoningTokens };
-        return { error: httpError(400, `Invalid value for 'thinking.type': ${String(type)}`) };
-    }
     // DeepSeek: reasoning_effort and the thinking switch
     if (thinking?.['type'] === 'disabled') return { reasoningTokens: 0 };
     const effort = body['reasoning_effort'];

@@ -446,7 +446,6 @@ const KNOWN_PLATFORMS: ReadonlySet<string> = new Set<PlatformType>([
     'gemini',
     'deepseek',
     'grok',
-    'mimo',
     'anthropic',
 ]);
 

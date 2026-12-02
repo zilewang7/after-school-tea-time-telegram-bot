@@ -6,7 +6,7 @@
  *
  * Bench: `support/resume-bench.mts` (the real chat/retry/continue handlers and
  * the real Gemini platform on the fake Vertex endpoint) plus a local
- * OpenAI-compatible stub for the DeepSeek/MiMo chat paths. Nothing here touches
+ * OpenAI-compatible stub for the DeepSeek chat path. Nothing here touches
  * the network.
  *
  * Known limitation asserted below (design §1.4 makes the fallback column
@@ -33,7 +33,7 @@ import type { PlatformConfig } from '../../src/ai/types.js';
 import type { ReplyMetricRecord } from '../../src/db/queries/reply-metric-rows.js';
 
 // ---------------------------------------------------------------------------
-// The OpenAI-compatible stub behind the DeepSeek and MiMo platforms
+// The OpenAI-compatible stub behind the DeepSeek platform
 // ---------------------------------------------------------------------------
 
 interface StubRequest {
@@ -131,8 +131,6 @@ process.once('exit', () => stubServer.close());
 // Read by the platform singletons when the bench first imports them
 process.env.DEEPSEEK_API_URL = stubBase;
 process.env.DEEPSEEK_API_KEY = 'offline-stub';
-process.env.MIMO_API_URL = stubBase;
-process.env.MIMO_API_KEY = 'offline-stub';
 process.env.OPENAI_API_URL = stubBase;
 process.env.OPENAI_API_KEY = 'offline-stub';
 
@@ -141,9 +139,8 @@ const { updateChatSettings } = await import('../../src/services/chat-settings-se
 const { getPlatform } = await import('../../src/ai/platform-factory.js');
 const { THINKING_EFFORT_CHANGED_NOTICE } = await import('../../src/reply/resume/resume-facts.js');
 
-/** Every PlatformConfig the DeepSeek and MiMo singletons were handed */
+/** Every PlatformConfig the DeepSeek singleton was handed */
 const deepseekConfigs: PlatformConfig[] = [];
-const mimoConfigs: PlatformConfig[] = [];
 
 const watchPlatform = (probeModel: string, sink: PlatformConfig[]): void => {
     const platform = getPlatform(probeModel);
@@ -154,7 +151,6 @@ const watchPlatform = (probeModel: string, sink: PlatformConfig[]): void => {
     };
 };
 watchPlatform('deepseek-flash', deepseekConfigs);
-watchPlatform('mimo-v2.6-pro', mimoConfigs);
 
 // ---------------------------------------------------------------------------
 // Reading what one reply did
@@ -339,17 +335,17 @@ cases.push(
 
 cases.push(
     await runCase(
-        'mimo off: the toggle-only model disables thinking and records off',
+        'deepseek off: the toggle model disables thinking and records off',
         quietCase(async () => {
             resetStub();
             const chatId = takeChatId();
-            await setChat(chatId, { model: 'mimo-v2.6-pro', thinkingEffort: 'off' });
+            await setChat(chatId, { model: 'deepseek-flash', thinkingEffort: 'off' });
             const reply = await bench.ask(chatId, '@AfterSchoolTeatimeBot 你好');
             const body = chatCompletions().at(-1)?.body ?? {};
             expect(json(body.thinking) === json({ type: 'disabled' }), `thinking is disabled (got ${json(body.thinking)})`);
             expect(
-                json(mimoConfigs.at(-1)?.thinkingEffort) === json({ mode: 'off', value: null }),
-                `the config fragment is off (got ${json(mimoConfigs.at(-1)?.thinkingEffort)})`
+                json(deepseekConfigs.at(-1)?.thinkingEffort) === json({ mode: 'off', value: null }),
+                `the config fragment is off (got ${json(deepseekConfigs.at(-1)?.thinkingEffort)})`
             );
             expect(
                 json(thinkingColumns(await lastRow(reply))) ===

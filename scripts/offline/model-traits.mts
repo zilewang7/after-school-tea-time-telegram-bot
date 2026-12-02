@@ -51,8 +51,6 @@ const TODAY: Readonly<Record<string, readonly [boolean, boolean]>> = {
     'deepseek-flash': [false, true],
     'grok-4.7': [false, true],
     'grok-4.20-multi-agent-0309': [false, true],
-    'mimo-v2.6-flash': [false, true],
-    'mimo-v2.6-pro': [false, true],
     'gpt-image-2.5-dev': [true, false],
 };
 
@@ -88,7 +86,7 @@ const dropCreatedRows = async (): Promise<void> => {
 results.push(
     await runCase('all seed, historical and unknown models match code predicates and capabilitiesOf', async () => {
         await catalogService.loadModelCatalog();
-        expect(capabilitySeedIds().length === 17, 'the seed covers the 17 snapshot ids');
+        expect(capabilitySeedIds().length === 15, 'the seed covers the 15 snapshot ids');
         for (const id of capabilitySeedIds()) {
             const expected = TODAY[id];
             if (expected === undefined) throw new Error(`no golden row for ${id}`);
@@ -117,7 +115,6 @@ results.push(
             'deepseek-reasoner': [false, true],
             'grok-3': [false, true],
             'grok-code-1': [false, true],
-            'mimo-v2.5-pro': [false, true],
         };
         for (const [id, expected] of Object.entries(extra)) {
             expect(json(valuesOf(id)) === json(expected), `${id}: ${json(valuesOf(id))} == ${json(expected)}`);
@@ -196,7 +193,7 @@ results.push(
     await runCase('reconcileCatalogTraits computes deterministic code vs data diffs and logReplyTraits prints [traits]', async () => {
         await catalogService.loadModelCatalog();
         const reconciliation = reconcileCatalogTraits();
-        expect(reconciliation.rows.length === 17, `all 13 menu + 4 seed-only rows reconciled (got ${reconciliation.rows.length})`);
+        expect(reconciliation.rows.length === 15, `all 11 menu + 4 seed-only rows reconciled (got ${reconciliation.rows.length})`);
 
         const nano = reconciliation.rows.find((row) => row.model === 'gemini-nano-banana-2.1');
         const nanoMedia = nano?.entries.find((entry) => entry.field === 'mediaInput');
@@ -461,10 +458,10 @@ results.push(
             confidence: 'low',
         };
         const verifiedAll: ModelCatalogEntry = {
-            id: 'mimo-v2.6-text-only',
-            label: 'MiMo Verified Text Only',
+            id: 'gemini-4-text-only',
+            label: 'Gemini Verified Text Only',
             enabled: true,
-            platform: 'mimo',
+            platform: 'gemini',
             capabilities: {
                 ...emptyModelCapabilities(),
                 schema: 1,
@@ -583,14 +580,14 @@ results.push(
                 'low-confidence field provenance does not cut over vision or tools'
             );
 
-            const mimo = resolveRuntimeTraits('mimo-v2.6-text-only');
+            const verifiedTextOnly = resolveRuntimeTraits('gemini-4-text-only');
             expect(
-                mimo.imageInput.origin === 'data' &&
-                    mimo.imageInput.value === false &&
-                    mimo.mediaInput.origin === 'data' &&
-                    mimo.mediaInput.value === false &&
-                    mimo.clientTools.origin === 'data' &&
-                    mimo.clientTools.value === true,
+                verifiedTextOnly.imageInput.origin === 'data' &&
+                    verifiedTextOnly.imageInput.value === false &&
+                    verifiedTextOnly.mediaInput.origin === 'data' &&
+                    verifiedTextOnly.mediaInput.value === false &&
+                    verifiedTextOnly.clientTools.origin === 'data' &&
+                    verifiedTextOnly.clientTools.value === true,
                 'verified field provenance drives imageInput, mediaInput, and clientTools from catalog'
             );
 
@@ -634,7 +631,6 @@ results.push(
             'gemini-4-neon',
             'deepseek-flash',
             'grok-4.7',
-            'mimo-v2.6-pro',
             'claude-sonnet-5-5',
             'gpt-6-luna',
             'unknown-id',

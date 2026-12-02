@@ -23,7 +23,7 @@ import { parseFetchImageArgs } from '../../src/reply/tools/media-tool-args.js';
 import type { ResponseState, StickerDelivery, StreamChunk } from '../../src/ai/types.js';
 
 // The platforms build their clients at import time; nothing here sends a request
-for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY', 'MIMO_API_KEY']) {
+for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY']) {
     process.env[key] ||= 'offline-placeholder';
 }
 const {

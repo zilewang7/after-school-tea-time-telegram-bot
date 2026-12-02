@@ -427,7 +427,6 @@ export const createProbeLanes = (
         anthropic: options.lanes?.anthropic ?? fallbackConfigurations.anthropic,
         grok: options.lanes?.grok ?? fallbackConfigurations.grok,
         deepseek: options.lanes?.deepseek ?? fallbackConfigurations.deepseek,
-        mimo: options.lanes?.mimo ?? fallbackConfigurations.mimo,
     };
     const dispatch = new FetchDispatcher();
     const ready = (platform: ProbePlatform): boolean => lanes[platform].problems.length === 0;
@@ -482,7 +481,6 @@ export const createProbeLanes = (
     const openAiClient = openAiStyleClient('openai');
     const grokClient = openAiStyleClient('grok');
     const deepseekClient = openAiStyleClient('deepseek');
-    const mimoClient = openAiStyleClient('mimo');
 
     const anthropicConfiguration = lanes.anthropic;
     const anthropicClient = ready('anthropic')
@@ -563,22 +561,6 @@ export const createProbeLanes = (
                 runRequest(contextOf('deepseek'), candidate, async (runtime) => {
                     const client = deepseekClient;
                     if (client === null) throw new Error('deepseek lane is not configured');
-                    const stream = await client.chat.completions.create(
-                        buildChatParams(candidate, buildOptionsOf(sendOptions)),
-                        requestOptionsOf(sendOptions)
-                    );
-                    return async () => {
-                        await drain(runtime, stream, accumulateChat);
-                    };
-                }),
-        }),
-        mimo: laneOf({
-            platform: 'mimo',
-            configuration: lanes.mimo,
-            send: async (candidate, sendOptions) =>
-                runRequest(contextOf('mimo'), candidate, async (runtime) => {
-                    const client = mimoClient;
-                    if (client === null) throw new Error('mimo lane is not configured');
                     const stream = await client.chat.completions.create(
                         buildChatParams(candidate, buildOptionsOf(sendOptions)),
                         requestOptionsOf(sendOptions)

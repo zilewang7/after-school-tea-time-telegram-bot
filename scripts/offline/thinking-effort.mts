@@ -29,8 +29,27 @@ const {
     THINKING_EFFORT_DATA_CHANGED_NOTICE,
 } = await import('../../src/reply/resume/resume-facts.js');
 
-/** The menu rows the catalog starts with, plus the two image/seed-only ids */
-setModelCatalog(seedModelCatalogEntries());
+/** The menu rows the catalog starts with, plus a toggle-only synthetic model */
+const TOGGLE_ONLY_MODEL = 'deepseek-toggle-only';
+const deepseekSeed = seedModelCatalogEntries().find((entry) => entry.id === 'deepseek-flash');
+if (deepseekSeed === undefined) throw new Error('the seed lost deepseek-flash');
+const toggleOnlyEntry = {
+    ...deepseekSeed,
+    id: TOGGLE_ONLY_MODEL,
+    label: 'DeepSeek Toggle Only',
+    capabilities: {
+        ...deepseekSeed.capabilities,
+        reasoning: {
+            ...(deepseekSeed.capabilities.reasoning ?? { supported: true, toggle: true, efforts: [], defaultEffort: null, defaultEnabled: true }),
+            efforts: [],
+            defaultEffort: null,
+            toggle: true,
+            defaultEnabled: true,
+        },
+    },
+};
+const BASE_CATALOG = [...seedModelCatalogEntries(), toggleOnlyEntry];
+setModelCatalog(BASE_CATALOG);
 
 const resolvedJson = (model: string, requested: string | null): string => {
     const resolved = resolveThinkingEffort(model, requested);
@@ -58,7 +77,7 @@ const requestJson = (model: string, requested: string | null): string => {
 };
 
 const results: CaseResult[] = [];
-const SOURCES = ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-argon', 'deepseek-flash', 'mimo-v2.6-flash', 'gpt-6-luna'] as const;
+const SOURCES = ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-argon', 'deepseek-flash', TOGGLE_ONLY_MODEL, 'gpt-6-luna'] as const;
 
 results.push(
     await runCase('the menu models resolve from their data, not from code', async () => {
@@ -105,7 +124,7 @@ results.push(
 results.push(
     await runCase('off: only a toggle model switches thinking off', async () => {
         expectResolution('deepseek-flash', 'off', { mode: 'off', value: null, clamped: false, source: 'chat' });
-        expectResolution('mimo-v2.6-flash', 'off', { mode: 'off', value: null, clamped: false, source: 'chat' });
+        expectResolution(TOGGLE_ONLY_MODEL, 'off', { mode: 'off', value: null, clamped: false, source: 'chat' });
         expectResolution('gemini-4-hydrogen', 'off', {
             mode: 'default',
             value: null,
@@ -124,13 +143,13 @@ results.push(
 
 results.push(
     await runCase('a toggle-only model ignores a graded setting instead of guessing a level', async () => {
-        expectResolution('mimo-v2.6-flash', 'xhigh', {
+        expectResolution(TOGGLE_ONLY_MODEL, 'xhigh', {
             mode: 'default',
             value: null,
             clamped: false,
             source: 'model-default',
         });
-        expectResolution('mimo-v2.6-flash', 'low', { mode: 'default', value: null, clamped: false, source: 'model-default' });
+        expectResolution(TOGGLE_ONLY_MODEL, 'low', { mode: 'default', value: null, clamped: false, source: 'model-default' });
         // An invalid stored value (a hand-edited row) is not sent
         expectResolution('gemini-4-hydrogen', 'turbo', {
             mode: 'default',
@@ -171,7 +190,7 @@ results.push(
             )
         );
         expectResolution('gemini-4-hydrogen', 'xhigh', { mode: 'default', value: null, clamped: false, source: 'code' });
-        setModelCatalog(seedModelCatalogEntries());
+        setModelCatalog(BASE_CATALOG);
     })
 );
 
@@ -226,12 +245,12 @@ results.push(
             `off on a non-toggle model asks for the vendor default (got ${requestJson('gemini-4-hydrogen', 'off')})`
         );
         expect(
-            requestJson('mimo-v2.6-flash', 'xhigh') ===
+            requestJson(TOGGLE_ONLY_MODEL, 'xhigh') ===
                 JSON.stringify({
                     platform: { thinkingEffort: { mode: 'default', value: null } },
                     facts: { requested: 'xhigh', sent: null, fallback: null },
                 }),
-            `a graded setting on a toggle-only model is not sent (got ${requestJson('mimo-v2.6-flash', 'xhigh')})`
+            `a graded setting on a toggle-only model is not sent (got ${requestJson(TOGGLE_ONLY_MODEL, 'xhigh')})`
         );
         expect(
             requestJson('no-such-model', 'xhigh') ===

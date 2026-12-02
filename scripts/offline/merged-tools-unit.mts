@@ -13,7 +13,7 @@ import type { ImageFetchOutcome } from '../../src/services/image-fetch-service.j
 import { expect, reportResults, runCase, setupOfflineDb, type CaseResult } from './harness.mts';
 import { createUnusedApi } from './fake-telegram.mts';
 
-for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY', 'MIMO_API_KEY']) {
+for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY']) {
     process.env[key] ||= 'offline-placeholder';
 }
 process.env.OWNER_USER_ID ||= '1';
@@ -623,7 +623,7 @@ results.push(
         }
 
         // Verify all 6 platform wire converters accept the 16 definitions
-        expect(toChatCompletionTools(definitions).length === 16, 'Chat Completions (DeepSeek/MiMo) accepts 16 tools');
+        expect(toChatCompletionTools(definitions).length === 16, 'Chat Completions (DeepSeek) accepts 16 tools');
         expect(toResponsesFunctionTools(definitions).length === 16, 'Responses API (OpenAI/Grok) accepts 16 tools');
         expect(toAnthropicTools(definitions).length === 16, 'Anthropic accepts 16 tools');
         expect(toGeminiFunctionDeclarations(definitions).length === 16, 'Gemini accepts 16 tools');

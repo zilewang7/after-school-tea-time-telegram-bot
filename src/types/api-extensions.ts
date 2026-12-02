@@ -7,7 +7,7 @@ import type { GroundingMetadata } from "@google/genai";
 
 /**
  * A chat.completions chunk delta plus `reasoning_content`, the thinking text
- * DeepSeek and MiMo stream alongside the answer
+ * DeepSeek streams alongside the answer
  */
 export type ReasoningChunkDelta = ChatCompletionChunk.Choice.Delta & {
     readonly reasoning_content?: string | null;

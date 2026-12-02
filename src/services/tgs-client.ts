@@ -197,11 +197,9 @@ export const normalizeShortVideo = async (
 };
 
 /**
- * Re-encode a video into MP4/H.264 through the converter's normalize endpoint
- * with `format=mp4`, which skips the pass-through shortcut. Needed for models
- * that only ingest MP4-family containers (MiMo rejects webm outright, e.g. every
- * animated sticker). Returns null on any failure — the caller drops the media
- * part and keeps the text hint.
+ * Re-encode a video or GIF into MP4/H.264 through the converter's normalize
+ * endpoint with `format=mp4`, which skips the pass-through shortcut. Returns
+ * null on any failure — the caller drops the media part or keeps the still.
  */
 export const transcodeVideoToMp4 = async (
     video: Buffer,

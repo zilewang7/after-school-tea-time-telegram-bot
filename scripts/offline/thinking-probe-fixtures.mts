@@ -102,8 +102,6 @@ const testEnvironment = (values: Readonly<Record<string, string>> = {}): ProbeEn
         GROK_API_KEY: 'offline-grok-key',
         DEEPSEEK_API_URL: 'https://api.deepseek.com/v1',
         DEEPSEEK_API_KEY: 'offline-deepseek-key',
-        MIMO_API_URL: 'https://api.xiaomimimo.com/v1',
-        MIMO_API_KEY: 'offline-mimo-key',
         GEMINI_API_KEY: 'offline-gemini-key',
         ...values,
     };
@@ -138,7 +136,6 @@ const fixtureLaneConfigurations = (): Readonly<Record<ProbePlatform, ProbeLaneCo
         anthropic: laneOf('anthropic', 'http://stub.invalid/anthropic'),
         grok: laneOf('grok', 'http://stub.invalid/grok'),
         deepseek: laneOf('deepseek', 'http://stub.invalid/deepseek'),
-        mimo: laneOf('mimo', 'http://stub.invalid/mimo'),
     };
 };
 
@@ -269,13 +266,13 @@ const drainLane = async (platform: ProbePlatform, candidate: ProbeCandidate, rep
 // ---------------------------------------------------------------------------
 
 const runMatrixCases = async (): Promise<void> => {
-    results.push(await runCase('W1 matrix: 13 menu models, 92 acceptance records plus 8 fidelity variants', () => {
+    results.push(await runCase('W1 matrix: 11 menu models, 84 acceptance records plus 7 fidelity variants', () => {
         const plan = buildProbePlan({ budget: defaultBudget() });
         const acceptance = plan.candidates.filter((candidate) => !candidate.withClientTools);
         const fidelity = plan.candidates.filter((candidate) => candidate.withClientTools);
-        expect(acceptance.length === 92, `92 acceptance records (got ${acceptance.length})`);
-        expect(fidelity.length === 8, `8 client-tool fidelity variants (got ${fidelity.length})`);
-        expect(plan.models.length === 13, `13 menu models (got ${plan.models.length})`);
+        expect(acceptance.length === 84, `84 acceptance records (got ${acceptance.length})`);
+        expect(fidelity.length === 7, `7 client-tool fidelity variants (got ${fidelity.length})`);
+        expect(plan.models.length === 11, `11 menu models (got ${plan.models.length})`);
         expect(plan.candidates.every((candidate) => candidate.wave === 'w1'), 'every candidate is W1');
         expect(new Set(plan.candidates.map((candidate) => candidate.id)).size === plan.candidates.length, 'candidate ids are unique');
     }));
@@ -289,7 +286,6 @@ const runMatrixCases = async (): Promise<void> => {
         expect(counts.get('anthropic') === 17, `anthropic 16+1 fidelity (got ${counts.get('anthropic')})`);
         expect(counts.get('grok') === 13, `grok 12+1 fidelity (got ${counts.get('grok')})`);
         expect(counts.get('deepseek') === 9, `deepseek 8+1 fidelity (got ${counts.get('deepseek')})`);
-        expect(counts.get('mimo') === 9, `mimo 8+1 fidelity (got ${counts.get('mimo')})`);
     }));
 
     results.push(await runCase('matrix generation is deterministic', () => {
@@ -298,9 +294,9 @@ const runMatrixCases = async (): Promise<void> => {
         expect(JSON.stringify(first) === JSON.stringify(second), 'the same options produce the same plan bytes');
     }));
 
-    results.push(await runCase('matrix: the menu-matrix snapshot covers all 13 chat menu models', () => {
+    results.push(await runCase('matrix: the menu-matrix snapshot covers all 11 chat menu models', () => {
         const snapshot = MENU_MATRIX.map((entry) => entry.model);
-        expect(snapshot.length === 13, `13 snapshot models (got ${snapshot.length})`);
+        expect(snapshot.length === 11, `11 snapshot models (got ${snapshot.length})`);
         const plan = buildProbePlan({ budget: defaultBudget() });
         const planned = plan.models.map((model) => model.model);
         expect(JSON.stringify(planned) === JSON.stringify(snapshot), `the matrix is the snapshot in order (got ${planned.join(',')})`);
@@ -313,7 +309,7 @@ const runMatrixCases = async (): Promise<void> => {
     results.push(await runCase('budget cut: max-requests drops the tail, cheap first', () => {
         const plan = buildProbePlan({ budget: { maxRequests: 40, maxUsd: 3, timeoutMs: 90_000, maxRetries: 1 } });
         expect(plan.candidates.length === 40, `stops at max-requests (got ${plan.candidates.length})`);
-        expect(plan.cut.droppedRequests === 60, `drops the rest (got ${plan.cut.droppedRequests})`);
+        expect(plan.cut.droppedRequests === 51, `drops the rest (got ${plan.cut.droppedRequests})`);
         expect(plan.cut.reasons.includes('--max-requests 40'), 'reason names the limit');
         const costs = plan.candidates.map((candidate) => candidate.estimatedCostUsd);
         expect(costs.every((cost, index) => index === 0 || (costs[index - 1] ?? 0) <= cost), 'kept candidates are cost-ordered');
@@ -357,7 +353,6 @@ const runMatrixCases = async (): Promise<void> => {
         expect(defaultOf('grok-4.7') === 'high', 'grok-4.7 default high');
         expect(defaultOf('deepseek-flash') === 'high', 'deepseek default high');
         expect(JSON.stringify(effortsOf('gpt-6-sol')) === JSON.stringify(['none', 'low', 'medium', 'high', 'xhigh', 'max']), 'sol keeps its seeded graded efforts');
-        expect(effortsOf('mimo-v2.6-flash').length === 0 && specOf('mimo-v2.6-flash')?.vendorToggle === true, 'mimo stays toggle-only');
     }));
 
     results.push(await runCase('cost estimate uses the W1 token cap and the model price', () => {
@@ -433,7 +428,7 @@ const PAID_TOOL_MARKERS = ['web_search', 'x_search', 'code_interpreter', 'google
 
 const wireBodiesOf = (): Array<{ readonly label: string; readonly body: string }> => {
     const bodies: Array<{ label: string; body: string }> = [];
-    for (const platform of ['gemini', 'openai', 'anthropic', 'grok', 'deepseek', 'mimo'] as const) {
+    for (const platform of ['gemini', 'openai', 'anthropic', 'grok', 'deepseek'] as const) {
         for (const seed of [
             { variant: 'baseline' as const, effort: null },
             { variant: 'level' as const, effort: 'high' as const },
@@ -539,25 +534,6 @@ const runWireBodyCases = async (): Promise<void> => {
         expect(off.thinking?.type === 'disabled', 'toggle-off sends thinking.type=disabled');
     }));
 
-    results.push(await runCase('MiMo: production always sends the switch; a graded effort is best-effort', () => {
-        // Production sends thinking.type=enabled for its default mode too
-        // (mimo-platform.ts thinkingParamsOf), so the baseline mirrors it.
-        const baseline = buildChatParams(candidateOf('mimo', 'mimo-v2.6-flash', 'baseline', null), buildOptions);
-        expect(baseline.thinking?.type === 'enabled', 'baseline mirrors the production always-enabled switch');
-        const on = buildChatParams(candidateOf('mimo', 'mimo-v2.6-flash', 'toggle-on', null), buildOptions);
-        expect(on.thinking?.type === 'enabled', 'toggle-on sends enabled');
-        const off = buildChatParams(candidateOf('mimo', 'mimo-v2.6-flash', 'toggle-off', null), buildOptions);
-        expect(off.thinking?.type === 'disabled', 'toggle-off sends disabled');
-        const invalid = buildChatParams(candidateOf('mimo', 'mimo-v2.6-flash', 'invalid-shape', null), buildOptions);
-        expect(invalid.thinking?.type === 'low', 'the invalid-shape sentinel sends thinking.type=low');
-        // Production's graded wire on MiMo is best-effort: it sends
-        // reasoning_effort and falls back on a 400. A level candidate (external
-        // --models-json snapshot) must send the same shape.
-        const level = buildChatParams(candidateOf('mimo', 'mimo-v2.6-flash', 'level', 'high'), buildOptions);
-        expect(level.thinking?.type === 'enabled', 'a graded MiMo candidate keeps the switch on');
-        expect(level.reasoning_effort === 'high', 'a graded MiMo candidate sends reasoning_effort like production');
-    }));
-
     results.push(await runCase('production parity: tool-round fidelity variants carry the same thinking params', () => {
         // The production tool loops send the thinking parameter on every round,
         // the round that declares function tools included (task-8 wire). The
@@ -601,14 +577,6 @@ const runWireBodyCases = async (): Promise<void> => {
         expect(
             deepseekLevel.thinking?.type === 'enabled' && deepseekLevel.reasoning_effort === 'high' && deepseekLevel.tools !== undefined,
             'a DeepSeek tool round keeps the switch and the graded effort'
-        );
-        const mimoOn = buildChatParams(
-            candidateOf('mimo', 'mimo-v2.6-flash', 'toggle-on', null, { withClientTools: true }),
-            buildOptions
-        );
-        expect(
-            mimoOn.thinking?.type === 'enabled' && mimoOn.tools !== undefined,
-            'a MiMo tool round keeps the enabled switch'
         );
     }));
 };
@@ -916,15 +884,6 @@ const runLaneCases = async (): Promise<void> => {
         expect(requests[0]?.body['reasoning_effort'] === 'high', 'request carried reasoning_effort');
     }));
 
-    results.push(await runCase('MiMo lane: the toggle reaches the wire and is parsed', async () => {
-        const candidate = candidateOf('mimo', 'mimo-v2.6-flash', 'toggle-on', null);
-        const { lane, requests } = laneWithScriptedReplies('mimo', [chatReply(88)]);
-        const observation = await lane.send(candidate, { maxOutputTokens: 256, timeoutMs: 5_000 });
-        expect(observation.outcome === 'accepted', `accepted (got ${observation.outcome}/${observation.errorClass ?? ''})`);
-        expect(observation.reasoningTokens === 88, 'reasoning tokens parsed');
-        expect(JSON.stringify(requests[0]?.body['thinking']).includes('enabled'), 'request carried thinking.type=enabled');
-    }));
-
     results.push(await runCase('lane 401 is auth_error and never counts as an effort rejection', async () => {
         const candidate = candidateOf('openai', 'gpt-6-luna', 'level', 'xhigh');
         const observation = await drainLane(
@@ -1009,7 +968,6 @@ const runClassificationCases = async (): Promise<void> => {
             ['anthropic', 400, 'thinking.type: Extra inputs are not permitted', 'rejected_effort'],
             ['grok', 400, 'Argument not supported: reasoning.effort', 'rejected_effort'],
             ['deepseek', 400, 'Unrecognized request argument supplied: reasoning_effort', 'rejected_effort'],
-            ['mimo', 400, "Invalid value for 'thinking.type'", 'rejected_effort'],
         ];
         for (const [platform, status, raw, expected] of cases) {
             const result = classify(platform, status, raw);
@@ -1026,7 +984,7 @@ const runClassificationCases = async (): Promise<void> => {
         expect(gray.errorClass === 'unclassified', `gray 400 → unclassified (got ${gray.errorClass})`);
         const reasoningMention = classify('deepseek', 400, 'reasoning_content is required in the assistant message');
         expect(reasoningMention.errorClass !== 'rejected_effort', 'merely mentioning reasoning is not a rejection');
-        const filter = classify('mimo', 400, 'the request was blocked by the content filter');
+        const filter = classify('deepseek', 400, 'the request was blocked by the content filter');
         expect(filter.errorClass !== 'rejected_effort', 'content filtering is not an effort rejection');
         // The probe adds its own output caps. A lane that complains about the
         // cap (not about the level) must never shrink the accepted effort set.
@@ -1079,7 +1037,6 @@ const FIXTURE_LANES: ProbeLaneFingerprints = {
     anthropic: 'ephone#k33333333',
     grok: 'official-xai#k44444444',
     deepseek: 'official-deepseek#k55555555',
-    mimo: 'official-mimo#k66666666',
 };
 
 const runResultCases = async (): Promise<void> => {
@@ -1312,7 +1269,7 @@ const runResultCases = async (): Promise<void> => {
         const v1Document = {
             schema: 1,
             probedAt: '2026-11-13T10:00:00.000Z',
-            laneSignature: 'vertex-adc@global|ephone|ephone|official-xai|official-deepseek|official-mimo',
+            laneSignature: 'vertex-adc@global|ephone|ephone|official-xai|official-deepseek',
             results: [
                 {
                     model: 'gemini-4-hydrogen',
@@ -1364,7 +1321,7 @@ const runResultCases = async (): Promise<void> => {
         const olderV1 = validateProbeDocument({
             schema: 1,
             probedAt: '2026-11-13T10:00:00.000Z',
-            laneSignature: 'v1-gem|v1-oai|v1-ant|v1-grok|v1-ds|v1-mimo',
+            laneSignature: 'v1-gem|v1-oai|v1-ant|v1-grok|v1-ds',
             results: [
                 {
                     model: 'gemini-4-hydrogen',
@@ -1473,10 +1430,10 @@ const runRunnerCases = async (): Promise<void> => {
         expect(existsSync(join(outDir, 'run.json')), 'run.json written');
         expect(!existsSync(join(outDir, 'results.json')), 'dry-run writes no importable result');
         const plan: { mode: string; requests: number; schema: number } = JSON.parse(readFileSync(join(outDir, 'plan.json'), 'utf8'));
-        expect(plan.schema === 2 && plan.mode === 'dry-run' && plan.requests === 100, `plan says v2 dry-run with 100 requests (got v${plan.schema}/${plan.mode}/${plan.requests})`);
+        expect(plan.schema === 2 && plan.mode === 'dry-run' && plan.requests === 91, `plan says v2 dry-run with 91 requests (got v${plan.schema}/${plan.mode}/${plan.requests})`);
     }));
 
-    results.push(await runCase('stub pipeline: 100 W1 requests, valid v2 results.json for 13 models', async () => {
+    results.push(await runCase('stub pipeline: 91 W1 requests, valid v2 results.json for 11 models', async () => {
         const outDir = join(scratchDirectory(), 'stub');
         const environment = testEnvironment();
         const lanes = createProbeLanes(environment, { fetch: createStubFetch(), lanes: stubLaneConfigurations() });
@@ -1491,14 +1448,14 @@ const runRunnerCases = async (): Promise<void> => {
             pacingMs: null,
             log: () => {},
         });
-        expect(outcome.requestCount === 100, `100 W1 requests (got ${outcome.requestCount})`);
+        expect(outcome.requestCount === 91, `91 W1 requests (got ${outcome.requestCount})`);
         expect(outcome.spentUsd <= outcome.plan.estimatedUsd, 'actual spend stays under the worst-case estimate');
-        expect(outcome.document !== null && outcome.document.results.length === 13, `13 importable models (got ${outcome.document?.results.length ?? 0})`);
+        expect(outcome.document !== null && outcome.document.results.length === 11, `11 importable models (got ${outcome.document?.results.length ?? 0})`);
         const validation = validatedDocumentCheck(JSON.parse(readFileSync(join(outDir, 'results.json'), 'utf8')));
         expect(validation.valid && validation.document?.schema === 2, `written v2 results.json validates (errors: ${validation.errors.join('; ')})`);
         expect(existsSync(join(outDir, 'observations.json')) && existsSync(join(outDir, 'summary.md')) && existsSync(join(outDir, 'run.json')), 'all artifacts written');
         const run: { mode: string; requests: number; schema: number } = JSON.parse(readFileSync(join(outDir, 'run.json'), 'utf8'));
-        expect(run.schema === 2 && run.mode === 'stub' && run.requests === 100, 'run.json records v2 stub mode and 100 requests');
+        expect(run.schema === 2 && run.mode === 'stub' && run.requests === 91, 'run.json records v2 stub mode and 91 requests');
         const byModel = new Map(outcome.document?.results.map((entry) => [entry.model, entry]) ?? []);
         expect(JSON.stringify(byModel.get('gemini-4-hydrogen')?.acceptedEfforts) === JSON.stringify(['low', 'medium', 'high', 'xhigh']), 'hydrogen accepted set');
         expect(byModel.get('gemini-4-hydrogen')?.tools?.supported === true, 'hydrogen fidelity tools passed');
@@ -1506,7 +1463,6 @@ const runRunnerCases = async (): Promise<void> => {
         expect(byModel.get('claude-opus-5-5')?.toggle === null, 'non-toggle model leaves toggle null');
         expect(byModel.get('deepseek-flash')?.toggle === true, 'deepseek toggle detected');
         expect(JSON.stringify(byModel.get('deepseek-flash')?.mappedEfforts) === JSON.stringify(['none', 'minimal', 'xhigh']), `deepseek mapped efforts kept (got ${JSON.stringify(byModel.get('deepseek-flash')?.mappedEfforts)})`);
-        expect(byModel.get('mimo-v2.6-flash')?.toggle === true && byModel.get('mimo-v2.6-flash')?.acceptedEfforts.length === 0, 'mimo is toggle-only');
         expect(outcome.summary !== null && outcome.summary.incomplete.length === 0, 'no incomplete model in the stub run');
     }));
 
@@ -1700,7 +1656,7 @@ const runEnvironmentCases = async (): Promise<void> => {
     results.push(await runCase('lane fingerprints: per-platform changes isolate to that platform only', () => {
         const first = laneFingerprintsOf(laneConfigurationsOf(testEnvironment(), { credentialsFileExists: () => true }));
         expect(first.openai.includes('ephone'), `the ephone lane is named (got ${first.openai})`);
-        expect(first.grok.includes('official-xai') && first.deepseek.includes('official-deepseek') && first.mimo.includes('official-mimo'), 'official lanes are named');
+        expect(first.grok.includes('official-xai') && first.deepseek.includes('official-deepseek'), 'official lanes are named');
         const changed = laneFingerprintsOf(
             laneConfigurationsOf(testEnvironment({ OPENAI_API_URL: 'https://api.openai.com/v1' }), { credentialsFileExists: () => true })
         );

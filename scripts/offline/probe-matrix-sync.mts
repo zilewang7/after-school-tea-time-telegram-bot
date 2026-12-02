@@ -96,7 +96,7 @@ results.push(
 results.push(
     await runCase('snapshot: covers the menu, no non-menu or image ids', () => {
         const ids = MENU_MATRIX.map((entry) => entry.model);
-        expect(ids.length === 13, `13 menu models in the snapshot (got ${ids.length})`);
+        expect(ids.length === 11, `11 menu models in the snapshot (got ${ids.length})`);
         expect(ids.includes('gpt-6-sol'), 'gpt-6-sol is in the menu and in the snapshot');
         // argon left the menu when neon replaced it (2026-11-19); its seed stays for history.
         for (const nonMenu of ['gpt-6.1-sol', 'gpt-6.1-terra', 'claude-fable-5-2', 'gemini-3.8-flash', 'gemini-4-argon']) {

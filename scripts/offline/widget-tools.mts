@@ -14,7 +14,7 @@ import type { ToolHandler } from '../../src/ai/tools/tool-types.js';
 
 // Tool availability reads model capabilities, and the platforms refuse to load
 // without credentials; nothing here sends a request.
-for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY', 'MIMO_API_KEY']) {
+for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY']) {
     process.env[key] ||= 'offline-placeholder';
 }
 

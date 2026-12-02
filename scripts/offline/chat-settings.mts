@@ -34,11 +34,11 @@ process.env.OWNER_USER_ID = '4242';
 // With the global Priority PayGo switch off, only these chats may switch it on
 process.env.TOOL_CHAT_IDS = '-2101,-2105';
 
-// The reply and retry cases talk to a MiMo-shaped stub; the platform reads its
+// The reply and retry cases talk to a DeepSeek-shaped stub; the platform reads its
 // URL once, when the platforms are created
-const mimoStubServer = await startStubServer();
-process.env.MIMO_API_URL = `${mimoStubServer.url}/v1`;
-process.env.MIMO_API_KEY = 'offline-stub';
+const deepseekStubServer = await startStubServer();
+process.env.DEEPSEEK_API_URL = `${deepseekStubServer.url}/v1`;
+process.env.DEEPSEEK_API_KEY = 'offline-stub';
 // checkIfMentioned compares against this
 process.env.BOT_USER_NAME = 'AfterSchoolTeatimeBot';
 
@@ -998,9 +998,9 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'the menu holds the 13 chat models, no image model, then 跟随全局默认 and 收起',
+        name: 'the menu holds the 11 chat models, no image model, then 跟随全局默认 and 收起',
         body: async () => {
-            expect(modelConfigs.length === 13, `13 entries (got ${modelConfigs.length})`);
+            expect(modelConfigs.length === 11, `11 entries (got ${modelConfigs.length})`);
             const sonnet = modelConfigs.find((model) => model.id === 'claude-sonnet-5-5');
             expect(
                 sonnet !== undefined && !modelConfigs.some((model) => model.id === 'claude-sonnet-5'),
@@ -1336,11 +1336,11 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         name: 'a reply keeps the settings it started with; a retry takes the chat settings at the press, never the old model',
         body: async () => {
             const chatId = -3004;
-            const stub = await startChatCompletionStub(mimoStubServer, '回复内容');
+            const stub = await startChatCompletionStub(deepseekStubServer, '回复内容');
             try {
                 await updateChatSettings({
                     chatId,
-                    patch: { model: 'mimo-v2.6-flash', promptAddendum: '附加提示词甲' },
+                    patch: { model: 'deepseek-flash', promptAddendum: '附加提示词甲' },
                     actor: MEMBER,
                 });
                 const userMessageId = takeBotMessageId();
@@ -1365,7 +1365,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 // Changed while the reply is being generated
                 await updateChatSettings({
                     chatId,
-                    patch: { model: 'mimo-v2.6-pro', promptAddendum: '附加提示词乙' },
+                    patch: { model: 'deepseek-chat', promptAddendum: '附加提示词乙' },
                     actor: MEMBER,
                 });
                 release();
@@ -1374,7 +1374,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 const firstRequest = stub.requests[0] ?? {};
                 const firstContents = JSON.stringify(firstRequest.messages);
                 expect(
-                    firstRequest.model === 'mimo-v2.6-flash',
+                    firstRequest.model === 'deepseek-flash',
                     `the reply used the model it started with (got ${String(firstRequest.model)})`
                 );
                 expect(
@@ -1385,10 +1385,10 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 if (!response) throw new Error('the reply was not recorded');
                 const firstVersions = response.getVersions();
                 expect(
-                    firstVersions.length === 1 && firstVersions[0]?.model === 'mimo-v2.6-flash',
+                    firstVersions.length === 1 && firstVersions[0]?.model === 'deepseek-flash',
                     `version 1 records the snapshot model (got ${JSON.stringify(firstVersions.map((version) => version.model))})`
                 );
-                expect(response.getMetadata().model === 'mimo-v2.6-flash', 'so does the metadata');
+                expect(response.getMetadata().model === 'deepseek-flash', 'so does the metadata');
 
                 // Retry pressed after the change: the chat's model now, not version 1's
                 const retryTelegram = createFakeTelegram();
@@ -1400,17 +1400,17 @@ const cases: { name: string; body: () => Promise<void> }[] = [
 
                 const retryRequest = stub.requests[1] ?? {};
                 expect(
-                    retryRequest.model === 'mimo-v2.6-pro',
+                    retryRequest.model === 'deepseek-chat',
                     `the retry asked the chat's current model (got ${String(retryRequest.model)})`
                 );
                 expect(JSON.stringify(retryRequest.messages).includes('附加提示词乙'), "with the chat's current addendum");
                 const retried = await dbIndex.getBotResponse(chatId, response.messageId);
                 const versionModels = (retried?.getVersions() ?? []).map((version) => version.model);
                 expect(
-                    JSON.stringify(versionModels) === JSON.stringify(['mimo-v2.6-flash', 'mimo-v2.6-pro']),
+                    JSON.stringify(versionModels) === JSON.stringify(['deepseek-flash', 'deepseek-chat']),
                     `each version records its own model (got ${JSON.stringify(versionModels)})`
                 );
-                expect(retried?.getMetadata().model === 'mimo-v2.6-pro', 'the metadata names the latest version');
+                expect(retried?.getMetadata().model === 'deepseek-chat', 'the metadata names the latest version');
             } finally {
                 await stub.close();
             }
@@ -1654,5 +1654,5 @@ const results: CaseResult[] = [];
 for (const testCase of cases) {
     results.push(await runCase(testCase.name, testCase.body));
 }
-await mimoStubServer.close();
+await deepseekStubServer.close();
 reportResults(results);

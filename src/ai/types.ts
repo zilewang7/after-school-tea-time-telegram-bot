@@ -59,7 +59,6 @@ export interface UnifiedContentPart {
     durationSeconds?: number; // video length as Telegram reported it (drives frame sampling)
     mimeType?: string; // real MIME type for media (and optionally image)
     mediaKind?: string; // source kind (e.g. video_sticker, animated_sticker, video) for sampling hints
-    remoteUrl?: string; // pre-signed https URL for platforms that fetch media themselves (MiMo)
 }
 
 // Unified message format

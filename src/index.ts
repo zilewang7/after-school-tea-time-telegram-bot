@@ -23,7 +23,6 @@ import { reconcileInterruptedResponses } from './services/bot-message-service.js
 import { getGlobalDefaultModel, loadChatSettingsCache } from './services/chat-settings-service.js';
 import { loadPromptTemplatesCache } from './services/prompt-templates-cache.js';
 import { configurePrivateChatGate, shouldAllowIncomingChat } from './services/private-chat-gate.js';
-import { installMimoMediaHooks } from './services/mimo-media-hooks.js';
 import { startPanel, stopPanel } from './panel/index.js';
 import { loadModelPrices } from './services/model-price-service.js';
 import { loadModelCatalog } from './services/model-catalog-service.js';
@@ -62,9 +61,6 @@ const bot = new Bot(process.env.BOT_TOKEN, botConfig);
 // Private-chat membership lookups (design W2): a separate client without
 // autoRetry, so a rate limit fails fast instead of being slept on inside updates
 configurePrivateChatGate(new Api(process.env.BOT_TOKEN, botConfig?.client));
-
-// Wire GCS signing and MP4 transcoding services into MiMo media preparation
-installMimoMediaHooks();
 
 // Flood-wait safety net: retry any API call on 429 per retry_after.
 // Pacing (edit coalescing, per-chat budget) stays in edit-coordinator.

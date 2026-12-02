@@ -16,7 +16,7 @@ import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
 
 // The context builder's import chain builds every platform client; placeholders
 // keep them constructible without network or secrets
-for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY', 'MIMO_API_KEY']) {
+for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY']) {
     process.env[key] ||= 'offline-placeholder';
 }
 

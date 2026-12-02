@@ -26,7 +26,7 @@ import {
 
 // telegram-md-entities renders documents without any network; the placeholders
 // keep the formatter import chain constructing its clients
-for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY', 'MIMO_API_KEY']) {
+for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY']) {
     process.env[key] ||= 'offline-placeholder';
 }
 process.env.BOT_USER_ID = '7777';

@@ -72,7 +72,7 @@ const results: CaseResult[] = [];
 results.push(
     await runCase('the menu seed carries Neon in Argon\'s slot and Neon is priced flat', async () => {
         const ids = modelConfigs.map((model) => model.id);
-        expect(modelConfigs.length === 13, `still 13 menu models (got ${modelConfigs.length})`);
+        expect(modelConfigs.length === 11, `11 menu models (got ${modelConfigs.length})`);
         expect(ids.includes('gemini-4-neon'), 'the menu offers gemini-4-neon');
         expect(!ids.includes('gemini-4-argon'), 'the menu no longer offers gemini-4-argon');
         const hydrogen = ids.indexOf('gemini-4-hydrogen');
@@ -146,7 +146,7 @@ results.push(
         );
         expect(neon?.capabilities === json(neonCapabilities()), 'the seeded capabilities equal the code seed');
         expect((await ModelCatalogEntryRow.findByPk('gemini-4-argon')) === null, 'the fresh seed has no argon row');
-        expect((await ModelCatalogEntryRow.count()) === 13, 'a fresh database seeds the whole menu');
+        expect((await ModelCatalogEntryRow.count()) === 11, 'a fresh database seeds the whole menu');
 
         const price = findPriceAt('gemini-4-neon', AT_GA);
         expect(

@@ -1,5 +1,5 @@
 /**
- * Token usage on chat.completions streams (DeepSeek, MiMo): requested with
+ * Token usage on chat.completions streams (DeepSeek): requested with
  * stream_options, it arrives on the stream's last chunk, whose choices are
  * empty (the existing `choices[0]?.delta` reads are safe with it).
  */

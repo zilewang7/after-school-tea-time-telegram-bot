@@ -638,10 +638,10 @@ cases.push({
                 priorityOutputTokens: 50,
             }),
             // A model without a priority price, with a stray priority round
-            // (nano-banana has one since 2026-11-13, so MiMo stands in here)
+            // (nano-banana has one since 2026-11-13, so Grok stands in here)
             priorityRow({
-                model: 'mimo-v2.6-flash',
-                platform: 'mimo',
+                model: 'grok-4.7',
+                platform: 'grok',
                 promptTokens: 100,
                 cachedTokens: 0,
                 outputTokens: 10,
@@ -697,7 +697,7 @@ cases.push({
                 150 * argonPriority.outputPerM) /
             1e6;
         // No priority price: the stray priority round is priced at the standard one
-        const fallbackCost = (100 * 0.14 + 10 * 0.28) / 1e6;
+        const fallbackCost = (100 * 2 + 10 * 6) / 1e6;
         const deepseekCost = (500 * 0.3 + 50 * 1.2) / 1e6;
         const usd = (value: number): number => Math.round(value * 1e6) / 1e6;
         const argon = modelRow('gemini-4-argon');
@@ -705,14 +705,14 @@ cases.push({
             argon?.costUsd === usd(argonCost) && argon.pricing === 'priced' && argon.priorityAtStandardPrice === false,
             `argon's row: standard part + priority part at 1.8x (got ${argon?.costUsd}, want ${usd(argonCost)})`
         );
-        const fallback = modelRow('mimo-v2.6-flash');
+        const fallback = modelRow('grok-4.7');
         expect(
             fallback?.costUsd === usd(fallbackCost) && fallback.priorityAtStandardPrice === true,
             `no priority price: the standard price, and the row says so (got ${json(fallback)})`
         );
         expect(modelRow('deepseek-flash')?.priorityAtStandardPrice === false, 'no priority rounds: no note');
         expect(
-            costGroups.find((group: any) => group.model === 'mimo-v2.6-flash')?.priorityAtStandardPrice === true &&
+            costGroups.find((group: any) => group.model === 'grok-4.7')?.priorityAtStandardPrice === true &&
                 costGroups.find((group: any) => group.model === 'gemini-4-argon')?.priorityAtStandardPrice === false,
             'the cost groups carry the note too'
         );

@@ -2,7 +2,7 @@
  * Offline stand-ins for driving the bot end to end: a real grammY Api (and Bot)
  * whose transformer answers every call locally and records it (or refuses it
  * the way Telegram does, when the test asks for that), contexts for a
- * message or a button press, and a MiMo-shaped chat completions stub that
+ * message or a button press, and a DeepSeek-shaped chat completions stub that
  * records each request and can hold its answer back.
  *
  * Imports nothing from src, so a test file can import it before
@@ -310,7 +310,7 @@ const chunkOf = (delta: Record<string, unknown>, finishReason: string | null = n
 });
 
 /**
- * Makes `server` an OpenAI-style streaming endpoint (what MiMo speaks). Every
+ * Makes `server` an OpenAI-style streaming endpoint (what DeepSeek speaks). Every
  * request is answered with `replyText` and a normal stop, until close().
  *
  * The server itself is started once per test file (see support/stub-server.mts)

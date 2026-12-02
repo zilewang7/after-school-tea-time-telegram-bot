@@ -155,7 +155,6 @@ const PLATFORM_LABELS: Readonly<Record<string, string>> = {
     anthropic: 'Anthropic',
     deepseek: 'DeepSeek',
     grok: 'Grok',
-    mimo: 'MiMo',
 };
 
 export const platformLabel = (platform: string): string => PLATFORM_LABELS[platform] ?? platform;

@@ -28,7 +28,7 @@ import type { HistoryToolOptions } from '../../src/reply/tools/history-tool-shar
 import type { HistoryState } from '../../src/reply/tools/history-state.js';
 import type { ToolHandler } from '../../src/ai/tools/tool-types.js';
 
-for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY', 'MIMO_API_KEY']) {
+for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY']) {
     process.env[key] ||= 'offline-placeholder';
 }
 

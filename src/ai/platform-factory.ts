@@ -7,7 +7,6 @@ import { GeminiPlatform } from './platforms/gemini-platform.js';
 import { OpenAIPlatform } from './platforms/openai-platform.js';
 import { DeepSeekPlatform } from './platforms/deepseek-platform.js';
 import { GrokPlatform } from './platforms/grok-platform.js';
-import { MimoPlatform } from './platforms/mimo-platform.js';
 import { AnthropicPlatform } from './platforms/anthropic-platform.js';
 import { applyModelCapabilities } from './message-transformer.js';
 import { imageModelChatError, isChatShapedRequest } from './image-model-guard.js';
@@ -25,7 +24,6 @@ const missingConfigHint = (platformType: PlatformType): string =>
         .with('openai', () => 'OPENAI_API_KEY')
         .with('deepseek', () => 'DEEPSEEK_API_KEY or OPENAI_API_KEY')
         .with('grok', () => 'GROK_API_KEY or OPENAI_API_KEY')
-        .with('mimo', () => 'MIMO_API_KEY')
         .with('anthropic', () => 'ANTHROPIC_API_KEY or OPENAI_API_KEY')
         .exhaustive();
 
@@ -35,7 +33,6 @@ const createPlatform = (platformType: PlatformType): IAIPlatform => {
             .with('gemini', () => new GeminiPlatform())
             .with('deepseek', () => new DeepSeekPlatform())
             .with('grok', () => new GrokPlatform())
-            .with('mimo', () => new MimoPlatform())
             .with('anthropic', () => new AnthropicPlatform())
             .with('openai', () => new OpenAIPlatform())
             .exhaustive();

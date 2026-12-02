@@ -1,6 +1,6 @@
 /**
  * The client tool loop of the platforms that collect a whole round before
- * showing it (OpenAI, Anthropic, DeepSeek, MiMo). Each platform supplies how
+ * showing it (OpenAI, Anthropic, DeepSeek). Each platform supplies how
  * a round is sent and how it extends the conversation; the loop owns the
  * rest: the budget, tool execution, display and the closing done.
  *

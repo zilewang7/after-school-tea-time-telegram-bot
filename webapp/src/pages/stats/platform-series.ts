@@ -2,7 +2,7 @@ import type { ModelStatsRow, StatsSeries } from '../../api';
 import { platformLabel } from '../../format-metrics';
 import type { StackedSeries } from './charts/stacked-bar-chart';
 
-const PLATFORM_ORDER: readonly string[] = ['gemini', 'openai', 'anthropic', 'deepseek', 'grok', 'mimo', 'other'];
+const PLATFORM_ORDER: readonly string[] = ['gemini', 'openai', 'anthropic', 'deepseek', 'grok', 'other'];
 
 const KNOWN_PLATFORMS: ReadonlySet<string> = new Set(PLATFORM_ORDER);
 

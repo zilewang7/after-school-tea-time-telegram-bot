@@ -36,6 +36,4 @@ export const modelConfigs: ModelConfig[] = [
     { id: "deepseek-flash", name: "DeepSeek V4.1 Flash" },
     { id: "grok-4.7", name: "Grok 4.7" },
     { id: "grok-4.20-multi-agent-0309", name: "Grok 4.20 Multi-Agent" },
-    { id: "mimo-v2.6-flash", name: "MiMo-V2.6-Flash" },
-    { id: "mimo-v2.6-pro", name: "MiMo-V2.6-Pro" },
 ];

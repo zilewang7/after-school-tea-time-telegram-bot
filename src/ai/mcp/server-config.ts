@@ -20,7 +20,6 @@ const PLATFORM_TYPE_FLAGS: Record<PlatformType, true> = {
     gemini: true,
     deepseek: true,
     grok: true,
-    mimo: true,
     anthropic: true,
 };
 const PLATFORM_TYPES: readonly string[] = Object.keys(PLATFORM_TYPE_FLAGS);

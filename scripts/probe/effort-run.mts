@@ -159,7 +159,6 @@ const laneConfigurationsOf = (
     anthropic: lanes.anthropic.configuration,
     grok: lanes.grok.configuration,
     deepseek: lanes.deepseek.configuration,
-    mimo: lanes.mimo.configuration,
 });
 
 const planOptionsOf = (options: ProbeRunOptions, budget: ProbeBudget): ProbePlanOptions => ({
@@ -181,7 +180,6 @@ const environmentDescription = (environment: ProbeEnvironment): readonly string[
         'ANTHROPIC_API_URL',
         'GROK_API_URL',
         'DEEPSEEK_API_URL',
-        'MIMO_API_URL',
     ];
     return important.map((key) => `${key}=${(environment.values[key] ?? '') === '' ? '(unset)' : '(set)'}`);
 };

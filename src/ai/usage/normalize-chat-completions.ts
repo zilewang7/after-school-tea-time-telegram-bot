@@ -1,12 +1,12 @@
 /**
  * chat.completions `usage`, from the last chunk of a stream requested with
- * `stream_options: { include_usage: true }` (DeepSeek and MiMo, direct).
+ * `stream_options: { include_usage: true }` (DeepSeek, direct).
  *
  * - prompt = prompt_tokens; with DeepSeek's prompt_cache_hit_tokens and
  *   prompt_cache_miss_tokens both present, their sum (the whole input by
  *   definition, whichever way prompt_tokens was counted)
  * - cached = prompt_cache_hit_tokens (DeepSeek), else
- *   prompt_tokens_details.cached_tokens (the OpenAI shape MiMo is assumed to use)
+ *   prompt_tokens_details.cached_tokens (the OpenAI-compatible shape)
  * - output = completion_tokens, reasoning added back when the total shows it
  *   was left out; thoughts = completion_tokens_details.reasoning_tokens
  */

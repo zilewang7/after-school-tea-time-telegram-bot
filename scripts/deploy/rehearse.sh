@@ -313,7 +313,7 @@ step "8. the compiled bot loads on this image"
 # Placeholders for what the AI platforms want at import; no token, so the bot
 # stops right after every module has loaded.
 BOOT_OUTPUT=$(in_container env DB_PATH=/tmp/rehearsal-boot.sqlite GEMINI_API_KEY=x OPENAI_API_KEY=x \
-    DEEPSEEK_API_KEY=x GROK_API_KEY=x MIMO_API_KEY=x node dist/index.js 2>&1 | tail -30)
+    DEEPSEEK_API_KEY=x GROK_API_KEY=x node dist/index.js 2>&1 | tail -30)
 check "every module loads; the bot stops at the missing token" 'echo "$BOOT_OUTPUT" | grep -q "BOT_TOKEN must be provided"'
 echo "$BOOT_OUTPUT" | grep -q "BOT_TOKEN must be provided" || echo "$BOOT_OUTPUT" | sed 's/^/    /'
 SQLITE_VERSION=$(in_container env DB_PATH=/tmp/rehearsal-query.sqlite node --input-type=module -e "

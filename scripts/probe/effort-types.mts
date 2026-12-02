@@ -23,8 +23,8 @@ export const EFFORT_LABELS: Readonly<Record<EffortValue, string>> = {
     ultra: '极限',
 };
 
-/** The six lanes the probe talks to */
-export const PROBE_PLATFORMS = ['gemini', 'openai', 'anthropic', 'grok', 'deepseek', 'mimo'] as const;
+/** The five lanes the probe talks to */
+export const PROBE_PLATFORMS = ['gemini', 'openai', 'anthropic', 'grok', 'deepseek'] as const;
 
 export type ProbePlatform = (typeof PROBE_PLATFORMS)[number];
 
@@ -41,7 +41,7 @@ export type ProbeWave = (typeof PROBE_WAVES)[number];
  * - baseline: the production default shape (no explicit effort)
  * - level: an explicit effort value
  * - budget: Gemini 4's removed `thinkingBudget` (expected 400 sentinel)
- * - toggle-on / toggle-off: `thinking.type` switches (DeepSeek, MiMo)
+ * - toggle-on / toggle-off: `thinking.type` switches (DeepSeek)
  * - invalid-shape: a deliberately malformed value (expected 400 sentinel)
  */
 export type ProbeVariant = 'baseline' | 'level' | 'budget' | 'toggle-on' | 'toggle-off' | 'invalid-shape';

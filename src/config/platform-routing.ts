@@ -7,13 +7,12 @@
  */
 import { match } from 'ts-pattern';
 
-export type PlatformType = 'openai' | 'gemini' | 'deepseek' | 'grok' | 'mimo' | 'anthropic';
+export type PlatformType = 'openai' | 'gemini' | 'deepseek' | 'grok' | 'anthropic';
 
 export const platformTypeOf = (model: string): PlatformType =>
     match(model.toLowerCase())
         .when((id) => id.startsWith('gemini'), (): PlatformType => 'gemini')
         .when((id) => id.startsWith('deepseek'), (): PlatformType => 'deepseek')
         .when((id) => id.startsWith('grok-'), (): PlatformType => 'grok')
-        .when((id) => id.startsWith('mimo'), (): PlatformType => 'mimo')
         .when((id) => id.startsWith('claude'), (): PlatformType => 'anthropic')
         .otherwise((): PlatformType => 'openai');

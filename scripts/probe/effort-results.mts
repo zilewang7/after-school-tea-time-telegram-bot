@@ -540,7 +540,6 @@ const platformOfLegacyModel = (model: string): ProbePlatform => {
     if (id.startsWith('gemini')) return 'gemini';
     if (id.startsWith('deepseek')) return 'deepseek';
     if (id.startsWith('grok-')) return 'grok';
-    if (id.startsWith('mimo')) return 'mimo';
     if (id.startsWith('claude')) return 'anthropic';
     return 'openai';
 };

@@ -1,6 +1,6 @@
 /**
- * Offline cases for the client tool loops of the OpenAI, Anthropic, DeepSeek
- * and MiMo platforms, and the shared loop they run on (no containers, no
+ * Offline cases for the client tool loops of the OpenAI, Anthropic and
+ * DeepSeek platforms, and the shared loop they run on (no containers, no
  * network).
  *
  * Run: pnpm test:offline (or `npx tsx scripts/offline/tools-platforms.mts` alone)
@@ -70,8 +70,6 @@ process.env.ANTHROPIC_API_URL = stubBaseUrl;
 process.env.ANTHROPIC_API_KEY = 'offline-stub';
 process.env.DEEPSEEK_API_URL = `${stubBaseUrl}/v1`;
 process.env.DEEPSEEK_API_KEY = 'offline-stub';
-process.env.MIMO_API_URL = `${stubBaseUrl}/v1`;
-process.env.MIMO_API_KEY = 'offline-stub';
 // The platform factory builds every platform at import: Gemini and Grok point at the stub too
 process.env.GEMINI_API_URL = stubBaseUrl;
 process.env.GEMINI_API_KEY = 'offline-stub';
@@ -81,7 +79,6 @@ process.env.GROK_API_KEY = 'offline-stub';
 const { OpenAIPlatform } = await import('../../src/ai/platforms/openai-platform.js');
 const { AnthropicPlatform } = await import('../../src/ai/platforms/anthropic-platform.js');
 const { DeepSeekPlatform } = await import('../../src/ai/platforms/deepseek-platform.js');
-const { MimoPlatform } = await import('../../src/ai/platforms/mimo-platform.js');
 const { createTurnTools, NO_TURN_TOOLS, runToolLoop, createRoundTextSeparator, TOOL_LOOP_DEADLINE_MS } = await import(
     '../../src/ai/tools/index.js'
 );
@@ -90,7 +87,6 @@ const { reconcileFunctionCalls } = await import('../../src/ai/platforms/response
 const { createChatToolCallCollector } = await import(
     '../../src/ai/platforms/chat-completions/chat-completions-tool-round.js'
 );
-const { MIMO_CONTENT_FILTER_NOTICE } = await import('../../src/ai/platforms/mimo-content-filter.js');
 const { GEMINI_IMAGE_MODEL, OPENAI_IMAGE_MODEL } = await import('../../src/config/models.js');
 const { sendMessage } = await import('../../src/ai/platform-factory.js');
 
@@ -352,7 +348,7 @@ const messagesToolRoundBody = (round: number, inputJson = `{"city":"C${round}"}`
         .map(namedEvent)
         .join('');
 
-// ---- chat.completions (DeepSeek / MiMo) fixtures ----
+// ---- chat.completions (DeepSeek) fixtures ----
 
 const chatToolRoundBody = (round: number): string =>
     chatBody([
@@ -882,7 +878,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 { path: '/v1/messages', body: messagesAnswerBody('Hello.') },
                 { path: '/v1/chat/completions', body: plainChatBody },
                 { path: '/v1/chat/completions', body: plainChatBody },
-                { path: '/v1/chat/completions', body: plainChatBody },
             ]);
 
             const { result: replies } = await captureConsole(async () => [
@@ -910,13 +905,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                         tools: NO_TURN_TOOLS,
                     })
                 ),
-                await drain(
-                    await new MimoPlatform().sendMessage(userTurn('Hi'), {
-                        model: 'mimo-v2.6-flash',
-                        timeout: 20000,
-                        tools: NO_TURN_TOOLS,
-                    })
-                ),
             ]);
 
             expect(
@@ -924,7 +912,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 `every plain reply streams through (got ${json(replies.map((chunks) => textOf(chunks)))})`
             );
             expect(
-                recordedRequests.length === 5 && recordedRequests.every((request) => !('tools' in request.body)),
+                recordedRequests.length === 4 && recordedRequests.every((request) => !('tools' in request.body)),
                 `no tools are declared when the turn offers none (got ${json(recordedRequests.map((request) => Object.keys(request.body)))})`
             );
             expect(
@@ -938,92 +926,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                     return done?.type === 'done' && done.agentStats === undefined;
                 }),
                 `a reply without tools keeps its done shape: no agentStats (got ${json(replies.map((chunks) => chunks.at(-1)?.type))})`
-            );
-        },
-    },
-    {
-        name: 'mimo runs tools from the turn and still fails a filtered tool round',
-        body: async () => {
-            const toolRound = [
-                chatChunk({ role: 'assistant', content: '', reasoning_content: 'Look it up.' }),
-                chatChunk({
-                    tool_calls: [
-                        { index: 0, id: 'call_rome', type: 'function', function: { name: 'lookup_weather', arguments: '{"city":"Rome"}' } },
-                    ],
-                }),
-                chatChunk({}, 'tool_calls'),
-            ];
-            // The answer ends on a fragment that could still have been the filter notice
-            const answerRound = [chatChunk({ content: 'Rome is sunny. ' }), chatChunk({ content: 'The' }), chatChunk({}, 'stop')];
-            resetStub([
-                { path: '/v1/chat/completions', body: chatBody(toolRound) },
-                { path: '/v1/chat/completions', body: chatBody(answerRound) },
-            ]);
-
-            const platform = new MimoPlatform();
-            const { result: chunks } = await captureConsole(async () =>
-                drain(
-                    await platform.sendMessage(userTurn('Weather in Rome?'), {
-                        model: 'mimo-v2.6-flash',
-                        timeout: 20000,
-                        tools: turnTools,
-                    })
-                )
-            );
-
-            expect(
-                json(executions) === json([{ name: 'lookup_weather', args: { city: 'Rome' } }]) &&
-                    textOf(chunks) === 'Rome is sunny. The',
-                `the call runs once and the whole answer streams, its held tail included (got ${json({ executions, text: textOf(chunks) })})`
-            );
-            const firstRequest = recordedRequests[0]?.body ?? {};
-            expect(
-                json(firstRequest.thinking) === json({ type: 'enabled' }) &&
-                    asArray(firstRequest.tools).length === 2,
-                `thinking mode and both tools are requested (got ${json(Object.keys(firstRequest))})`
-            );
-            const continuation = asArray(recordedRequests[1]?.body.messages).map(asRecord).slice(-2);
-            expect(
-                continuation[0]?.reasoning_content === 'Look it up.' &&
-                    continuation[0]?.content === null &&
-                    typeof continuation[1]?.content === 'string' &&
-                    withoutRoundsLeft(continuation[1].content) === 'sunny in Rome',
-                `reasoning_content and the result go back (got ${json(continuation)})`
-            );
-            expect(
-                /\[工具轮次\].*[0-9]/.test(String(continuation[1]?.content)),
-                `the tool result says how many rounds are left (got ${json(continuation[1]?.content)})`
-            );
-            expect(
-                json(callLogOf(chunks)) === json([{ name: 'lookup_weather', argument: 'Rome', result: '晴' }]),
-                `done carries the call (got ${json(callLogOf(chunks))})`
-            );
-
-            resetStub([
-                {
-                    path: '/v1/chat/completions',
-                    body: chatBody([chatChunk({ content: MIMO_CONTENT_FILTER_NOTICE }, 'content_filter')]),
-                },
-            ]);
-            const { result: blocked } = await captureConsole(async () => {
-                const blockedChunks: StreamChunk[] = [];
-                try {
-                    const blockedStream = await platform.sendMessage(userTurn('Weather in Rome?'), {
-                        model: 'mimo-v2.6-flash',
-                        timeout: 20000,
-                        tools: turnTools,
-                    });
-                    for await (const chunk of blockedStream) {
-                        blockedChunks.push(chunk);
-                    }
-                    return { error: '', text: textOf(blockedChunks) };
-                } catch (error) {
-                    return { error: error instanceof Error ? error.message : String(error), text: textOf(blockedChunks) };
-                }
-            });
-            expect(
-                blocked.error.includes('风控') && blocked.text === '',
-                `a filtered tool round ends as the readable error (got ${json(blocked)})`
             );
         },
     },
@@ -1090,50 +992,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 offersTools: (body) => asArray(body.tools).length === 2 && !('tool_choice' in body),
                 forbidsTools: (body) => body.tool_choice === 'none',
             }),
-    },
-    {
-        name: 'mimo takes the tools away once the deadline has passed, and a filtered final round still fails',
-        body: async () => {
-            const sendToMimo = () =>
-                new MimoPlatform().sendMessage(userTurn('Keep looking'), {
-                    model: 'mimo-v2.6-flash',
-                    timeout: 20000,
-                    tools: turnTools,
-                });
-            await expectDeadlineFinal({
-                label: 'mimo',
-                path: '/v1/chat/completions',
-                toolRounds: 2,
-                toolRoundBody: chatToolRoundBody,
-                finalBody: chatAnswerBody('Enough lookups.'),
-                send: sendToMimo,
-                offersTools: (body) => asArray(body.tools).length === 2 && !('tool_choice' in body),
-                forbidsTools: (body) => body.tool_choice === 'none' && json(body.thinking) === json({ type: 'enabled' }),
-            });
-
-            await withFakeClock(async (jump) => {
-                resetStub([
-                    { path: '/v1/chat/completions', body: chatToolRoundBody(0) },
-                    { path: '/v1/chat/completions', body: chatToolRoundBody(1) },
-                    {
-                        path: '/v1/chat/completions',
-                        body: chatBody([chatChunk({ content: MIMO_CONTENT_FILTER_NOTICE }, 'content_filter')]),
-                    },
-                ]);
-                let callsLeft = 2;
-                afterToolExecution = () => {
-                    callsLeft -= 1;
-                    if (callsLeft === 0) jump(TOOL_LOOP_DEADLINE_MS + 1_000);
-                };
-                const { result: failure } = await captureConsole(async () =>
-                    drain(await sendToMimo()).then(
-                        () => 'no error',
-                        (error: Error) => error.message
-                    )
-                );
-                expect(failure.includes('风控'), `the filtered final round ends as the readable error (got ${json(failure)})`);
-            });
-        },
     },
     {
         name: 'a stop during a tool call runs nothing further and sends no more requests',
@@ -1425,7 +1283,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 openai: new OpenAIPlatform(),
                 anthropic: new AnthropicPlatform(),
                 deepseek: new DeepSeekPlatform(),
-                mimo: new MimoPlatform(),
             }));
             expect(platforms.openai.getModelCapabilities('gpt-6-luna').supportsClientTools === true, 'gpt-6-luna gets client tools');
             expect(
@@ -1440,10 +1297,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             expect(
                 platforms.deepseek.getModelCapabilities('deepseek-flash').supportsClientTools === true,
                 'deepseek gets client tools'
-            );
-            expect(
-                platforms.mimo.getModelCapabilities('mimo-v2.6-pro').supportsClientTools === true,
-                'mimo gets client tools'
             );
         },
     },
@@ -1571,7 +1424,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 ['gpt-5.4', 'Cannot resume a gemini checkpoint on the openai platform'],
                 ['claude-sonnet-5', 'Cannot resume a gemini checkpoint on the anthropic platform'],
                 ['deepseek-reasoning', 'Cannot resume a gemini checkpoint on the deepseek platform'],
-                ['mimo-v2.6-pro', 'Cannot resume a gemini checkpoint on the mimo platform'],
                 ['grok-4.20-0309-reasoning', 'Cannot resume a gemini checkpoint on the grok platform'],
                 // No tools: the plain single request cannot go on from a tool loop
                 ['gemini-3.8-flash', 'runs no client tools for this request'],

@@ -21,7 +21,7 @@ import { startStubServer } from './support/stub-server.mts';
 const converter = await startStubServer();
 process.env.TGS_CONVERTER_URL = converter.url;
 
-for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY', 'MIMO_API_KEY']) {
+for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK_API_KEY']) {
     process.env[key] ||= 'offline-placeholder';
 }
 

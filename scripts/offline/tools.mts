@@ -1540,7 +1540,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 reaction: true,
             });
             const noTools = buildStaticSystemPrompt('gemini-4-argon', {});
-            const nonVision = buildStaticSystemPrompt('mimo-v2.5-pro', {
+            const nonVision = buildStaticSystemPrompt('deepseek-chat', {
                 sms: true,
                 imageTools: true,
                 imageReverseSearch: true,
@@ -1558,7 +1558,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             expect(
                 allVision === buildStaticSystemPrompt('gemini-4-argon', allVisionOptions) &&
                     noTools === buildStaticSystemPrompt('gemini-4-argon', {}) &&
-                    nonVision === buildStaticSystemPrompt('mimo-v2.5-pro', {
+                    nonVision === buildStaticSystemPrompt('deepseek-chat', {
                         sms: true,
                         imageTools: true,
                         imageReverseSearch: true,
@@ -1989,7 +1989,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 supportsThinking: false,
                 supportsMediaInput: false,
             };
-            const { contextIndex, messages } = await buildContext(row, { capabilities: blind, model: 'mimo-v2.5-pro' });
+            const { contextIndex, messages } = await buildContext(row, { capabilities: blind, model: 'deepseek-chat' });
             const entries = [...contextIndex.values()].map(
                 (entry) => `#${entry.number}:${entry.messageId === album ? 'album' : entry.messageId === botImage ? 'bot' : 'current'}:${entry.fromBot}:${entry.imageCount}`
             );

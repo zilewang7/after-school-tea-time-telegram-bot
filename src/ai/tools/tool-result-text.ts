@@ -1,6 +1,6 @@
 /**
  * The text a client tool result reaches the model as, on the platforms that
- * hand results back as plain text (OpenAI, Anthropic, DeepSeek, MiMo).
+ * hand results back as plain text (OpenAI, Anthropic, DeepSeek).
  */
 import type { ToolResult } from './tool-types.js';
 

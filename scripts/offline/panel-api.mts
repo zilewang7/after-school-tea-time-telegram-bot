@@ -59,7 +59,7 @@ const { GlobalSetting } = await import('../../src/db/globalSettingDTO.js');
 const { ChatSettingsRecord } = await import('../../src/db/chatSettingsDTO.js');
 const { loadChatSettingsCache } = await import('../../src/services/chat-settings-service.js');
 const { loadModelCatalog } = await import('../../src/services/model-catalog-service.js');
-const { findModelCatalogEntry, setModelCatalog } = await import('../../src/config/model-catalog.js');
+const { findModelCatalogEntry, seedModelCatalogEntries, setModelCatalog } = await import('../../src/config/model-catalog.js');
 const { ModelCatalogEntryRow } = await import('../../src/db/modelCatalogDTO.js');
 const { modelConfigs } = await import('../../src/config/models.js');
 const { createPanelApp } = await import('../../src/panel/app.js');
@@ -642,15 +642,45 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
 
             // A toggle-only model: no graded efforts, the switch remains
-            await patchSettings(app, GROUP_MAIN, ALICE, { model: 'mimo-v2.6-flash' });
-            const mimo = await jsonOf(await call(app, `/api/chats/${GROUP_MAIN}`, { user: ALICE }));
-            expect(
-                mimo.thinkingEffortView.supported === false &&
-                    mimo.thinkingEffortView.toggle === true &&
-                    mimo.thinkingEffortView.enabledDefault === true &&
-                    mimo.thinkingEffortView.options.length === 0,
-                `a toggle-only model (got ${JSON.stringify(mimo.thinkingEffortView)})`
-            );
+            const deepseekSeed = seedModelCatalogEntries().find((entry) => entry.id === 'deepseek-flash');
+            if (deepseekSeed === undefined) throw new Error('the seed lost deepseek-flash');
+            setModelCatalog([
+                ...seedModelCatalogEntries(),
+                {
+                    ...deepseekSeed,
+                    id: 'deepseek-toggle-only',
+                    label: 'DeepSeek Toggle Only',
+                    capabilities: {
+                        ...deepseekSeed.capabilities,
+                        reasoning: {
+                            ...(deepseekSeed.capabilities.reasoning ?? {
+                                supported: true,
+                                toggle: true,
+                                efforts: [],
+                                defaultEffort: null,
+                                defaultEnabled: true,
+                            }),
+                            efforts: [],
+                            defaultEffort: null,
+                            toggle: true,
+                            defaultEnabled: true,
+                        },
+                    },
+                },
+            ]);
+            try {
+                await patchSettings(app, GROUP_MAIN, ALICE, { model: 'deepseek-toggle-only' });
+                const toggleOnly = await jsonOf(await call(app, `/api/chats/${GROUP_MAIN}`, { user: ALICE }));
+                expect(
+                    toggleOnly.thinkingEffortView.supported === false &&
+                        toggleOnly.thinkingEffortView.toggle === true &&
+                        toggleOnly.thinkingEffortView.enabledDefault === true &&
+                        toggleOnly.thinkingEffortView.options.length === 0,
+                    `a toggle-only model (got ${JSON.stringify(toggleOnly.thinkingEffortView)})`
+                );
+            } finally {
+                setModelCatalog([]);
+            }
 
             // Leave the chat as the later cases expect it
             await patchSettings(app, GROUP_MAIN, ALICE, { model: 'my-own-model-v9' });

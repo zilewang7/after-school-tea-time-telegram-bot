@@ -76,8 +76,6 @@ const PROBE_PRICES: Readonly<Record<string, ModelPrice>> = {
     'deepseek-flash': price(0.3, 1.2),
     'grok-4.7': price(2, 6),
     'grok-4.20-multi-agent-0309': price(1.25, 2.5),
-    'mimo-v2.6-flash': price(0.14, 0.28),
-    'mimo-v2.6-pro': price(0.435, 0.87),
 };
 
 /** A menu model without a probe price row gets a high guess: the guard must not undershoot */
@@ -113,7 +111,6 @@ const FIDELITY_VARIANTS: readonly FidelityVariant[] = [
     { model: 'claude-sonnet-5-5', variant: 'level', effort: 'high' },
     { model: 'grok-4.7', variant: 'level', effort: 'medium' },
     { model: 'deepseek-flash', variant: 'level', effort: 'high' },
-    { model: 'mimo-v2.6-flash', variant: 'toggle-on', effort: null },
 ];
 
 interface CandidateSeed {
@@ -186,14 +183,6 @@ const acceptanceSeeds = (model: ProbeModelSpec): CandidateSeed[] => {
                 plain({ variant: 'toggle-off', effort: null }),
                 plain({ variant: 'level', effort: 'minimal', expectedRejection: 'DeepSeek maps minimal to low; not an accepted level' }),
                 plain({ variant: 'level', effort: 'xhigh', expectedRejection: 'DeepSeek maps xhigh to high; not an accepted level' }),
-            ];
-        }
-        case 'mimo': {
-            return [
-                plain({ variant: 'baseline', effort: null }),
-                plain({ variant: 'toggle-on', effort: null }),
-                plain({ variant: 'toggle-off', effort: null }),
-                plain({ variant: 'invalid-shape', effort: null, expectedRejection: 'thinking.type accepts enabled|disabled only' }),
             ];
         }
     }
@@ -271,7 +260,7 @@ export interface ProbePlanOptions {
 }
 
 /** Stable order of the platform column in tables and in lane signatures */
-export const PLATFORM_ORDER: readonly ProbePlatform[] = ['gemini', 'openai', 'anthropic', 'grok', 'deepseek', 'mimo'];
+export const PLATFORM_ORDER: readonly ProbePlatform[] = ['gemini', 'openai', 'anthropic', 'grok', 'deepseek'];
 
 const variantRank = (variant: ProbeVariant): number => {
     switch (variant) {

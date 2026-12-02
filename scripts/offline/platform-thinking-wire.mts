@@ -64,8 +64,6 @@ process.env.ANTHROPIC_API_URL = `${base}/anthropic`;
 process.env.ANTHROPIC_API_KEY = 'offline-stub';
 process.env.DEEPSEEK_API_URL = `${base}/deepseek/v1`;
 process.env.DEEPSEEK_API_KEY = 'offline-stub';
-process.env.MIMO_API_URL = `${base}/mimo/v1`;
-process.env.MIMO_API_KEY = 'offline-stub';
 process.env.GROK_API_URL = `${base}/grok/v1`;
 process.env.GROK_API_KEY = 'offline-stub';
 
@@ -73,7 +71,6 @@ const { OpenAIPlatform } = await import('../../src/ai/platforms/openai-platform.
 const { createTurnTools } = await import('../../src/ai/tools/index.js');
 const { AnthropicPlatform } = await import('../../src/ai/platforms/anthropic-platform.js');
 const { DeepSeekPlatform } = await import('../../src/ai/platforms/deepseek-platform.js');
-const { MimoPlatform } = await import('../../src/ai/platforms/mimo-platform.js');
 const { GrokPlatform } = await import('../../src/ai/platforms/grok-platform.js');
 const { setModelCatalog } = await import('../../src/config/model-catalog.js');
 const { emptyModelCapabilities } = await import('../../src/config/model-capabilities.js');
@@ -142,7 +139,7 @@ const reply = (
 const dataLine = (payload: unknown): string => `data: ${JSON.stringify(payload)}\n\n`;
 const namedEvent = (event: Record<string, unknown>): string => `event: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`;
 
-/** chat.completions (DeepSeek, MiMo) */
+/** chat.completions (DeepSeek) */
 const chatChunk = (delta: Record<string, unknown>, finishReason: string | null = null) => ({
     id: 'chunk',
     object: 'chat.completion.chunk',
@@ -1041,63 +1038,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         },
     },
     {
-        name: 'mimo keeps thinking enabled by default, disables it for off and adds effort for explicit',
-        body: async () => {
-            const platform = new MimoPlatform();
-            reset(reply('/mimo/v1/chat/completions', 200, chatBody([chatChunk({ content: 'legacy' }), chatChunk({}, 'stop')])));
-            await drainQuietly(() => platform.sendMessage(userTurn('hi'), { model: 'mimo-v2.6-pro', timeout: 20000 }));
-            expect(json(thinkingOf(0)) === json({ type: 'enabled' }), `legacy keeps thinking enabled (got ${json(bodyOf(0))})`);
-
-            reset(reply('/mimo/v1/chat/completions', 200, chatBody([chatChunk({ content: 'explicit' }), chatChunk({}, 'stop')])));
-            await drainQuietly(() =>
-                platform.sendMessage(userTurn('hi'), {
-                    model: 'mimo-v2.6-pro',
-                    timeout: 20000,
-                    thinkingEffort: { mode: 'explicit', value: 'high' },
-                })
-            );
-            expect(
-                json(thinkingOf(0)) === json({ type: 'enabled' }) && bodyOf(0).reasoning_effort === 'high',
-                `explicit adds the effort (got ${json(bodyOf(0))})`
-            );
-
-            reset(reply('/mimo/v1/chat/completions', 200, chatBody([chatChunk({ content: 'off' }), chatChunk({}, 'stop')])));
-            await drainQuietly(() =>
-                platform.sendMessage(userTurn('hi'), {
-                    model: 'mimo-v2.6-pro',
-                    timeout: 20000,
-                    thinkingEffort: { mode: 'off', value: null },
-                })
-            );
-            expect(json(thinkingOf(0)) === json({ type: 'disabled' }), `off disables thinking (got ${json(thinkingOf(0))})`);
-        },
-    },
-    {
-        name: 'mimo falls back to thinking enabled when the effort is rejected',
-        body: async () => {
-            reset(
-                reply('/mimo/v1/chat/completions', 400, errorBody('reasoning_effort is not supported')),
-                reply('/mimo/v1/chat/completions', 200, chatBody([chatChunk({ content: 'downgraded' }), chatChunk({}, 'stop')]))
-            );
-            const platform = new MimoPlatform();
-            const { result } = await captureConsole(async () =>
-                drain(() =>
-                    platform.sendMessage(userTurn('hi'), {
-                        model: 'mimo-v2.6-pro',
-                        timeout: 20000,
-                        thinkingEffort: { mode: 'explicit', value: 'high' },
-                    })
-                )
-            );
-            expect(result.text === 'downgraded', `the retry answers (got ${json(result)})`);
-            expect(recorded.length === 2, `one downgrade retry (got ${recorded.length})`);
-            expect(
-                json(thinkingOf(1)) === json({ type: 'enabled' }) && bodyOf(1).reasoning_effort === undefined,
-                `the retry is the legacy body (got ${json(bodyOf(1))})`
-            );
-        },
-    },
-    {
         name: 'grok 4.7 stays silent by default, sends the explicit effort and drops it for off',
         body: async () => {
             const platform = new GrokPlatform();
@@ -1412,10 +1352,9 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         },
     },
     {
-        name: 'deepseek and mimo do not downgrade on 401, 404 or 429',
+        name: 'deepseek does not downgrade on 401, 404 or 429',
         body: async () => {
             const deepseek = new DeepSeekPlatform();
-            const mimo = new MimoPlatform();
             const attempts: Array<{ status: number; path: string; send: () => Promise<AsyncIterable<StreamChunk>> }> = [];
             for (const status of [401, 404, 429]) {
                 attempts.push({
@@ -1424,17 +1363,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                     send: () =>
                         deepseek.sendMessage(userTurn('hi'), {
                             model: 'deepseek-flash',
-                            timeout: 20000,
-                            maxRetries: 1,
-                            thinkingEffort: { mode: 'explicit', value: 'high' },
-                        }),
-                });
-                attempts.push({
-                    status,
-                    path: '/mimo/v1/chat/completions',
-                    send: () =>
-                        mimo.sendMessage(userTurn('hi'), {
-                            model: 'mimo-v2.6-pro',
                             timeout: 20000,
                             maxRetries: 1,
                             thinkingEffort: { mode: 'explicit', value: 'high' },
