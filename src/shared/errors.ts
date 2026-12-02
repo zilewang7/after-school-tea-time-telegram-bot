@@ -3,51 +3,103 @@
  */
 import { match, P } from 'ts-pattern';
 
+const fieldOf = (value: unknown, key: string): unknown => {
+    if (typeof value !== 'object' || value === null) return undefined;
+    return Reflect.get(value, key);
+};
+
+/** HTTP status carried by OpenAI/GenAI SDKs (`status`) or Vercel AI SDK (`statusCode`) */
+const httpStatusOf = (error: unknown): number | null => {
+    const status = fieldOf(error, 'status');
+    if (typeof status === 'number') return status;
+    const statusCode = fieldOf(error, 'statusCode');
+    return typeof statusCode === 'number' ? statusCode : null;
+};
+
 /**
  * Extract error message from unknown error
  */
 export const getErrorMessage = (error: unknown): string => {
+    const status = httpStatusOf(error);
     return match(error)
         .with({ message: P.string }, e => e.message)
         .with(P.string, str => str)
         .with({ code: 'ECONNREFUSED' }, () => '无法连接到服务')
         .with({ code: 'ETIMEDOUT' }, () => '连接超时')
-        .with({ status: 429 }, () => '请求过于频繁')
-        .with({ status: P.number.gte(500).lte(599) }, () => '服务器内部错误')
+        .when(() => status === 429, () => '请求过于频繁')
+        .when(() => status !== null && status >= 500 && status <= 599, () => '服务器内部错误')
         .otherwise(() => '未知错误');
 };
 
 /**
- * The OpenAI and Anthropic SDKs' errors for a request that got no HTTP answer:
+ * The OpenAI and AI SDK errors for a request that got no HTTP answer:
  * "Connection error." (the network failure in .cause) and "Request timed out."
- * (a subclass of the first).
+ * (a subclass of the first), plus undici's fetch failure on dropped sockets.
  */
 const SDK_CONNECTION_ERROR_NAMES: ReadonlySet<string> = new Set(['APIConnectionError', 'APIConnectionTimeoutError']);
 
 /**
- * Read by name, so this lowest layer imports no SDK. Anthropic's classes set
- * their name; OpenAI's leave it at 'Error', hence the class name as well.
+ * Read by name, so this lowest layer imports no SDK.
  */
-const isSdkConnectionError = (error: unknown): boolean =>
-    error instanceof Error &&
-    (SDK_CONNECTION_ERROR_NAMES.has(error.name) || SDK_CONNECTION_ERROR_NAMES.has(error.constructor.name));
+const isSdkConnectionError = (error: unknown): boolean => {
+    if (!(error instanceof Error)) return false;
+    if (SDK_CONNECTION_ERROR_NAMES.has(error.name) || SDK_CONNECTION_ERROR_NAMES.has(error.constructor.name)) {
+        return true;
+    }
+    // Vercel AI SDK APICallError sets isRetryable (network failures & 5xx/408/409/429)
+    if (error.name === 'AI_APICallError' && fieldOf(error, 'isRetryable') === true) {
+        return true;
+    }
+    // Undici / Node fetch network failures surface as TypeError("fetch failed")
+    // or wrap a socket error on `cause` (e.g. UND_ERR_SOCKET, ECONNRESET, EPIPE)
+    if (error.message === 'fetch failed' || /Cannot connect to API/i.test(error.message)) {
+        return true;
+    }
+    const cause = fieldOf(error, 'cause');
+    if (cause instanceof Error) {
+        const code = fieldOf(cause, 'code');
+        if (
+            code === 'ECONNRESET' ||
+            code === 'ETIMEDOUT' ||
+            code === 'EPIPE' ||
+            code === 'UND_ERR_SOCKET' ||
+            code === 'UND_ERR_CONNECT_TIMEOUT' ||
+            /socket hang up|other side closed|ECONNRESET/i.test(cause.message)
+        ) {
+            return true;
+        }
+    }
+    return false;
+};
 
-/** A Headers-like getter: the SDKs keep the response's Headers on an HTTP error */
+/** A Headers-like getter: the OpenAI SDK keeps the response's Headers on an HTTP error */
 const hasHeaderGetter = (value: unknown): value is { get: (name: string) => unknown } =>
     typeof value === 'object' && value !== null && 'get' in value && typeof value.get === 'function';
 
-/** A response header an SDK HTTP error carries; null when there is none */
+/** A response header an SDK HTTP error carries (`headers` or AI SDK's `responseHeaders`); null when absent */
 const responseHeaderOf = (error: unknown, name: string): string | null => {
-    const headers = typeof error === 'object' && error !== null && 'headers' in error ? error.headers : undefined;
-    if (!hasHeaderGetter(headers)) return null;
-    const value = headers.get(name);
-    return typeof value === 'string' ? value : null;
+    const headers = fieldOf(error, 'headers');
+    if (hasHeaderGetter(headers)) {
+        const value = headers.get(name);
+        if (typeof value === 'string') return value;
+    }
+    const responseHeaders = fieldOf(error, 'responseHeaders');
+    if (typeof responseHeaders === 'object' && responseHeaders !== null) {
+        const lowerName = name.toLowerCase();
+        for (const [key, value] of Object.entries(responseHeaders)) {
+            if (key.toLowerCase() === lowerName && typeof value === 'string') {
+                return value;
+            }
+        }
+    }
+    return null;
 };
 
 /**
  * Check if error is retryable
  */
 export const isRetryableError = (error: unknown): boolean => {
+    const status = httpStatusOf(error);
     return match(error)
         .with({ message: 'Timeout' }, () => true)
         .with({ message: P.string.includes('429') }, () => true)
@@ -59,11 +111,10 @@ export const isRetryableError = (error: unknown): boolean => {
         .with({ message: P.string.includes('requires billing') }, () => true)
         .with({ message: P.string.includes('ECONNRESET') }, () => true)
         .with({ message: P.string.includes('socket hang up') }, () => true)
-        .with({ status: P.number.gte(500).lte(599) }, () => true)
-        // What the OpenAI and Anthropic SDKs used to retry on their own. Their
-        // requests go out with maxRetries 0 now, so these are retried here or
-        // not at all.
-        .with({ status: P.union(408, 409, 429) }, () => true)
+        .when(() => status !== null && status >= 500 && status <= 599, () => true)
+        // What the provider SDKs used to retry on their own. Their requests go
+        // out with maxRetries 0 now, so these are retried here or not at all.
+        .when(() => status === 408 || status === 409 || status === 429, () => true)
         .when(isSdkConnectionError, () => true)
         .when((candidate) => responseHeaderOf(candidate, 'x-should-retry') === 'true', () => true)
         .with({ code: 'ETIMEDOUT' }, () => true)
@@ -75,11 +126,12 @@ export const isRetryableError = (error: unknown): boolean => {
  * Check if error is rate limit error
  */
 export const isRateLimitError = (error: unknown): boolean => {
+    const status = httpStatusOf(error);
     return match(error)
         .with({ message: P.string.includes('429') }, () => true)
         .with({ message: P.string.includes('rate limit') }, () => true)
         .with({ message: P.string.includes('exhausted') }, () => true)
-        .with({ status: 429 }, () => true)
+        .when(() => status === 429, () => true)
         .otherwise(() => false);
 };
 

@@ -11,7 +11,6 @@
  */
 import { createServer } from 'node:http';
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
-import type { ResponseStreamEvent } from 'openai/resources/responses/responses';
 import type { StreamChunk, UnifiedMessage } from '../../src/ai/types.js';
 import type { ToolHandler, TurnTools } from '../../src/ai/tools/index.js';
 
@@ -65,10 +64,6 @@ process.env.GROK_API_URL = `http://127.0.0.1:${stubAddress.port}/v1`;
 process.env.GROK_API_KEY = 'offline-stub';
 
 const { GrokPlatform } = await import('../../src/ai/platforms/grok-platform.js');
-const { runGrokToolLoop } = await import('../../src/ai/platforms/grok/grok-tool-loop.js');
-const { buildCandidateRequests, buildSearchTools, toGrokFunctionTools } = await import(
-    '../../src/ai/platforms/grok/grok-request.js'
-);
 const { setModelCatalog } = await import('../../src/config/model-catalog.js');
 const { emptyModelCapabilities } = await import('../../src/config/model-capabilities.js');
 const { createTurnTools, NO_TURN_TOOLS, TOOL_LOOP_DEADLINE_MS } = await import('../../src/ai/tools/index.js');
@@ -778,41 +773,27 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
     {
         name: 'a grok reply past its deadline closes with tool_choice none',
         body: async () => {
-            const parse = (events: readonly EventFixture[]): ResponseStreamEvent[] => JSON.parse(JSON.stringify(events));
-            const streamOf = async function* (events: readonly EventFixture[]): AsyncGenerator<ResponseStreamEvent> {
-                yield* parse(events);
-            };
-            const call = functionCallItem('call_1', 'lookup_weather', '{"city":"Paris"}');
-            const continuations: Array<Record<string, unknown>> = [];
-            executions.length = 0;
+            const realNow = Date.now;
+            let offsetMs = 0;
+            Date.now = () => realNow() + offsetMs;
+            try {
+                reset(scripted(toolRound('resp_1', 'call_1'), answerRound('resp_2', 'Out of time.')));
+                afterToolExecution = () => {
+                    offsetMs += TOOL_LOOP_DEADLINE_MS + 1_000;
+                };
 
-            const [acceptedRequest] = buildCandidateRequests(
-                { model: MODEL, input: [], stream: true, tools: buildSearchTools(), max_turns: 10, parallel_tool_calls: true },
-                toGrokFunctionTools(turnTools.definitions)
-            );
-            if (!acceptedRequest) throw new Error('no candidate');
+                const { result: chunks, lines } = await captureConsole(async () => drain(await sendGrok(MODEL, turnTools)));
 
-            const { result: chunks, lines } = await captureConsole(async () =>
-                drain(
-                    runGrokToolLoop({
-                        model: MODEL,
-                        firstStream: streamOf([...streamedFunctionCall(0, 'call_1', 'lookup_weather', '{"city":"Paris"}'), completed(responseObject('resp_1', [call]))]),
-                        acceptedRequest,
-                        tools: turnTools,
-                        supportsImageInput: true,
-                        startedAt: Date.now(),
-                        deadlineMs: 0,
-                        openContinuation: async (request) => {
-                            continuations.push(JSON.parse(JSON.stringify(request)));
-                            return streamOf([textDelta('Out of time.'), completed(responseObject('resp_2', [messageItem('Out of time.')]))]);
-                        },
-                    })
-                )
-            );
-
-            expect(continuations.length === 1 && continuations[0]?.tool_choice === 'none', `the next round is the final one (got ${json(continuations)})`);
-            expect(lines.some((line) => line.includes('Tool budget (0s of tool time) used up')), 'the budget is logged');
-            expect(executions.length === 1 && textOf(chunks) === 'Out of time.', 'the call ran before the final answer');
+                expect(
+                    recordedRequests.length === 2 && recordedRequests[1]?.body.tool_choice === 'none',
+                    `the next round is the final one (got ${json(recordedRequests.map((r) => r.body.tool_choice))})`
+                );
+                expect(lines.some((line) => line.includes('Tool budget') && line.includes('used up')), 'the budget is logged');
+                expect(executions.length === 1 && textOf(chunks) === 'Out of time.', 'the call ran before the final answer');
+            } finally {
+                afterToolExecution = null;
+                Date.now = realNow;
+            }
         },
     },
     {

@@ -1,238 +1,243 @@
 /**
- * One Anthropic Messages stream: display chunks plus the raw assistant blocks
- * a tool_use turn is replayed with, and the tool_result blocks that answer it.
+ * One Anthropic Messages round on Vercel AI SDK (`@ai-sdk/anthropic`):
+ * live-stream text and thinking chunks, preserve exact raw tool-call JSON
+ * (sanitizing malformed JSON to `{}` without logging private input), capture
+ * raw `message_start` / `message_delta` usage, and build follow-up tool result
+ * messages with still-image attachments and error flags.
  */
-import type Anthropic from '@anthropic-ai/sdk';
-import { match } from 'ts-pattern';
+import type { ModelMessage, ToolModelMessage } from 'ai';
 import { isJsonObject } from '../../../shared/json-object.js';
 import { isStillImage } from '../../tools/tool-model-images.js';
-import { toolResultText, type ExecutedToolCall, type ToolCall } from '../../tools/index.js';
+import {
+    toolResultText,
+    type ExecutedToolCall,
+    type RoundTextSeparator,
+    type ToolCall,
+} from '../../tools/index.js';
 import type { StreamChunk } from '../../types.js';
 import { normalizeAnthropicUsage } from '../../usage/normalize-anthropic.js';
 import type { RoundUsage } from '../../usage/usage-types.js';
+import { iterateOpenedAiSdkStream, toolInputToJson, type OpenedAiSdkStream } from '../ai-sdk/index.js';
 
 export interface AnthropicRound {
-    /**
-     * The assistant turn to replay: thinking, redacted_thinking, text and
-     * tool_use blocks verbatim and in order (dropping a thinking block can 400)
-     */
-    readonly assistantBlocks: Anthropic.ContentBlockParam[];
+    /** Assistant messages from AI SDK (preserving thinking signatures & redacted_thinking) */
+    readonly responseMessages: readonly ModelMessage[];
     readonly toolCalls: readonly ToolCall[];
     readonly stopReason: string | null;
-    readonly chunks: readonly StreamChunk[];
     /** The round's tokens; null when the stream reported none */
     readonly usage: RoundUsage | null;
 }
 
-type StreamEvent = Anthropic.RawMessageStreamEvent;
-type StreamEventOf<Type extends StreamEvent['type']> = Extract<StreamEvent, { type: Type }>;
-
-/** What one stream builds up while it is consumed */
-interface RoundAccumulator {
-    readonly assistantBlocks: Anthropic.ContentBlockParam[];
-    /** stream index -> position in assistantBlocks */
-    readonly blockPositions: Map<number, number>;
-    /** stream index -> partial JSON of a tool_use input still arriving */
-    readonly pendingToolJson: Map<number, string>;
-    /** tool_use id -> its input JSON exactly as the model produced it */
-    readonly toolInputJsonById: Map<string, string>;
-    readonly chunks: StreamChunk[];
-    stopReason: string | null;
-    /** message_start's usage (input counts), read loosely */
-    startUsage: unknown;
-    /** The latest message_delta usage (cumulative output) */
-    deltaUsage: unknown;
-}
-
-const createRoundAccumulator = (): RoundAccumulator => ({
-    assistantBlocks: [],
-    blockPositions: new Map(),
-    pendingToolJson: new Map(),
-    toolInputJsonById: new Map(),
-    chunks: [],
-    stopReason: null,
-    startUsage: undefined,
-    deltaUsage: undefined,
-});
-
-/**
- * The streamed tool input as an object; undefined when it is not a JSON object
- * (the replayed block then keeps `{}`, and the dispatcher reports the bad input)
- */
-const parseToolInput = (
-    inputJson: string,
-    toolName: string
-): Record<string, unknown> | undefined => {
+const isRecordJsonObject = (inputJson: string): boolean => {
     try {
-        const parsed: unknown = JSON.parse(inputJson);
-        if (isJsonObject(parsed)) return parsed;
+        return isJsonObject(JSON.parse(inputJson));
     } catch {
-        // Reported below
+        return false;
     }
-    // Never log the input itself: it may carry private text
-    console.warn(`[anthropic] Invalid tool input JSON for ${toolName} (${inputJson.length} chars)`);
-    return undefined;
-};
-
-const blockAt = (accumulator: RoundAccumulator, streamIndex: number): Anthropic.ContentBlockParam | undefined => {
-    const position = accumulator.blockPositions.get(streamIndex);
-    return position === undefined ? undefined : accumulator.assistantBlocks[position];
-};
-
-const openBlock = (accumulator: RoundAccumulator, streamIndex: number, block: Anthropic.ContentBlockParam): void => {
-    accumulator.blockPositions.set(streamIndex, accumulator.assistantBlocks.length);
-    accumulator.assistantBlocks.push(block);
-};
-
-/** A block starts: keep the kinds a replay needs, ignore the rest */
-const onBlockStart = (accumulator: RoundAccumulator, event: StreamEventOf<'content_block_start'>): void =>
-    match(event.content_block)
-        .with({ type: 'text' }, (block) => openBlock(accumulator, event.index, { type: 'text', text: block.text ?? '' }))
-        .with({ type: 'thinking' }, (block) =>
-            openBlock(accumulator, event.index, {
-                type: 'thinking',
-                thinking: block.thinking ?? '',
-                signature: block.signature ?? '',
-            })
-        )
-        // Opaque and complete at start: replayed exactly as received
-        .with({ type: 'redacted_thinking' }, (block) =>
-            openBlock(accumulator, event.index, { type: 'redacted_thinking', data: block.data })
-        )
-        .with({ type: 'tool_use' }, (block) => {
-            openBlock(accumulator, event.index, {
-                type: 'tool_use',
-                id: block.id,
-                name: block.name,
-                input: block.input ?? {},
-            });
-            accumulator.pendingToolJson.set(event.index, '');
-        })
-        .otherwise(() => undefined);
-
-/** A delta: text and thinking stream out and grow their block; tool input JSON accumulates */
-const onBlockDelta = (accumulator: RoundAccumulator, event: StreamEventOf<'content_block_delta'>): void => {
-    const target = blockAt(accumulator, event.index);
-    match(event.delta)
-        .with({ type: 'text_delta' }, ({ text }) => {
-            if (!text) return;
-            accumulator.chunks.push({ type: 'text', content: text });
-            if (target?.type === 'text') target.text += text;
-        })
-        .with({ type: 'thinking_delta' }, ({ thinking }) => {
-            if (!thinking) return;
-            accumulator.chunks.push({ type: 'thinking', content: thinking });
-            if (target?.type === 'thinking') target.thinking += thinking;
-        })
-        .with({ type: 'signature_delta' }, ({ signature }) => {
-            if (target?.type === 'thinking') target.signature = (target.signature ?? '') + signature;
-        })
-        .with({ type: 'input_json_delta' }, ({ partial_json }) => {
-            const accumulated = accumulator.pendingToolJson.get(event.index);
-            if (accumulated !== undefined) {
-                accumulator.pendingToolJson.set(event.index, accumulated + partial_json);
-            }
-        })
-        .otherwise(() => undefined);
-};
-
-/** A block ends: a tool_use input is complete and gets parsed into its block */
-const onBlockStop = (accumulator: RoundAccumulator, event: StreamEventOf<'content_block_stop'>): void => {
-    const inputJson = accumulator.pendingToolJson.get(event.index);
-    const target = blockAt(accumulator, event.index);
-    if (inputJson === undefined || target?.type !== 'tool_use') return;
-
-    accumulator.pendingToolJson.delete(event.index);
-    accumulator.toolInputJsonById.set(target.id, inputJson);
-    const parsedInput = inputJson ? parseToolInput(inputJson, target.name) : undefined;
-    if (parsedInput) {
-        target.input = parsedInput;
-    }
-};
-
-const onMessageStart = (accumulator: RoundAccumulator, event: StreamEventOf<'message_start'>): void => {
-    accumulator.startUsage = event.message.usage;
-};
-
-const onMessageDelta = (accumulator: RoundAccumulator, event: StreamEventOf<'message_delta'>): void => {
-    accumulator.stopReason = event.delta.stop_reason ?? accumulator.stopReason;
-    accumulator.deltaUsage = event.usage ?? accumulator.deltaUsage;
-    if (event.delta.stop_reason === 'refusal') {
-        console.warn('[anthropic] Response stopped with refusal');
-    }
-};
-
-const toolCallsOf = (accumulator: RoundAccumulator): ToolCall[] =>
-    accumulator.assistantBlocks
-        .filter((block): block is Anthropic.ToolUseBlockParam => block.type === 'tool_use')
-        .map((block) => ({
-            id: block.id,
-            name: block.name,
-            // The raw streamed JSON; a provider that sends the input whole at start has none
-            argumentsJson: accumulator.toolInputJsonById.get(block.id) || JSON.stringify(block.input ?? {}),
-        }));
-
-/**
- * Consume one SSE stream: emit display chunks and rebuild the raw assistant
- * content blocks (needed to replay tool_use turns).
- */
-export const collectAnthropicRound = async (
-    stream: AsyncIterable<StreamEvent>
-): Promise<AnthropicRound> => {
-    const accumulator = createRoundAccumulator();
-
-    for await (const event of stream) {
-        match(event)
-            .with({ type: 'message_start' }, (startEvent) => onMessageStart(accumulator, startEvent))
-            .with({ type: 'content_block_start' }, (startEvent) => onBlockStart(accumulator, startEvent))
-            .with({ type: 'content_block_delta' }, (deltaEvent) => onBlockDelta(accumulator, deltaEvent))
-            .with({ type: 'content_block_stop' }, (stopEvent) => onBlockStop(accumulator, stopEvent))
-            .with({ type: 'message_delta' }, (deltaEvent) => onMessageDelta(accumulator, deltaEvent))
-            .otherwise(() => undefined);
-    }
-
-    return {
-        assistantBlocks: accumulator.assistantBlocks,
-        toolCalls: toolCallsOf(accumulator),
-        stopReason: accumulator.stopReason,
-        chunks: accumulator.chunks,
-        usage: normalizeAnthropicUsage(accumulator.startUsage, accumulator.deltaUsage),
-    };
 };
 
 /**
- * One tool_result per executed call, in call order, flagged by the result
- * itself. Pictures meant for the model ride inside the same block, ahead of
- * any later text, which is where the Messages API reads them.
+ * Sanitize assistant response messages before replaying to Anthropic:
+ * if a tool_use block carried malformed JSON, AI SDK may keep a raw string
+ * input; replace non-object inputs with `{}` so Anthropic accepts the replay
+ * and log only the tool name and length (never the private content).
  */
-export const toToolResultBlocks = (
-    executedCalls: readonly ExecutedToolCall[]
-): Anthropic.ToolResultBlockParam[] =>
-    executedCalls.map(({ call, result }) => {
-        const images = result.modelImages ?? [];
-        const text = toolResultText(result);
+const sanitizeAssistantMessages = (
+    messages: readonly ModelMessage[],
+    rawToolJsonById: ReadonlyMap<string, string>,
+    loggedInvalidIds: ReadonlySet<string>
+): ModelMessage[] =>
+    messages.map((message) => {
+        if (message.role !== 'assistant' || !Array.isArray(message.content)) {
+            return message;
+        }
         return {
-            type: 'tool_result',
-            tool_use_id: call.id,
-            content:
-                images.length === 0
-                    ? text
-                    : [
-                          { type: 'text', text },
-                          // Only Gemini replays mp4 tool media; Claude takes stills
-                          ...images
-                              .filter(isStillImage)
-                              .map(
-                                  (image): Anthropic.ImageBlockParam => ({
-                                      type: 'image',
-                                      source: {
-                                          type: 'base64',
-                                          media_type: image.mimeType,
-                                          data: image.data.toString('base64'),
-                                      },
-                                  })
-                              ),
-                      ],
-            is_error: result.isError,
+            ...message,
+            content: message.content.map((part) => {
+                if (part.type !== 'tool-call') return part;
+                const rawJson = rawToolJsonById.get(part.toolCallId);
+                if (rawJson !== undefined && rawJson.length > 0 && !isRecordJsonObject(rawJson)) {
+                    if (!loggedInvalidIds.has(part.toolCallId)) {
+                        console.warn(`[anthropic] Invalid tool input JSON for ${part.toolName} (${rawJson.length} chars)`);
+                    }
+                    return { ...part, input: {} };
+                }
+                if (!isJsonObject(part.input)) {
+                    return { ...part, input: {} };
+                }
+                return part;
+            }),
         };
     });
+
+/**
+ * Live-stream one Anthropic Messages round through `separator`.
+ */
+export async function* streamAnthropicRound(
+    opened: OpenedAiSdkStream,
+    separator?: RoundTextSeparator,
+    consumeBrokenToolJson?: (toolCallId: string) => string | undefined
+): AsyncGenerator<StreamChunk, AnthropicRound, undefined> {
+    const streamedToolCalls: ToolCall[] = [];
+    const blockIdByIndex = new Map<number, string>();
+    const pendingJsonByIndex = new Map<number, string>();
+    const rawToolJsonById = new Map<string, string>();
+    const loggedInvalidIds = new Set<string>();
+    let stopReason: string | null = null;
+    let startUsage: unknown;
+    let deltaUsage: unknown;
+
+    for await (const part of iterateOpenedAiSdkStream(opened)) {
+        if (part.type === 'text-delta' && part.text) {
+            const chunk: StreamChunk = { type: 'text', content: part.text };
+            yield separator ? separator.apply(chunk) : chunk;
+            continue;
+        }
+
+        if (part.type === 'reasoning-delta' && part.text) {
+            yield { type: 'thinking', content: part.text };
+            continue;
+        }
+
+        if (part.type === 'tool-call') {
+            const quarantinedJson = consumeBrokenToolJson?.(part.toolCallId);
+            if (quarantinedJson !== undefined) {
+                rawToolJsonById.set(part.toolCallId, quarantinedJson);
+                if (!loggedInvalidIds.has(part.toolCallId)) {
+                    loggedInvalidIds.add(part.toolCallId);
+                    console.warn(
+                        `[anthropic] Invalid tool input JSON for ${part.toolName} (${quarantinedJson.length} chars)`
+                    );
+                }
+            }
+            const rawJson = rawToolJsonById.get(part.toolCallId);
+            streamedToolCalls.push({
+                id: part.toolCallId,
+                name: part.toolName,
+                argumentsJson: rawJson && rawJson.length > 0 ? rawJson : toolInputToJson(part.input),
+            });
+            continue;
+        }
+
+        if (part.type === 'raw' && isJsonObject(part.rawValue)) {
+            const raw = part.rawValue;
+            if (raw.type === 'message_start' && isJsonObject(raw.message)) {
+                startUsage = raw.message.usage;
+                continue;
+            }
+            if (raw.type === 'message_delta') {
+                if (isJsonObject(raw.delta) && typeof raw.delta.stop_reason === 'string') {
+                    stopReason = raw.delta.stop_reason;
+                    if (stopReason === 'refusal') {
+                        console.warn('[anthropic] Response stopped with refusal');
+                    }
+                }
+                if (raw.usage !== undefined && raw.usage !== null) {
+                    deltaUsage = raw.usage;
+                }
+                continue;
+            }
+            if (
+                raw.type === 'content_block_start' &&
+                typeof raw.index === 'number' &&
+                isJsonObject(raw.content_block) &&
+                raw.content_block.type === 'tool_use' &&
+                typeof raw.content_block.id === 'string'
+            ) {
+                blockIdByIndex.set(raw.index, raw.content_block.id);
+                pendingJsonByIndex.set(raw.index, '');
+                continue;
+            }
+            if (
+                raw.type === 'content_block_delta' &&
+                typeof raw.index === 'number' &&
+                isJsonObject(raw.delta) &&
+                raw.delta.type === 'input_json_delta' &&
+                typeof raw.delta.partial_json === 'string'
+            ) {
+                const prev = pendingJsonByIndex.get(raw.index);
+                if (prev !== undefined) {
+                    pendingJsonByIndex.set(raw.index, prev + raw.delta.partial_json);
+                }
+                continue;
+            }
+            if (raw.type === 'content_block_stop' && typeof raw.index === 'number') {
+                const toolId = blockIdByIndex.get(raw.index);
+                const accumulated = pendingJsonByIndex.get(raw.index);
+                if (toolId !== undefined && accumulated !== undefined) {
+                    rawToolJsonById.set(toolId, accumulated);
+                    pendingJsonByIndex.delete(raw.index);
+                }
+            }
+        }
+    }
+
+    const response = await Promise.resolve(opened.result.response).catch(() => null);
+    const responseMessages = sanitizeAssistantMessages(
+        response?.messages ?? [],
+        rawToolJsonById,
+        loggedInvalidIds
+    );
+
+    // Re-sync argumentsJson in case content_block_stop arrived before tool-call
+    const toolCalls = streamedToolCalls.map((call) => {
+        const rawJson = rawToolJsonById.get(call.id);
+        return rawJson && rawJson.length > 0 ? { ...call, argumentsJson: rawJson } : call;
+    });
+
+    return {
+        responseMessages,
+        toolCalls,
+        stopReason,
+        usage: normalizeAnthropicUsage(startUsage, deltaUsage),
+    };
+}
+
+/**
+ * One AI SDK tool message carrying every `tool_result` block in call order,
+ * preserving `is_error` flags and still-image attachments.
+ */
+export const buildAnthropicToolResultMessage = (
+    executedCalls: readonly ExecutedToolCall[]
+): ToolModelMessage => ({
+    role: 'tool',
+    content: executedCalls.map(({ call, result }) => {
+        const text = toolResultText(result);
+        const stills = (result.modelImages ?? []).filter(isStillImage);
+
+        if (result.isError && stills.length === 0) {
+            return {
+                type: 'tool-result' as const,
+                toolCallId: call.id,
+                toolName: call.name,
+                output: { type: 'error-text' as const, value: text },
+            };
+        }
+
+        if (stills.length === 0) {
+            return {
+                type: 'tool-result' as const,
+                toolCallId: call.id,
+                toolName: call.name,
+                output: { type: 'text' as const, value: text },
+            };
+        }
+
+        return {
+            type: 'tool-result' as const,
+            toolCallId: call.id,
+            toolName: call.name,
+            output: {
+                type: 'content' as const,
+                value: [
+                    { type: 'text' as const, text },
+                    ...stills.map((image) => ({
+                        type: 'image-data' as const,
+                        data: image.data.toString('base64'),
+                        mediaType: image.mimeType,
+                    })),
+                ],
+            },
+        };
+    }),
+});

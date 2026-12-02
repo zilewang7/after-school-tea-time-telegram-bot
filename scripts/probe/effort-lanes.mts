@@ -11,7 +11,6 @@
  * the HTTP status, the whitelisted headers and the raw error body. That raw
  * evidence is what the classifier turns into `rejected_effort` vs `auth_error`.
  */
-import Anthropic from '@anthropic-ai/sdk';
 import { GoogleGenAI } from '@google/genai';
 import OpenAI from 'openai';
 import { classifyProbeError, type ProbeErrorClass } from './effort-errors.mts';
@@ -37,9 +36,39 @@ import {
     buildOpenAiResponsesParams,
     createStreamState,
     hitTokenCap,
+    type AnthropicStreamEvent,
     type BuildOptions,
     type StreamState,
 } from './effort-wire.mts';
+
+/** Parse SSE `data:` payloads from a raw Anthropic Messages HTTP stream */
+async function* parseAnthropicSse(response: Response): AsyncGenerator<AnthropicStreamEvent, void, undefined> {
+    if (response.body === null) return;
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        for (;;) {
+            const boundary = buffer.indexOf('\n\n');
+            if (boundary === -1) break;
+            const frame = buffer.slice(0, boundary);
+            buffer = buffer.slice(boundary + 2);
+            for (const line of frame.split('\n')) {
+                if (!line.startsWith('data:')) continue;
+                const payload = line.slice(5).trim();
+                if (!payload || payload === '[DONE]') continue;
+                const parsed: unknown = JSON.parse(payload);
+                if (typeof parsed === 'object' && parsed !== null && 'type' in parsed && typeof parsed.type === 'string') {
+                    yield { ...parsed, type: parsed.type };
+                }
+            }
+        }
+    }
+}
 
 /**
  * The evidence observation plus the probe-cap flag. The extra field is written
@@ -483,14 +512,7 @@ export const createProbeLanes = (
     const deepseekClient = openAiStyleClient('deepseek');
 
     const anthropicConfiguration = lanes.anthropic;
-    const anthropicClient = ready('anthropic')
-        ? new Anthropic({
-              apiKey: anthropicConfiguration.apiKey ?? '',
-              baseURL: anthropicConfiguration.baseUrl ?? 'https://api.anthropic.com',
-              fetch: dispatch.fetch,
-              maxRetries: 0,
-          })
-        : null;
+    const anthropicReady = ready('anthropic');
 
     return {
         gemini: laneOf({
@@ -527,12 +549,24 @@ export const createProbeLanes = (
             configuration: lanes.anthropic,
             send: async (candidate, sendOptions) =>
                 runRequest(contextOf('anthropic'), candidate, async (runtime) => {
-                    const client = anthropicClient;
-                    if (client === null) throw new Error('anthropic lane is not configured');
-                    const stream = await client.messages.create(
-                        buildAnthropicParams(candidate, buildOptionsOf(sendOptions)),
-                        requestOptionsOf(sendOptions)
-                    );
+                    if (!anthropicReady) throw new Error('anthropic lane is not configured');
+                    const base = (anthropicConfiguration.baseUrl ?? 'https://api.anthropic.com').replace(/\/+$/, '');
+                    const url = base.endsWith('/v1') ? `${base}/messages` : `${base}/v1/messages`;
+                    const response = await dispatch.fetch(url, {
+                        method: 'POST',
+                        headers: {
+                            'content-type': 'application/json',
+                            authorization: `Bearer ${anthropicConfiguration.apiKey ?? ''}`,
+                            'anthropic-version': '2026-10-21',
+                        },
+                        body: JSON.stringify(buildAnthropicParams(candidate, buildOptionsOf(sendOptions))),
+                        signal: AbortSignal.timeout(sendOptions.timeoutMs),
+                    });
+                    if (!response.ok) {
+                        const text = await response.text();
+                        throw Object.assign(new Error(`${response.status} ${text}`), { status: response.status });
+                    }
+                    const stream = parseAnthropicSse(response);
                     return async () => {
                         await drain(runtime, stream, accumulateAnthropic);
                     };

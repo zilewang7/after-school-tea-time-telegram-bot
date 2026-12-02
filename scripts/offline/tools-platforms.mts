@@ -16,7 +16,7 @@ import type {
     ResponseOutputItem,
 } from 'openai/resources/responses/responses';
 import type { ModelCapabilities, StreamChunk, UnifiedMessage } from '../../src/ai/types.js';
-import type { ToolHandler, ToolResult } from '../../src/ai/tools/index.js';
+import type { ToolHandler, ToolResult, TurnTools } from '../../src/ai/tools/index.js';
 import type { ToolLoopCheckpoint } from '../../src/ai/tools/tool-loop-checkpoint.js';
 
 interface ScriptedResponse {
@@ -721,7 +721,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const toolResults = asArray(replayed[1]?.content).map(asRecord);
             expect(
                 replayed[1]?.role === 'user' &&
-                    json(toolResults.map((block) => [block.type, block.tool_use_id, block.is_error, block.content])) ===
+                    json(toolResults.map((block) => [block.type, block.tool_use_id, Boolean(block.is_error), block.content])) ===
                         json([
                             ['tool_result', 'toolu_weather', false, 'sunny in Paris'],
                             ['tool_result', 'toolu_broken', true, 'Error: service unavailable'],
@@ -1522,6 +1522,212 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 lines.some((line) => line.includes('rejected thinking effort xhigh; retrying with high')),
                 `the downgrade is logged (got ${json(lines)})`
             );
+        },
+    },
+    {
+        name: 'openai, anthropic, and deepseek live-stream thinking and text before tool execution finishes',
+        body: async () => {
+            interface LivePlatformCase {
+                readonly label: string;
+                readonly path: string;
+                readonly round1Body: string;
+                readonly round2Body: string;
+                readonly send: (tools: TurnTools) => Promise<AsyncIterable<StreamChunk>>;
+            }
+
+            const openAiRound1 = [
+                {
+                    type: 'response.output_item.added',
+                    output_index: 0,
+                    item: { type: 'reasoning', id: 'rs_live', summary: [], status: 'in_progress' },
+                },
+                {
+                    type: 'response.reasoning_summary_text.delta',
+                    item_id: 'rs_live',
+                    output_index: 0,
+                    summary_index: 0,
+                    delta: 'Planning lookup.',
+                },
+                {
+                    type: 'response.output_text.delta',
+                    item_id: 'msg_live',
+                    output_index: 1,
+                    content_index: 0,
+                    delta: 'Checking now.',
+                },
+                ...streamedFunctionCall(2, 'fc_live', 'call_live', ['{"city":"Paris"}']),
+                {
+                    type: 'response.completed',
+                    response: responseObject('completed', [
+                        functionCallItem('fc_live', 'call_live', 'lookup_weather', '{"city":"Paris"}', 'completed'),
+                    ]),
+                },
+            ]
+                .map(namedEvent)
+                .join('');
+
+            const anthropicRound1 = [
+                messageStart,
+                { type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } },
+                { type: 'content_block_delta', index: 0, delta: { type: 'thinking_delta', thinking: 'Planning lookup.' } },
+                { type: 'content_block_delta', index: 0, delta: { type: 'signature_delta', signature: 'sig-live' } },
+                { type: 'content_block_stop', index: 0 },
+                { type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } },
+                { type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: 'Checking now.' } },
+                { type: 'content_block_stop', index: 1 },
+                {
+                    type: 'content_block_start',
+                    index: 2,
+                    content_block: { type: 'tool_use', id: 'toolu_live', name: 'lookup_weather', input: {} },
+                },
+                { type: 'content_block_delta', index: 2, delta: { type: 'input_json_delta', partial_json: '{"city":"Paris"}' } },
+                { type: 'content_block_stop', index: 2 },
+                { type: 'message_delta', delta: { stop_reason: 'tool_use', stop_sequence: null }, usage: { output_tokens: 10 } },
+                { type: 'message_stop' },
+            ]
+                .map(namedEvent)
+                .join('');
+
+            const deepSeekRound1 = chatBody([
+                chatChunk({ reasoning_content: 'Planning lookup.' }),
+                chatChunk({ content: 'Checking now.' }),
+                chatChunk({
+                    tool_calls: [
+                        {
+                            index: 0,
+                            id: 'call_live',
+                            type: 'function',
+                            function: { name: 'lookup_weather', arguments: '{"city":"Paris"}' },
+                        },
+                    ],
+                }),
+                chatChunk({}, 'tool_calls'),
+            ]);
+
+            const liveCases: readonly LivePlatformCase[] = [
+                {
+                    label: 'openai',
+                    path: '/v1/responses',
+                    round1Body: openAiRound1,
+                    round2Body: responsesAnswerBody('Sunny in Paris.'),
+                    send: (tools) =>
+                        new OpenAIPlatform().sendMessage(userTurn('Weather in Paris?'), {
+                            model: 'gpt-6-luna',
+                            timeout: 20000,
+                            tools,
+                        }),
+                },
+                {
+                    label: 'anthropic',
+                    path: '/v1/messages',
+                    round1Body: anthropicRound1,
+                    round2Body: messagesAnswerBody('Sunny in Paris.'),
+                    send: (tools) =>
+                        new AnthropicPlatform().sendMessage(userTurn('Weather in Paris?'), {
+                            model: 'claude-sonnet-5',
+                            timeout: 20000,
+                            tools,
+                        }),
+                },
+                {
+                    label: 'deepseek',
+                    path: '/v1/chat/completions',
+                    round1Body: deepSeekRound1,
+                    round2Body: chatAnswerBody('Sunny in Paris.'),
+                    send: (tools) =>
+                        new DeepSeekPlatform().sendMessage(userTurn('Weather in Paris?'), {
+                            model: 'deepseek-flash',
+                            timeout: 20000,
+                            tools,
+                        }),
+                },
+            ];
+
+            for (const liveCase of liveCases) {
+                resetStub([
+                    { path: liveCase.path, body: liveCase.round1Body },
+                    { path: liveCase.path, body: liveCase.round2Body },
+                ]);
+
+                const timeline: string[] = [];
+                let sawThinkingBeforeTool = false;
+                let sawTextBeforeTool = false;
+                let releaseTool: (() => void) | null = null;
+                const toolGate = new Promise<void>((resolve) => {
+                    releaseTool = resolve;
+                });
+
+                const maybeReleaseGate = (): void => {
+                    if (sawThinkingBeforeTool && sawTextBeforeTool) {
+                        releaseTool?.();
+                    }
+                };
+
+                const gatedTools = createTurnTools([
+                    {
+                        definition: weatherTool.definition,
+                        execute: async (args) => {
+                            timeline.push('tool:start');
+                            const timeoutHandle = setTimeout(() => releaseTool?.(), 2000);
+                            await toolGate;
+                            clearTimeout(timeoutHandle);
+                            timeline.push('tool:end');
+                            return {
+                                content: `sunny in ${String(args.city)}`,
+                                isError: false,
+                                images: [],
+                                record: null,
+                                trace: { argument: String(args.city), result: '晴' },
+                            };
+                        },
+                    },
+                ]);
+
+                const { result: chunks } = await captureConsole(async () => {
+                    const stream = await liveCase.send(gatedTools);
+                    const collected: StreamChunk[] = [];
+                    for await (const chunk of stream) {
+                        collected.push(chunk);
+                        if (chunk.type === 'thinking' && chunk.content) {
+                            timeline.push(`thinking:${chunk.content}`);
+                            if (!timeline.includes('tool:start')) {
+                                sawThinkingBeforeTool = true;
+                                maybeReleaseGate();
+                            }
+                        } else if (chunk.type === 'text' && chunk.content) {
+                            timeline.push(`text:${chunk.content}`);
+                            if (!timeline.includes('tool:start')) {
+                                sawTextBeforeTool = true;
+                                maybeReleaseGate();
+                            }
+                        }
+                    }
+                    return collected;
+                });
+
+                const thinkingIndex = timeline.indexOf('thinking:Planning lookup.');
+                const prefaceIndex = timeline.indexOf('text:Checking now.');
+                const toolStartIndex = timeline.indexOf('tool:start');
+                const toolEndIndex = timeline.indexOf('tool:end');
+                const answerIndex = timeline.findIndex((entry) => entry.startsWith('text:') && entry.includes('Sunny in Paris.'));
+
+                expect(
+                    sawThinkingBeforeTool && sawTextBeforeTool,
+                    `${liveCase.label}: thinking and text arrived before tool execution started (timeline: ${json(timeline)})`
+                );
+                expect(
+                    thinkingIndex >= 0 &&
+                        prefaceIndex > thinkingIndex &&
+                        toolStartIndex > prefaceIndex &&
+                        toolEndIndex > toolStartIndex &&
+                        answerIndex > toolEndIndex,
+                    `${liveCase.label}: live stream order is thinking -> preface -> tool -> answer (timeline: ${json(timeline)})`
+                );
+                expect(
+                    textOf(chunks) === 'Checking now.\n\nSunny in Paris.',
+                    `${liveCase.label}: round text separator joins preface and final answer (got ${json(textOf(chunks))})`
+                );
+            }
         },
     },
 ];

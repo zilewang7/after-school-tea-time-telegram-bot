@@ -36,7 +36,10 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.8.0",
+    "@ai-sdk/anthropic": "^4.0.112",
+    "@ai-sdk/deepseek": "^3.0.92",
+    "@ai-sdk/openai": "^4.0.126",
+    "@ai-sdk/xai": "^5.0.53",
     "@google-cloud/storage": "^7.21.0",
     "@google/genai": "^3.3.0",
     "@grammyjs/auto-retry": "^2.0.2",
@@ -44,6 +47,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@sequelize/core": "7.0.0-alpha.48",
     "@sequelize/sqlite3": "7.0.0-alpha.48",
+    "ai": "^7.0.186",
     "await-to-js": "^3.0.0",
     "dotenv": "^18.0.10",
     "grammy": "^1.46.0",

@@ -168,7 +168,7 @@ const {
   isAsyncOcrPending,
 } = await import('../../src/state.js');
 const { toVisionImageMimeType } = await import('../../src/ai/supported-mime.js');
-const { transformToAnthropic } = await import('../../src/ai/message-transformer.js');
+const { toAiSdkMessages } = await import('../../src/ai/platforms/ai-sdk/index.js');
 
 const atlasRowCount = (): Promise<number> => MediaCache.count({ where: { kind: 'custom_emoji_atlas' } });
 
@@ -862,15 +862,15 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
       expect(toVisionImageMimeType('image/webp') === 'image/webp', 'WebP remains WebP');
       expect(toVisionImageMimeType('image/heic') === null, 'unsupported HEIC is not relabeled as PNG');
 
-      const anthropic = transformToAnthropic([{
+      const anthropic = toAiSdkMessages([{
         role: 'user',
         content: [
           { type: 'image', imageData: 'webp', mimeType: 'image/webp' },
           { type: 'image', imageData: 'heic', mimeType: 'image/heic' },
         ],
-      }]);
+      }], { dropEmptyAssistant: true, ensureLeadingUser: true });
       const content = anthropic[0]?.content;
-      expect(Array.isArray(content) && content[0]?.type === 'image' && content[0].source.type === 'base64' && content[0].source.media_type === 'image/webp', 'Anthropic receives the real WebP MIME');
+      expect(Array.isArray(content) && content[0]?.type === 'image' && content[0].mediaType === 'image/webp', 'Anthropic receives the real WebP MIME');
       expect(Array.isArray(content) && content[1]?.type === 'text', 'unsupported image bytes become a text fallback');
     },
   },

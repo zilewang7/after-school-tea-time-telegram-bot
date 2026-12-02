@@ -25,12 +25,7 @@
  * Run: npx tsx scripts/offline/platform-attempt-abort.mts
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import {
-    APIConnectionError as AnthropicConnectionError,
-    APIConnectionTimeoutError as AnthropicConnectionTimeoutError,
-    APIError as AnthropicApiError,
-    APIUserAbortError as AnthropicUserAbortError,
-} from '@anthropic-ai/sdk';
+import { APICallError } from 'ai';
 import {
     APIConnectionError as OpenAIConnectionError,
     APIConnectionTimeoutError as OpenAIConnectionTimeoutError,
@@ -530,8 +525,15 @@ const describeSeen = (seen: readonly SeenRequest[]): string =>
 /** What both SDKs build from an HTTP error answer */
 const openAIHttpError = (status: number, headers: Record<string, string> = {}): Error =>
     OpenAIApiError.generate(status, { error: { message: `upstream said ${status}` } }, undefined, new Headers(headers));
-const anthropicHttpError = (status: number, headers: Record<string, string> = {}): Error =>
-    AnthropicApiError.generate(status, { error: { message: `upstream said ${status}` } }, undefined, new Headers(headers));
+const aiSdkHttpError = (statusCode: number, responseHeaders: Record<string, string> = {}): Error =>
+    new APICallError({
+        message: `upstream said ${statusCode}`,
+        url: 'http://stub.invalid/v1/messages',
+        requestBodyValues: {},
+        statusCode,
+        responseHeaders,
+        isRetryable: statusCode === 408 || statusCode === 409 || statusCode === 429 || statusCode >= 500,
+    });
 
 const networkCause = (): Error => new TypeError('fetch failed', { cause: new Error('other side closed') });
 
@@ -542,15 +544,15 @@ const cases: Array<{ name: string; body: () => void | Promise<void> }> = [
             const retryable: Array<[string, unknown]> = [
                 ['openai connection error', new OpenAIConnectionError({ cause: networkCause() })],
                 ['openai connection timeout', new OpenAIConnectionTimeoutError()],
-                ['anthropic connection error', new AnthropicConnectionError({ cause: networkCause() })],
-                ['anthropic connection timeout', new AnthropicConnectionTimeoutError()],
+                ['ai-sdk network error', new APICallError({ message: 'Cannot connect to API: fetch failed', url: 'http://stub.invalid', requestBodyValues: {}, cause: networkCause(), isRetryable: true })],
+                ['fetch failed TypeError', networkCause()],
                 ['openai 408', openAIHttpError(408)],
                 ['openai 409', openAIHttpError(409)],
-                ['anthropic 408', anthropicHttpError(408)],
-                ['anthropic 409', anthropicHttpError(409)],
+                ['ai-sdk 408', aiSdkHttpError(408)],
+                ['ai-sdk 409', aiSdkHttpError(409)],
                 ['a 429 whose message has no 429', { status: 429, message: 'Too Many Requests' }],
                 ['openai 400 with x-should-retry: true', openAIHttpError(400, { 'x-should-retry': 'true' })],
-                ['anthropic 400 with x-should-retry: true', anthropicHttpError(400, { 'x-should-retry': 'true' })],
+                ['ai-sdk 400 with x-should-retry: true', aiSdkHttpError(400, { 'x-should-retry': 'true' })],
             ];
             for (const [label, error] of retryable) {
                 expect(isRetryableError(error), `${label} is retried`);
@@ -563,7 +565,7 @@ const cases: Array<{ name: string; body: () => void | Promise<void> }> = [
             const stillRetryable: Array<[string, unknown]> = [
                 ['our own attempt timeout', new Error('Timeout')],
                 ['openai 429', openAIHttpError(429)],
-                ['anthropic 529', anthropicHttpError(529)],
+                ['ai-sdk 529', aiSdkHttpError(529)],
                 ['openai 503 with x-should-retry: false', openAIHttpError(503, { 'x-should-retry': 'false' })],
                 ['a reset socket', Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' })],
             ];
@@ -572,11 +574,11 @@ const cases: Array<{ name: string; body: () => void | Promise<void> }> = [
             }
             const final: Array<[string, unknown]> = [
                 ['openai user abort', new OpenAIUserAbortError()],
-                ['anthropic user abort', new AnthropicUserAbortError()],
+                ['DOM AbortError', new DOMException('The operation was aborted', 'AbortError')],
                 ['openai 400', openAIHttpError(400)],
-                ['anthropic 401', anthropicHttpError(401)],
+                ['ai-sdk 401', aiSdkHttpError(401)],
                 ['openai 404', openAIHttpError(404)],
-                ['anthropic 413', anthropicHttpError(413)],
+                ['ai-sdk 413', aiSdkHttpError(413)],
                 ['openai 422', openAIHttpError(422)],
                 ['a plain error that only reads like a connection error', new Error('Connection error.')],
             ];
@@ -590,16 +592,16 @@ const cases: Array<{ name: string; body: () => void | Promise<void> }> = [
         body: () => {
             const waits: Array<[string, unknown, number]> = [
                 ['retry-after-ms', openAIHttpError(429, { 'retry-after-ms': '250' }), 250],
-                ['retry-after in seconds', anthropicHttpError(503, { 'retry-after': '2' }), 2000],
+                ['retry-after in seconds', aiSdkHttpError(503, { 'retry-after': '2' }), 2000],
                 ['a fraction of a second', openAIHttpError(429, { 'retry-after': '1.5' }), 1500],
-                ['retry-after-ms before retry-after', anthropicHttpError(429, { 'retry-after-ms': '40', 'retry-after': '3' }), 40],
+                ['retry-after-ms before retry-after', aiSdkHttpError(429, { 'retry-after-ms': '40', 'retry-after': '3' }), 40],
                 ['two minutes, capped', openAIHttpError(429, { 'retry-after': '120' }), 30_000],
-                ['45 s in ms, capped', anthropicHttpError(529, { 'retry-after-ms': '45000' }), 30_000],
+                ['45 s in ms, capped', aiSdkHttpError(529, { 'retry-after-ms': '45000' }), 30_000],
                 // Nothing usable asked for: the waits of before
                 ['zero', openAIHttpError(429, { 'retry-after-ms': '0' }), 5000],
-                ['unreadable', anthropicHttpError(503, { 'retry-after': 'soon' }), 2000],
+                ['unreadable', aiSdkHttpError(503, { 'retry-after': 'soon' }), 2000],
                 ['a date in the past', openAIHttpError(429, { 'retry-after': new Date(Date.now() - 60_000).toUTCString() }), 5000],
-                ['a 429 without one', anthropicHttpError(429), 5000],
+                ['a 429 without one', aiSdkHttpError(429), 5000],
                 ['a 503 without one', openAIHttpError(503), 2000],
                 ['our own attempt timeout', new Error('Timeout'), 1000],
                 ['a connection error', new OpenAIConnectionError({ cause: networkCause() }), 2000],
@@ -659,7 +661,10 @@ const cases: Array<{ name: string; body: () => void | Promise<void> }> = [
             runEveryPath({ steps: ['drop', 'drop'], timeout: 20000, maxRetries: 2 }, (result) => {
                 const { label, error } = result;
                 expect(ownRequestCount(result) === 2, `${label}: maxRetries requests, none from the SDK (got ${ownRequestCount(result)})`);
-                expect(error === 'Connection error.', `${label}: the SDK's connection error ends the reply (got ${String(error)})`);
+                expect(
+                    error === 'Connection error.' || /Cannot connect to API|fetch failed/i.test(String(error)),
+                    `${label}: the SDK's connection error ends the reply (got ${String(error)})`
+                );
             }),
     },
     {
@@ -668,7 +673,10 @@ const cases: Array<{ name: string; body: () => void | Promise<void> }> = [
             runEveryPath({ steps: ['unavailable', 'unavailable'], timeout: 20000, maxRetries: 2 }, (result) => {
                 const { label, error } = result;
                 expect(ownRequestCount(result) === 2, `${label}: maxRetries requests, none from the SDK (got ${ownRequestCount(result)})`);
-                expect(error?.startsWith('503 ') === true, `${label}: the 503 ends the reply (got ${String(error)})`);
+                expect(
+                    error?.startsWith('503 ') === true || /upstream overloaded|service unavailable|503/i.test(String(error)),
+                    `${label}: the 503 ends the reply (got ${String(error)})`
+                );
             }),
     },
     {

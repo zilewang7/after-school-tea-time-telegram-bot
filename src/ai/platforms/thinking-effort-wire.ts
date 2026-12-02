@@ -82,20 +82,24 @@ const fieldOf = (value: unknown, key: string): unknown => {
     return Reflect.get(value, key);
 };
 
-/** An SDK/transport error's message, with the nested provider message when there is one */
+/** An SDK/transport error's message, nested provider message and raw response body */
 export const errorTextOf = (error: unknown): string => {
     const direct = fieldOf(error, 'message');
     const nested = fieldOf(fieldOf(error, 'error'), 'message');
+    const responseBody = fieldOf(error, 'responseBody');
     const parts: string[] = [];
     if (typeof direct === 'string') parts.push(direct);
     if (typeof nested === 'string') parts.push(nested);
+    if (typeof responseBody === 'string') parts.push(responseBody);
     return parts.join(' ');
 };
 
-/** The HTTP status an SDK error carries, when it carries one */
+/** The HTTP status an SDK error carries (`status` or AI SDK `statusCode`) */
 export const httpStatusOfError = (error: unknown): number | null => {
     const status = fieldOf(error, 'status');
-    return typeof status === 'number' ? status : null;
+    if (typeof status === 'number') return status;
+    const statusCode = fieldOf(error, 'statusCode');
+    return typeof statusCode === 'number' ? statusCode : null;
 };
 
 /**

@@ -1,26 +1,25 @@
 /**
- * The client tool loop of the platforms that collect a whole round before
- * showing it (OpenAI, Anthropic, DeepSeek). Each platform supplies how
- * a round is sent and how it extends the conversation; the loop owns the
- * rest: the budget, tool execution, display and the closing done.
+ * Unified live-streaming client tool loop for all non-Gemini platforms
+ * (OpenAI, Anthropic, Grok, DeepSeek). Each platform supplies how one round
+ * streams live and how it advances the conversation; this loop owns the
+ * budget clock, no-cost rounds, tool execution, display separator, and the
+ * closing done chunk.
  *
- * Rounds run until one answers without calling tools. There is no round cap.
- * The budget is the model's *tool* time — the wall time its tool calls took —
- * not the reply's wall clock: a slow provider (a long googleSearch round, a
- * 429 retry, a stalled first token) must not eat the budget the model needs to
- * look around. A large absolute wall cap still bounds the whole reply.
+ * Rounds run until one answers without calling tools (or cannot continue).
+ * There is no round cap. The budget is the model's *tool* time — the wall time
+ * its tool calls took — not the reply's wall clock: a slow provider must not
+ * eat the budget the model needs to look around. A large absolute wall cap
+ * still bounds the whole reply.
  *
  * Once the tool budget is used up (or the absolute wall is reached), up to
  * FREE_TOOL_ROUNDS_MAX no-cost rounds are allowed: only the tools that cost
  * the reply nothing run — the product tools (generate_image / send_image /
- * send_sticker / send_file / send_widget), the workspace tools (so it can
- * finish a draft it already has), `harness_issue` and `load_skill` —
- * so a reply never ends unable to hand over what it made or to report a tool
- * that wasted its time. Then the final, tool-less round answers.
+ * send_sticker / send_file / send_widget), the workspace tools, `harness_issue`,
+ * `load_skill` and `react_to_message` — then the final, tool-less round answers.
  */
-import type { StreamChunk } from '../types.js';
+import type { AgentStats, StreamChunk } from '../types.js';
 import { isTimeFreeToolName } from './tool-names.js';
-import { createRoundTextSeparator } from './round-text-separator.js';
+import { createRoundTextSeparator, type RoundTextSeparator } from './round-text-separator.js';
 import {
     createToolUsageTally,
     runToolRound,
@@ -32,31 +31,63 @@ import {
 import { filterTurnTools } from './turn-tools.js';
 import type { ToolCall, TurnTools } from './tool-types.js';
 
-/**
- * Tool-time budget of one reply: only time spent inside tool calls counts.
- *
- * Was 180s, then 300s, then 600s of wall clock. Wall clock proved wrong under
- * a slow provider: one googleSearch round can stall for minutes (or a 429
- * retry), and the model then got only a couple of tool calls before the final
- * round took its tools away. The clock now measures the tool calls themselves
- * (the no-cost tools are excluded), so the same 600s buys the same exploration
- * no matter how slow the model or the search backend is.
- */
+/** Tool-time budget of one reply: only time spent inside charged tool calls counts. */
 export const TOOL_LOOP_DEADLINE_MS = 600_000;
 
-/**
- * Absolute wall cap of one reply: even while the tool budget stays untouched
- * (slow provider), a reply must end. Generous on purpose — the tool budget is
- * the real bound; this only stops a pathological reply.
- */
+/** Absolute wall cap of one reply: stops pathological loops even with zero tool time. */
 export const TOOL_LOOP_WALL_MS = 20 * 60_000;
 
-/**
- * How many no-cost rounds are allowed once the budget is used up. Five rather
- * than three: a reply that ran out of time while finishing a draft needs room
- * to trim it, preview it and still hand it over.
- */
+/** How many no-cost rounds are allowed once the budget is used up. */
 export const FREE_TOOL_ROUNDS_MAX = 5;
+
+export type ToolLoopMode = 'normal' | 'free' | 'final';
+
+/** Result of one live-streamed model round */
+export interface StreamedToolRound {
+    /** Client tool calls the round asked for; empty = the round is the answer */
+    readonly toolCalls: readonly ToolCall[];
+    /** False when the round cannot be continued (e.g. Grok incomplete or missing response id) */
+    readonly canContinue?: boolean;
+}
+
+export interface ToolBudgetLoopOptions<Round extends StreamedToolRound> {
+    readonly tools: TurnTools;
+    /** When the reply started (round 1 open); defaults to Date.now() */
+    readonly startedAt?: number;
+    /** Defaults to TOOL_LOOP_DEADLINE_MS */
+    readonly deadlineMs?: number;
+    /** Defaults to TOOL_LOOP_WALL_MS */
+    readonly wallMs?: number;
+    readonly signal?: AbortSignal;
+    /** Log prefix, e.g. `[openai]` */
+    readonly logPrefix: string;
+    /**
+     * Stream one round live through `separator`, returning its metadata and tool calls.
+     * `mode === 'final'` means the model must not call tools.
+     */
+    readonly streamRound: (
+        roundIndex: number,
+        mode: ToolLoopMode,
+        separator: RoundTextSeparator
+    ) => AsyncGenerator<StreamChunk, Round, undefined>;
+    /**
+     * Optional filter selecting which calls of a round may actually execute
+     * (e.g. Grok only executes tools declared in the accepted round-1 candidate).
+     */
+    readonly filterCalls?: (round: Round, roundNumber: number, mode: 'normal' | 'free') => readonly ToolCall[];
+    /** Advance the conversation state with the completed round and its answered tool results */
+    readonly appendRound: (
+        round: Round,
+        executedCalls: readonly ExecutedToolCall[],
+        nextMode: ToolLoopMode
+    ) => void | Promise<void>;
+    /** Chunks that follow the answering round (e.g. OpenAI output images) */
+    readonly answerChunks?: (round: Round) => AsyncIterable<StreamChunk>;
+    /** rawResponse of the closing done chunk */
+    readonly rawResponseOf?: (round: Round, roundCount: number) => unknown;
+    /** Optional custom AgentStats builder (e.g. Grok merges server-side + client-side stats) */
+    readonly buildAgentStats?: (tally: ToolUsageTally) => AgentStats | undefined;
+}
 
 export interface CollectedToolRound {
     /** The round's text and thinking chunks, in stream order */
@@ -135,106 +166,159 @@ const freeToolsOf = (tools: TurnTools): TurnTools =>
 const hasFreeToolsOf = (tools: TurnTools): boolean =>
     tools.definitions.some((definition) => isTimeFreeToolName(definition.name));
 
-const doneChunk = (rawResponse: unknown, tally: ToolUsageTally): StreamChunk => {
+const defaultAgentStatsOf = (tally: ToolUsageTally): AgentStats | undefined => {
     const toolUsage = tally.snapshot();
     const toolCalls = tally.calls();
     const toolCallsTruncated = tally.truncatedCount();
     const hasAgentStats = toolUsage.length > 0 || toolCalls.length > 0 || toolCallsTruncated > 0;
+    if (!hasAgentStats) return undefined;
     return {
-        type: 'done',
-        ...(rawResponse === undefined ? {} : { rawResponse }),
-        ...(hasAgentStats
-            ? {
-                  agentStats: {
-                      ...(toolUsage.length > 0 ? { toolUsage } : {}),
-                      ...(toolCalls.length > 0 ? { toolCalls } : {}),
-                      ...(toolCallsTruncated > 0 ? { toolCallsTruncated } : {}),
-                  },
-              }
-            : {}),
+        ...(toolUsage.length > 0 ? { toolUsage } : {}),
+        ...(toolCalls.length > 0 ? { toolCalls } : {}),
+        ...(toolCallsTruncated > 0 ? { toolCallsTruncated } : {}),
     };
 };
 
-export async function* runToolLoop<Round extends CollectedToolRound>(
-    options: ToolLoopOptions<Round>
+const doneChunk = (
+    rawResponse: unknown,
+    tally: ToolUsageTally,
+    buildAgentStats?: (tally: ToolUsageTally) => AgentStats | undefined
+): StreamChunk => {
+    const agentStats = buildAgentStats ? buildAgentStats(tally) : defaultAgentStatsOf(tally);
+    return {
+        type: 'done',
+        ...(rawResponse === undefined ? {} : { rawResponse }),
+        ...(agentStats === undefined ? {} : { agentStats }),
+    };
+};
+
+/**
+ * Unified live-streaming tool budget loop shared by OpenAI, Anthropic, Grok and DeepSeek.
+ */
+export async function* runToolBudgetLoop<Round extends StreamedToolRound>(
+    options: ToolBudgetLoopOptions<Round>
 ): AsyncGenerator<StreamChunk, void, undefined> {
     const { tools, signal, logPrefix } = options;
     const deadlineMs = options.deadlineMs ?? TOOL_LOOP_DEADLINE_MS;
     const wallMs = options.wallMs ?? TOOL_LOOP_WALL_MS;
-    const clock = createToolTimeClock(deadlineMs, wallMs);
+    const clock = createToolTimeClock(deadlineMs, wallMs, options.startedAt);
     const tally = createToolUsageTally();
     const separator = createRoundTextSeparator();
     const freeTools = freeToolsOf(tools);
     const hasFreeTools = hasFreeToolsOf(tools);
-    let executedCallCount = 0;
-    let freeMode = false;
+
+    let mode: ToolLoopMode = 'normal';
     let freeRounds = 0;
-    let forceFinal = false;
+    let roundCount = 0;
+    let executedCallCount = 0;
 
     for (let roundIndex = 0; ; roundIndex++) {
         // A stopped reply sends nothing further
         if (signal?.aborted) {
-            yield doneChunk(undefined, tally);
+            yield doneChunk(undefined, tally, options.buildAgentStats);
             return;
         }
 
-        let mode: 'normal' | 'free' | 'final' = 'normal';
-        if (forceFinal) {
-            mode = 'final';
-        } else if (freeMode) {
-            mode = 'free';
-        } else {
+        // Check budget before opening a normal round (covers a clock that already ran out)
+        if (mode === 'normal') {
             const exhausted = budgetExhaustedReason(clock);
             if (exhausted !== null) {
                 console.log(
                     `${logPrefix} ${exhausted}, ` +
                         (hasFreeTools ? 'no-cost tools only from here' : 'forcing final answer')
                 );
-                if (hasFreeTools) {
-                    freeMode = true;
-                    mode = 'free';
-                } else {
-                    mode = 'final';
-                }
+                mode = hasFreeTools ? 'free' : 'final';
             }
         }
 
-        const round = await options.sendRound(roundIndex, mode === 'final');
         separator.startRound();
-        for (const chunk of round.chunks) {
-            yield separator.apply(chunk);
-        }
+        const round = yield* options.streamRound(roundIndex, mode, separator);
+        roundCount += 1;
 
-        // The answer: a round without calls, or the final round whatever it asks for
-        if (mode === 'final' || round.toolCalls.length === 0) {
+        // The answer: no calls, final round, or a round that cannot be continued
+        if (mode === 'final' || round.toolCalls.length === 0 || round.canContinue === false) {
             if (options.answerChunks) {
                 yield* options.answerChunks(round);
             }
-            yield doneChunk(options.rawResponseOf?.(round), tally);
+            yield doneChunk(options.rawResponseOf?.(round, roundCount), tally, options.buildAgentStats);
             return;
         }
 
         const activeTools = mode === 'free' ? freeTools : tools;
-        const executedCalls = yield* runToolRound(activeTools, round.toolCalls, tally, signal);
+        const callsToRun = options.filterCalls ? options.filterCalls(round, roundCount, mode) : round.toolCalls;
+        const executedCalls = yield* runToolRound(activeTools, callsToRun, tally, signal);
         executedCallCount += executedCalls.length;
-        if (mode === 'normal') clock.toolTimeMs += toolTimeSpentMs(executedCalls);
-        if (mode === 'free') {
-            freeRounds += 1;
-            if (freeRounds >= FREE_TOOL_ROUNDS_MAX) forceFinal = true;
+
+        // A stopped reply sends nothing further
+        if (signal?.aborted) {
+            yield doneChunk(undefined, tally, options.buildAgentStats);
+            return;
         }
 
-        const exhaustedAfter = budgetExhaustedReason(clock);
-        // Judged after the calls ran: they may have used up the budget
-        options.appendRound(
-            round,
-            withToolBudget(executedCalls, {
-                toolCalls: executedCallCount,
-                finalRound: exhaustedAfter !== null && !hasFreeTools,
-                freeRound: mode === 'free' || (exhaustedAfter !== null && hasFreeTools),
-                elapsedMs: Date.now() - clock.startedAt,
-                toolTimeMs: clock.toolTimeMs,
-                deadlineMs,
-            })
-        );
+        let nextMode: ToolLoopMode;
+        let noticeFinalRound: boolean;
+        let noticeFreeRound: boolean;
+
+        if (mode === 'free') {
+            freeRounds += 1;
+            const capReached = freeRounds >= FREE_TOOL_ROUNDS_MAX;
+            nextMode = capReached ? 'final' : 'free';
+            noticeFinalRound = capReached;
+            noticeFreeRound = true;
+        } else {
+            clock.toolTimeMs += toolTimeSpentMs(executedCalls);
+            // Judged after the calls ran: they may have used up the budget
+            const exhaustedAfter = budgetExhaustedReason(clock);
+            if (exhaustedAfter !== null) {
+                console.log(
+                    `${logPrefix} ${exhaustedAfter}, ` +
+                        (hasFreeTools ? 'no-cost tools only from here' : 'forcing final answer')
+                );
+                nextMode = hasFreeTools ? 'free' : 'final';
+            } else {
+                nextMode = 'normal';
+            }
+            noticeFinalRound = nextMode === 'final';
+            noticeFreeRound = nextMode === 'free';
+        }
+
+        const answeredCalls = withToolBudget(executedCalls, {
+            toolCalls: executedCallCount,
+            finalRound: noticeFinalRound,
+            freeRound: noticeFreeRound,
+            elapsedMs: Date.now() - clock.startedAt,
+            toolTimeMs: clock.toolTimeMs,
+            deadlineMs,
+        });
+
+        await options.appendRound(round, answeredCalls, nextMode);
+        mode = nextMode;
     }
+}
+
+/**
+ * Compatibility adapter over `runToolBudgetLoop` for buffered-round callers/tests.
+ */
+export async function* runToolLoop<Round extends CollectedToolRound>(
+    options: ToolLoopOptions<Round>
+): AsyncGenerator<StreamChunk, void, undefined> {
+    yield* runToolBudgetLoop<Round>({
+        tools: options.tools,
+        deadlineMs: options.deadlineMs,
+        wallMs: options.wallMs,
+        signal: options.signal,
+        logPrefix: options.logPrefix,
+        streamRound: async function* (roundIndex, mode, separator) {
+            const round = await options.sendRound(roundIndex, mode === 'final');
+            for (const chunk of round.chunks) {
+                yield separator.apply(chunk);
+            }
+            return round;
+        },
+        appendRound: (round, executedCalls) => {
+            options.appendRound(round, executedCalls);
+        },
+        answerChunks: options.answerChunks,
+        rawResponseOf: options.rawResponseOf ? (round) => options.rawResponseOf?.(round) : undefined,
+    });
 }

@@ -1,22 +1,26 @@
 /**
- * Anthropic (Claude) platform implementation
+ * Anthropic (Claude) platform implementation powered by Vercel AI SDK
+ * (`@ai-sdk/anthropic` Messages API) with unified live-streaming `runToolBudgetLoop`.
  *
- * Web search: the default provider (OpenAI-compatible proxy, Anthropic-native
- * /v1/messages endpoint) only *emulates* Anthropic's server-side
- * web_search_20260209 — it echoes the user message as the query and dumps raw
- * results as the final text without synthesis (verified 2026-08-31). So this
- * platform runs the client-side tool loop (config.tools: searxng etc.) like
- * deepseek/openai instead of declaring server tools.
+ * Web search: the default relay only *emulates* Anthropic's server-side
+ * web_search — it echoes the user message as the query and dumps raw results
+ * without synthesis. So this platform runs our client-side tool loop instead.
  */
-import Anthropic from '@anthropic-ai/sdk';
+import { createAnthropic, type AnthropicProvider } from '@ai-sdk/anthropic';
+import { streamText, type ModelMessage, type ToolSet } from 'ai';
 import { BasePlatform } from './base-platform.js';
-import { attemptRequestOptions } from './attempt-request-options.js';
-import { transformToAnthropic } from '../message-transformer.js';
 import { capabilitiesOf, resolveRuntimeTraits } from '../model-traits.js';
-import { runToolLoop, toAnthropicTools, type TurnTools } from '../tools/index.js';
+import { runToolBudgetLoop, type RoundTextSeparator, type TurnTools } from '../tools/index.js';
 import {
-    collectAnthropicRound,
-    toToolResultBlocks,
+    createAnthropicRelayFetch,
+    openAiSdkStream,
+    toAiSdkMessages,
+    toAiSdkTools,
+    type OpenedAiSdkStream,
+} from './ai-sdk/index.js';
+import {
+    buildAnthropicToolResultMessage,
+    streamAnthropicRound,
     type AnthropicRound,
 } from './anthropic/anthropic-tool-round.js';
 import { lowerMaxTokensAfter, maxTokensWireOf, type MaxTokensWire } from './anthropic/anthropic-max-tokens.js';
@@ -36,14 +40,21 @@ import type {
     ModelCapabilities,
 } from '../types.js';
 
+/** Matches the API version our relay expects (tested in platform-thinking-wire.mts) */
+const ANTHROPIC_API_VERSION = '2026-10-21';
+
 /** A 400 that blames the requested effort; every other status keeps its classification */
 const EFFORT_REJECTION = /effort|output[_\s]?config/i;
 
 /**
- * Drop output_config.effort when `error` is a 400 that blames it and the reply
- * sent an explicit effort that was not dropped yet; true when the round should
- * be sent again (the adaptive thinking stays).
+ * `@ai-sdk/anthropic` appends `/messages` to `baseURL` (unlike `@anthropic-ai/sdk`
+ * which appended `/v1/messages`), so ensure a trailing `/v1` segment is present.
  */
+const normalizeAnthropicBaseUrl = (raw: string | undefined): string => {
+    const base = (raw || 'https://api.anthropic.com').replace(/\/+$/, '');
+    return base.endsWith('/v1') ? base : `${base}/v1`;
+};
+
 const dropEffortAfter = (
     thinking: EffortWire | null,
     model: string,
@@ -83,22 +94,35 @@ interface RequestOptions {
 
 export class AnthropicPlatform extends BasePlatform {
     readonly type: PlatformType = 'anthropic';
-    private client: Anthropic;
+    private readonly provider: AnthropicProvider;
+    private readonly brokenToolJsonById = new Map<string, string>();
 
     constructor() {
         super();
-        // Default provider is the same OpenAI-compatible proxy: it also serves
-        // the Anthropic-native /v1/messages endpoint. The SDK appends /v1/...
-        // itself, so strip a trailing /v1 from OPENAI_API_URL.
-        const baseURL =
+        const rawBase =
             process.env.ANTHROPIC_API_URL ||
             process.env.OPENAI_API_URL?.replace(/\/v1\/?$/, '') ||
             undefined;
-        const apiKey =
-            process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY || '';
+        const baseURL = normalizeAnthropicBaseUrl(rawBase);
+        const apiKey = process.env.ANTHROPIC_API_KEY || process.env.OPENAI_API_KEY || '';
 
-        this.client = new Anthropic({ baseURL, apiKey });
-        console.log(`[anthropic] Using Anthropic API at ${baseURL ?? 'default'}`);
+        // Passing `authToken` (as a function so an empty test key still uses Bearer
+        // instead of falling back to x-api-key) + explicit anthropic-version header
+        // preserves exact relay compatibility.
+        this.provider = createAnthropic({
+            baseURL,
+            authToken: () => apiKey,
+            headers: {
+                'anthropic-version': ANTHROPIC_API_VERSION,
+            },
+            fetch: createAnthropicRelayFetch((toolCallId, rawJson) => {
+                if (this.brokenToolJsonById.size >= 128) {
+                    this.brokenToolJsonById.clear();
+                }
+                this.brokenToolJsonById.set(toolCallId, rawJson);
+            }),
+        });
+        console.log(`[anthropic] Using Anthropic API at ${baseURL}`);
     }
 
     getModelCapabilities(model: string): ModelCapabilities {
@@ -115,7 +139,10 @@ export class AnthropicPlatform extends BasePlatform {
         this.logMessageContents(messages);
         console.log(`[anthropic] Using model: ${model}`);
 
-        const anthropicMessages = transformToAnthropic(messages);
+        const sdkMessages = toAiSdkMessages(messages, {
+            dropEmptyAssistant: true,
+            ensureLeadingUser: true,
+        });
         const options: RequestOptions = {
             model,
             systemPrompt,
@@ -128,61 +155,92 @@ export class AnthropicPlatform extends BasePlatform {
         };
 
         if (tools && tools.definitions.length > 0) {
-            return this.sendMessageWithTools(anthropicMessages, tools, options);
+            return this.sendMessageWithTools(sdkMessages, tools, options);
         }
-        return this.sendWithoutTools(anthropicMessages, options);
+        return this.sendWithoutTools(sdkMessages, options);
     }
 
-    private buildRequest(
-        messages: Anthropic.MessageParam[],
-        tools: Anthropic.ToolUnion[],
-        options: {
-            model: string;
-            maxTokens: number;
-            systemPrompt?: string;
-            forceNoTools?: boolean;
-            thinking?: EffortWire | null;
-        }
-    ): Anthropic.MessageCreateParamsStreaming {
-        const effort = options.thinking === undefined || options.thinking === null || options.thinking.degraded
-            ? null
-            : options.thinking.mode === 'explicit' && options.thinking.value !== null
-                ? anthropicEffortOf(options.thinking.value)
-                : null;
-        return {
-            model: options.model,
-            max_tokens: options.maxTokens,
-            messages,
-            stream: true,
+    private openOneAttempt(
+        messages: readonly ModelMessage[],
+        tools: ToolSet | undefined,
+        options: RequestOptions,
+        roundOptions: { forceNoTools?: boolean },
+        attemptSignal: AbortSignal
+    ): Promise<OpenedAiSdkStream> {
+        const effort =
+            options.thinking === null || options.thinking.degraded
+                ? null
+                : options.thinking.mode === 'explicit' && options.thinking.value !== null
+                  ? anthropicEffortOf(options.thinking.value)
+                  : null;
+
+        const anthropicOptions = {
+            thinking: { type: 'adaptive' as const, display: 'summarized' as const },
+            sendReasoning: true,
+            ...(effort === null ? {} : { effort }),
+        };
+
+        const result = streamText({
+            model: this.provider.messages(options.model),
+            maxOutputTokens: options.output.maxTokens,
             ...(options.systemPrompt ? { system: options.systemPrompt } : {}),
-            // Claude 5 family: budget_tokens is removed, adaptive is the only
-            // on-mode. 'summarized' returns readable thinking text when the
-            // provider passes thinking blocks through.
-            thinking: { type: 'adaptive', display: 'summarized' },
-            // The requested effort rides output_config; 'default' and 'off'
-            // leave the provider default in place (design 2026-1113-1742 §3.3).
-            ...(effort === null ? {} : { output_config: { effort } }),
-            ...(tools.length > 0
+            messages: [...messages],
+            ...(tools !== undefined
                 ? {
                       tools,
-                      ...(options.forceNoTools
-                          ? { tool_choice: { type: 'none' as const } }
-                          : {}),
+                      ...(roundOptions.forceNoTools ? { toolChoice: 'none' as const } : {}),
                   }
                 : {}),
-        };
+            providerOptions: { anthropic: anthropicOptions },
+            maxRetries: 0,
+            abortSignal: attemptSignal,
+            includeRawChunks: true,
+            onError: () => undefined,
+        });
+        return openAiSdkStream(result);
     }
 
-    /** One request with its stream collected; transport retries only reopen the stream */
-    private async streamRound(
-        messages: Anthropic.MessageParam[],
-        tools: Anthropic.ToolUnion[],
+    /**
+     * One Messages request with reply-wide one-shot downgrades for `max_tokens`
+     * and `output_config.effort`, in either order.
+     */
+    private async openRoundStream(
+        messages: readonly ModelMessage[],
+        tools: ToolSet | undefined,
         options: RequestOptions,
-        roundOptions: { forceNoTools?: boolean } = {}
-    ): Promise<AnthropicRound> {
-        const stream = await this.openRoundStream(messages, tools, options, roundOptions);
-        const round = await collectAnthropicRound(stream);
-        // Both paths (with and without tools) collect every round here
+        roundOptions: { forceNoTools?: boolean }
+    ): Promise<OpenedAiSdkStream> {
+        const open = () =>
+            this.sendWithRetry(
+                (attemptSignal) => this.openOneAttempt(messages, tools, options, roundOptions, attemptSignal),
+                { timeout: options.timeout, maxRetries: options.maxRetries, signal: options.signal }
+            );
+        try {
+            return await open();
+        } catch (error) {
+            const lowered =
+                lowerMaxTokensAfter(options.output, options.model, error, options.usageSink) ||
+                dropEffortAfter(options.thinking, options.model, error, options.usageSink);
+            if (!lowered) throw error;
+            return await this.openRoundStream(messages, tools, options, roundOptions);
+        }
+    }
+
+    private async *streamRound(
+        messages: readonly ModelMessage[],
+        tools: ToolSet | undefined,
+        options: RequestOptions,
+        roundOptions: { forceNoTools?: boolean } = {},
+        separator?: RoundTextSeparator
+    ): AsyncGenerator<StreamChunk, AnthropicRound, undefined> {
+        const opened = await this.openRoundStream(messages, tools, options, roundOptions);
+        const round = yield* streamAnthropicRound(opened, separator, (toolCallId) => {
+            const rawJson = this.brokenToolJsonById.get(toolCallId);
+            if (rawJson !== undefined) {
+                this.brokenToolJsonById.delete(toolCallId);
+            }
+            return rawJson;
+        });
         options.usageSink?.addRound(round.usage);
         if (round.stopReason === 'max_tokens') {
             options.usageSink?.noteCapabilityEvent({
@@ -194,88 +252,50 @@ export class AnthropicPlatform extends BasePlatform {
         return round;
     }
 
-    /**
-     * One Messages request with the reply-wide one-shot downgrades: a 400 that
-     * blames max_tokens sends the same round again with the fallback limit, a
-     * 400 that blames output_config.effort sends it again without the effort.
-     * Each happens at most once per reply, in either order, and both state
-     * flags live on `options`, so later tool rounds keep what was dropped.
-     * 401/403/404/429/5xx are never a downgrade.
-     */
-    private async openRoundStream(
-        messages: Anthropic.MessageParam[],
-        tools: Anthropic.ToolUnion[],
-        options: RequestOptions,
-        roundOptions: { forceNoTools?: boolean }
-    ): Promise<AsyncIterable<Anthropic.RawMessageStreamEvent>> {
-        const open = () => this.sendWithRetry(
-            (attemptSignal) => this.client.messages.create(
-                this.buildRequest(messages, tools, {
-                    model: options.model,
-                    maxTokens: options.output.maxTokens,
-                    systemPrompt: options.systemPrompt,
-                    forceNoTools: roundOptions.forceNoTools,
-                    thinking: options.thinking,
-                }),
-                attemptRequestOptions(attemptSignal)
-            ),
-            { timeout: options.timeout, maxRetries: options.maxRetries, signal: options.signal }
-        );
-        try {
-            return await open();
-        } catch (error) {
-            // max_tokens is checked first: its messages are the more specific
-            // ones. Every accepted downgrade flips a one-shot flag, so this
-            // recursion sends a round at most three times.
-            const lowered =
-                lowerMaxTokensAfter(options.output, options.model, error, options.usageSink) ||
-                dropEffortAfter(options.thinking, options.model, error, options.usageSink);
-            if (!lowered) throw error;
-            return await this.openRoundStream(messages, tools, options, roundOptions);
-        }
-    }
-
     private async *sendWithoutTools(
-        messages: Anthropic.MessageParam[],
+        messages: readonly ModelMessage[],
         options: RequestOptions
     ): AsyncGenerator<StreamChunk, void, undefined> {
-        const collected = await this.streamRound(messages, [], options);
-        for (const chunk of collected.chunks) {
-            yield chunk;
-        }
+        yield* this.streamRound(messages, undefined, options);
         yield { type: 'done' };
     }
 
     /**
-     * Client tool loop (runToolLoop): each tool_use turn is replayed verbatim
-     * (thinking / redacted_thinking / text / tool_use blocks) and answered by
-     * one user turn of tool_result blocks; the final round sets tool_choice none.
+     * Live-streaming client tool loop (`runToolBudgetLoop`): each tool_use turn
+     * is replayed verbatim from AI SDK `response.messages` (preserving thinking
+     * signatures and `redacted_thinking`), answered by one tool message; the
+     * final round sets `toolChoice: 'none'`.
      */
     private async *sendMessageWithTools(
-        initialMessages: Anthropic.MessageParam[],
+        initialMessages: readonly ModelMessage[],
         tools: TurnTools,
         options: RequestOptions
     ): AsyncGenerator<StreamChunk, void, undefined> {
-        const anthropicTools = toAnthropicTools(tools.definitions);
-        const currentMessages = [...initialMessages];
+        const sdkTools = toAiSdkTools(tools.definitions);
+        let currentMessages: ModelMessage[] = [...initialMessages];
 
-        yield* runToolLoop<AnthropicRound>({
+        const runRound = (
+            forceNoTools: boolean,
+            separator: RoundTextSeparator
+        ): AsyncGenerator<StreamChunk, AnthropicRound, undefined> =>
+            this.streamRound(currentMessages, sdkTools, options, { forceNoTools }, separator);
+
+        yield* runToolBudgetLoop<AnthropicRound>({
             tools,
             signal: options.signal,
             logPrefix: '[anthropic]',
-            sendRound: async (_roundIndex, final) => {
-                const round = await this.streamRound(currentMessages, anthropicTools, options, {
-                    forceNoTools: final,
-                });
+            streamRound: async function* (_roundIndex, mode, separator) {
+                const round = yield* runRound(mode === 'final', separator);
                 // Only a turn that stopped for tool_use asks for tools: a
                 // max_tokens cut can leave a half-written tool_use behind
                 return round.stopReason === 'tool_use' ? round : { ...round, toolCalls: [] };
             },
             appendRound: (round, executedCalls) => {
-                currentMessages.push(
-                    { role: 'assistant', content: round.assistantBlocks },
-                    { role: 'user', content: toToolResultBlocks(executedCalls) }
-                );
+                currentMessages = [
+                    ...currentMessages,
+                    ...round.responseMessages,
+                    buildAnthropicToolResultMessage(executedCalls),
+                ];
             },
         });
     }

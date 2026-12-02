@@ -16,8 +16,31 @@ import {
 } from '@google/genai';
 import type { ChatCompletionChunk, ChatCompletionCreateParamsStreaming, ChatCompletionFunctionTool } from 'openai/resources/chat/completions';
 import type { FunctionTool, ResponseCreateParamsStreaming, ResponseStreamEvent } from 'openai/resources/responses/responses';
-import type Anthropic from '@anthropic-ai/sdk';
 import { numberAt, recordOf, type EffortValue, type ProbeCandidate, type ProbeVariant } from './effort-types.mts';
+
+export interface AnthropicProbeTool {
+    readonly name: string;
+    readonly description: string;
+    readonly input_schema: Record<string, unknown> & { readonly type: 'object' };
+}
+
+export interface AnthropicProbeParams {
+    readonly model: string;
+    readonly max_tokens: number;
+    readonly stream: true;
+    readonly messages: readonly { readonly role: 'user'; readonly content: string }[];
+    readonly thinking: { readonly type: 'adaptive'; readonly display: 'summarized' };
+    readonly tools?: readonly AnthropicProbeTool[];
+    readonly output_config?: { readonly effort: string };
+}
+
+export interface AnthropicStreamEvent {
+    readonly type: string;
+    readonly message?: { readonly usage?: unknown };
+    readonly content_block?: { readonly type?: string; readonly thinking?: string };
+    readonly delta?: { readonly type?: string; readonly text?: string; readonly thinking?: string; readonly stop_reason?: string | null };
+    readonly usage?: unknown;
+}
 
 /** The only tool a probe request may declare: a plain client function, no billing */
 export const PROBE_TOOL_NAME = 'probe_echo';
@@ -47,7 +70,7 @@ const chatFunctionTool: ChatCompletionFunctionTool = {
     function: { name: PROBE_TOOL_NAME, description: PROBE_TOOL_DESCRIPTION, parameters: PROBE_TOOL_SCHEMA },
 };
 
-const anthropicFunctionTool: Anthropic.Tool = {
+const anthropicFunctionTool: AnthropicProbeTool = {
     name: PROBE_TOOL_NAME,
     description: PROBE_TOOL_DESCRIPTION,
     input_schema: { ...PROBE_TOOL_SCHEMA, type: 'object' },
@@ -184,8 +207,8 @@ export const buildGrokResponsesParams = (
 export const buildAnthropicParams = (
     candidate: ProbeCandidate,
     options: BuildOptions
-): Anthropic.MessageCreateParamsStreaming => {
-    const base: Anthropic.MessageCreateParamsStreaming = {
+): AnthropicProbeParams => {
+    const base: AnthropicProbeParams = {
         model: candidate.model,
         max_tokens: options.maxOutputTokens,
         stream: true,
@@ -194,8 +217,7 @@ export const buildAnthropicParams = (
         ...(candidate.withClientTools ? { tools: [anthropicFunctionTool] } : {}),
     };
     if (candidate.variant !== 'level' || candidate.effort === null) return base;
-    const extra: Record<string, unknown> = { output_config: { effort: candidate.effort } };
-    return { ...base, ...extra };
+    return { ...base, output_config: { effort: candidate.effort } };
 };
 
 /** chat.completions params plus the `thinking` object DeepSeek accepts */
@@ -372,27 +394,27 @@ export const accumulateResponses = (state: StreamState, event: ResponseStreamEve
 };
 
 /** Anthropic Messages SSE event */
-export const accumulateAnthropic = (state: StreamState, event: Anthropic.MessageStreamEvent): void => {
+export const accumulateAnthropic = (state: StreamState, event: AnthropicStreamEvent): void => {
     state.events += 1;
     switch (event.type) {
         case 'message_start': {
-            const usage = event.message.usage;
+            const usage = event.message?.usage;
             const input = numberAt(recordOf(usage)?.['input_tokens']);
             if (input !== null) state.inputTokens = input;
             return;
         }
         case 'content_block_start': {
-            if (event.content_block.type === 'thinking' && event.content_block.thinking !== undefined) {
+            if (event.content_block?.type === 'thinking' && event.content_block.thinking !== undefined) {
                 state.thinkingChars += event.content_block.thinking.length;
             }
             return;
         }
         case 'content_block_delta': {
             const delta = event.delta;
-            if (delta.type === 'text_delta') {
+            if (delta?.type === 'text_delta' && typeof delta.text === 'string') {
                 state.textChars += delta.text.length;
                 state.snippet = appendSnippet(state.snippet, delta.text);
-            } else if (delta.type === 'thinking_delta') {
+            } else if (delta?.type === 'thinking_delta' && typeof delta.thinking === 'string') {
                 state.thinkingChars += delta.thinking.length;
                 state.thinkingSnippet = appendSnippet(state.thinkingSnippet, delta.thinking);
             }

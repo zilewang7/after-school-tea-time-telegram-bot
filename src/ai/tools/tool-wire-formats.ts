@@ -1,11 +1,16 @@
 /**
  * Tool definitions in each provider's wire format, plus tool name sanitizing.
  */
-import type Anthropic from '@anthropic-ai/sdk';
 import type { FunctionDeclaration } from '@google/genai';
 import type { ChatCompletionFunctionTool } from 'openai/resources/chat/completions';
 import type { FunctionTool } from 'openai/resources/responses/responses';
 import type { ToolDefinition } from './tool-types.js';
+
+export interface AnthropicWireTool {
+    readonly name: string;
+    readonly description: string;
+    readonly input_schema: Record<string, unknown> & { readonly type: 'object' };
+}
 
 const TOOL_NAME_MAX_LENGTH = 64;
 
@@ -38,7 +43,7 @@ export const toResponsesFunctionTools = (
         strict: false,
     }));
 
-export const toAnthropicTools = (definitions: readonly ToolDefinition[]): Anthropic.Tool[] =>
+export const toAnthropicTools = (definitions: readonly ToolDefinition[]): AnthropicWireTool[] =>
     definitions.map((definition) => ({
         name: definition.name,
         description: definition.description,

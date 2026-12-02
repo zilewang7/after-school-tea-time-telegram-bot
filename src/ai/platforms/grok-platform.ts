@@ -1,30 +1,39 @@
 /**
- * Grok (xAI) platform implementation
+ * Grok (xAI) platform implementation powered by Vercel AI SDK (`@ai-sdk/xai`
+ * Responses API) with unified live-streaming `runToolBudgetLoop`.
  */
-import OpenAI from 'openai';
-import type { Stream } from 'openai/streaming';
-import type {
-    EasyInputMessage,
-    ResponseCreateParamsStreaming,
-    ResponseInputMessageContentList,
-    ResponseStreamEvent,
-} from 'openai/resources/responses/responses';
+import { createXai, type XaiProvider } from '@ai-sdk/xai';
+import { streamText, type ModelMessage } from 'ai';
 import { BasePlatform } from './base-platform.js';
-import { attemptRequestOptions } from './attempt-request-options.js';
-import { toVisionImageMimeType } from '../supported-mime.js';
 import { capabilitiesOf, resolveRuntimeTraits } from '../model-traits.js';
-import { NO_TURN_TOOLS, type TurnTools } from '../tools/index.js';
 import {
-    buildCandidateRequests,
-    buildSearchTools,
-    describeTools,
-    functionToolNames,
-    grokReasoningFor,
+    NO_TURN_TOOLS,
+    runToolBudgetLoop,
+    type ToolCall,
+    type ToolDefinition,
+    type TurnTools,
+} from '../tools/index.js';
+import {
+    createGrokRelayFetch,
+    openAiSdkStream,
+    toAiSdkMessages,
+    type OpenedAiSdkStream,
+} from './ai-sdk/index.js';
+import { createGrokAgentStats } from './grok/grok-agent-stats.js';
+import { extractGrokGrounding } from './grok/grok-grounding.js';
+import {
+    buildGrokCandidates,
+    buildGrokContinuationMessages,
+    buildGrokTools,
+    describeGrokCandidateTools,
+    grokReasoningEffortFor,
+    isGrokMultiAgentModel,
     isUnsupportedFeatureError,
-    toGrokFunctionTools,
-    type GrokResponseRequest,
+    type GrokCandidate,
 } from './grok/grok-request.js';
-import { runGrokToolLoop } from './grok/grok-tool-loop.js';
+import { fieldOf } from './grok/grok-response-fields.js';
+import { streamGrokRound, type GrokRound } from './grok/grok-round.js';
+import { normalizeResponsesUsage } from '../usage/normalize-responses.js';
 import {
     effortWireOf,
     isParamRejection,
@@ -35,17 +44,15 @@ import {
 import type {
     PlatformType,
     UnifiedMessage,
-    UnifiedContentPart,
     PlatformConfig,
     StreamChunk,
     ModelCapabilities,
 } from '../types.js';
 import type { UsageSink } from '../usage/usage-types.js';
 
-/** Round 1's stream and the candidate xAI accepted for it */
 interface FirstRound {
-    readonly stream: Stream<ResponseStreamEvent>;
-    readonly request: GrokResponseRequest;
+    readonly opened: OpenedAiSdkStream;
+    readonly candidate: GrokCandidate;
 }
 
 /** Default efforts when catalog/seed omits an efforts ladder */
@@ -54,61 +61,69 @@ const GROK_FALLBACK_EFFORTS: readonly string[] = ['low', 'medium', 'high', 'xhig
 /** A 400 that blames the requested effort; every other status keeps its classification */
 const EFFORT_REJECTION = /reasoning|effort/i;
 
-/**
- * The reasoning params of a request carrying a thinkingEffort. 'default' keeps
- * what the model sends today (multi-agent high, 4.7 nothing), 'explicit' sends
- * the requested effort and a degraded wire walks one step down in the model's
- * own effort list (falling back to GROK_FALLBACK_EFFORTS when uncatalogued).
- */
 const grokReasoningForWire = (
     model: string,
     wire: EffortWire,
     supportedEfforts: readonly string[]
-): GrokResponseRequest['reasoning'] => {
+): string | undefined => {
     if (wire.mode === 'off') return undefined;
     const ladder = supportedEfforts.length > 0 ? supportedEfforts : GROK_FALLBACK_EFFORTS;
     if (wire.mode === 'default') {
-        const legacy = grokReasoningFor(model);
+        const legacy = grokReasoningEffortFor(model);
         if (legacy === undefined || !wire.degraded) return legacy;
-        const lower = nextLowerEffortWithin(legacy.effort, ladder);
-        return lower === null ? undefined : { effort: lower };
+        return nextLowerEffortWithin(legacy, ladder) ?? undefined;
     }
     if (wire.value === null) return undefined;
     const effort = wire.degraded ? nextLowerEffortWithin(wire.value, ladder) : wire.value;
-    return effort === null ? undefined : { effort };
+    return effort ?? undefined;
 };
 
-/**
- * Every candidate with the downgraded reasoning: the accepted one is the base
- * of every later round of the reply. A candidate built without reasoning (the
- * last search fallback) stays without it, so a model that refuses the
- * parameter outright still has one request it accepts.
- */
 const downgradedCandidates = (
-    candidates: readonly GrokResponseRequest[],
+    candidates: readonly GrokCandidate[],
     thinking: EffortWire,
     supportedEfforts: readonly string[]
-): GrokResponseRequest[] =>
+): GrokCandidate[] =>
     candidates.map((entry) => ({
         ...entry,
-        reasoning:
-            entry.reasoning === undefined
+        reasoningEffort:
+            entry.reasoningEffort === undefined
                 ? undefined
-                : grokReasoningForWire(entry.model ?? 'unknown', thinking, supportedEfforts),
+                : grokReasoningForWire(entry.model, thinking, supportedEfforts),
     }));
 
 const errorMessageOf = (error: unknown): string =>
     error instanceof Error ? error.message : String(error);
 
+/** The calls that may run: those naming a tool the accepted candidate offered */
+const offeredCallsOf = (
+    functionCalls: readonly ToolCall[],
+    clientToolNames: ReadonlySet<string>,
+    roundNumber: number
+): ToolCall[] => {
+    const notOfferedNames = functionCalls.map(({ name }) => name).filter((name) => !clientToolNames.has(name));
+    if (notOfferedNames.length > 0) {
+        console.warn(
+            `[grok] Round ${roundNumber}: answering function calls not offered this turn with an error: ` +
+                notOfferedNames.join(', ')
+        );
+    }
+    return functionCalls.filter(({ name }) => clientToolNames.has(name));
+};
+
 export class GrokPlatform extends BasePlatform {
     readonly type: PlatformType = 'grok';
-    private client: OpenAI;
+    private readonly provider: XaiProvider;
 
     constructor() {
         super();
-        this.client = new OpenAI({
+        const apiKey = process.env.GROK_API_KEY || process.env.OPENAI_API_KEY;
+        if (!apiKey) {
+            throw new Error('The GROK_API_KEY environment variable is missing or empty');
+        }
+        this.provider = createXai({
             baseURL: process.env.GROK_API_URL,
-            apiKey: process.env.GROK_API_KEY,
+            apiKey,
+            fetch: createGrokRelayFetch(),
         });
     }
 
@@ -116,11 +131,6 @@ export class GrokPlatform extends BasePlatform {
         return capabilitiesOf(resolveRuntimeTraits(model));
     }
 
-    /**
-     * One reply, streamed live. With client tools (never on multi-agent
-     * models) each round that calls them continues on the same response chain;
-     * without, it is the single request it has always been.
-     */
     async sendMessage(
         messages: UnifiedMessage[],
         config: PlatformConfig
@@ -130,29 +140,29 @@ export class GrokPlatform extends BasePlatform {
         const capabilities = capabilitiesOf(traits);
         const supportedEfforts: readonly string[] = traits.reasoning.value?.efforts ?? [];
         const clientTools = this.clientToolsOf(config, capabilities);
-        const functionTools = clientTools ? toGrokFunctionTools(clientTools.definitions) : [];
-        const tools = buildSearchTools();
+        const clientDefinitions: readonly ToolDefinition[] = clientTools?.definitions ?? [];
 
         this.logMessageContents(messages);
         console.log(`[grok] Using model: ${model}`, {
-            tools: tools.map((tool) => tool.type),
-            clientTools: functionTools.length,
+            tools: ['web_search', 'x_search', 'code_interpreter'],
+            clientTools: clientDefinitions.length,
         });
 
         const thinkingEffort = effortWireOf(config);
-        const request: GrokResponseRequest = {
-            model,
-            input: this.transformToResponsesInput(messages, systemPrompt),
-            stream: true,
-            tools,
-            reasoning:
-                thinkingEffort === null
-                    ? grokReasoningFor(model)
-                    : grokReasoningForWire(model, thinkingEffort, supportedEfforts),
-            max_turns: 10,
-            parallel_tool_calls: true,
-        };
-        const candidates = buildCandidateRequests(request, functionTools);
+        const initialMessages = toAiSdkMessages(messages);
+        const candidates = buildGrokCandidates(
+            {
+                model,
+                searchTools: 'rich',
+                reasoningEffort:
+                    thinkingEffort === null
+                        ? grokReasoningEffortFor(model)
+                        : grokReasoningForWire(model, thinkingEffort, supportedEfforts),
+                maxTurns: 10,
+                parallelToolCalls: true,
+            },
+            clientDefinitions.length > 0
+        );
         const retryOptions = { timeout, maxRetries, signal };
 
         const startedAt = Date.now();
@@ -160,7 +170,9 @@ export class GrokPlatform extends BasePlatform {
             (attemptSignal) =>
                 this.openFirstRound(
                     candidates,
-                    functionTools.length > 0,
+                    initialMessages,
+                    systemPrompt,
+                    clientDefinitions,
                     attemptSignal,
                     thinkingEffort,
                     supportedEfforts,
@@ -169,24 +181,79 @@ export class GrokPlatform extends BasePlatform {
             retryOptions
         );
 
-        return runGrokToolLoop({
-            model,
-            firstStream: firstRound.stream,
-            acceptedRequest: firstRound.request,
+        const acceptedCandidate = firstRound.candidate;
+        const acceptedClientDefs = acceptedCandidate.includeClientTools ? clientDefinitions : [];
+        const clientToolNames = new Set(acceptedClientDefs.map((def) => def.name));
+        const stats = createGrokAgentStats(isGrokMultiAgentModel(model));
+
+        let nextOpened: OpenedAiSdkStream = firstRound.opened;
+
+        return runToolBudgetLoop<GrokRound>({
             tools: clientTools ?? NO_TURN_TOOLS,
             startedAt,
             signal,
-            supportsImageInput: capabilities.supportsImageInput,
-            usageSink: config.usageSink,
-            openContinuation: (continuation) =>
-                this.sendWithRetry(
-                    (attemptSignal) => this.createResponseStream(continuation, attemptSignal),
+            logPrefix: '[grok]',
+            streamRound: async function* (roundIndex, _mode, separator) {
+                const round = yield* streamGrokRound(nextOpened, roundIndex, separator);
+                const roundNumber = roundIndex + 1;
+
+                config.usageSink?.addRound(normalizeResponsesUsage(fieldOf(round.response, 'usage')));
+                if (round.response) {
+                    stats.addResponse(round.response);
+                    for (const groundingMetadata of extractGrokGrounding(round.response)) {
+                        yield { type: 'grounding', groundingMetadata };
+                    }
+                }
+                if (round.response === null || round.incomplete) {
+                    const reason = round.response?.incomplete_details?.reason ?? null;
+                    const ending =
+                        round.response === null
+                            ? 'without a closing response'
+                            : `incomplete (${reason ?? 'unknown'})`;
+                    const skipped =
+                        round.toolCalls.length > 0
+                            ? `, skipping its ${round.toolCalls.length} function call(s)`
+                            : '';
+                    console.warn(`[grok] Round ${roundNumber} ended ${ending}${skipped}`);
+                    if (round.incomplete && reason === 'max_output_tokens') {
+                        config.usageSink?.noteCapabilityEvent({ kind: 'output_truncated', reason });
+                    }
+                }
+                return round;
+            },
+            filterCalls: (round, roundNumber, mode) => {
+                if (mode === 'free') return round.toolCalls;
+                const offered = offeredCallsOf(round.toolCalls, clientToolNames, roundNumber);
+                console.log(`[grok] Round ${roundNumber}: running ${offered.length} client tool call(s)`);
+                return offered;
+            },
+            appendRound: async (round, executedCalls, nextMode) => {
+                const responseId = round.response?.id;
+                if (!responseId) return;
+                const continuationMessages = buildGrokContinuationMessages(
+                    round.toolCalls,
+                    executedCalls,
+                    capabilities.supportsImageInput
+                );
+                nextOpened = await this.sendWithRetry(
+                    (attemptSignal) =>
+                        this.openCandidateStream({
+                            candidate: acceptedCandidate,
+                            messages: continuationMessages,
+                            systemPrompt: undefined,
+                            clientDefinitions: acceptedClientDefs,
+                            previousResponseId: responseId,
+                            final: nextMode === 'final',
+                            attemptSignal,
+                        }),
                     retryOptions
-                ),
+                );
+            },
+            rawResponseOf: (round, roundCount) => (roundCount === 1 ? round.response : undefined),
+            buildAgentStats: (tally) => stats.build(tally.snapshot(), tally.calls()),
         });
     }
 
-    /** The turn's client tools; null without definitions or when traits forbid client tools */
     private clientToolsOf({ tools }: PlatformConfig, capabilities: ModelCapabilities): TurnTools | null {
         if (!tools || tools.definitions.length === 0 || capabilities.supportsClientTools !== true) {
             return null;
@@ -194,121 +261,55 @@ export class GrokPlatform extends BasePlatform {
         return tools;
     }
 
-    private transformToResponsesInput(
-        messages: UnifiedMessage[],
-        systemPrompt?: string
-    ): EasyInputMessage[] {
-        const input: EasyInputMessage[] = [];
-
-        if (systemPrompt) {
-            input.push({
-                type: 'message',
-                role: 'system',
-                content: systemPrompt,
-            });
-        }
-
-        for (const message of messages) {
-            if (message.role === 'system') {
-                continue;
-            }
-
-            if (message.role === 'assistant') {
-                const assistantText = message.content
-                    .map((part) => (part.type === 'text' ? (part.text ?? '') : '[assistant image]'))
-                    .join('\n');
-
-                input.push({
-                    type: 'message',
-                    role: 'assistant',
-                    content: assistantText,
-                });
-                continue;
-            }
-
-            const content: ResponseInputMessageContentList = message.content.map((part) =>
-                this.transformToResponseInputPart(part)
-            );
-
-            input.push({
-                type: 'message',
-                role: 'user',
-                content,
-            });
-        }
-
-        return input;
-    }
-
-    private transformToResponseInputPart(
-        part: UnifiedContentPart
-    ): ResponseInputMessageContentList[number] {
-        if (part.type === 'text') {
-            return {
-                type: 'input_text',
-                text: part.text ?? '',
-            };
-        }
-
-        if (part.type === 'media') {
-            // Grok Responses input can't carry inline audio/video; use text placeholder
-            return {
-                type: 'input_text',
-                text: `[media: ${part.mimeType ?? 'file'}]`,
-            };
-        }
-
-        const mimeType = toVisionImageMimeType(part.mimeType);
-        if (!mimeType) {
-            return {
-                type: 'input_text',
-                text: `[image omitted: unsupported type ${part.mimeType ?? 'unknown'}]`,
-            };
-        }
-        return {
-            type: 'input_image',
-            detail: 'auto',
-            image_url: `data:${mimeType};base64,${part.imageData ?? ''}`,
-        };
-    }
-
-    /** One request of a sendWithRetry attempt, aborted with that attempt */
-    private async createResponseStream(
-        request: GrokResponseRequest,
-        attemptSignal: AbortSignal
-    ): Promise<Stream<ResponseStreamEvent>> {
-        // The xAI-only fields (search tool flags, max_turns) are unknown to the SDK type
-        const stream = await this.client.responses.create(
-            request as unknown as ResponseCreateParamsStreaming,
-            attemptRequestOptions(attemptSignal)
+    private openCandidateStream(params: {
+        readonly candidate: GrokCandidate;
+        readonly messages: readonly ModelMessage[];
+        readonly systemPrompt: string | undefined;
+        readonly clientDefinitions: readonly ToolDefinition[];
+        readonly previousResponseId: string | undefined;
+        readonly final: boolean;
+        readonly attemptSignal: AbortSignal;
+    }): Promise<OpenedAiSdkStream> {
+        const { candidate, messages, systemPrompt, clientDefinitions, previousResponseId, final, attemptSignal } = params;
+        const tools = buildGrokTools(
+            this.provider,
+            candidate.searchTools,
+            candidate.includeClientTools ? clientDefinitions : []
         );
-        return stream;
+        const xaiOptions = {
+            parallelToolCalls: candidate.parallelToolCalls,
+            ...(candidate.reasoningEffort !== undefined ? { reasoningEffort: candidate.reasoningEffort } : {}),
+            ...(candidate.maxTurns !== undefined ? { maxTurns: candidate.maxTurns } : {}),
+            ...(previousResponseId !== undefined ? { previousResponseId } : {}),
+        };
+        const result = streamText({
+            model: this.provider.responses(candidate.model),
+            ...(systemPrompt ? { system: systemPrompt } : {}),
+            messages: [...messages],
+            tools,
+            ...(final ? { toolChoice: 'none' as const } : {}),
+            providerOptions: { xai: xaiOptions },
+            maxRetries: 0,
+            abortSignal: attemptSignal,
+            includeRawChunks: true,
+            onError: () => undefined,
+        });
+        return openAiSdkStream(result);
     }
 
-    /**
-     * Round 1 walks the candidates until xAI accepts one. The accepted one is
-     * returned with its stream: every later round of the reply reuses it.
-     *
-     * A 400 that blames the effort is not the generic "less feature-rich
-     * tool configuration" fallback: it downgrades the effort once for the
-     * whole reply and retries the same candidate, so the tools stay as they
-     * are. Every other 400 keeps the candidate walk.
-     *
-     * The whole walk is one sendWithRetry attempt: its signal ends whichever
-     * candidate is out when the attempt runs out of time. An attempt after
-     * one that downgraded the effort walks the downgraded candidates: the
-     * rejected effort would come back, and the walk would drop tools for it.
-     */
     private async openFirstRound(
-        candidates: readonly GrokResponseRequest[],
-        wantsFunctionTools: boolean,
+        candidates: readonly GrokCandidate[],
+        messages: readonly ModelMessage[],
+        systemPrompt: string | undefined,
+        clientDefinitions: readonly ToolDefinition[],
         attemptSignal: AbortSignal,
         thinking: EffortWire | null,
         supportedEfforts: readonly string[],
         usageSink: UsageSink | undefined
     ): Promise<FirstRound> {
+        const wantsFunctionTools = clientDefinitions.length > 0;
         let lastError: unknown;
-        let attempts: readonly GrokResponseRequest[] =
+        let attempts: readonly GrokCandidate[] =
             thinking !== null && thinking.degraded
                 ? downgradedCandidates(candidates, thinking, supportedEfforts)
                 : candidates;
@@ -317,36 +318,43 @@ export class GrokPlatform extends BasePlatform {
             const candidate = attempts[index];
             if (candidate === undefined) continue;
             try {
-                const stream = await this.createResponseStream(candidate, attemptSignal);
-                if (wantsFunctionTools && functionToolNames(candidate.tools).length === 0) {
+                const opened = await this.openCandidateStream({
+                    candidate,
+                    messages,
+                    systemPrompt,
+                    clientDefinitions,
+                    previousResponseId: undefined,
+                    final: false,
+                    attemptSignal,
+                });
+                if (wantsFunctionTools && !candidate.includeClientTools) {
                     console.error('[grok] Every candidate with client tools was rejected, answering without them:', {
                         message: errorMessageOf(lastError),
                     });
                     usageSink?.noteCapabilityEvent({ kind: 'tools_rejected' });
                 }
-                return { stream, request: candidate };
+                return { opened, candidate };
             } catch (error) {
                 lastError = error;
                 if (
                     thinking !== null &&
                     !thinking.degraded &&
-                    candidate.reasoning !== undefined &&
+                    candidate.reasoningEffort !== undefined &&
                     isParamRejection(error, EFFORT_REJECTION)
                 ) {
                     thinking.degraded = true;
-                    const model = candidate.model ?? 'unknown';
-                    const fallbackReasoning = grokReasoningForWire(model, thinking, supportedEfforts);
+                    const fallbackEffort = grokReasoningForWire(candidate.model, thinking, supportedEfforts);
                     logEffortFallback(
                         'grok',
-                        model,
-                        candidate.reasoning.effort,
-                        fallbackReasoning?.effort ?? 'the vendor default',
+                        candidate.model,
+                        candidate.reasoningEffort,
+                        fallbackEffort ?? 'the vendor default',
                         error
                     );
                     usageSink?.noteCapabilityEvent({
                         kind: 'effort_rejected',
-                        effort: candidate.reasoning.effort,
-                        fallback: fallbackReasoning?.effort ?? null,
+                        effort: candidate.reasoningEffort,
+                        fallback: fallbackEffort ?? null,
                     });
                     attempts = downgradedCandidates(candidates, thinking, supportedEfforts);
                     index -= 1;
@@ -358,9 +366,9 @@ export class GrokPlatform extends BasePlatform {
 
                 console.warn('[grok] Falling back to a less feature-rich tool configuration:', {
                     message: errorMessageOf(error),
-                    tools: describeTools(candidate.tools),
-                    hasReasoning: Boolean(candidate.reasoning),
-                    maxTurns: candidate.max_turns,
+                    tools: describeGrokCandidateTools(candidate, clientDefinitions),
+                    hasReasoning: Boolean(candidate.reasoningEffort),
+                    maxTurns: candidate.maxTurns,
                 });
             }
         }

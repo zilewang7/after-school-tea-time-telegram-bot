@@ -535,11 +535,14 @@ const cases = [
                 'Gemini: the image rides functionResponse.parts, the text stays in response.output'
             );
 
-            const claudeBlocks = anthropic.toToolResultBlocks([executed]);
-            const claudeContent = claudeBlocks[0]?.content;
+            const claudeMsg = anthropic.buildAnthropicToolResultMessage([executed]);
+            const claudePart = claudeMsg.content[0];
             expect(
-                Array.isArray(claudeContent) && claudeContent.length === 2 && claudeContent[1]?.type === 'image',
-                'Claude: tool_result carries a text block and an image block'
+                claudePart?.type === 'tool-result' &&
+                    claudePart.output.type === 'content' &&
+                    claudePart.output.value.length === 2 &&
+                    claudePart.output.value[1]?.type === 'image-data',
+                'Claude: tool_result carries a text block and an image-data block'
             );
 
             const openaiMessages = openai.buildToolRoundMessages('好的', [executed]);
@@ -563,8 +566,11 @@ const cases = [
             });
             expect(chatTurnBlind.every((message) => message.role !== 'user'), 'a blind model gets no image message');
 
-            const grokInput = grok.buildModelImagesInput([executed]);
-            expect(grokInput.length === 1, 'Grok: one input item for the images');
+            const grokContinuation = grok.buildGrokContinuationMessages([call], [executed], true);
+            expect(
+                grokContinuation.length === 2 && grokContinuation[1]?.role === 'user',
+                'Grok: continuation carries tool result plus one user image message'
+            );
         },
     },
     {
