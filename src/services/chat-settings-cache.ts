@@ -98,7 +98,7 @@ const readAllSettings = async (): Promise<void> => {
 };
 
 /**
- * Load both tables into memory. Call once after dbReady, before the bot takes
+ * Load both tables into memory. Call once after initDatabase(), before the bot takes
  * updates; concurrent calls share one load.
  */
 export const loadChatSettingsCache = (): Promise<void> => {

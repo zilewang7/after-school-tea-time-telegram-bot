@@ -315,7 +315,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 `the old row reads as the model's, without note or creator (got ${JSON.stringify(old)})`
             );
 
-            // A restart: migrations, then sync, as dbReady runs them
+            // A restart: migrations, then sync, as initDatabase() runs them
             await runSchemaMigrations();
             await sequelize.sync();
             expect((await columnsOf('harness_issues')).size === before.size + 3, 'still exactly three more columns');

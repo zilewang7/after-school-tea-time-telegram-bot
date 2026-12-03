@@ -249,9 +249,7 @@ const createOfflineDb = async (): Promise<OfflineDb> => {
     };
     const { putCachedMedia } = await import('../../src/services/media-cache-service.js');
 
-    // db/index.ts starts the schema sync at import time; a second sync would
-    // race it (SQLITE_BUSY), so wait for that one instead of starting another.
-    await dbIndex.dbReady;
+    await dbIndex.initDatabase();
 
     return { Message, queries, saveMessage: dbIndex.saveMessage, putCachedMedia };
 };

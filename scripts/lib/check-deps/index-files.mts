@@ -6,7 +6,6 @@ import { lineOf } from './parse-source.mts';
 /** index files allowed to hold code, with the reason */
 const INDEX_FILES_WITH_CODE: ReadonlyMap<string, string> = new Map([
     ['src/index.ts', 'the entry point of the bot: it has to start everything'],
-    ['src/db/index.ts', 'the db facade: starts the schema sync (dbReady) and holds the message save and lookup queries'],
 ]);
 
 export const isIndexFile = (path: string): boolean => /^index\.tsx?$/.test(posix.basename(path));

@@ -221,7 +221,7 @@ results.push(
 );
 
 results.push(
-    await runCase('index files may only re-export, except the two listed ones', () => {
+    await runCase('index files may only re-export, except src/index.ts', () => {
         const findings = analyzeSources(
             sourcesOf({
                 'src/services/index.ts': `import { a } from './a.js';\nexport { a };\nexport * from './b.js';\nexport type { B } from './b.js';\n;\n`,
@@ -231,10 +231,13 @@ results.push(
                 'src/telegram/x.ts': `export const x = 1;\n`,
                 'webapp/src/components/index.tsx': `export const Panel = (): null => null;\n`,
                 'src/index.ts': `import { a } from './services/index.js';\nconsole.log(a);\n`,
-                'src/db/index.ts': `export const dbReady = Promise.resolve();\n`,
+                'src/db/index.ts': `export const init = (): void => {};\n`,
             }),
         );
-        expect([...findings.indexFileCode.keys()].sort().join('|') === 'src/telegram/index.ts|webapp/src/components/index.tsx', 'the two index files with code');
+        expect(
+            [...findings.indexFileCode.keys()].sort().join('|') === 'src/db/index.ts|src/telegram/index.ts|webapp/src/components/index.tsx',
+            'all three non-entry index files with code are reported',
+        );
         expect(findings.indexFileCode.get('src/telegram/index.ts')?.join(',') === '3,4', 'one line per statement that is not a re-export');
         const newViolations = findNewViolations(findings, EMPTY_BASELINE);
         const telegram = newViolations.find((violation) => violation.path === 'src/telegram/index.ts');

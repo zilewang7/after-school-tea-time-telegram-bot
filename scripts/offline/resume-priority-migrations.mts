@@ -131,7 +131,7 @@ const appliedMigrations = async (): Promise<string[]> => {
 const hasEvery = (columns: readonly string[], wanted: readonly string[]): boolean =>
     wanted.every((column) => columns.includes(column));
 
-/** Startup as dbReady runs it: migrations first, then a plain sync */
+/** Startup as initDatabase() runs it: migrations first, then a plain sync */
 const startUp = async (): Promise<void> => {
     await runSchemaMigrations();
     await sequelize.sync();

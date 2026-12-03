@@ -7,7 +7,7 @@ import { cmdLoad } from './cmd/index.js';
 import { replyLoad } from './reply/index.js';
 import { autoClear, autoSave, autoUpdate, stopAutoClear } from './ingest/index.js';
 import { autoReaction } from './db/message-reaction-save.js';
-import { dbReady } from './db/index.js';
+import { initDatabase } from './db/index.js';
 import { sweepExpiredJailbreakSessions } from './services/jailbreak-session-service.js';
 import { closeDatabase } from './db/config.js';
 import { settledWithin } from './shared/settled-within.js';
@@ -174,7 +174,7 @@ process.once('SIGINT', () => void shutdown('SIGINT'));
 async function main() {
     // Wait for additive schema creation before taking updates. Startup never
     // alters the multi-GB message table; writes still must not race DDL.
-    await dbReady;
+    await initDatabase();
     console.log('[db] Schema ready');
     // Unconditional wiring (independent of WEBAPP_PORT) so version switches
     // keep creating SQLite share rows for group widget links.

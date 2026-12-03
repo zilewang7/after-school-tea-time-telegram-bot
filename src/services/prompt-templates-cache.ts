@@ -63,7 +63,7 @@ const readAllTemplates = async (): Promise<void> => {
 };
 
 /**
- * Load the table into memory. Call once after dbReady, before the bot takes
+ * Load the table into memory. Call once after initDatabase(), before the bot takes
  * updates; concurrent calls share one load.
  */
 export const loadPromptTemplatesCache = (): Promise<void> => {
