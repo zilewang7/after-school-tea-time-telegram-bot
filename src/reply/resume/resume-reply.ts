@@ -18,13 +18,11 @@ import {
     logReplyTraits,
     openCodeGoSessionId,
     resolveRuntimeTraits,
-    sendMessage,
 } from '../../ai/index.js';
 import { getMessage } from '../../db/index.js';
 import type { BotMessageSession } from '../../services/bot-message-service.js';
 import { startRetry } from '../../services/index.js';
 import {
-    markRequestStarted,
     recordContextSize,
     recordImageGeneration,
     recordResumedRounds,
@@ -34,13 +32,12 @@ import {
 import { to } from '../../shared/result.js';
 import { setContextNumbering } from '../../state.js';
 import { resolveContextRoot } from '../context-root.js';
+import { runStreamedAttempt } from '../execute-reply-turn.js';
 import { priorityRequestOf } from '../priority-request.js';
 import { thinkingRequestOf } from '../thinking-request.js';
 import {
     createChatContextForRetry,
     handleResponseError,
-    processStream,
-    sendFinalResponse,
     type ChatContext,
 } from '../response-handler.js';
 import { buildReplyToolContext, createReplyTools } from '../tools/index.js';
@@ -132,9 +129,9 @@ const continueFromCheckpoint = async (
     recordThinkingEffort(session.metrics, thinking.facts);
     setCatalogVersion(session.metrics, traits.catalogVersion);
 
-    markRequestStarted(session.metrics);
-    const [streamErr, stream] = await to(
-        sendMessage([], {
+    await runStreamedAttempt(chatContext, {
+        messages: [],
+        config: {
             model,
             // Checked equal to what this click would build
             systemPrompt: entry.request.systemPrompt,
@@ -147,25 +144,9 @@ const continueFromCheckpoint = async (
             traits,
             ...priorityRequestOf(plan.settings.geminiPriority),
             ...thinking.platform,
-        })
-    );
-    if (streamErr) {
-        console.error('[resume] Failed to send message:', streamErr);
-        await handleResponseError(chatContext, streamErr);
-        return;
-    }
-
-    const [processErr, response] = await to(processStream(stream, chatContext));
-    if (processErr) {
-        console.error('[resume] Failed to process stream:', processErr);
-        await handleResponseError(chatContext, processErr);
-        return;
-    }
-
-    const [sendErr] = await to(sendFinalResponse(chatContext, response));
-    if (sendErr) {
-        console.error('[resume] Failed to send final response:', sendErr);
-    }
+        },
+        logTag: 'resume',
+    });
 };
 
 /** startRetry, with the checkpoint put back when no new session came of it */

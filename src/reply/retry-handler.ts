@@ -11,33 +11,12 @@ import { getMessage, getBotResponse } from '../db/index.js';
 import type { CommandType } from '../db/index.js';
 import { collectReferenceImages } from './commands/reference-images.js';
 import { startRetry } from '../services/index.js';
-import {
-    sendMessage,
-    buildStaticSystemPrompt,
-    capabilitiesOf,
-    logReplyTraits,
-    resolveRuntimeTraits,
-    isOpenCodeGoModel,
-    openCodeGoSessionId,
-} from '../ai/index.js';
-import { buildContext, buildContextFromParts } from './context-builder.js';
-import { appendWorkspaceTailForReply } from './workspace/workspace-tail.js';
-import { chatTitleOf } from '../telegram/chat-title.js';
-import { jailbreakPolicyText, readJailbreakSession } from '../services/jailbreak-session-service.js';
-import { resolveContextRoot } from './context-root.js';
-import { buildReplyToolContext, createReplyTools } from './tools/index.js';
-import { snapshotReplySettings } from '../services/chat-settings-service.js';
-import { resolveReplyAddendum } from '../services/prompt-templates-service.js';
-import { refuseImageChatModel } from './image-model-refusal.js';
-import { buildStaticPromptOptions } from './static-prompt-options.js';
-import { countCodePoints } from '../shared/code-points.js';
+import { sendMessage } from '../ai/index.js';
+import { buildContextFromParts } from './context-builder.js';
 import { to } from '../shared/result.js';
 import {
     markRequestStarted,
-    recordContextSize,
-    recordImageGeneration,
     recordReferenceImages,
-    recordThinkingEffort,
     setCatalogVersion,
 } from '../services/reply-metrics-draft.js';
 import {
@@ -48,11 +27,7 @@ import {
 } from './response-handler.js';
 import type { UnifiedContentPart } from '../ai/types.js';
 import { runPicgrokGeneration } from './commands/picgrok-handler.js';
-import { checkpointSinkFor } from './resume/keep-checkpoint.js';
-import { captureResumeFacts } from './resume/resume-facts.js';
-import { getContextNumbering } from '../state.js';
-import { priorityRequestOf } from './priority-request.js';
-import { thinkingRequestOf } from './thinking-request.js';
+import { executeReplyTurn } from './execute-reply-turn.js';
 
 /**
  * Handle retry for a bot response
@@ -324,185 +299,12 @@ const handleChatRetry = async (
 ): Promise<void> => {
     if (!botResponse || !ctx.chat) return;
 
-    const chatId = ctx.chat.id;
-
-    // The chat's settings at the moment retry was pressed; the model the
-    // original version used is never carried over.
-    const settings = snapshotReplySettings(chatId);
-    // A retry inside a `/jb` tree keeps that tree's policy and model override
-    const rootId = await resolveContextRoot(chatId, botResponse.userMessageId);
-    const jbSession = await readJailbreakSession(chatId, rootId);
-    const jbPolicy = jbSession === null ? null : await jailbreakPolicyText(jbSession);
-    const model =
-        jbSession?.model !== null && jbSession?.model !== undefined && jbPolicy !== null
-            ? jbSession.model
-            : settings.model;
-    const addendum = await resolveReplyAddendum(
-        chatId,
-        {
-            custom: settings.promptAddendum,
-            templateIds: settings.promptTemplateIds,
-            auto: settings.promptTemplatesAuto,
+    await executeReplyTurn({
+        ctx,
+        logTag: 'retry-handler',
+        mode: {
+            kind: 'retry',
+            botResponse,
         },
-        model
-    );
-    if (addendum.applied.length > 0) {
-        console.log(
-            `[retry-handler] addendum templates: ${addendum.applied.map((template) => template.name).join(', ')} (chat ${chatId}, model ${model})`
-        );
-    }
-    const traits = resolveRuntimeTraits(model);
-    // Before the retry session: the reply and its buttons stay as they are
-    if (await refuseImageChatModel(ctx, model, traits)) return;
-    logReplyTraits(traits);
-    const capabilities = capabilitiesOf(traits);
-
-    // Start retry session
-    const session = await startRetry(ctx, botResponse.messageId, { model });
-    if (!session) {
-        console.error('[retry-handler] Failed to create retry session');
-        return;
-    }
-
-    // Create chat context for retry (reuses same flow as normal messages)
-    const chatContext = createChatContextForRetry(ctx, session, 'chat', { richReplies: settings.richReplies });
-
-    // Get original user message
-    const [msgErr, userMessage] = await to(getMessage(chatId, botResponse.userMessageId));
-    if (msgErr || !userMessage) {
-        console.error('[retry-handler] Failed to get user message:', msgErr);
-        await handleResponseError(chatContext, msgErr ?? new Error('Original user message not found'));
-        return;
-    }
-
-    // Build AI context (exclude current bot response since we're retrying it)
-    const [ctxErr, builtContext] = await to(buildContext(userMessage, {
-        capabilities,
-        model,
-        chatTitle: chatTitleOf(ctx.chat),
-        chatAddendum: addendum.text,
-        excludeMessageIds: [botResponse.messageId], // Exclude the bot response we're retrying
-    }));
-    if (ctxErr || !builtContext) {
-        console.error('[retry-handler] Failed to build context:', ctxErr);
-        await handleResponseError(chatContext, ctxErr ?? new Error('Failed to build context'));
-        return;
-    }
-    const builtAt = Date.now();
-    const { messages: chatContents, contextIndex } = builtContext;
-    recordContextSize(session.metrics, contextIndex);
-
-    // Argon rides the OpenCode Go subscription: reuse the same session id the
-    // original turn used, so a retry stays inside the same upstream session.
-    const openCodeGoSession = isOpenCodeGoModel(model)
-        ? openCodeGoSessionId(chatId, await resolveContextRoot(chatId, botResponse.userMessageId))
-        : null;
-
-    // The context still answers the original message's author; the tier (and
-    // therefore the model and tool set) is the one who pressed retry
-    const signal = session.streamController.signal;
-    const { tools, availability, workspaceState, toolState, availableSkills } = createReplyTools(
-        model,
-        buildReplyToolContext({
-            chat: ctx.chat,
-            triggerMessage: userMessage,
-            contextIndex,
-            conversationRootIds: builtContext.conversationRootIds,
-            signal,
-            api: ctx.api,
-            // A picture drawn inside this retried reply is billed to this attempt
-            recordImageGeneration: (imageModel, usage) =>
-                recordImageGeneration(session.metrics, imageModel, usage),
-        }),
-        settings.toolOverrides,
-        undefined,
-        capabilities
-    );
-    // Picture references and context numbers resolve as in the first answer
-    chatContext.mediaState = toolState.media;
-    chatContext.contextIndex = contextIndex;
-    // Same volatile tail as the first answer: the panel and a retry must
-    // send the same skill catalog, manifest and rich-reply notes.
-    const tail = await appendWorkspaceTailForReply({
-        messages: chatContents,
-        triggerTurnIndex: builtContext.triggerTurnIndex,
-        workspaceState,
-        conversationRootIds: builtContext.conversationRootIds,
-        contextIndex,
-        enabled: availability.workspace,
-        handoff: availability.handoff,
-        fileTools: availability.file,
-        widgetTools: availability.widget,
-        richInlineImages: settings.richReplies === true && availability.sendImage,
-        richReplies: settings.richReplies,
-        availableSkills,
     });
-
-    const staticPrompt = buildStaticSystemPrompt(model, buildStaticPromptOptions(availability), capabilities);
-    const systemPrompt = jbPolicy === null ? staticPrompt : `${jbPolicy}\n\n${staticPrompt}`;
-    console.log(
-        `[prompt] model=${model} head=${countCodePoints(systemPrompt)} ` +
-            `legend=${builtContext.legendChars} catalog=${tail.catalogChars} ` +
-            `tools=${countCodePoints(JSON.stringify(tools.definitions))}`
-    );
-    // The retry sends the chat's current thinking level against the model it reuses
-    const thinking = thinkingRequestOf(model, settings.thinkingEffort, traits);
-    // A retry starts from nothing, so it keeps its own checkpoints like a first answer
-    chatContext.resumeFacts = captureResumeFacts({
-        model,
-        systemPrompt,
-        tools,
-        toolState,
-        contextIndex,
-        // A continued reply renders its `#N` links with the same numbering
-        numbering: getContextNumbering(chatId, botResponse.userMessageId),
-        conversationRootIds: builtContext.conversationRootIds,
-        promptAddendum: addendum.text,
-        promptAddendumCustom: settings.promptAddendum,
-        promptTemplateIds: settings.promptTemplateIds,
-        promptTemplatesAuto: settings.promptTemplatesAuto,
-        thinkingEffort: settings.thinkingEffort,
-        thinkingEffortSent: thinking.facts.sent,
-        traits,
-        builtAt,
-    });
-
-    recordThinkingEffort(session.metrics, thinking.facts);
-    setCatalogVersion(session.metrics, traits.catalogVersion);
-
-    // Send to AI
-    markRequestStarted(session.metrics);
-    const [streamErr, stream] = await to(
-        sendMessage(chatContents, {
-            model,
-            systemPrompt,
-            ...(openCodeGoSession ? { sessionId: openCodeGoSession } : {}),
-            signal,
-            tools,
-            usageSink: session.metrics.usage,
-            checkpointSink: checkpointSinkFor(chatContext),
-            traits,
-            ...priorityRequestOf(settings.geminiPriority),
-            ...thinking.platform,
-        })
-    );
-    if (streamErr) {
-        console.error('[retry-handler] Failed to send message:', streamErr);
-        await handleResponseError(chatContext, streamErr);
-        return;
-    }
-
-    // Process stream (same as normal flow)
-    const [processErr, response] = await to(processStream(stream, chatContext));
-    if (processErr) {
-        console.error('[retry-handler] Failed to process stream:', processErr);
-        await handleResponseError(chatContext, processErr);
-        return;
-    }
-
-    // Send final response (same as normal flow)
-    const [sendErr] = await to(sendFinalResponse(chatContext, response));
-    if (sendErr) {
-        console.error('[retry-handler] Failed to send final response:', sendErr);
-    }
 };

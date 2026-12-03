@@ -3,7 +3,6 @@
  * Handles incoming messages and coordinates AI responses
  */
 import type { Bot, Context } from 'grammy';
-import { countCodePoints } from '../shared/code-points.js';
 import { to, isErr } from '../shared/result.js';
 import { getMessage, rewriteMessageText } from '../db/index.js';
 import {
@@ -12,16 +11,6 @@ import {
 } from '../db/queries/context-queries.js';
 import { getRepliesHistory } from '../services/context-history-service.js';
 import {
-    sendMessage,
-    buildStaticSystemPrompt,
-    capabilitiesOf,
-    logReplyTraits,
-    resolveRuntimeTraits,
-    isOpenCodeGoModel,
-    openCodeGoSessionId,
-} from '../ai/index.js';
-import {
-    getContextNumbering,
     getMediaGroupIdTemp,
     isAsyncFileSavePending,
     isAsyncPreviewPending,
@@ -31,17 +20,9 @@ import {
 import { getFailedCustomEmojiAttachments } from '../db/queries/message-attachment-queries.js';
 import { checkIfMentioned, isGroupChat } from '../util.js';
 import { saveMessageLinks } from '../db/queries/context-queries.js';
-import { buildContext } from './context-builder.js';
-import { appendWorkspaceTailForReply } from './workspace/workspace-tail.js';
 import { resolveContextRoot } from './context-root.js';
+import { executeReplyTurn } from './execute-reply-turn.js';
 import { submitToMentionBatch } from './mention-batcher.js';
-import { buildReplyToolContext, createReplyTools } from './tools/index.js';
-import {
-    createChatContext,
-    processStream,
-    sendFinalResponse,
-    handleResponseError,
-} from './response-handler.js';
 import { handlePicbananaCommand, checkPicbananaCommand } from './commands/picbanana-handler.js';
 import { handlePicgptCommand, checkPicgptCommand } from './commands/picgpt-handler.js';
 import { handlePicgrokCommand, checkPicgrokCommand } from './commands/picgrok-handler.js';
@@ -54,30 +35,12 @@ import { isChatCommandText } from './commands/chat-command-parser.js';
 import { isJbCommandText, parseJbCommand, resolveJbPolicyTemplate, type JbCommand } from './commands/jb-command.js';
 import {
     clearJailbreakSession,
-    jailbreakPolicyText,
     listJailbreakSessions,
-    readJailbreakSession,
     registerJailbreakSession,
 } from '../services/jailbreak-session-service.js';
 import { findCatalogRow } from '../services/model-catalog-service.js';
-import { chatTitleOf } from '../telegram/chat-title.js';
-import { snapshotReplySettings } from '../services/chat-settings-service.js';
-import { resolveReplyAddendum } from '../services/prompt-templates-service.js';
-import { buildStaticPromptOptions } from './static-prompt-options.js';
 import { formatMediaFailureForUser, isFailedMediaHint } from './media-hint.js';
-import { refuseImageChatModel } from './image-model-refusal.js';
 import { stopIfChatPaused } from './chat-pause.js';
-import {
-    markRequestStarted,
-    recordContextSize,
-    recordImageGeneration,
-    recordThinkingEffort,
-    setCatalogVersion,
-} from '../services/reply-metrics-draft.js';
-import { checkpointSinkFor } from './resume/keep-checkpoint.js';
-import { captureResumeFacts } from './resume/resume-facts.js';
-import { priorityRequestOf } from './priority-request.js';
-import { thinkingRequestOf } from './thinking-request.js';
 
 /** A `/chat <link>` splice only gets a reaction back, never a message */
 const acknowledgeSilently = async (ctx: Context): Promise<void> => {
@@ -337,212 +300,29 @@ export const handleReply = async (
     // Skip duplicate media group messages (any media type, not just photos)
     if (shouldSkipMessage(ctx)) return;
 
-    const chatId = ctx.chat.id;
     const userMessageId = ctx.message.message_id;
-    // Taken once: a settings change during the media wait or the stream only
-    // affects later replies.
-    const settings = snapshotReplySettings(chatId);
-    // The reply tree this turn belongs to; a `/jb` root makes the tree run under
-    // its policy (design 2026-1128-0045).
-    const rootId = await resolveContextRoot(chatId, userMessageId);
-    const jbSession = await readJailbreakSession(chatId, rootId);
-    const jbPolicy = jbSession === null ? null : await jailbreakPolicyText(jbSession);
-    const model =
-        jbSession?.model !== null && jbSession?.model !== undefined && jbPolicy !== null
-            ? jbSession.model
-            : settings.model;
-    // The addendum is frozen here with the other settings: templates can change
-    // mid-reply (and the session auto switch can pull more of them in), but this
-    // attempt keeps the combination it started with.
-    const addendum = await resolveReplyAddendum(
-        chatId,
-        {
-            custom: settings.promptAddendum,
-            templateIds: settings.promptTemplateIds,
-            auto: settings.promptTemplatesAuto,
-        },
-        model
-    );
-    if (addendum.applied.length > 0) {
-        console.log(
-            `[chat-handler] addendum templates: ${addendum.applied.map((template) => template.name).join(', ')} (chat ${chatId}, model ${model})`
-        );
-    }
-    const traits = resolveRuntimeTraits(model);
-    // Before the media wait and the placeholder: nothing about this reply starts
-    if (await refuseImageChatModel(ctx, model, traits)) return;
-    logReplyTraits(traits);
-    const capabilities = capabilitiesOf(traits);
-
-    // Resolve the context tree (reply chain + any messages /chat pulled in)
-    // to learn which media this reply depends on, then wait for any
-    // still downloading — with feedback — before the placeholder. buildContext
-    // re-walks the tree AFTER this wait so freshly-downloaded files are read.
-    const contextTree = await getRepliesHistory(chatId, userMessageId, { excludeSelf: false });
-    await awaitMediaWithFeedback(
+    await executeReplyTurn({
         ctx,
-        await collectContextMessageIds(chatId, contextTree, userMessageId),
-        // Only a model that can't see images has anything to gain from the OCR
-        { awaitOcr: !capabilities.supportsImageInput }
-    );
-
-    // Create chat context (includes processing message and typing indicator)
-    const chatContext = await createChatContext(ctx, {
-        model,
-        richReplies: settings.richReplies,
+        logTag: 'chat-handler',
+        mode: {
+            kind: 'new',
+            userMessageId,
+            ...(options?.jbPrompt === undefined ? {} : { triggerText: options.jbPrompt }),
+            beforeSession: async ({ chatId, supportsImageInput }) => {
+                // Resolve the context tree (reply chain + any messages /chat pulled in)
+                // to learn which media this reply depends on, then wait for any
+                // still downloading — with feedback — before the placeholder. buildContext
+                // re-walks the tree AFTER this wait so freshly-downloaded files are read.
+                const contextTree = await getRepliesHistory(chatId, userMessageId, { excludeSelf: false });
+                await awaitMediaWithFeedback(
+                    ctx,
+                    await collectContextMessageIds(chatId, contextTree, userMessageId),
+                    // Only a model that can't see images has anything to gain from the OCR
+                    { awaitOcr: !supportsImageInput }
+                );
+            },
+        },
     });
-    if (!chatContext) {
-        console.error('[chat-handler] Failed to create chat context');
-        return;
-    }
-
-    // Get message from database
-    const msgResult = await to(getMessage(chatId, userMessageId));
-    if (isErr(msgResult)) {
-        await handleResponseError(chatContext, msgResult[0]);
-        return;
-    }
-    const msg = msgResult[1];
-    if (!msg) {
-        await handleResponseError(chatContext, new Error('读取消息失败'));
-        return;
-    }
-
-    // Build AI context (buildContext walks the reply tree itself, post-wait, so
-    // media downloaded during the wait is now included).
-    const ctxResult = await to(buildContext(msg, {
-        capabilities,
-        model,
-        chatTitle: chatTitleOf(ctx.chat),
-        chatAddendum: addendum.text,
-        ...(options?.jbPrompt === undefined ? {} : { triggerText: options.jbPrompt }),
-    }));
-    if (isErr(ctxResult)) {
-        await handleResponseError(chatContext, ctxResult[0]);
-        return;
-    }
-    const built = ctxResult[1];
-    const builtAt = Date.now();
-    const { messages: chatContents, contextIndex } = built;
-    recordContextSize(chatContext.session.metrics, contextIndex);
-
-    // Argon rides the OpenCode Go subscription, which wants one stable session id
-    // per conversation: the reply-tree root identifies exactly that.
-    const openCodeGoSession = isOpenCodeGoModel(model)
-        ? openCodeGoSessionId(chatId, rootId)
-        : null;
-
-    const signal = chatContext.session.streamController.signal;
-    const { tools, availability, workspaceState, toolState, availableSkills } = createReplyTools(
-        model,
-        buildReplyToolContext({
-            chat: ctx.chat,
-            triggerMessage: msg,
-            contextIndex,
-            conversationRootIds: built.conversationRootIds,
-            signal,
-            api: ctx.api,
-            // A picture drawn inside this reply is billed to the same attempt
-            recordImageGeneration: (imageModel, usage) =>
-                recordImageGeneration(chatContext.session.metrics, imageModel, usage),
-        }),
-        settings.toolOverrides,
-        undefined,
-        capabilities
-    );
-    // The reply's picture references resolve through its tool state (gN/imgN/sN)
-    // and the context numbering the request just used (#N)
-    chatContext.mediaState = toolState.media;
-    chatContext.contextIndex = contextIndex;
-    // The skill catalog, workspace manifest and rich-reply notes are volatile,
-    // so they ride the trigger message after the tool snapshot is known (the
-    // static prompt stays byte-identical).
-    const tail = await appendWorkspaceTailForReply({
-        messages: chatContents,
-        triggerTurnIndex: built.triggerTurnIndex,
-        workspaceState,
-        conversationRootIds: built.conversationRootIds,
-        contextIndex,
-        enabled: availability.workspace,
-        handoff: availability.handoff,
-        fileTools: availability.file,
-        widgetTools: availability.widget,
-        // A rich reply may embed pictures; the note is volatile, like the manifest
-        richInlineImages: settings.richReplies === true && availability.sendImage,
-        richReplies: settings.richReplies,
-        availableSkills,
-    });
-
-    const staticPrompt = buildStaticSystemPrompt(model, buildStaticPromptOptions(availability), capabilities);
-    // The jailbreak policy leads the system instruction: it states the operating
-    // policy this tree runs under, and the bot's own rules follow as usual
-    const systemPrompt = jbPolicy === null ? staticPrompt : `${jbPolicy}\n\n${staticPrompt}`;
-    console.log(
-        `[prompt] model=${model} head=${countCodePoints(systemPrompt)} ` +
-            `legend=${built.legendChars} catalog=${tail.catalogChars} ` +
-            `tools=${countCodePoints(JSON.stringify(tools.definitions))}`
-    );
-    // The chat's thinking level against this attempt's model: an empty fragment
-    // for a model without data (the platform keeps its current request shape)
-    const thinking = thinkingRequestOf(model, settings.thinkingEffort, traits);
-    // Taken now, so a failure only adds the last checkpoint to keep it
-    chatContext.resumeFacts = captureResumeFacts({
-        model,
-        systemPrompt,
-        tools,
-        toolState,
-        contextIndex,
-        // A continued reply renders its `#N` links with the same numbering
-        numbering: getContextNumbering(chatId, userMessageId),
-        conversationRootIds: built.conversationRootIds,
-        promptAddendum: addendum.text,
-        promptAddendumCustom: settings.promptAddendum,
-        promptTemplateIds: settings.promptTemplateIds,
-        promptTemplatesAuto: settings.promptTemplatesAuto,
-        thinkingEffort: settings.thinkingEffort,
-        thinkingEffortSent: thinking.facts.sent,
-        traits,
-        builtAt,
-    });
-
-    recordThinkingEffort(chatContext.session.metrics, thinking.facts);
-    setCatalogVersion(chatContext.session.metrics, traits.catalogVersion);
-
-    // Send to AI and get stream
-    markRequestStarted(chatContext.session.metrics);
-    const streamResult = await to(
-        sendMessage(chatContents, {
-            model,
-            systemPrompt,
-            ...(openCodeGoSession ? { sessionId: openCodeGoSession } : {}),
-            signal,
-            tools,
-            usageSink: chatContext.session.metrics.usage,
-            checkpointSink: checkpointSinkFor(chatContext),
-            traits,
-            ...priorityRequestOf(settings.geminiPriority),
-            ...thinking.platform,
-        })
-    );
-    if (isErr(streamResult)) {
-        await handleResponseError(chatContext, streamResult[0]);
-        return;
-    }
-    const stream = streamResult[1];
-
-    // Process stream and update message
-    const processResult = await to(processStream(stream, chatContext));
-    if (isErr(processResult)) {
-        await handleResponseError(chatContext, processResult[0]);
-        return;
-    }
-    const response = processResult[1];
-
-    // Send final response
-    const sendResult = await to(sendFinalResponse(chatContext, response));
-    if (isErr(sendResult)) {
-        console.error('[chat-handler] Failed to send final response:', sendResult[0]);
-    }
 };
 
 const JB_USAGE_TEXT =
