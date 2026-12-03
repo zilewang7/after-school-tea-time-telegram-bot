@@ -7,10 +7,10 @@ import { countCodePoints } from '../shared/code-points.js';
 import { to, isErr } from '../shared/result.js';
 import { getMessage, rewriteMessageText } from '../db/index.js';
 import {
-    getRepliesHistory,
     findChildMessageIds,
     type ContextMessage,
 } from '../db/queries/context-queries.js';
+import { getRepliesHistory } from '../services/context-history-service.js';
 import {
     sendMessage,
     buildStaticSystemPrompt,

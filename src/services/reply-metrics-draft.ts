@@ -11,13 +11,15 @@ import { createUsageSink } from '../ai/usage/usage-sink.js';
 import type { RoundUsage, UsageSink } from '../ai/usage/usage-types.js';
 import type { CommandType } from '../db/botResponseDTO.js';
 import type { ImageGenerationUsage } from '../db/queries/reply-metric-rows.js';
-import type { ContextIndex } from '../reply/context-index.js';
 import {
     MAX_CAPABILITY_EVENTS_PER_ATTEMPT,
     type CapabilityEvent,
 } from '../shared/capability-event.js';
 
 export type { CapabilityEvent, ImageGenerationUsage };
+
+/** Structural view of the built context map, keeping services decoupled from reply/context-index. */
+export type ContextSizeSource = ReadonlyMap<number, { readonly imageCount: number }>;
 
 export interface ReplyMetricsDraft {
     readonly platform: PlatformType;
@@ -104,7 +106,7 @@ export const markRequestStarted = (draft: ReplyMetricsDraft): void => {
 };
 
 /** The context buildContext assembled: its messages and their pictures */
-export const recordContextSize = (draft: ReplyMetricsDraft, contextIndex: ContextIndex): void => {
+export const recordContextSize = (draft: ReplyMetricsDraft, contextIndex: ContextSizeSource): void => {
     draft.contextMessages = contextIndex.size;
     draft.contextImages = [...contextIndex.values()].reduce((sum, entry) => sum + entry.imageCount, 0);
 };

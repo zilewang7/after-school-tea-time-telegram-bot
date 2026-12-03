@@ -8,13 +8,15 @@
 import { Op } from '@sequelize/core';
 import { MessageLink } from '../db/messageLinkDTO.js';
 import {
-    findRootMessage,
-    findRootMessageIds,
     getContextMessage,
-    getRepliesHistory,
     loadContextExclusions,
     type ContextMessage,
 } from '../db/queries/context-queries.js';
+import {
+    findRootMessage,
+    findRootMessageIds,
+    getRepliesHistory,
+} from '../services/context-history-service.js';
 
 /**
  * How many replied-to messages may be pulled into the context when they are not

@@ -13,13 +13,13 @@
  */
 import type { BotResponse } from '../../db/index.js';
 import {
-    findRootMessage,
     getContextMessage,
     listBotResponsesByIds,
     listReplyHeadsSince,
     type ContextMessage,
     type ReplyHead,
 } from '../../db/queries/context-queries.js';
+import { findRootMessage } from '../../services/context-history-service.js';
 import { findTelegramUsersByIds } from '../../db/queries/user-queries.js';
 import { isBotReplyInFlight } from '../../state.js';
 import { messageSummaryTextOf } from '../../shared/message-kind-category.js';

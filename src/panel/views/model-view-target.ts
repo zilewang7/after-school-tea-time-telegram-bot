@@ -16,11 +16,11 @@
 import { findBotResponseByMessageId, getMessage } from '../../db/index.js';
 import type { Message } from '../../db/messageDTO.js';
 import {
-    findRootMessage,
     getContextMessage,
     listReplyHeadsForUserMessages,
     type ContextMessage,
 } from '../../db/queries/context-queries.js';
+import { findRootMessage } from '../../services/context-history-service.js';
 import { isBotReplyInFlight } from '../../state.js';
 import { PanelError } from '../errors.js';
 import { invalid } from '../request.js';

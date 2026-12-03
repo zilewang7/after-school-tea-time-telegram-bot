@@ -12,6 +12,16 @@ import { sequelize } from './config.js';
 export type MessageAttachmentStatus = 'pending' | 'ready' | 'failed' | 'omitted';
 export type MessageAttachmentSource = 'text' | 'caption' | 'rich_message';
 
+/** Extracted custom-emoji reference before persistence on a message revision. */
+export interface CustomEmojiOccurrence {
+  ordinal: number;
+  source: MessageAttachmentSource;
+  customEmojiId: string;
+  offsetUtf16: number | null;
+  lengthUtf16: number | null;
+  fallbackText: string;
+}
+
 /** One custom-emoji occurrence anchored to a Telegram message. */
 export class MessageAttachment extends Model<
   InferAttributes<MessageAttachment>,

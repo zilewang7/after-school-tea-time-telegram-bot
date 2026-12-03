@@ -9,12 +9,11 @@
  */
 import {
     findBotResponseInChat,
-    findRootMessage,
     getContextMessage,
-    getRepliesHistory,
     listBotResponsesByIds,
     type ContextMessage,
 } from '../../db/queries/context-queries.js';
+import { findRootMessage, getRepliesHistory } from '../../services/context-history-service.js';
 import { findChat } from '../../db/queries/panel-registry.js';
 import type { BotResponse, ResponseVersion } from '../../db/index.js';
 import {

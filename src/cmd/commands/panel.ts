@@ -2,7 +2,7 @@ import type { Bot, InlineKeyboard } from "grammy";
 import type { Chat } from "grammy/types";
 import { match } from "ts-pattern";
 import { webLoginEnabled } from "../../config/web-login.js";
-import { findConversationRootId } from "../../db/queries/context-queries.js";
+import { findConversationRootId } from "../../services/context-history-service.js";
 import { upsertChatNow } from "../../db/queries/panel-registry.js";
 import { isPanelRunning } from "../../panel/panel-state.js";
 import { encodeStartParam } from "../../shared/contracts/start-param.js";

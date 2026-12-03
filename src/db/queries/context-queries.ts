@@ -1,20 +1,19 @@
 /**
- * Context-related database queries
- * Handles both Message table (user messages) and BotResponse table (bot messages)
+ * Context-related pure database queries and DTO projections (L1).
+ * Handles both Message table (user messages) and BotResponse table (bot messages).
+ *
+ * Conversation tree orchestration with luoxu backfill lives in
+ * `src/services/context-history-service.ts`, and media-cache/multimodal part
+ * assembly lives in `src/services/context-media-service.ts`.
  */
 import { Op } from '@sequelize/core';
 import { getMessage, getBotResponse, findBotResponseByMessageId, BotResponse } from '../index.js';
-import { getCachedMedia } from '../../services/media-cache-service.js';
-import { backfillMessages, isMessageBackfillEnabled } from '../../services/message-backfill-service.js';
-import { isRecentSummonCommand } from '../../reply/commands/chat-command-parser.js';
-import { isVideoMediaHint } from '../../reply/media-hint.js';
+import { isRecentSummonCommand } from '../../shared/chat-command-parser.js';
 import { Message } from '../messageDTO.js';
 import type { StoredWidget } from '../botResponseDTO.js';
 import { MessageLink } from '../messageLinkDTO.js';
 import { listExcludedMessageIds } from './context-exclusions.js';
-import type { StoredMessageMedia } from '../messageMediaDTO.js';
 import { listMessageMedia } from './message-media-queries.js';
-import type { UnifiedContentPart } from '../../ai/types.js';
 
 const botUserName = process.env.BOT_NAME || 'Bot';
 
@@ -236,7 +235,7 @@ export const getChildMessageIds = async (
  * The stored marker of a Telegram media group's extra item: the text names the
  * first message of the album, which is the row every item replies to.
  */
-const SUB_IMAGE_TEXT_PATTERN = /sub image of \[(\w+)\]/;
+export const SUB_IMAGE_TEXT_PATTERN = /sub image of \[(\w+)\]/;
 
 /** One extra item of a Telegram media group: a row stored as `sub image of [parent]` */
 export interface SubImageMessage {
@@ -388,306 +387,21 @@ export const listContextMessagesByIds = async (
 };
 
 /**
- * Read a message, and if its row is missing, try to recover it from Telegram
- * first. A hole here truncates the whole chain above it, which is how a reply to
- * a message we failed to store ends up with no context at all.
+ * Reply parent ids (`messageId -> replyToId`) for stored Message rows in one
+ * query, used by batched root walks without loading full row bodies.
  */
-export const getContextMessageOrRecover = async (
+export const listReplyParentsByIds = async (
     chatId: number,
-    messageId: number
-): Promise<ContextMessage | null> => {
-    const stored = await getContextMessage(chatId, messageId);
-    if (stored || !isMessageBackfillEnabled()) return stored;
-
-    const recovered = await backfillMessages(chatId, [messageId]);
-    if (recovered.length === 0) return null;
-    return getContextMessage(chatId, messageId);
-};
-
-/** How a reply chain is read */
-export interface RootLookupOptions {
-    /**
-     * false: a missing row is a dead end, never backfilled from luoxu (the
-     * panel reads trees without writing). Default true.
-     */
-    recover?: boolean;
-    /**
-     * Rows already read, by message id, shared across several lookups of one
-     * batch (the panel's conversation list climbs many chains of one chat, a
-     * reply's context resolution reuses the context's own rows). A cached null
-     * means "no row" for the rest of the batch.
-     */
-    cache?: Map<number, ContextMessage | null>;
-}
-
-/** getContextMessage through the batch cache, when there is one */
-const readChainLink = async (
-    chatId: number,
-    messageId: number,
-    cache: Map<number, ContextMessage | null> | undefined
-): Promise<ContextMessage | null> => {
-    if (cache === undefined) return getContextMessage(chatId, messageId);
-    const known = cache.get(messageId);
-    if (known !== undefined) return known;
-    const read = await getContextMessage(chatId, messageId);
-    cache.set(messageId, read);
-    return read;
-};
-
-/**
- * Find the root message of a reply chain
- */
-export const findRootMessage = async (
-    chatId: number,
-    messageId: number,
-    options: RootLookupOptions = {}
-): Promise<ContextMessage | null> => {
-    const recover = options.recover ?? true;
-    let currentMessage: ContextMessage | null = null;
-
-    const findRoot = async (msgId: number): Promise<ContextMessage | null> => {
-        let msg = await readChainLink(chatId, msgId, options.cache);
-        // Only the ids the chain points at are recovered: a reply target is
-        // known to exist, so a missing row is a hole worth repairing. The
-        // message the caller asked for was already read or recovered by it.
-        if (msg === null && msgId !== messageId && recover) {
-            msg = await getContextMessageOrRecover(chatId, msgId);
-            if (msg !== null && options.cache !== undefined) options.cache.set(msgId, msg);
-        }
-
-        if (msg?.replyToId) {
-            currentMessage = msg;
-            return findRoot(msg.replyToId);
-        }
-
-        return msg ?? currentMessage;
-    };
-
-    return findRoot(messageId);
-};
-
-/**
- * The conversation root behind a message a member replied to: what `/panel`
- * deep-links to. A bot reply (any version, continuation ids included) is
- * normalised to the user message it answered; otherwise the message itself is
- * the anchor. A message that is not stored, a bot notice (a row without a
- * BotResponse is not a conversation message) and a root that is a command
- * message have no conversation.
- */
-export const findConversationRootId = async (chatId: number, messageId: number): Promise<number | null> => {
-    const botReply = await findBotResponseByMessageId(chatId, messageId);
-    const anchors: number[] = [];
-    if (botReply !== null) {
-        anchors.push(botReply.userMessageId, botReply.messageId);
-    } else {
-        const replied = await getContextMessage(chatId, messageId);
-        if (replied === null || replied.fromBotSelf) return null;
-        anchors.push(messageId);
-    }
-
-    for (const anchor of anchors) {
-        if (!Number.isSafeInteger(anchor) || anchor < 1) continue;
-        const root = await findRootMessage(chatId, anchor, { recover: false });
-        if (root === null) continue;
-        // A command message (a lone /panel, /help row) is not a conversation
-        const isCommand = root.chatCommand !== null || (root.text ?? '').startsWith('/');
-        return isCommand ? null : root.messageId;
-    }
-    return null;
-};
-
-/** Ids one root-walk query may carry; keeps the IN list well under SQLite's cap */
-const ROOT_WALK_BATCH = 200;
-
-export interface FindRootMessageIdsOptions {
-    /**
-     * false: a row the Message table does not hold is a dead end, never
-     * backfilled (the panel reads without writing). Default true.
-     */
-    recover?: boolean;
-}
-
-/**
- * Root message id of each of `messageIds`, in batched reads: one query per
- * level of the deepest chain instead of one walk per message. `/chat r` and
- * `/chat N` link up to 100 messages, and resolving each chain separately would
- * cost a round trip per hop.
- *
- * A reply chain may pass through ids the Message table does not hold: a bot
- * reply's continuation chunk lives only in BotResponse, and a hole may be
- * backfillable. Such ids are read one by one through getContextMessage (which
- * knows both tables), so the walk lands on the real root instead of stopping
- * one hop early. A missing row that still cannot be resolved ends its chain
- * there — the same degradation as `findRootMessage`.
- *
- * `known` holds rows the caller already has (the context's own messages), which
- * are not read again. The result has one entry per requested id that exists;
- * ancestors walked on the way are memoized internally but not returned, and an
- * id with no row at all is left out.
- */
-export const findRootMessageIds = async (
-    chatId: number,
-    messageIds: readonly number[],
-    known: ReadonlyMap<number, ContextMessage | null> = new Map(),
-    options: FindRootMessageIdsOptions = {}
-): Promise<Map<number, number>> => {
-    const recover = options.recover ?? true;
-    const roots = new Map<number, number>();
-    const targets = [...new Set(messageIds)];
-    if (targets.length === 0) return roots;
-
-    // id → its reply target for rows that exist; `missing` holds ids with no row
+    messageIds: readonly number[]
+): Promise<Map<number, number | null>> => {
     const parentById = new Map<number, number | null>();
-    const missing = new Set<number>();
-    for (const [id, message] of known) {
-        if (message === null) missing.add(id);
-        else parentById.set(id, message.replyToId);
-    }
-
-    const readRows = async (ids: readonly number[]): Promise<void> => {
-        const unread = ids.filter((id) => !parentById.has(id) && !missing.has(id));
-        for (let start = 0; start < unread.length; start += ROOT_WALK_BATCH) {
-            const chunk = unread.slice(start, start + ROOT_WALK_BATCH);
-            const rows = await Message.findAll({
-                where: { chatId, messageId: { [Op.in]: chunk } },
-                attributes: ['messageId', 'replyToId'],
-            });
-            for (const row of rows) parentById.set(row.messageId, row.replyToId);
-            // Not in the Message table: a bot reply's continuation chunk exists
-            // only in BotResponse, and a hole may be backfillable. Read those
-            // one by one; they are few (one per reply chain, at most).
-            const unresolved = chunk.filter((id) => !parentById.has(id) && !missing.has(id));
-            for (const id of unresolved) {
-                const message = recover
-                    ? await getContextMessageOrRecover(chatId, id)
-                    : await getContextMessage(chatId, id);
-                if (message === null) missing.add(id);
-                else parentById.set(id, message.replyToId);
-            }
-        }
-    };
-
-    // Walk every chain up level by level
-    let frontier = targets;
-    const walked = new Set<number>();
-    while (frontier.length > 0) {
-        await readRows(frontier);
-        const next: number[] = [];
-        for (const id of frontier) {
-            if (walked.has(id)) continue;
-            walked.add(id);
-            const parentId = parentById.get(id);
-            if (parentId === null || parentId === undefined) continue;
-            if (!walked.has(parentId)) next.push(parentId);
-        }
-        frontier = [...new Set(next)];
-    }
-
-    // Resolve down to the known roots, memoizing every node on the way
-    for (const target of targets) {
-        if (roots.has(target)) continue;
-        const path: number[] = [];
-        const onPath = new Set<number>();
-        let current = target;
-        let root: number | null = null;
-        for (;;) {
-            const cached = roots.get(current);
-            if (cached !== undefined) {
-                root = cached;
-                break;
-            }
-            if (onPath.has(current)) {
-                root = current; // cycle: stop at the repeat
-                break;
-            }
-            onPath.add(current);
-            path.push(current);
-            if (missing.has(current)) {
-                // The row is gone: the last message that still exists is the root
-                root = path.length >= 2 ? (path[path.length - 2] ?? current) : current;
-                break;
-            }
-            const parentId = parentById.get(current);
-            if (parentId === null || parentId === undefined) {
-                root = current;
-                break;
-            }
-            current = parentId;
-        }
-        roots.set(root, root);
-        for (const id of path) roots.set(id, root);
-    }
-    const result = new Map<number, number>();
-    for (const target of targets) {
-        // A link to a row that no longer exists names no conversation: leaving it
-        // out keeps the phantom root (and its empty manifest line) away.
-        if (missing.has(target)) continue;
-        const root = roots.get(target);
-        if (root !== undefined) result.set(target, root);
-    }
-    return result;
-};
-
-/**
- * Collect everything hanging off a message: its replies, their replies, and the
- * bystanders `/chat` pulled in along the way.
- *
- * Walked level by level so one whole level costs two queries (reverse reply
- * lookup + links) instead of two per node. `visited` guards against cycles:
- * reply relations always point backwards in time, but /chat can attach an
- * ancestor to its own descendant, which would otherwise loop forever.
- */
-const collectDescendants = async (
-    chatId: number,
-    rootId: number,
-    collected: ContextMessage[],
-    visited: Set<number>,
-    recover: boolean
-): Promise<void> => {
-    let level = [rootId];
-    // Already-collected `/chat` rows: their links decide which children keep
-    // their video media
-    const commandByMessageId = new Map<number, string | null>(
-        collected.map((message) => [message.messageId, message.chatCommand])
-    );
-    const recentLinkedIds = new Set<number>();
-
-    while (level.length) {
-        const children = await findChildMessages(chatId, level, commandByMessageId);
-        children.recentLinkedIds.forEach((childId) => recentLinkedIds.add(childId));
-        const childIds = children.ids.filter((childId) => !visited.has(childId));
-        const nextLevel: number[] = [];
-
-        for (const childId of childIds) {
-            visited.add(childId);
-            try {
-                // A child id comes either from a reply row (which exists by
-                // definition) or from a /chat link, whose target may have been
-                // lost — recover that one too (unless the caller only reads).
-                const msg = recover
-                    ? await getContextMessageOrRecover(chatId, childId)
-                    : await getContextMessage(chatId, childId);
-                if (msg) {
-                    collected.push(msg);
-                    commandByMessageId.set(childId, msg.chatCommand);
-                    nextLevel.push(childId);
-                }
-            } catch (error) {
-                console.error('[context-queries] Error collecting reply:', error);
-            }
-        }
-
-        level = nextLevel;
-    }
-
-    // Landed after the walk: one message can be reached by several edges, and
-    // whether its media is left out depends on the message, not on which edge
-    // found it first
-    for (const message of collected) {
-        if (recentLinkedIds.has(message.messageId) && isVideoMediaHint(message.mediaHint)) {
-            message.mediaOmitted = true;
-        }
-    }
+    if (messageIds.length === 0) return parentById;
+    const rows = await Message.findAll({
+        where: { chatId, messageId: { [Op.in]: [...messageIds] } },
+        attributes: ['messageId', 'replyToId'],
+    });
+    for (const row of rows) parentById.set(row.messageId, row.replyToId);
+    return parentById;
 };
 
 /**
@@ -721,91 +435,6 @@ export const loadContextExclusions = async (chatId: number): Promise<ReadonlySet
         console.error('[context-queries] context exclusions unavailable, none applied:', error);
         return new Set();
     }
-};
-
-export interface RepliesHistoryOptions {
-    /** Leave out the message the history was asked for */
-    excludeSelf?: boolean;
-    /** false: read-only walk, missing rows are never backfilled (panel). Default true */
-    recover?: boolean;
-    /**
-     * Keep the messages excluded from the context, flagged with
-     * `excludedFromContext` (the panel's tree view). Default false: they are
-     * left out.
-     */
-    includeExcluded?: boolean;
-    /** The chat's exclusions, when the caller has already read them */
-    exclusions?: ReadonlySet<number>;
-}
-
-/**
- * Get the complete reply history for a message
- * Returns all messages in the reply chain, sorted by messageId
- */
-export const getRepliesHistory = async (
-    chatId: number,
-    messageId: number,
-    options: RepliesHistoryOptions = {}
-): Promise<ContextMessage[]> => {
-    const { excludeSelf, includeExcluded = false } = options;
-    const recover = options.recover ?? true;
-    const messageList: ContextMessage[] = [];
-
-    // Find the root message
-    const rootMessage = await findRootMessage(chatId, messageId, { recover });
-    if (!rootMessage) return [];
-
-    messageList.push(rootMessage);
-
-    // Collect all replies
-    await collectDescendants(
-        chatId,
-        rootMessage.messageId,
-        messageList,
-        new Set([rootMessage.messageId]),
-        recover
-    );
-
-    // The message a `/chat r` walked back from is the newest of that burst, so
-    // its video stays out of this one reply too. Deliberately not persistent:
-    // a later message answering the same video is an ordinary question, not a
-    // `/chat r`, and must still see it.
-    const trigger = messageList.find((message) => message.messageId === messageId);
-    if (trigger && trigger.replyToId !== null && isRecentSummonCommand(trigger.chatCommand)) {
-        const anchor = messageList.find((message) => message.messageId === trigger.replyToId);
-        if (anchor && isVideoMediaHint(anchor.mediaHint)) {
-            anchor.mediaOmitted = true;
-        }
-    }
-
-    // Deduplicate and filter
-    const seen = new Set<number>();
-    const filtered = messageList.filter((msg) => {
-        if (seen.has(msg.messageId)) return false;
-        if (excludeSelf && msg.messageId === messageId) return false;
-        // Filter out "sub image" messages: they are the rest of a media group,
-        // folded into their parent's media (see listSubImageMessages)
-        if (msg.text && SUB_IMAGE_TEXT_PATTERN.test(msg.text)) return false;
-
-        seen.add(msg.messageId);
-        return true;
-    });
-
-    // Messages excluded from the context go after deduplication and before
-    // sorting. The walk above is unaffected: their replies and whatever their
-    // links brought in are still collected.
-    const exclusions = options.exclusions ?? (await loadContextExclusions(chatId));
-    const kept = filtered.filter((msg) => {
-        if (!exclusions.has(msg.messageId)) return true;
-        if (!includeExcluded) return false;
-        msg.excludedFromContext = true;
-        return true;
-    });
-
-    // Sort by messageId
-    kept.sort((a, b) => a.messageId - b.messageId);
-
-    return kept;
 };
 
 /* ------------------------------------------------------------------ *
@@ -941,201 +570,8 @@ export const listBotResponsesByIds = async (
     });
 };
 
-/**
- * Resolve the bytes + MIME for a message's file.
- * Prefers the content-addressed MediaCache (via fileUniqueId); falls back to
- * the legacy per-message `file` BLOB for older data / cache misses.
- * Returns null when the message carries no file.
- */
-const MEDIA_URI_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days — matches autoClear retention
-
-/** Resolved media: inline bytes, a gs:// reference, or an expired GCS object. */
-interface ResolvedMedia {
-    bytes?: Buffer;
-    fileUri?: string;
-    expired?: boolean;
-    sizeBytes?: number | null;
-    durationSeconds?: number | null;
-    mime: string | null;
-    kind: string | null;
-}
-
-/**
- * One content-addressed media_cache entry. Large media lives in GCS; past the
- * TTL autoClear has (or soon will) delete the object, so it reports expired
- * rather than feeding a dead gs:// reference.
- */
-const resolveCachedMedia = async (mediaKey: string): Promise<ResolvedMedia | null> => {
-    const cached = await getCachedMedia(mediaKey);
-    if (!cached) return null;
-    if (cached.fileUri) {
-        const ageMs = Date.now() - new Date(cached.createdAt).getTime();
-        if (ageMs > MEDIA_URI_TTL_MS) {
-            return { expired: true, sizeBytes: cached.sizeBytes, durationSeconds: cached.durationSeconds, mime: cached.mime, kind: cached.kind };
-        }
-        return { fileUri: cached.fileUri, sizeBytes: cached.sizeBytes, durationSeconds: cached.durationSeconds, mime: cached.mime, kind: cached.kind };
-    }
-    if (cached.data) {
-        return { bytes: cached.data, sizeBytes: cached.sizeBytes ?? cached.data.length, durationSeconds: cached.durationSeconds, mime: cached.mime, kind: cached.kind };
-    }
-    return null;
-};
-
-const resolveFileBytes = async (msg: Message): Promise<ResolvedMedia | null> => {
-    if (msg.fileUniqueId) {
-        const cached = await resolveCachedMedia(msg.fileUniqueId);
-        if (cached) return cached;
-    }
-    if (msg.file) {
-        return { bytes: msg.file, sizeBytes: msg.file.length, mime: msg.fileMime, kind: null };
-    }
-    return null;
-};
-
 /** True if the message references a file (cached or legacy BLOB) */
-const hasFileRef = (msg: Message): boolean => Boolean(msg.file || msg.fileUniqueId);
-
-/**
- * One resolved media as the part the model receives:
- * - expired GCS media → short text note (won't be fed to the model)
- * - gs:// reference → media part with fileUri (large media)
- * - inline bytes → image part (images / legacy null-mime) or media part
- */
-const mediaPartOf = (f: ResolvedMedia): UnifiedContentPart => {
-    if (f.expired) {
-        return { type: 'text', text: '[system] media expired (older than 7 days), not available' };
-    }
-    if (f.fileUri) {
-        return {
-            type: 'media',
-            fileUri: f.fileUri,
-            sizeBytes: f.sizeBytes ?? undefined,
-            durationSeconds: f.durationSeconds ?? undefined,
-            mimeType: f.mime ?? 'application/octet-stream',
-            mediaKind: f.kind ?? undefined,
-        };
-    }
-    const { mime, kind } = f;
-    const bytes = f.bytes ?? Buffer.alloc(0);
-    const base64 = bytes.toString('base64');
-    if (mime === null || mime.startsWith('image/')) {
-        return {
-            type: 'image',
-            imageData: base64,
-            sizeBytes: f.sizeBytes ?? bytes.length,
-            mimeType: mime ?? 'image/png',
-            // Kept on images too: a static sticker is an image, and the
-            // context builder needs the kind to nudge about its pack emoji
-            mediaKind: f.kind ?? undefined,
-        };
-    }
-    return {
-        type: 'media',
-        mediaData: base64,
-        sizeBytes: f.sizeBytes ?? bytes.length,
-        durationSeconds: f.durationSeconds ?? undefined,
-        mimeType: mime,
-        mediaKind: kind ?? undefined,
-    };
-};
-
-/** One message's files as context parts, plus the captions a v5 reply keeps per picture */
-export interface MessageFileContents {
-    parts: UnifiedContentPart[];
-    /**
-     * Caption of each picture, by 1-based picture position in `parts` (`#N 的第
-     * k 张图`); only a v5 bot reply stores per-picture captions, so entries are
-     * holes for every other message.
-     */
-    captions: (string | undefined)[];
-}
-
-const EMPTY_MESSAGE_FILES: MessageFileContents = { parts: [], captions: [] };
-
-/**
- * A v5 bot reply stores its pictures as `message_media` rows, in delivery
- * order: this is what turns an N-picture reply into N parts. The message row's
- * own file slot only mirrors the first picture, so it is not merged in (that
- * would duplicate the first one); when the retention cleared every cached
- * picture the rows produce no part and the caller falls back to the row.
- */
-const storedMediaFileContents = async (
-    storedMedia: readonly StoredMessageMedia[]
-): Promise<MessageFileContents> => {
-    const resolved = await Promise.all(storedMedia.map((item) => resolveCachedMedia(item.mediaKey)));
-    const parts: UnifiedContentPart[] = [];
-    const captions: (string | undefined)[] = [];
-    for (const [index, media] of resolved.entries()) {
-        if (media === null) continue;
-        parts.push(mediaPartOf(media));
-        captions.push(storedMedia[index]?.caption);
-    }
-    return { parts, captions };
-};
-
-/**
- * A message row's own files: its file plus the items of its Telegram album,
- * ascending by message id (album updates may arrive out of order).
- */
-const legacyFileContentsOf = async (message: Message, childIds: readonly number[]): Promise<MessageFileContents> => {
-    const files: ResolvedMedia[] = [];
-
-    const mainFile = await resolveFileBytes(message);
-    if (mainFile) files.push(mainFile);
-
-    const subImages: (ResolvedMedia & { messageId: number })[] = [];
-    for (const replyId of childIds) {
-        const msg = await getMessage(message.chatId, replyId);
-        if (
-            msg &&
-            hasFileRef(msg) &&
-            msg.text?.match(/sub image of \[(\w+)\]/)?.[1] === String(message.messageId)
-        ) {
-            const resolved = await resolveFileBytes(msg);
-            if (resolved) subImages.push({ messageId: replyId, ...resolved });
-        }
-    }
-    subImages.sort((a, b) => a.messageId - b.messageId);
-    for (const sub of subImages) files.push(sub);
-
-    return { parts: files.map(mediaPartOf), captions: [] };
-};
-
-/**
- * A message's files as context parts. A bot reply's v5 pictures come from its
- * `message_media` rows in delivery order; everything else (user messages,
- * Telegram albums, replies stored before v5) reads the message row as before.
- *
- * `storedMediaRows` is a caller's pre-loaded row list for this message (a whole
- * context reads them in one batch). It is authoritative: `[]` means "this
- * message has none", saving the per-message read on the context hot path.
- */
-export const getMessageFileContents = async (
-    chatId: number,
-    messageId: number,
-    storedMediaRows?: readonly StoredMessageMedia[]
-): Promise<MessageFileContents> => {
-    const message = await getMessage(chatId, messageId);
-    if (!message) return EMPTY_MESSAGE_FILES;
-
-    const storedMedia = storedMediaRows ?? (await listMessageMedia(chatId, messageId));
-    if (storedMedia.length > 0) {
-        const contents = await storedMediaFileContents(storedMedia);
-        if (contents.parts.length > 0) return contents;
-    }
-
-    const childIds = await getChildMessageIds(chatId, messageId);
-    if (!hasFileRef(message) && !childIds.length) return EMPTY_MESSAGE_FILES;
-    return legacyFileContentsOf(message, childIds);
-};
-
-/**
- * Get file contents (images/audio/video) from a message and its sub-images
- */
-export const getFileContentsOfMessage = async (
-    chatId: number,
-    messageId: number
-): Promise<UnifiedContentPart[]> => (await getMessageFileContents(chatId, messageId)).parts;
+export const hasMessageFileRef = (msg: Message): boolean => Boolean(msg.file || msg.fileUniqueId);
 
 /**
  * Check if a message has any associated files
@@ -1147,7 +583,7 @@ export const messageHasFiles = async (
     const message = await getMessage(chatId, messageId);
     if (!message) return false;
 
-    if (hasFileRef(message)) return true;
+    if (hasMessageFileRef(message)) return true;
     if ((await listMessageMedia(chatId, messageId)).length > 0) return true;
 
     const childIds = await getChildMessageIds(chatId, messageId);
@@ -1155,8 +591,8 @@ export const messageHasFiles = async (
         const msg = await getMessage(chatId, replyId);
         if (
             msg &&
-            hasFileRef(msg) &&
-            msg.text?.match(/sub image of \[(\w+)\]/)?.[1] === String(messageId)
+            hasMessageFileRef(msg) &&
+            msg.text?.match(SUB_IMAGE_TEXT_PATTERN)?.[1] === String(messageId)
         ) {
             return true;
         }

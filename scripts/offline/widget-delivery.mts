@@ -117,6 +117,11 @@ const db = await setupOfflineDb();
 const responseHandler = await import('../../src/reply/response-handler.js');
 const botMessageService = await import('../../src/services/bot-message-service.js');
 const shareService = await import('../../src/panel/share/share-link-service.js');
+const { registerWidgetSharePort, resetWidgetSharePort } = await import(
+    '../../src/services/widget-share-port.js'
+);
+const { panelWidgetSharePort } = await import('../../src/panel/share/widget-share-adapter.js');
+registerWidgetSharePort(panelWidgetSharePort);
 const dbIndex = await import('../../src/db/index.js');
 const { Message } = await import('../../src/db/messageDTO.js');
 const { widgetDeliveryOf } = await import('../../src/telegram/widget-precheck.js');
@@ -679,6 +684,63 @@ results.push(
             linkEntity?.url === `https://t.me/AfterSchoolTeatimeBot/panel?startapp=s${shareToken}`,
             'the link opens the created share page'
         );
+    })
+);
+
+results.push(
+    await runCase('switching to a link version degrades to miniAppReplyLink when WidgetSharePort is unregistered', async () => {
+        const telegram = createFakeTelegram();
+        const firstMessageId = takeMessageId();
+        const userMessageId = takeMessageId();
+        const linkWidget = (caption: string): StoredWidget => ({
+            mode: 'a2ui',
+            html: `<div class="tw-root">${caption}</div>`,
+            caption,
+            htmlBytes: 40,
+            zlibBytes: 20,
+            imageBase64: PNG_BASE64,
+            deliveredAs: 'link',
+        });
+        await seedResponse({
+            chatId: GROUP_CHAT_ID,
+            firstMessageId,
+            userMessageId,
+            versions: [{ widget: linkWidget('第一版') }, { widget: linkWidget('第二版') }],
+            currentVersionIndex: 0,
+        });
+
+        const ctx = contextOf(
+            messageUpdate({ chatId: GROUP_CHAT_ID, messageId: userMessageId, userId: OWNER_USER_ID, text: '切换' }),
+            telegram
+        );
+
+        resetWidgetSharePort();
+        try {
+            const switched = await quietly(() =>
+                botMessageService.switchVersion(ctx, firstMessageId, 'next')
+            );
+            expect(switched, 'the version switch still succeeds without a registered share port');
+
+            const linkCall = telegram.callsOf('sendMessage').at(-1);
+            if (!linkCall) throw new Error('the link message was not sent again');
+            expect(
+                linkCall.payload.link_preview_options === undefined,
+                'without a share port no forced share preview is attached'
+            );
+            const expectedUrl = miniAppReplyLink({
+                botUsername: 'AfterSchoolTeatimeBot',
+                shortName: 'panel',
+                chatId: GROUP_CHAT_ID,
+                firstMessageId,
+            });
+            const linkEntity = entitiesOf(linkCall.payload).find((entity) => entity.type === 'text_link');
+            expect(
+                linkEntity?.url === expectedUrl,
+                `falls back to direct Mini App reply link (got ${JSON.stringify(linkEntity?.url)})`
+            );
+        } finally {
+            registerWidgetSharePort(panelWidgetSharePort);
+        }
     })
 );
 

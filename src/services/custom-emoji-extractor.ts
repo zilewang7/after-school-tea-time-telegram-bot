@@ -1,14 +1,7 @@
 import type { MessageEntity } from 'grammy/types';
-import type { MessageAttachmentSource } from '../db/messageAttachmentDTO.js';
+import type { CustomEmojiOccurrence } from '../db/messageAttachmentDTO.js';
 
-export interface CustomEmojiOccurrence {
-  ordinal: number;
-  source: MessageAttachmentSource;
-  customEmojiId: string;
-  offsetUtf16: number | null;
-  lengthUtf16: number | null;
-  fallbackText: string;
-}
+export type { CustomEmojiOccurrence };
 
 const MAX_CUSTOM_EMOJI_OCCURRENCES = 64;
 

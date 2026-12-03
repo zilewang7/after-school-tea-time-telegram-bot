@@ -24,7 +24,8 @@ import {
     type GenerationRequest,
     type MediaPayload,
 } from '../../services/comfy-forward-service.js';
-import type { VidCommandSpec, VidMode } from './vid-command-parser.js';
+import type { ResolvedVidMode, VidMode } from '../../shared/vid-mode.js';
+import type { VidCommandSpec } from './vid-command-parser.js';
 import { aspectRatioOfImage } from './aspect-ratio.js';
 import { describeWorkflows, matchWorkflowOfKind } from './workflow-picker.js';
 
@@ -39,7 +40,7 @@ const MAX_REFERENCE_IMAGES = 9;
 const MAX_FRAME_IMAGES = 2;
 
 /** `auto` is gone by the time anything downstream sees a plan */
-export type ResolvedVidMode = Exclude<VidMode, 'auto'>;
+export type { ResolvedVidMode };
 
 /** The frame-anchored modes, which use `first_frame`/`last_frame` */
 const isFrameAnchored = (mode: ResolvedVidMode): boolean => mode === 'i2va' || mode === 'fl2va';

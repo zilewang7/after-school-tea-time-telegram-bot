@@ -24,6 +24,8 @@ import { getGlobalDefaultModel, loadChatSettingsCache } from './services/chat-se
 import { loadPromptTemplatesCache } from './services/prompt-templates-cache.js';
 import { configurePrivateChatGate, shouldAllowIncomingChat } from './services/private-chat-gate.js';
 import { startPanel, stopPanel } from './panel/index.js';
+import { panelWidgetSharePort } from './panel/share/widget-share-adapter.js';
+import { registerWidgetSharePort } from './services/widget-share-port.js';
 import { loadModelPrices } from './services/model-price-service.js';
 import { loadModelCatalog } from './services/model-catalog-service.js';
 import { startDeletedMessageWatch } from './services/luoxu-deleted-service.js';
@@ -174,6 +176,9 @@ async function main() {
     // alters the multi-GB message table; writes still must not race DDL.
     await dbReady;
     console.log('[db] Schema ready');
+    // Unconditional wiring (independent of WEBAPP_PORT) so version switches
+    // keep creating SQLite share rows for group widget links.
+    registerWidgetSharePort(panelWidgetSharePort);
     // Expired `/jb` trees are already ignored by the read path; removing them
     // keeps the table small and `/jb list` honest
     await sweepExpiredJailbreakSessions().catch((error: unknown) => {

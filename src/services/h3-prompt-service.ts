@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs';
 import OpenAI from 'openai';
 import { match } from 'ts-pattern';
-import type { ResolvedVidMode } from '../reply/commands/vid-request-builder.js';
+import type { ResolvedVidMode } from '../shared/vid-mode.js';
 
 /** Resolved against the compiled file, so it doesn't depend on the cwd */
 const DEFAULT_PROMPT_PATH = new URL('../../prompts/h3-video-prompt.md', import.meta.url);

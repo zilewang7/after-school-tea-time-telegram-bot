@@ -7,14 +7,8 @@
  * entries and the page renderer here.
  */
 
-/** The two entries the bot points its message at */
-export interface ThinkingLinkRef {
-    token: string;
-    /** Mini App Direct Link; the message's visible text links here */
-    miniAppUrl: string;
-    /** Plain SSR page; the link preview opens here */
-    fastPageUrl: string;
-}
+export type { ThinkingAttemptInput, ThinkingLinkRef } from '../../shared/thinking-page.js';
+export type { ThinkingStreamEntry } from '../../services/thinking-stream.js';
 
 /** One row of the raw `thinking_links` table (design §5.1) */
 export interface ThinkingLinkRow {
@@ -34,25 +28,6 @@ export interface BeginThinkingLinkInput {
     firstMessageId: number;
     versionId: number;
     model: string;
-}
-
-/** The attempt a live stream entry belongs to; it is known before any token exists */
-export interface ThinkingAttemptInput {
-    chatId: number;
-    firstMessageId: number;
-    versionId: number;
-}
-
-/** The live thinking of one attempt (in memory only; design §5.2) */
-export interface ThinkingStreamEntry {
-    text: string;
-    /** The 200k-character cap was hit; `text` ends with the truncation mark */
-    truncated: boolean;
-    done: boolean;
-    /** ms epoch of `finish`; null while generating */
-    finishedAt: number | null;
-    /** ms epoch of the last append / finish */
-    updatedAt: number;
 }
 
 /** How the page and the API describe the thinking stream (design §5.4) */

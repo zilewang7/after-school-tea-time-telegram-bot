@@ -31,4 +31,5 @@ export {
 } from './commands/picbanana-handler.js';
 
 // Re-export for backward compatibility with old imports
-export { getRepliesHistory, getFileContentsOfMessage } from '../db/queries/context-queries.js';
+export { getRepliesHistory } from '../services/context-history-service.js';
+export { getFileContentsOfMessage } from '../services/context-media-service.js';

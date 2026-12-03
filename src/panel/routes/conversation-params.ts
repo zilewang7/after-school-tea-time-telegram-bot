@@ -3,7 +3,8 @@
  * member-only gate of the operations, and the "is this a conversation root"
  * check. Every lookup here is read-only (no luoxu backfill).
  */
-import { findRootMessage, getContextMessage, type ContextMessage } from '../../db/queries/context-queries.js';
+import { getContextMessage, type ContextMessage } from '../../db/queries/context-queries.js';
+import { findRootMessage } from '../../services/context-history-service.js';
 import type { GrantedChat } from '../access/require-access.js';
 import { PanelError } from '../errors.js';
 import { invalid } from '../request.js';

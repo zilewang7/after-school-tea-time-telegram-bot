@@ -9,7 +9,7 @@
  */
 import type { Api } from 'grammy';
 import { match } from 'ts-pattern';
-import { findRootMessage } from '../db/queries/context-queries.js';
+import { findRootMessage } from './context-history-service.js';
 import {
     appendConversationKeyboardOperation,
     dropConversationKeyboardMessage,

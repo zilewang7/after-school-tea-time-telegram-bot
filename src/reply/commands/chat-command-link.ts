@@ -7,11 +7,11 @@
  * the linked message's *root* — an edge to the message itself would bring in
  * only that message and what hangs below it, not the conversation above it.
  */
+import { saveMessageLinks } from '../../db/queries/context-queries.js';
 import {
     findRootMessage,
     getContextMessageOrRecover,
-    saveMessageLinks,
-} from '../../db/queries/context-queries.js';
+} from '../../services/context-history-service.js';
 import { linkPointsIntoChat, type TelegramMessageLink } from './telegram-message-link.js';
 
 export interface LinkAttachmentResult {

@@ -4,7 +4,7 @@
  * the retry paths.
  */
 import { findBotResponseByMessageId, getMessage } from '../../db/index.js';
-import { getFileContentsOfMessage } from '../../db/queries/context-queries.js';
+import { getFileContentsOfMessage } from '../../services/context-media-service.js';
 import { sniffImageMime } from '../../ai/image-generation/image-mime.js';
 
 /** One image stored with a message */

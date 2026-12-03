@@ -211,7 +211,9 @@ export const reportResults = (results: CaseResult[]): void => {
 
 export interface OfflineDb {
     Message: typeof import('../../src/db/messageDTO.js').Message;
-    queries: typeof import('../../src/db/queries/context-queries.js');
+    queries: typeof import('../../src/db/queries/context-queries.js') &
+        typeof import('../../src/services/context-history-service.js') &
+        typeof import('../../src/services/context-media-service.js');
     saveMessage: typeof import('../../src/db/index.js').saveMessage;
     putCachedMedia: typeof import('../../src/services/media-cache-service.js').putCachedMedia;
 }
@@ -235,7 +237,16 @@ const createOfflineDb = async (): Promise<OfflineDb> => {
 
     const { Message } = await import('../../src/db/messageDTO.js');
     const dbIndex = await import('../../src/db/index.js');
-    const queries = await import('../../src/db/queries/context-queries.js');
+    const [contextQueries, contextHistoryService, contextMediaService] = await Promise.all([
+        import('../../src/db/queries/context-queries.js'),
+        import('../../src/services/context-history-service.js'),
+        import('../../src/services/context-media-service.js'),
+    ]);
+    const queries = {
+        ...contextQueries,
+        ...contextHistoryService,
+        ...contextMediaService,
+    };
     const { putCachedMedia } = await import('../../src/services/media-cache-service.js');
 
     // db/index.ts starts the schema sync at import time; a second sync would

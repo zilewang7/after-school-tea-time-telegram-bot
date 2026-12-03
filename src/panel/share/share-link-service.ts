@@ -13,7 +13,8 @@
  * Reuse rule: one active row per target (+ version for replies), whoever
  * created it, so every member who shares the same reply gets the same URL.
  */
-import { findBotResponseInChat, findRootMessage, getContextMessage } from '../../db/queries/context-queries.js';
+import { findBotResponseInChat, getContextMessage } from '../../db/queries/context-queries.js';
+import { findRootMessage } from '../../services/context-history-service.js';
 import { loadShareContent, type ShareContent } from './share-content.js';
 import { renderPreviewImage } from './preview-card.js';
 import {

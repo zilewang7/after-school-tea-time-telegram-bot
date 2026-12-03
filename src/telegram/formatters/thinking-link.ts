@@ -19,7 +19,7 @@ import { italicText } from './entity-text.js';
 import { TELEGRAM_MAX_ENTITIES, TELEGRAM_MAX_LENGTH } from './message-budget.js';
 import { renderThinkingQuote } from './quoted-render.js';
 import type { FinalMessageChunk } from './final-message-builder.js';
-import type { ThinkingLinkRef } from '../../panel/thinking/thinking-link-service.js';
+import type { ThinkingLinkRef } from '../../shared/thinking-page.js';
 
 /** The thinking-link contract lives with its service (design §8.1); re-exported here */
 export type { ThinkingLinkRef };

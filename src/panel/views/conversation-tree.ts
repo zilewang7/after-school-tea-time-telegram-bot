@@ -9,12 +9,11 @@
  * placeholder (tree-nodes.ts).
  */
 import {
-    findRootMessage,
-    getRepliesHistory,
     listBotResponsesByIds,
     listContextMessagesByIds,
     type ContextMessage,
 } from '../../db/queries/context-queries.js';
+import { findRootMessage, getRepliesHistory } from '../../services/context-history-service.js';
 import type { BotResponse } from '../../db/index.js';
 import type { ChatRow } from '../../db/queries/panel-registry.js';
 import { findTelegramUsersByIds } from '../../db/queries/user-queries.js';

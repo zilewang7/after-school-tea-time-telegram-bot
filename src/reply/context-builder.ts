@@ -6,13 +6,15 @@ import { match } from 'ts-pattern';
 import type { Message } from '../db/messageDTO.js';
 import {
     getContextMessage,
-    getMessageFileContents,
     loadWidgetSurfaces,
     toContextMessage,
     type ContextMessage,
-    type MessageFileContents,
     type WidgetSurfaceInfo,
 } from '../db/queries/context-queries.js';
+import {
+    getMessageFileContents,
+    type MessageFileContents,
+} from '../services/context-media-service.js';
 import { findBotReplyBodyMessageIds } from '../db/queries/bot-reply-body-queries.js';
 import { listMessageMediaForMessages } from '../db/queries/message-media-queries.js';
 import { listReactionsForMessages } from '../db/queries/reaction-queries.js';

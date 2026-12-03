@@ -13,7 +13,7 @@ import {
     deleteReplyPartsForMessageKeys,
 } from '../db/queries/reply-part-queries.js';
 import { sequelize } from '../db/config.js';
-import { parseChatCommand, serializeChatCommand } from "../reply/commands/chat-command-parser.js";
+import { parseChatCommand, serializeChatCommand } from "../shared/chat-command-parser.js";
 import { withBusyRetry } from "../db/busy-retry.js";
 import { Message } from "../db/messageDTO.js";
 import { Op } from "@sequelize/core";

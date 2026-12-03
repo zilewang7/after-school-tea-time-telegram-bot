@@ -10,6 +10,7 @@
  */
 import { match } from 'ts-pattern';
 import type { GenerationOptionValue } from '../../services/comfy-forward-service.js';
+import type { VidMode } from '../../shared/vid-mode.js';
 import { parseAspectRatio } from './aspect-ratio.js';
 import {
     asBoolean,
@@ -33,7 +34,7 @@ import {
  * requires `last_frame` to come with a `first_frame`, so there is no way to
  * submit one.
  */
-export type VidMode = 'auto' | 't2va' | 'i2va' | 'fl2va' | 'ref2va';
+export type { VidMode };
 
 const VID_MODES: VidMode[] = ['auto', 't2va', 'i2va', 'fl2va', 'ref2va'];
 

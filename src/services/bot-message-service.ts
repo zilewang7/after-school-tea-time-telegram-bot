@@ -78,14 +78,9 @@ import {
     type ReplyImageUpload,
 } from '../telegram/reply-images-send.js';
 import { isWidgetRenderConfigured, renderWidgetPng } from '../widget-image/index.js';
-import { ensureSystemReplyShare, findActiveShare, previewLinkUrlOf } from '../panel/share/share-link-service.js';
-import type { ShareLinkRecord } from '../panel/share/share-types.js';
-import { shareTokenOfUrl } from '../panel/share/share-urls.js';
-import {
-    buildWidgetLinkMessage,
-    miniAppShortName,
-    widgetMiniAppLink,
-} from '../reply/widget-link-fallback.js';
+import { miniAppShortName } from '../shared/public-url.js';
+import { buildWidgetLinkMessage, widgetMiniAppLink } from '../telegram/widget-link-fallback.js';
+import { resolveWidgetShare } from './widget-share-port.js';
 import { resolveChatModel } from './chat-model.js';
 import type { AgentStats, FileDelivery, StickerDelivery, WidgetDelivery } from '../ai/types.js';
 import { classifyErrorKind, summarizeErrorMessage, type ErrorKind } from '../shared/error-kind.js';
@@ -93,12 +88,12 @@ import { createReplyMetricsDraft, type ReplyMetricsDraft } from './reply-metrics
 import { recordReplyMetric } from './reply-metric-record.js';
 import { pushRecentReplyError } from './recent-reply-errors.js';
 import {
-    finishLiveThinking,
     thinkingAttemptKeyOf,
     thinkingLinkEnabled,
     thinkingLinkRefOfVersion,
     type ThinkingLinkRef,
-} from '../panel/thinking/thinking-link-service.js';
+} from '../shared/thinking-page.js';
+import { thinkingStream } from './thinking-stream.js';
 
 /**
  * The long-thinking link of a reply being generated, once its streaming loop
@@ -602,7 +597,7 @@ const finishLiveThinkingOf = (session: BotMessageSession): void => {
     // The live stream is only written by the enabled feature
     if (!thinkingLinkEnabled()) return;
     try {
-        finishLiveThinking(liveThinkingKeyOf(session));
+        thinkingStream.finish(liveThinkingKeyOf(session));
     } catch (error) {
         console.warn('[bot-message-service] finishing the live thinking failed:', error);
     }
@@ -1795,24 +1790,13 @@ export const switchVersion = async (
         if (botUsername === undefined || botUsername.length === 0) {
             return [new Error('no bot username for the Mini App link'), undefined];
         }
-        let share: ShareLinkRecord | null = null;
-        const storedToken = widget.shareUrl === undefined ? null : shareTokenOfUrl(widget.shareUrl);
-        if (storedToken !== null) share = await findActiveShare(storedToken);
-        if (share === null || previewLinkUrlOf(share) === null) {
-            const [error, ensured] = await to(
-                ensureSystemReplyShare({
-                    chatId,
-                    firstMessageId,
-                    versionId: newVersion.versionId,
-                })
-            );
-            if (error !== null) {
-                console.error('[bot-message-service] share page for the widget link failed:', error);
-            }
-            const ensuredShare = ensured ?? null;
-            if (ensuredShare !== null) share = ensuredShare;
-        }
-        const previewUrl = share === null ? null : previewLinkUrlOf(share);
+        const share = await resolveWidgetShare({
+            chatId,
+            firstMessageId,
+            versionId: newVersion.versionId,
+            ...(widget.shareUrl === undefined ? {} : { storedShareUrl: widget.shareUrl }),
+        });
+        const previewUrl = share?.previewUrl ?? null;
         const message = buildWidgetLinkMessage({
             caption: widgetCaptionFields,
             ...(previewUrl === null ? {} : { previewUrl }),
