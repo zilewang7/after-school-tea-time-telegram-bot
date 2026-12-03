@@ -26,7 +26,6 @@
     "src/panel/media/media-content.ts": 3,
     "src/panel/share/signed-media.ts": 1,
     "src/panel/share/signed-widget.ts": 1,
-    "src/reply/response-handler.ts": 4,
     "src/reply/tools/send-file-tool.ts": 1,
     "src/services/luoxu-history-service.ts": 1,
     "src/services/telegram-file-service.ts": 2,
