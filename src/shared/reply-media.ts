@@ -72,6 +72,35 @@ export interface ReplyImageDelivery {
     id?: string;
 }
 
+/** Immutable record of one picture produced by the model or a tool during streaming. */
+export interface ProducedReplyImage {
+    readonly data: Buffer;
+    readonly mimeType: string;
+    readonly caption?: string;
+    readonly spoiler?: boolean;
+}
+
+/** One picture that actually reached Telegram, unified across inline and trailing attachments. */
+export type DeliveredReplyImage =
+    | {
+          readonly placement: 'inline';
+          readonly id: string;
+          readonly mediaKey: string;
+          readonly data: Buffer;
+          readonly mimeType: string;
+          readonly caption?: string;
+      }
+    | {
+          readonly placement: 'attachment';
+          readonly messageId: number;
+          readonly mediaKey: string;
+          readonly data: Buffer;
+          readonly mimeType: string;
+          readonly caption?: string;
+          readonly fileId?: string;
+          readonly fileUniqueId?: string;
+      };
+
 /** How the reply's pictures were actually delivered, for version storage */
 export type ReplyImageDeliveryMode = 'rich' | 'attachments' | 'dropped';
 

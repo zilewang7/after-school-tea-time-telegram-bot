@@ -814,7 +814,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const entry = entryOf(run);
             const session = sessionsSeen.at(-1);
             if (entry === undefined || session === undefined) throw new Error('nothing kept or no session seen');
-            const forbidden = new Set<unknown>([session, session.streamController, session.streamController.signal, session.api, session.editor, session.metrics]);
+            const forbidden = new Set<unknown>([session, session.streamController, session.streamController.signal, session.api, session.metrics]);
             const problems: string[] = [];
             const seen = new Set<object>();
             const pending: Array<{ value: unknown; path: string }> = [{ value: entry, path: 'entry' }];

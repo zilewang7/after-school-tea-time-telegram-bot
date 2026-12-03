@@ -211,7 +211,7 @@ const recordRow = async (
             model: 'gemini-4-hydrogen',
             isRetry: false,
             textBuffer: '画好了',
-            images: [],
+            deliveredImages: [],
             metrics: draft,
         },
         { versionId: 1, errorMessage: undefined, errorKind: undefined, wasStoppedByUser: false, finishedAt: new Date() }

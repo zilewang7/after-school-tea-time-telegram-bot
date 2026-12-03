@@ -143,6 +143,8 @@ import {
     MAX_REPLY_IMAGE_TOTAL_BYTES,
     replyImageBytesOf,
     replyMediaKeyOf,
+    type DeliveredReplyImage,
+    type ProducedReplyImage,
     type ReplyImageDelivery,
     type ReplyImageDeliveryMode,
 } from '../shared/reply-media.js';
@@ -844,6 +846,7 @@ export const processStream = async (
     const stripLeadingLabel = createContextLabelStripper();
     // The tool status on screen; never synced to the session, so never stored
     let shownToolStatus: ToolStatus | undefined;
+    let syncedProducedImagesRef: readonly Buffer[] = state.images;
     // Link mode is decided once per stream: the switch, the live-thinking key,
     // and whether an attempt already failed (then the legacy path owns the reply)
     const linkFeatureOn = thinkingLinkEnabled();
@@ -924,8 +927,19 @@ export const processStream = async (
         // Sync complete text to session buffers (not the display buffers)
         session.textBuffer = state.fullText;
         session.thinkingBuffer = state.fullThinking;
-        session.images = state.images;
-        session.imageCaptions = state.imageCaptions ?? [];
+        if (state.images !== syncedProducedImagesRef) {
+            syncedProducedImagesRef = state.images;
+            session.producedImages = state.images.map((data, index): ProducedReplyImage => {
+                const caption = state.imageCaptions?.[index];
+                const spoiler = state.imageSpoilers?.[index] === true;
+                return {
+                    data,
+                    mimeType: sniffMediaMime(data) ?? 'image/png',
+                    ...(caption === undefined ? {} : { caption }),
+                    ...(spoiler ? { spoiler: true } : {}),
+                };
+            });
+        }
         session.groundingData = state.groundingData;
         session.agentStats = state.agentStats;
 
@@ -1237,17 +1251,6 @@ const applyReplyPictures = (response: AIResponse, pictures: readonly ReplyPictur
 };
 
 /**
- * The session's pictures mean "the pictures that reached the chat". The stream
- * put the response's whole production list there; from the final delivery on,
- * only the delivery writes it, so a reply whose pictures were all pruned, or
- * one that went out as a widget/file/sticker, stores no ghost attachment.
- */
-const resetSessionPictures = (session: ChatContext['session']): void => {
-    session.images = [];
-    session.imageCaptions = [];
-};
-
-/**
  * Keep the attachment list honest against pictures the reply already carries
  * elsewhere: the same bytes are never sent twice (a model that writes
  * `![x](g1)` and also calls `send_image(image_id='g1')` gets one picture), and
@@ -1353,7 +1356,25 @@ const copyInlineToSession = (chatContext: ChatContext, richResult: RichFinalResu
     session.inlineAssemblyText = chatContext.inlineAssemblyText;
     session.richAnswerMarkdown = chatContext.richAnswerMarkdown;
     const embeddedInBody = richResult.kind === 'delivered' && chatContext.inlineDelivery === 'rich';
-    session.inlineMedia = embeddedInBody ? chatContext.inlineImages ?? [] : [];
+    if (embeddedInBody) {
+        const seenInlineIds = new Set<string>();
+        const inlineDelivered: DeliveredReplyImage[] = [];
+        for (const image of chatContext.inlineImages ?? []) {
+            if (image.id === undefined || image.data.length === 0 || seenInlineIds.has(image.id)) continue;
+            seenInlineIds.add(image.id);
+            inlineDelivered.push({
+                placement: 'inline',
+                id: image.id,
+                mediaKey: replyMediaKeyOf(image.data),
+                data: image.data,
+                mimeType: image.mimeType,
+                ...(image.caption === undefined ? {} : { caption: image.caption }),
+            });
+        }
+        if (inlineDelivered.length > 0) {
+            session.deliveredImages = [...session.deliveredImages, ...inlineDelivered];
+        }
+    }
     session.inlineDelivery = chatContext.inlineDelivery ?? 'dropped';
 };
 
@@ -1414,46 +1435,44 @@ const deliverReplyImages = async (
     });
     if (isErr(sent)) {
         console.error('[response-handler] image send failed:', sent[0]);
-        session.images = [];
-        session.imageCaptions = [];
         return false;
     }
 
     const messageIds = sent[1];
     session.messageIds.push(...messageIds);
-    session.mediaMessageIds = [...(session.mediaMessageIds ?? []), ...messageIds];
 
-    // Finalize stores the pictures that reached the chat, not the produced
-    // ones, and in the order the chat received them: the sender puts the stills
-    // before the animations, and version media/message_media/#N follow it.
-    session.images = [];
-    session.imageCaptions = [];
+    // Finalize stores only the pictures that reached the chat, in delivery
+    // order (stills first, then animations), atomically paired with their
+    // Telegram message ids. A mismatch books nothing and records no phantom.
     const deliveredIndexes = deliveryOrderOf(plan.uploads).filter((index) => !dropped.has(index));
-    let pictureIndex = 0;
-    for (const index of deliveryOrderOf(plan.uploads)) {
-        if (dropped.has(index)) continue;
-        const upload = plan.uploads[index];
-        if (upload === undefined) continue;
-        session.images.push(upload.data);
-        session.imageCaptions.push(plan.captions[index]);
-    }
-
-    // Book the picture messages in the delivered order (the same zip the
-    // storage loop above walks): a still is a numbered picture, an animation
-    // is its own kind. A mismatch means the sender's report and this list
-    // disagree; booking nothing is better than booking the wrong part.
     if (deliveredIndexes.length === messageIds.length) {
+        const deliveredAttachments: DeliveredReplyImage[] = [];
+        let pictureIndex = 0;
         for (let position = 0; position < deliveredIndexes.length; position += 1) {
             const index = deliveredIndexes[position];
             const messageId = messageIds[position];
-            const upload = index === undefined ? undefined : plan.uploads[index];
-            if (messageId === undefined || upload === undefined) continue;
-            if (sniffMediaMime(upload.data) === 'image/gif') {
+            if (index === undefined || messageId === undefined) continue;
+            const upload = plan.uploads[index];
+            if (upload === undefined) continue;
+            const mimeType = sniffMediaMime(upload.data) ?? 'image/png';
+            const caption = plan.captions[index];
+            deliveredAttachments.push({
+                placement: 'attachment',
+                messageId,
+                mediaKey: replyMediaKeyOf(upload.data),
+                data: upload.data,
+                mimeType,
+                ...(caption === undefined ? {} : { caption }),
+            });
+            if (mimeType === 'image/gif') {
                 await recordReplyPart(chatContext, messageId, 'gif');
             } else {
                 pictureIndex += 1;
                 await recordReplyPart(chatContext, messageId, 'picture', pictureIndex);
             }
+        }
+        if (deliveredAttachments.length > 0) {
+            session.deliveredImages = [...session.deliveredImages, ...deliveredAttachments];
         }
     } else {
         console.warn(
@@ -2112,12 +2131,9 @@ export const sendFinalResponse = async (
     // Pictures the body did not keep go out as trailing messages; a delivered
     // body keeps them inside (attachments dedupe and fill the rest of the
     // count and byte budget), L2/L3 (and a demoted reply) lead the attachment
-    // list instead. The response is final here, so the session drops the
-    // production list the stream synced: only the delivery writes it from now
-    // on, which is what finalize stores as "the pictures that reached the chat".
+    // list instead. Only real deliveries append to session.deliveredImages.
     settlePicturesAfterRich(response, chatContext, richResult);
     copyInlineToSession(chatContext, richResult);
-    resetSessionPictures(session);
 
     // The captions are rendered after the rich outcome: a body that fell back
     // to attachments hands its pictures over here as well
@@ -2473,9 +2489,8 @@ export const handleResponseError = async (
     typing.stop();
     editor.stop();
 
-    // The error edit below carries text only: an image produced before the
-    // failure never reached the chat, so it is not stored as part of the reply
-    session.images = [];
+    // The error edit below carries text only: producedImages keeps what the
+    // stream emitted, while deliveredImages stays empty so no unsent picture is stored.
 
     // A reply that embeds pictures may have been cut inside a marker; the
     // version, the next context and the error display read the clean text

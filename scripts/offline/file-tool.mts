@@ -254,7 +254,7 @@ const deliver = async (
     options.entityRefusing?.forEach((method) => telegram.entityRefusingMethods.add(method));
     const firstId = chatContext.session.firstMessageId;
     chatContext.session.textBuffer = response.text;
-    chatContext.session.images = response.images;
+    chatContext.session.producedImages = response.images.map((data) => ({ data, mimeType: 'image/png' }));
     await captureConsole(() => responseHandler.sendFinalResponse(chatContext, response));
     const stored = await dbIndex.getBotResponse(chatId, firstId);
     return {

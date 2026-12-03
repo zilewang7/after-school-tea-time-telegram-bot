@@ -27,6 +27,7 @@ import {
     type CaseResult,
 } from './harness.mts';
 import type { BotResponse, ResponseVersion } from '../../src/db/botResponseDTO.js';
+import type { DeliveredReplyImage } from '../../src/shared/reply-media.js';
 
 const db = await setupOfflineDb();
 const dbIndex = await import('../../src/db/index.js');
@@ -209,6 +210,32 @@ const refusingMediaSends = (call: { readonly method: string; readonly payload: R
         ? { error_code: 400, description: 'Bad Request: offline test refuses media sends' }
         : null;
 
+const deliveredAttachment = (
+    messageId: number,
+    data: Buffer,
+    options: { readonly mimeType?: string; readonly caption?: string } = {}
+): DeliveredReplyImage => ({
+    placement: 'attachment',
+    messageId,
+    mediaKey: replyMediaKeyOf(data),
+    data,
+    mimeType: options.mimeType ?? 'image/png',
+    ...(options.caption === undefined ? {} : { caption: options.caption }),
+});
+
+const deliveredInline = (
+    id: string,
+    data: Buffer,
+    options: { readonly mimeType?: string; readonly caption?: string } = {}
+): DeliveredReplyImage => ({
+    placement: 'inline',
+    id,
+    mediaKey: replyMediaKeyOf(data),
+    data,
+    mimeType: options.mimeType ?? 'image/png',
+    ...(options.caption === undefined ? {} : { caption: options.caption }),
+});
+
 const cases: Array<{ name: string; body: () => Promise<void> }> = [
     {
         name: 'finalize: one static attachment keeps the legacy image slot and also writes media[]',
@@ -220,9 +247,9 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             session.textBuffer = '画好了';
             session.messageIds.push(photoId);
             session.currentMessageId = photoId;
-            session.mediaMessageIds = [photoId];
-            session.images = [JPEG_BYTES];
-            session.imageCaptions = ['**配文**'];
+            session.deliveredImages = [
+                deliveredAttachment(photoId, JPEG_BYTES, { mimeType: 'image/jpeg', caption: '**配文**' }),
+            ];
 
             await finalize(chatContext);
 
@@ -265,9 +292,15 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             session.textBuffer = '三张图';
             session.messageIds.push(...ids);
             session.currentMessageId = session.firstMessageId;
-            session.mediaMessageIds = ids;
-            session.images = labels.map(pictureBytes);
-            session.imageCaptions = ['一', undefined, '三'];
+            const captions = ['一', undefined, '三'] as const;
+            session.deliveredImages = labels.map((label, index) => {
+                const caption = captions[index];
+                return deliveredAttachment(
+                    ids[index] ?? 0,
+                    pictureBytes(label),
+                    caption === undefined ? {} : { caption }
+                );
+            });
 
             await finalize(chatContext);
 
@@ -317,14 +350,13 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             session.textBuffer = '先来一段，再来一张。';
             session.messageIds.push(albumId);
             session.currentMessageId = session.firstMessageId;
-            session.mediaMessageIds = [albumId];
-            session.inlineMedia = [
-                { placement: 'inline', id: 'img1', data: inlineOne, mimeType: 'image/png', caption: '第一张' },
-                { placement: 'inline', id: 'img2', data: inlineTwo, mimeType: 'image/png' },
+            session.deliveredImages = [
+                deliveredInline('img1', inlineOne, { caption: '第一张' }),
+                deliveredInline('img2', inlineTwo),
+                deliveredAttachment(albumId, trailing),
             ];
             session.inlineDelivery = 'rich';
             session.richAnswerMarkdown = '先来一段，再来一张。\n\n![](tg://photo?id=img1 "第一张")';
-            session.images = [trailing];
 
             await finalize(chatContext);
 
@@ -366,12 +398,12 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             session.textBuffer = '只能把图放在下面了。';
             session.messageIds.push(...ids);
             session.currentMessageId = session.firstMessageId;
-            session.mediaMessageIds = ids;
-            session.inlineMedia = [];
             session.inlineDelivery = 'attachments';
             session.richAnswerMarkdown = '只能把图放在下面了。\n\n（另有 2 张图未能内嵌发送）';
-            session.images = pictures;
-            session.imageCaptions = ['甲', '乙'];
+            session.deliveredImages = [
+                deliveredAttachment(ids[0] ?? 0, pictures[0]!, { caption: '甲' }),
+                deliveredAttachment(ids[1] ?? 0, pictures[1]!, { caption: '乙' }),
+            ];
 
             await finalize(chatContext);
 
@@ -404,12 +436,13 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 },
             ]);
             session.textBuffer = '答到一半';
-            session.images = [pictureBytes('never-sent')];
-            session.mediaMessageIds = [takeMessageId()];
+            session.producedImages = [{ data: pictureBytes('never-sent'), mimeType: 'image/png' }];
+            session.deliveredImages = [];
 
             await finalize(chatContext, { errorMessage: 'upstream exploded', errorKind: 'other' });
 
             const version = await storedVersionOf(chatId, session.firstMessageId);
+            expect(session.producedImages.length === 1 && session.deliveredImages.length === 0, 'producedImages stays intact while deliveredImages stays empty');
             expect(version?.media === undefined && version?.delivery === undefined, 'an errored version stores no pictures');
             expect(version?.imageBase64 === undefined && version?.mediaMessageIds === undefined, 'and no picture slots either');
             expect(
@@ -435,8 +468,11 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             }
             const { chatContext } = await startSession(chatId);
             const session = chatContext.session;
+            const photoId = takeMessageId();
             session.textBuffer = '同一张图';
-            session.images = [bytes];
+            session.messageIds.push(photoId);
+            session.currentMessageId = photoId;
+            session.deliveredImages = [deliveredAttachment(photoId, bytes)];
             await finalize(chatContext);
             await settle();
 
@@ -446,6 +482,27 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 touched !== null && touched.lastUsedAt.getTime() > cached!.lastUsedAt.getTime(),
                 'a cache hit refreshes the LRU stamp'
             );
+        },
+    },
+    {
+        name: 'finalize: VersionStore and metrics ignore producedImages when deliveredImages is empty',
+        body: async () => {
+            const chatId = -1009300000099;
+            const { chatContext } = await startSession(chatId);
+            const session = chatContext.session;
+            const unsent = pictureBytes('produced-only');
+            session.textBuffer = '仅文字到达';
+            session.producedImages = [{ data: unsent, mimeType: 'image/png', caption: '未发出的图' }];
+            session.deliveredImages = [];
+
+            await finalize(chatContext);
+
+            const version = await storedVersionOf(chatId, session.firstMessageId);
+            expect(session.producedImages.length === 1 && session.producedImages[0]?.data.equals(unsent) === true, 'producedImages keeps the original output');
+            expect(session.deliveredImages.length === 0, 'deliveredImages stays empty');
+            expect(version?.media === undefined && version?.mediaMessageIds === undefined && version?.imageBase64 === undefined, 'no ghost attachment is written to versions');
+            expect((await dbIndex.listMessageMedia(chatId, session.firstMessageId)).length === 0, 'no message_media row is written');
+            expect((await metricsOf(chatId, session.firstMessageId))?.imageCount === 0, 'metrics count zero delivered pictures');
         },
     },
     {

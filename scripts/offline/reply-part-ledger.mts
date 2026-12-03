@@ -235,8 +235,14 @@ const deliver = async (
     trackReply(chatContext);
 
     chatContext.session.textBuffer = response.text;
-    chatContext.session.images = response.images;
-    chatContext.session.imageCaptions = response.imageCaptions ?? [];
+    chatContext.session.producedImages = response.images.map((data, index) => {
+        const caption = response.imageCaptions?.[index];
+        return {
+            data,
+            mimeType: 'image/png',
+            ...(caption === undefined ? {} : { caption }),
+        };
+    });
     options.before?.(chatContext);
 
     const { lines } = await captureConsole(() =>
@@ -470,7 +476,9 @@ results.push(
         const parts = await partsOf(chatId, canonical);
         expectPart(parts, canonical, 'body', 1, 'the text message is body 1');
 
-        const mediaIds = chatContext.session.mediaMessageIds ?? [];
+        const mediaIds = chatContext.session.deliveredImages.flatMap((image) =>
+            image.placement === 'attachment' ? [image.messageId] : []
+        );
         expect(
             mediaIds.length === 4,
             `three stills and one animation are four messages (got ${mediaIds.length})`
@@ -487,7 +495,9 @@ results.push(
         const { chatContext, chatId } = await deliver(reply({ images: [PNG_BYTES] }));
         const canonical = chatContext.session.firstMessageId;
         const parts = await partsOf(chatId, canonical);
-        const mediaIds = chatContext.session.mediaMessageIds ?? [];
+        const mediaIds = chatContext.session.deliveredImages.flatMap((image) =>
+            image.placement === 'attachment' ? [image.messageId] : []
+        );
         expect(mediaIds.length === 1, `one picture message (got ${mediaIds.length})`);
         expect(
             partOf(parts, canonical) === undefined,

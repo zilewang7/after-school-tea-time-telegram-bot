@@ -18,6 +18,7 @@
  */
 import type { AIResponse } from '../../src/ai/types.js';
 import type { ResponseVersion } from '../../src/db/botResponseDTO.js';
+import type { DeliveredReplyImage, ProducedReplyImage } from '../../src/shared/reply-media.js';
 import {
     expect,
     reportResults,
@@ -112,6 +113,32 @@ interface Delivered {
     readonly logs: readonly string[];
 }
 
+const deliveredAttachmentsOf = (
+    images: readonly DeliveredReplyImage[]
+): readonly Extract<DeliveredReplyImage, { readonly placement: 'attachment' }>[] =>
+    images.filter(
+        (image): image is Extract<DeliveredReplyImage, { readonly placement: 'attachment' }> =>
+            image.placement === 'attachment'
+    );
+
+const deliveredInlineOf = (
+    images: readonly DeliveredReplyImage[]
+): readonly Extract<DeliveredReplyImage, { readonly placement: 'inline' }>[] =>
+    images.filter(
+        (image): image is Extract<DeliveredReplyImage, { readonly placement: 'inline' }> =>
+            image.placement === 'inline'
+    );
+
+const producedFromResponse = (response: AIResponse): readonly ProducedReplyImage[] =>
+    response.images.map((data, index) => {
+        const caption = response.imageCaptions?.[index] ?? (index === 0 ? response.imageCaption : undefined);
+        return {
+            data,
+            mimeType: 'image/png',
+            ...(caption === undefined ? {} : { caption }),
+        };
+    });
+
 const deliver = async (
     response: AIResponse,
     options: {
@@ -161,8 +188,7 @@ const deliver = async (
     options.before?.(chatContext);
 
     chatContext.session.textBuffer = response.text;
-    chatContext.session.images = response.images;
-    chatContext.session.imageCaptions = response.imageCaptions ?? [];
+    chatContext.session.producedImages = producedFromResponse(response);
     const { lines } = await captureConsole(() => responseHandler.sendFinalResponse(chatContext, response));
     return { telegram, chatContext, logs: lines };
 };
@@ -179,9 +205,10 @@ results.push(
         expect(photos.length === 1, `one photo message (got ${photos.length})`);
         expect(photos[0]?.payload.caption === '一张图', 'with its caption');
         const session = chatContext.session;
-        expect(session.mediaMessageIds?.length === 1, 'the picture message id is recorded');
-        expect(session.currentMessageId === session.mediaMessageIds?.[0], 'the keyboard stays on the picture');
-        expect(session.imageCaptions?.[0] === '一张图', 'the caption stays with the delivered picture');
+        const attachments = deliveredAttachmentsOf(session.deliveredImages);
+        expect(attachments.length === 1, 'the picture message id is recorded');
+        expect(session.currentMessageId === attachments[0]?.messageId, 'the keyboard stays on the picture');
+        expect(attachments[0]?.caption === '一张图', 'the caption stays with the delivered picture');
     })
 );
 
@@ -204,12 +231,13 @@ results.push(
         expect(captions === '一|二|三', `each picture keeps its own caption (got ${json(captions)})`);
         expect(groups[0]?.payload.reply_markup === undefined, 'the album carries no keyboard');
         const session = chatContext.session;
-        expect(session.mediaMessageIds?.length === 3, 'all album message ids are recorded');
+        const attachments = deliveredAttachmentsOf(session.deliveredImages);
+        expect(attachments.length === 3, 'all album message ids are recorded');
         expect(
             session.currentMessageId === session.firstMessageId,
             `the keyboard stays on the text message (got current=${session.currentMessageId} first=${session.firstMessageId})`
         );
-        expect(session.imageCaptions?.length === 3, 'all captions stay with the delivered pictures');
+        expect(attachments.map((item) => item.caption).length === 3, 'all captions stay with the delivered pictures');
     })
 );
 
@@ -222,7 +250,7 @@ results.push(
         const photos = callsOf(telegram, 'sendPhoto');
         expect(photos.length === 3, `one message per picture (got ${photos.length})`);
         const session = chatContext.session;
-        const ids = session.mediaMessageIds ?? [];
+        const ids = deliveredAttachmentsOf(session.deliveredImages).map((item) => item.messageId);
         expect(ids.length === 3, 'all picture messages are recorded');
         expect(session.currentMessageId === ids[2], `the keyboard lands on the last picture (got ${session.currentMessageId})`);
         expect(
@@ -246,7 +274,7 @@ results.push(
         );
         expect(callsOf(telegram, 'sendPhoto').length === 2, 'each picture goes out on its own');
         const session = chatContext.session;
-        expect(session.mediaMessageIds?.length === 2, 'both picture messages are recorded');
+        expect(deliveredAttachmentsOf(session.deliveredImages).length === 2, 'both picture messages are recorded');
         expect(session.currentMessageId === session.firstMessageId, 'the keyboard stays on the text message');
     })
 );
@@ -267,7 +295,7 @@ results.push(
             session.currentMessageId === session.firstMessageId,
             `the keyboard stays on the body message (got ${session.currentMessageId})`
         );
-        expect(session.mediaMessageIds?.length === 2, 'both album ids are recorded');
+        expect(deliveredAttachmentsOf(session.deliveredImages).length === 2, 'both album ids are recorded');
     })
 );
 
@@ -293,7 +321,7 @@ results.push(
         // with the same bytes is not sent a second time
         expect(callsOf(telegram, 'sendPhoto').length === 1, 'the inline picture became exactly one attachment');
         const session = chatContext.session;
-        expect(session.mediaMessageIds?.length === 1, 'the attachment message is recorded');
+        expect(deliveredAttachmentsOf(session.deliveredImages).length === 1, 'the attachment message is recorded');
         expect(session.textBuffer.includes('![') === false, 'the stored text carries no marker');
     })
 );
@@ -347,8 +375,8 @@ results.push(
             Array.isArray(media) && media.length === 8,
             `the album takes the eight the reply has room for (got ${Array.isArray(media) ? media.length : 'none'})`
         );
-        expect(chatContext.session.mediaMessageIds?.length === 8, 'eight attachment messages are recorded');
-        expect(chatContext.session.inlineMedia?.length === 2, 'two inline pictures are recorded for the version');
+        expect(deliveredAttachmentsOf(chatContext.session.deliveredImages).length === 8, 'eight attachment messages are recorded');
+        expect(deliveredInlineOf(chatContext.session.deliveredImages).length === 2, 'two inline pictures are recorded for the version');
         expect(inlineBytes.length === 2, 'both inline pictures were parsed');
     })
 );
@@ -386,7 +414,7 @@ results.push(
         const rows = await mediaRowsOf(chatContext.chatId, chatContext.session.firstMessageId);
         expect(rows.length === 1, `one message_media row (got ${rows.length})`);
         expect(rows[0]?.placement === 'attachment', 'the row keeps the attachment placement');
-        expect(chatContext.session.inlineMedia?.length === 0, 'no inline picture is kept for the version');
+        expect(deliveredInlineOf(chatContext.session.deliveredImages).length === 0, 'no inline picture is kept for the version');
         expect(version?.mediaMessageIds?.length === 1, 'the picture message id is recorded');
         expect(callsOf(telegram, 'sendPhoto').length === 1, 'the picture went out exactly once');
     })
@@ -427,7 +455,8 @@ results.push(
             rows.length === 1 && rows[0]?.placement === 'inline',
             `one inline message_media row (got ${json(rows.map((row) => row.placement))})`
         );
-        expect(chatContext.session.images.length === 0, 'the session keeps no attachment the stream had produced');
+        expect(deliveredAttachmentsOf(chatContext.session.deliveredImages).length === 0, 'the session keeps no attachment the stream had produced');
+        expect(chatContext.session.producedImages.length === 1, 'producedImages preserves the model output');
     })
 );
 
@@ -464,8 +493,8 @@ results.push(
         expect(version?.mediaMessageIds === undefined, 'no attachment message id is recorded');
         const rows = await mediaRowsOf(chatContext.chatId, chatContext.session.firstMessageId);
         expect(rows.length === 10, `ten message_media rows (got ${rows.length})`);
-        expect(chatContext.session.images.length === 0, 'the session keeps no attachment the stream had produced');
-        expect(chatContext.session.mediaMessageIds?.length === 0, 'no picture message is recorded in the session');
+        expect(deliveredAttachmentsOf(chatContext.session.deliveredImages).length === 0, 'no attachment is delivered past the budget');
+        expect(chatContext.session.producedImages.length === 2, 'producedImages preserves the two pruned attachments');
     })
 );
 
@@ -489,16 +518,17 @@ results.push(
             'the animation follows the album in the chat'
         );
         const session = chatContext.session;
-        expect(session.images.length === 3, 'the session keeps all three pictures');
+        const attachments = deliveredAttachmentsOf(session.deliveredImages);
+        expect(attachments.length === 3, 'the session keeps all three pictures');
         expect(
-            session.images[0]?.equals(stillOne) === true &&
-                session.images[1]?.equals(stillTwo) === true &&
-                session.images[2]?.equals(gifBytes) === true,
+            attachments[0]?.data.equals(stillOne) === true &&
+                attachments[1]?.data.equals(stillTwo) === true &&
+                attachments[2]?.data.equals(gifBytes) === true,
             'the session keeps the order the chat received'
         );
         expect(
-            json(session.imageCaptions) === json(['静一', '静二', '动图']),
-            `the captions follow the pictures (got ${json(session.imageCaptions)})`
+            json(attachments.map((item) => item.caption)) === json(['静一', '静二', '动图']),
+            `the captions follow the pictures (got ${json(attachments.map((item) => item.caption))})`
         );
         const version = await storedVersionOf(chatContext.chatId, chatContext.session.firstMessageId);
         expect(
@@ -530,8 +560,13 @@ results.push(
             'the over-budget attachment never went out'
         );
         expect(
-            chatContext.session.images.length === 0,
-            `the session keeps no over-budget attachment (got ${chatContext.session.images.length})`
+            deliveredAttachmentsOf(chatContext.session.deliveredImages).length === 0,
+            `the session keeps no over-budget attachment (got ${deliveredAttachmentsOf(chatContext.session.deliveredImages).length})`
+        );
+        expect(
+            chatContext.session.producedImages.length === 1 &&
+                chatContext.session.producedImages[0]?.data.equals(attachmentBytes) === true,
+            'producedImages preserves the original produced attachment even when pruned'
         );
         const version = await storedVersionOf(chatContext.chatId, chatContext.session.firstMessageId);
         const stored = version?.media ?? [];
@@ -564,11 +599,12 @@ results.push(
         const media = callsOf(telegram, 'sendMediaGroup')[0]?.payload.media;
         expect(Array.isArray(media) && media.length === 2, 'the two stills are one album');
         const session = chatContext.session;
+        const attachments = deliveredAttachmentsOf(session.deliveredImages);
         expect(
-            session.images[0]?.equals(stillOne) === true &&
-                session.images[1]?.equals(stillTwo) === true &&
-                session.images[2]?.equals(gifOne) === true &&
-                session.images[3]?.equals(gifTwo) === true,
+            attachments[0]?.data.equals(stillOne) === true &&
+                attachments[1]?.data.equals(stillTwo) === true &&
+                attachments[2]?.data.equals(gifOne) === true &&
+                attachments[3]?.data.equals(gifTwo) === true,
             'the session order is stills first, animations after, each group in input order'
         );
         const version = await storedVersionOf(chatContext.chatId, chatContext.session.firstMessageId);
@@ -599,8 +635,9 @@ results.push(
             }
         );
         const session = chatContext.session;
-        expect(session.images.length === 1, `only the inline picture goes out (got ${session.images.length})`);
-        expect(session.images[0]?.equals(inlineBytes) === true, 'as the attachment the entities path sends');
+        const attachments = deliveredAttachmentsOf(session.deliveredImages);
+        expect(attachments.length === 1, `only the inline picture goes out (got ${attachments.length})`);
+        expect(attachments[0]?.data.equals(inlineBytes) === true, 'as the attachment the entities path sends');
         expect(
             callsOf(telegram, 'sendPhoto').length === 1 && callsOf(telegram, 'sendMediaGroup').length === 0,
             'it went out exactly once, as a single picture'
@@ -614,6 +651,70 @@ results.push(
         const totalBytes = stored.reduce((total, picture) => total + picture.sizeBytes, 0);
         expect(totalBytes <= MAX_REPLY_IMAGE_TOTAL_BYTES, `within the budget (got ${totalBytes})`);
         expect(logs.some((line) => line.includes('byte budget')), 'the dropped attachment is logged');
+    })
+);
+
+results.push(
+    await runCase('failed image send keeps producedImages intact, deliveredImages empty, and stores no ghost attachment', async () => {
+        const failedBytes = Buffer.concat([PNG_BYTES, Buffer.from('send-fails')]);
+        const { chatContext } = await deliver(
+            reply({ text: '发图失败的回复。', images: [failedBytes], imageCaptions: ['失败配文'] }),
+            {
+                refuse: (call) =>
+                    call.method === 'sendPhoto' || call.method === 'sendDocument'
+                        ? { error_code: 400, description: 'Bad Request: picture rejected' }
+                        : null,
+            }
+        );
+        const session = chatContext.session;
+        expect(
+            session.producedImages.length === 1 &&
+                session.producedImages[0]?.data.equals(failedBytes) === true &&
+                session.producedImages[0]?.caption === '失败配文',
+            'producedImages preserves the original model output after a failed send'
+        );
+        expect(session.deliveredImages.length === 0, 'deliveredImages stays empty when sending fails');
+        const version = await storedVersionOf(chatContext.chatId, session.firstMessageId);
+        expect(
+            version?.media === undefined &&
+                version?.mediaMessageIds === undefined &&
+                version?.imageBase64 === undefined &&
+                version?.imageCaption === undefined,
+            'BotResponse.versions stores no ghost attachment after a failed send'
+        );
+        const rows = await mediaRowsOf(chatContext.chatId, session.firstMessageId);
+        expect(rows.length === 0, 'message_media stores no ghost row');
+    })
+);
+
+results.push(
+    await runCase('pruned attachment keeps producedImages intact, deliveredImages empty, and stores no ghost attachment', async () => {
+        const overBudgetBytes = Buffer.alloc(MAX_REPLY_IMAGE_TOTAL_BYTES + 1024, 0x55);
+        const { telegram, chatContext } = await deliver(
+            reply({ text: '正文。\n\n![内嵌](img1)', images: [overBudgetBytes], imageCaptions: ['被剪枝'] }),
+            {
+                richReplies: true,
+                fetchedPictures: ['img1'],
+                fetchedBytes: new Map([['img1', Buffer.concat([PNG_BYTES, Buffer.from('tiny-inline')])]]),
+            }
+        );
+        expect(callsOf(telegram, 'sendPhoto').length === 0, 'the pruned attachment is never sent');
+        const session = chatContext.session;
+        expect(
+            session.producedImages.length === 1 &&
+                session.producedImages[0]?.data.equals(overBudgetBytes) === true &&
+                session.producedImages[0]?.caption === '被剪枝',
+            'producedImages preserves the pruned attachment'
+        );
+        expect(deliveredAttachmentsOf(session.deliveredImages).length === 0, 'deliveredImages contains no pruned attachment');
+        expect(deliveredInlineOf(session.deliveredImages).length === 1, 'deliveredImages records only the delivered inline picture');
+        const version = await storedVersionOf(chatContext.chatId, session.firstMessageId);
+        expect(
+            version?.media?.length === 1 &&
+                version.media[0]?.placement === 'inline' &&
+                version.mediaMessageIds === undefined,
+            'BotResponse.versions contains no ghost attachment for the pruned picture'
+        );
     })
 );
 

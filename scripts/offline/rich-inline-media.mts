@@ -602,9 +602,12 @@ results.push(
             chatContext.inlineImages?.length === 10,
             `ten pictures are resolved for the body (got ${chatContext.inlineImages?.length})`
         );
+        const deliveredInlineCount = chatContext.session.deliveredImages.filter(
+            (image) => image.placement === 'inline'
+        ).length;
         expect(
-            chatContext.session.inlineMedia?.length === 10,
-            `ten pictures are stored as inline media (got ${chatContext.session.inlineMedia?.length})`
+            deliveredInlineCount === 10,
+            `ten pictures are stored as inline media (got ${deliveredInlineCount})`
         );
         expect(!chatContext.session.textBuffer.includes('!['), 'the stored clean text carries no marker');
         // A dropped picture without a caption leaves nothing behind

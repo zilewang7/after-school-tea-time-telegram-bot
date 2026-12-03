@@ -476,7 +476,14 @@ const startChat = async (chatId: number) => {
 /** What processStream syncs into the session while a reply streams */
 const syncSession = (chatContext: Awaited<ReturnType<typeof startChat>>['chatContext'], response: AIResponse): void => {
     chatContext.session.textBuffer = response.text;
-    chatContext.session.images = response.images;
+    chatContext.session.producedImages = response.images.map((data, index) => {
+        const caption = response.imageCaptions?.[index];
+        return {
+            data,
+            mimeType: 'image/png',
+            ...(caption === undefined ? {} : { caption }),
+        };
+    });
 };
 
 /** Deliver a finished reply and read back what was sent and stored */
@@ -1447,7 +1454,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const firstId = chatContext.session.firstMessageId;
             // The stream had produced text and an image before it failed
             chatContext.session.textBuffer = '画到一半';
-            chatContext.session.images = [PNG_BYTES];
+            chatContext.session.producedImages = [{ data: PNG_BYTES, mimeType: 'image/png', caption: '配文' }];
             chatContext.currentState = {
                 ...emptyState(),
                 textBuffer: '画到一半',
@@ -1460,6 +1467,10 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const stored = await dbIndex.getBotResponse(chatId, firstId);
             const version = stored?.getVersions().at(-1);
             const row = await rowOf(chatId, firstId);
+            expect(
+                chatContext.session.producedImages.length === 1 && chatContext.session.deliveredImages.length === 0,
+                'producedImages keeps the stream output while deliveredImages stays empty on error'
+            );
             expect(
                 version?.errorMessage === 'upstream exploded' && version.imageBase64 === undefined && version.imageCaption === undefined,
                 'the errored version keeps no image'
@@ -1474,7 +1485,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             // A stop is not an error: what was produced is delivered and kept
             const stoppedChatId = -1003900000032;
             const stopped = await startChat(stoppedChatId);
-            stopped.chatContext.session.images = [PNG_BYTES];
+            stopped.chatContext.session.producedImages = [{ data: PNG_BYTES, mimeType: 'image/png', caption: '配文' }];
             stopped.chatContext.currentState = { ...emptyState(), textBuffer: '画好了', fullText: '画好了', images: [PNG_BYTES], imageCaption: '配文' };
             await captureConsole(() => responseHandler.handleResponseError(stopped.chatContext, new Error('Aborted')));
             const stoppedVersion = (await dbIndex.getBotResponse(stoppedChatId, stopped.chatContext.session.firstMessageId))?.getVersions().at(-1);

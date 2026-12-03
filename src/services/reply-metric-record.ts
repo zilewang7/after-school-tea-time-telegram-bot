@@ -13,6 +13,7 @@ import {
     type ToolUsageEntry,
 } from '../db/queries/reply-metrics.js';
 import { summarizeErrorMessage, type ErrorKind } from '../shared/error-kind.js';
+import type { DeliveredReplyImage } from '../shared/reply-media.js';
 import { to } from '../shared/result.js';
 import type { ReplyMetricsDraft } from './reply-metrics-draft.js';
 
@@ -25,14 +26,8 @@ export interface ReplyMetricSource {
     readonly isRetry: boolean;
     /** The stored reply text */
     readonly textBuffer: string;
-    /** Delivered images only: a failed send or an error clears them */
-    readonly images: readonly Buffer[];
-    /**
-     * Pictures the reply actually delivered when that count differs from
-     * `images` (v5: inline rich pictures live in the session, not in `images`;
-     * an errored reply delivers none). Falls back to `images.length`.
-     */
-    readonly deliveredImageCount?: number;
+    /** Pictures that actually reached Telegram (inline and trailing attachments) */
+    readonly deliveredImages: readonly DeliveredReplyImage[];
     readonly sticker?: unknown;
     readonly file?: unknown;
     readonly agentStats?: AgentStats;
@@ -115,7 +110,7 @@ export const buildReplyMetricInput = (source: ReplyMetricSource, attempt: Finali
     const usage = metrics.usage.totals();
     const toolUsage = toolUsageOf(source.agentStats, metrics.toolUsageBaseline);
     const failed = attempt.errorMessage !== undefined;
-    const imageCount = source.deliveredImageCount ?? source.images.length;
+    const imageCount = failed ? 0 : source.deliveredImages.length;
     const hasSticker = source.sticker !== undefined;
     const hasFile = source.file !== undefined;
 
