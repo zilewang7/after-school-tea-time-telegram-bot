@@ -212,6 +212,18 @@ export const findEarliestReplyMetricStart = async (
     return isJsonObject(first) ? storedDateOf(first.earliest) : null;
 };
 
+/** Distinct top-level `reply_metrics.model` values seen since `since`. */
+export const listDistinctModelsSince = async (since: Date): Promise<string[]> => {
+    const rows: unknown[] = await sequelize.query(
+        'SELECT DISTINCT model FROM reply_metrics WHERE startedAt >= :since',
+        { replacements: { since }, type: QueryTypes.SELECT }
+    );
+    return rows.flatMap((row) => {
+        const model = isJsonObject(row) ? row.model : undefined;
+        return typeof model === 'string' ? [model] : [];
+    });
+};
+
 /**
  * Distinct model ids actively used since `since` (design 2026-1114-0510 §3.4):
  * includes both top-level `reply_metrics.model` and nested `imageGenerationUsage` models.

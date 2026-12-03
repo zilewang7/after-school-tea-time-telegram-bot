@@ -9,8 +9,11 @@
  */
 import { Readable } from 'node:stream';
 import type { Context } from 'hono';
-import { Op } from '@sequelize/core';
-import { LinkPreviewCache, MediaCache, getMessage, type BotResponse, type ResponseVersion } from '../../db/index.js';
+import { MediaCache, getMessage, type BotResponse, type ResponseVersion } from '../../db/index.js';
+import {
+    listLinkPreviewMediaItemsByUrls,
+    listMediaCacheMetadataByKeys,
+} from '../../db/queries/media-cache-queries.js';
 import {
     findBotResponseInChat,
     listSubImageMessages,
@@ -322,12 +325,7 @@ export const loadMessageMediaDescriptors = async (
 ): Promise<Map<number, MediaDescriptor>> => {
     const descriptors = new Map<number, MediaDescriptor>();
     const uniqueIds = [...new Set(messages.map((message) => message.fileUniqueId).filter((id): id is string => id !== null))];
-    const cachedRows = uniqueIds.length === 0
-        ? []
-        : await MediaCache.findAll({
-            where: { fileUniqueId: { [Op.in]: uniqueIds } },
-            attributes: ['fileUniqueId', 'mime', 'sizeBytes'],
-        });
+    const cachedRows = await listMediaCacheMetadataByKeys(uniqueIds);
     const cachedByUniqueId = new Map(cachedRows.map((row) => [row.fileUniqueId, row]));
 
     for (const message of messages) {
@@ -467,18 +465,12 @@ export const loadLinkPreviewMediaDescriptors = async (
     if (urlByMessageId.size === 0) return descriptors;
 
     const urls = [...new Set(urlByMessageId.values())];
-    const rows = await LinkPreviewCache.findAll({
-        where: { url: { [Op.in]: urls } },
-        attributes: ['url', 'mediaItems'],
-    });
+    const rows = await listLinkPreviewMediaItemsByUrls(urls);
     const itemsByUrl = new Map(rows.map((row) => [row.url, dedupePreviewItems(parsePreviewMediaItems(row.mediaItems)).slice(0, MAX_PREVIEW_MEDIA)]));
 
     const mediaKeys = [...new Set([...itemsByUrl.values()].flatMap((items) => items.map((item) => item.mediaKey)))];
     if (mediaKeys.length === 0) return descriptors;
-    const cachedRows = await MediaCache.findAll({
-        where: { fileUniqueId: { [Op.in]: mediaKeys } },
-        attributes: ['fileUniqueId', 'mime', 'sizeBytes'],
-    });
+    const cachedRows = await listMediaCacheMetadataByKeys(mediaKeys);
     const cachedByKey = new Map(cachedRows.map((row) => [row.fileUniqueId, row]));
 
     for (const [messageId, url] of urlByMessageId) {

@@ -10,11 +10,10 @@
  * windows disjoint and auditing every change in `settings_audit` (scope
  * 'pricing').
  */
-import { QueryTypes, type Transaction } from '@sequelize/core';
-import { sequelize } from '../db/config.js';
+import { runInTransaction, type DbTransaction } from '../db/transaction.js';
 import { ModelPriceEntry, isPriceConfidence, isPriceSource } from '../db/modelPriceDTO.js';
+import { listDistinctModelsSince } from '../db/queries/reply-metrics.js';
 import { writeSettingsAudit } from '../db/queries/settings-audit.js';
-import { isJsonObject } from '../shared/json-object.js';
 import {
     allPriceEntries,
     findPriceAt,
@@ -170,7 +169,7 @@ const readRows = async (): Promise<ModelPriceEntry[]> =>
  * removed, a row with the same start is replaced. Runs inside the caller's
  * transaction.
  */
-const applyEntry = async (entry: PriceEntry, transaction: Transaction): Promise<void> => {
+const applyEntry = async (entry: PriceEntry, transaction: DbTransaction): Promise<void> => {
     const existing = await ModelPriceEntry.findAll({
         where: { model: entry.model, tier: entry.tier },
         order: [['effectiveFrom', 'ASC']],
@@ -326,7 +325,7 @@ export const syncSeedPrices = async (
         plan.bulkInsert.length + plan.inPlaceUpdates.length + plan.applyWindows.length;
     if (totalChanges === 0) return 0;
 
-    await sequelize.transaction(async (transaction) => {
+    await runInTransaction(async (transaction) => {
         if (plan.bulkInsert.length > 0) {
             await ModelPriceEntry.bulkCreate(plan.bulkInsert, { transaction });
         }
@@ -410,14 +409,7 @@ export const nextPriceChangesOf = (now: Date, days = 30): readonly NextPriceChan
 export const allCurrentEntries = (): readonly PriceEntry[] => allPriceEntries();
 
 const unpricedModelsSince = async (since: Date): Promise<readonly string[]> => {
-    const rows: unknown[] = await sequelize.query(
-        'SELECT DISTINCT model FROM reply_metrics WHERE startedAt >= :since',
-        { replacements: { since }, type: QueryTypes.SELECT }
-    );
-    const seen = rows.flatMap((row) => {
-        const model = isJsonObject(row) ? row.model : undefined;
-        return typeof model === 'string' ? [model] : [];
-    });
+    const seen = await listDistinctModelsSince(since);
     const now = new Date();
     return seen
         .filter((model) => findPriceAt(model, now) === null)
@@ -472,7 +464,7 @@ export const applyPriceEntries = async (
 ): Promise<ApplyPriceEntriesResult> => {
     if (entries.length === 0) return { applied: 0 };
     const snapshot = allCurrentEntries();
-    await sequelize.transaction(async (transaction) => {
+    await runInTransaction(async (transaction) => {
         for (const entry of entries) {
             const baseline = baselineEntryFor(snapshot, entry.model, entry.tier, entry.effectiveFrom);
             await applyEntry(entry, transaction);

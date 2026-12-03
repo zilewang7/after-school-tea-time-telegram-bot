@@ -6,11 +6,16 @@
  * WEB_SESSION_TTL_MS; a sliding `lastSeenAt` is written at most once a minute
  * per session (a write on every request would hammer the shared SQLite file).
  *
- * Raw SQL like the share table: no sequelize model, so sync() never rebuilds it.
+ * Raw SQL persistence lives in `src/db/queries/web-sessions.ts`.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { QueryTypes } from '@sequelize/core';
-import { sequelize } from '../../db/config.js';
+import {
+    deleteWebSessionRow,
+    findWebSessionRow,
+    insertWebSessionRow,
+    sweepExpiredWebSessionRows,
+    touchWebSessionRow,
+} from '../../db/queries/web-sessions.js';
 
 /** Cookie name of the web session */
 export const WEB_SESSION_COOKIE = 'kob_web';
@@ -51,19 +56,6 @@ export interface WebSessionStoreOptions {
 export const hashWebSessionToken = (token: string): string =>
     createHash('sha256').update(token).digest('hex');
 
-interface SessionRow {
-    userId: number;
-    expiresAt: string;
-}
-
-const isSessionRow = (row: unknown): row is SessionRow =>
-    typeof row === 'object'
-    && row !== null
-    && 'userId' in row
-    && typeof row.userId === 'number'
-    && 'expiresAt' in row
-    && typeof row.expiresAt === 'string';
-
 export const createSqlWebSessionStore = (options: WebSessionStoreOptions = {}): WebSessionStore => {
     const now = options.now ?? Date.now;
     /** tokenHash → last touch (ms): avoids a write attempt on every request */
@@ -74,33 +66,21 @@ export const createSqlWebSessionStore = (options: WebSessionStoreOptions = {}): 
             const token = randomBytes(32).toString('base64url');
             const nowMs = now();
             const expiresAt = new Date(nowMs + ttlMs);
-            const nowIso = new Date(nowMs).toISOString();
-            await sequelize.query(
-                `INSERT INTO panel_web_sessions (tokenHash, userId, createdAt, lastSeenAt, expiresAt)
-                 VALUES (:tokenHash, :userId, :now, :now, :expiresAt)`,
-                {
-                    replacements: {
-                        tokenHash: hashWebSessionToken(token),
-                        userId,
-                        now: nowIso,
-                        expiresAt: expiresAt.toISOString(),
-                    },
-                }
-            );
+            await insertWebSessionRow({
+                tokenHash: hashWebSessionToken(token),
+                userId,
+                nowIso: new Date(nowMs).toISOString(),
+                expiresAtIso: expiresAt.toISOString(),
+            });
             return { token, expiresAt };
         },
         resolve: async (token) => {
-            const rows: unknown[] = await sequelize.query(
-                'SELECT userId, expiresAt FROM panel_web_sessions WHERE tokenHash = :tokenHash',
-                { replacements: { tokenHash: hashWebSessionToken(token) }, type: QueryTypes.SELECT }
-            );
-            const row = rows.find(isSessionRow);
-            if (row === undefined) return null;
+            const tokenHash = hashWebSessionToken(token);
+            const row = await findWebSessionRow(tokenHash);
+            if (row === null) return null;
             const expiresAt = new Date(row.expiresAt);
             if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() <= now()) {
-                await sequelize.query('DELETE FROM panel_web_sessions WHERE tokenHash = :tokenHash', {
-                    replacements: { tokenHash: hashWebSessionToken(token) },
-                });
+                await deleteWebSessionRow(tokenHash);
                 return null;
             }
             return { userId: row.userId, expiresAt };
@@ -112,16 +92,10 @@ export const createSqlWebSessionStore = (options: WebSessionStoreOptions = {}): 
             if (last !== undefined && nowMs - last < TOUCH_INTERVAL_MS) return;
             touchedAt.set(tokenHash, nowMs);
             try {
-                await sequelize.query(
-                    `UPDATE panel_web_sessions SET lastSeenAt = :now
-                     WHERE tokenHash = :tokenHash AND lastSeenAt < :threshold`,
-                    {
-                        replacements: {
-                            tokenHash,
-                            now: new Date(nowMs).toISOString(),
-                            threshold: new Date(nowMs - TOUCH_INTERVAL_MS).toISOString(),
-                        },
-                    }
+                await touchWebSessionRow(
+                    tokenHash,
+                    new Date(nowMs).toISOString(),
+                    new Date(nowMs - TOUCH_INTERVAL_MS).toISOString()
                 );
             } catch (error) {
                 console.warn('[web-login] session touch failed:', error);
@@ -130,26 +104,8 @@ export const createSqlWebSessionStore = (options: WebSessionStoreOptions = {}): 
         remove: async (token) => {
             const tokenHash = hashWebSessionToken(token);
             touchedAt.delete(tokenHash);
-            await sequelize.query('DELETE FROM panel_web_sessions WHERE tokenHash = :tokenHash', {
-                replacements: { tokenHash },
-            });
+            await deleteWebSessionRow(tokenHash);
         },
-        sweep: async () => {
-            const nowIso = new Date(now()).toISOString();
-            const counted: unknown[] = await sequelize.query(
-                'SELECT COUNT(*) AS expired FROM panel_web_sessions WHERE expiresAt <= :now',
-                { replacements: { now: nowIso }, type: QueryTypes.SELECT }
-            );
-            const first = counted[0];
-            const expired =
-                typeof first === 'object' && first !== null && 'expired' in first && typeof first.expired === 'number'
-                    ? first.expired
-                    : 0;
-            if (expired === 0) return 0;
-            await sequelize.query('DELETE FROM panel_web_sessions WHERE expiresAt <= :now', {
-                replacements: { now: nowIso },
-            });
-            return expired;
-        },
+        sweep: async () => sweepExpiredWebSessionRows(new Date(now()).toISOString()),
     };
 };

@@ -15,7 +15,7 @@
  * transaction with `settings_audit` (`scope='model-catalog'`).
  */
 import { createHash } from 'node:crypto';
-import { sequelize } from '../db/config.js';
+import { runInTransaction } from '../db/transaction.js';
 import { ModelCatalogEntryRow } from '../db/modelCatalogDTO.js';
 import { writeSettingsAudit } from '../db/queries/settings-audit.js';
 import {
@@ -352,7 +352,7 @@ export const syncSeedCatalog = async (
     const totalChanges = toCreate.length + toUpdate.length;
     if (totalChanges === 0) return 0;
 
-    await sequelize.transaction(async (transaction) => {
+    await runInTransaction(async (transaction) => {
         if (toCreate.length > 0) {
             await ModelCatalogEntryRow.bulkCreate(toCreate, { transaction });
         }
@@ -481,7 +481,7 @@ export const applyCapabilityUpdates = async (
     let unchanged = 0;
     let skipped = 0;
 
-    await sequelize.transaction(async (transaction) => {
+    await runInTransaction(async (transaction) => {
         for (const update of updates) {
             if (update.capabilities.schema !== 1) {
                 throw new Error(`capability update for ${update.model} payload is not schema-1 JSON`);

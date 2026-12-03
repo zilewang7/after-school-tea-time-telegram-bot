@@ -8,7 +8,7 @@
  * same chat never compute against the same stale snapshot (each row write
  * carries every column).
  */
-import { sequelize } from '../db/config.js';
+import { runInTransaction } from '../db/transaction.js';
 import { withBusyRetry } from '../db/busy-retry.js';
 import { ChatSettingsRecord } from '../db/chatSettingsDTO.js';
 import { chatAuditScope, writeSettingsAudit } from '../db/queries/settings-audit.js';
@@ -204,7 +204,7 @@ const persistChatSettings = async (
     changes: readonly ChatSettingChange[],
     actorId: number
 ): Promise<void> => {
-    await sequelize.transaction(async (transaction) => {
+    await runInTransaction(async (transaction) => {
         await ChatSettingsRecord.upsert(
             {
                 chatId: settings.chatId,

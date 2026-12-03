@@ -64,6 +64,7 @@ export const findNewViolations = (findings: Findings, baseline: Baseline): NewVi
         ...findings.unlistedEntries,
         ...uncovered(findings.importCycles, baseline.importCycles),
         ...uncovered(findings.upwardImports, baseline.upwardImports),
+        ...uncovered(findings.dbBoundary, baseline.dbBoundary),
         ...grownCounts(findings.indexFileCode, baseline.indexFileCode, INDEX_FILE_RULE),
         ...grownCounts(findings.typeAssertions, baseline.typeAssertions, TYPE_ASSERTION_RULE),
     ]

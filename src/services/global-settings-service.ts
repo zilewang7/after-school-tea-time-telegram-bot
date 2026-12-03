@@ -5,7 +5,7 @@
  * transaction, serialized with the other global writes, and the cache follows
  * the commit. So one bad key leaves the other unwritten.
  */
-import { sequelize } from '../db/config.js';
+import { runInTransaction } from '../db/transaction.js';
 import { withBusyRetry } from '../db/busy-retry.js';
 import { GlobalSetting } from '../db/globalSettingDTO.js';
 import { GLOBAL_AUDIT_SCOPE, writeSettingsAudit } from '../db/queries/settings-audit.js';
@@ -38,7 +38,7 @@ const STORAGE_KEYS: Readonly<Record<GlobalSettingKey, string>> = {
 
 const persistGlobalSettings = async (changes: readonly GlobalSettingChange[], actorId: number): Promise<void> => {
     const updatedAt = new Date();
-    await sequelize.transaction(async (transaction) => {
+    await runInTransaction(async (transaction) => {
         for (const change of changes) {
             const key = STORAGE_KEYS[change.key];
             if (change.newValue === null) {

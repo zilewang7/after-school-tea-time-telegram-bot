@@ -7,10 +7,10 @@
  * tool: a model that can close its own issues would erase exactly the signal
  * we want to keep.
  */
-import { Op, type InferAttributes, type WhereOptions } from '@sequelize/core';
-import { sequelize } from '../db/config.js';
+import { runInTransaction } from '../db/transaction.js';
 import { withBusyRetry } from '../db/busy-retry.js';
 import { HarnessIssue } from '../db/harnessIssueDTO.js';
+import { listFilteredHarnessIssues, listHarnessIssueStatuses } from '../db/queries/harness-issues.js';
 import { writeSettingsAudit } from '../db/queries/settings-audit.js';
 
 export const HARNESS_ISSUE_KINDS = ['bug', 'improvement', 'feature'] as const;
@@ -192,7 +192,7 @@ export const createHarnessIssue = async (input: CreateHarnessIssueInput): Promis
 export const createUserHarnessIssue = (input: CreateUserHarnessIssueInput): Promise<HarnessIssueRecord> =>
     withBusyRetry(
         () =>
-            sequelize.transaction(async (transaction) => {
+            runInTransaction(async (transaction) => {
                 const row = await HarnessIssue.create(
                     {
                         kind: input.kind,
@@ -249,7 +249,7 @@ export const updateHarnessIssue = (input: {
     runSerialized(() =>
         withBusyRetry(
             () =>
-                sequelize.transaction(async (transaction) => {
+                runInTransaction(async (transaction) => {
                     const row = await HarnessIssue.findByPk(input.issueId, { transaction });
                     if (row === null) return null;
 
@@ -280,14 +280,8 @@ export const updateHarnessIssue = (input: {
         )
     );
 
-type HarnessIssueWhere = NonNullable<WhereOptions<InferAttributes<HarnessIssue>>>;
-
-/** The model's view: its own issues plus those people filed on the chat it replies in */
-const visibilityWhere = (visibleInChatId: number | undefined): HarnessIssueWhere =>
-    visibleInChatId === undefined ? {} : { [Op.or]: [{ source: 'model' }, { chatId: visibleInChatId }] };
-
-const countHarnessIssues = async (visibility: HarnessIssueWhere): Promise<HarnessIssueStats> => {
-    const rows = await HarnessIssue.findAll({ attributes: ['status'], where: visibility });
+const countHarnessIssues = async (visibleInChatId: number | undefined): Promise<HarnessIssueStats> => {
+    const rows = await listHarnessIssueStatuses(visibleInChatId);
     return toHarnessIssueStats(rows.map((row) => ({ status: row.status, count: 1 })));
 };
 
@@ -301,30 +295,14 @@ export const listHarnessIssues = async (
     );
     const keyword = query.query?.trim();
     // Rows, keyword hits and counts all go through the same visibility predicate
-    const visibility = visibilityWhere(query.visibleInChatId);
-
     const [rows, stats] = await Promise.all([
-        HarnessIssue.findAll({
-            where: {
-                [Op.and]: [
-                    visibility,
-                    { status: { [Op.in]: [...statusesFor(filter)] } },
-                    ...(keyword
-                        ? [
-                              {
-                                  [Op.or]: [
-                                      { title: { [Op.like]: `%${keyword}%` } },
-                                      { body: { [Op.like]: `%${keyword}%` } },
-                                  ],
-                              },
-                          ]
-                        : []),
-                ],
-            },
-            order: [['createdAt', 'DESC']],
+        listFilteredHarnessIssues({
+            statuses: statusesFor(filter),
+            keyword,
             limit,
+            visibleInChatId: query.visibleInChatId,
         }),
-        countHarnessIssues(visibility),
+        countHarnessIssues(query.visibleInChatId),
     ]);
     return { records: rows.map(toHarnessIssueRecord), stats };
 };

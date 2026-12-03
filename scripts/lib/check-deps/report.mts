@@ -10,6 +10,7 @@ export const formatSummary = (findings: Findings, seconds: number, parsedCount: 
     `check-deps: ${findings.fileCount} files (${parsedCount} parsed, the rest cached) in ${seconds.toFixed(2)} s`,
     `  static import cycles   ${findings.cycleCount} (${findings.importCycles.length} edges)`,
     `  upward imports         ${findings.upwardImports.length}`,
+    `  db boundary violations ${findings.dbBoundary.length}`,
     `  index files with code  ${findings.indexFileCode.size}`,
     `  type assertions        ${totalLines(findings.typeAssertions)} in ${findings.typeAssertions.size} files`,
 ];

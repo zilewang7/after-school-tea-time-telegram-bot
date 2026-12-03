@@ -7,6 +7,8 @@ export interface Baseline {
     importCycles: readonly string[];
     /** `from -> to` imports from a lower layer into a higher one */
     upwardImports: readonly string[];
+    /** `from -> to` direct `@sequelize/*` or `src/db/config.ts` imports outside `src/db/` */
+    dbBoundary: readonly string[];
     /** Statements other than re-exports, per index file */
     indexFileCode: ReadonlyMap<string, number>;
     /** Type assertions per file */
@@ -20,6 +22,7 @@ const ABOUT =
 export const EMPTY_BASELINE: Baseline = {
     importCycles: [],
     upwardImports: [],
+    dbBoundary: [],
     indexFileCode: new Map(),
     typeAssertions: new Map(),
 };
@@ -31,6 +34,7 @@ const countsOf = (linesByFile: LinesByFile): Map<string, number> =>
 export const baselineOf = (findings: Findings): Baseline => ({
     importCycles: findings.importCycles.map((violation) => violation.key),
     upwardImports: findings.upwardImports.map((violation) => violation.key),
+    dbBoundary: findings.dbBoundary.map((violation) => violation.key),
     indexFileCode: countsOf(findings.indexFileCode),
     typeAssertions: countsOf(findings.typeAssertions),
 });
@@ -48,6 +52,7 @@ export const serializeBaseline = (baseline: Baseline): string =>
             importCycles: sortedKeys(baseline.importCycles),
             upwardImports: sortedKeys(baseline.upwardImports),
             indexFileCode: sortedCounts(baseline.indexFileCode),
+            dbBoundary: sortedKeys(baseline.dbBoundary),
             typeAssertions: sortedCounts(baseline.typeAssertions),
         },
         null,
@@ -89,6 +94,7 @@ export const parseBaseline = (text: string): Baseline => {
     return {
         importCycles: readKeys(document, 'importCycles'),
         upwardImports: readKeys(document, 'upwardImports'),
+        dbBoundary: readKeys(document, 'dbBoundary'),
         indexFileCode: readCounts(document, 'indexFileCode'),
         typeAssertions: readCounts(document, 'typeAssertions'),
     };

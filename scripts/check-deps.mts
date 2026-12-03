@@ -15,6 +15,8 @@
  *    scripts/lib/check-deps/index-files.mts).
  * 4. The number of type assertions (`as`, `as const` excepted) per file in
  *    src/, webapp/src/ and scripts/ does not grow.
+ * 5. Files in src/ outside src/db/ do not import `@sequelize/*` or
+ *    `src/db/config.ts` directly.
  *
  * The baseline (scripts/check-deps.baseline.json) lists what existed before.
  * A check never writes it: several sessions edit this checkout, and a baseline

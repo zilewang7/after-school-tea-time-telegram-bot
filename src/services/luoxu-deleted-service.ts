@@ -16,9 +16,7 @@
  * (or the 7-day message retention window when there is none), so a gap is
  * re-read instead of lost.
  */
-import { Op, QueryTypes } from '@sequelize/core';
-import { Message } from '../db/messageDTO.js';
-import { sequelize } from '../db/config.js';
+import { findLatestDeletedMessageAt, markMessagesDeleted } from '../db/queries/message-deletion-queries.js';
 import { withBusyRetry } from '../db/busy-retry.js';
 import { fromLuoxuChannelId } from './luoxu-channel-id.js';
 
@@ -53,16 +51,7 @@ interface DeletedPage {
  * watcher speaks seconds (that is what `/deleted`'s `since` and `t` use), so
  * the stored DATETIME is converted here, not at every comparison.
  */
-const latestMarkedAt = async (): Promise<number | null> => {
-    const rows = await sequelize.query<{ latest: string | null }>(
-        'SELECT MAX(deletedAt) AS latest FROM telegram_messages',
-        { type: QueryTypes.SELECT }
-    );
-    const latest = rows[0]?.latest ?? null;
-    if (latest === null) return null;
-    const parsed = Date.parse(latest);
-    return Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
-};
+const latestMarkedAt = (): Promise<number | null> => findLatestDeletedMessageAt();
 
 const luoxuBaseUrl = (): string => process.env.LUOXU_PREVIEW_URL ?? '';
 
@@ -131,18 +120,8 @@ const markDeletedRows = async (rows: readonly DeletedRow[]): Promise<number> => 
     let marked = 0;
     for (const [chatId, byTime] of byChat) {
         for (const [deletedAtSeconds, ids] of byTime) {
-            const [affected] = await withBusyRetry(
-                () => Message.update(
-                    { deletedAt: new Date(deletedAtSeconds * 1000) },
-                    {
-                        where: {
-                            chatId,
-                            messageId: { [Op.in]: ids },
-                            // Never overwrite a known deletion: the first observation wins
-                            deletedAt: { [Op.is]: null },
-                        },
-                    }
-                ),
+            const affected = await withBusyRetry(
+                () => markMessagesDeleted(chatId, ids, new Date(deletedAtSeconds * 1000)),
                 `mark deleted messages in chat ${chatId}`
             );
             marked += affected;

@@ -3,6 +3,7 @@
   "importCycles": [],
   "upwardImports": [],
   "indexFileCode": {},
+  "dbBoundary": [],
   "typeAssertions": {
     "scripts/e2e/harness.mts": 5,
     "scripts/migrate/2026-0803-message-links.mts": 2,

@@ -12,10 +12,9 @@
  * (chat-command-recent), a message link splices another conversation in and
  * asks for no reply (chat-command-link).
  */
-import { Op } from '@sequelize/core';
 import type { Context } from 'grammy';
 import { match, P } from 'ts-pattern';
-import { Message } from '../../db/messageDTO.js';
+import { listChatCommandSequentialCandidates } from '../../db/queries/chat-command-queries.js';
 import { saveMessageLinks } from '../../db/queries/context-queries.js';
 import { attachLinkedConversations, describeLinkProblems } from './chat-command-link.js';
 import {
@@ -91,16 +90,13 @@ const findCandidates = async (
     commandMessageId: number,
     userScope: UserScope
 ): Promise<CandidateMessage[]> => {
-    const rows = await Message.findAll({
-        where: {
-            chatId,
-            messageId: { [Op.gt]: targetMessageId, [Op.lt]: commandMessageId },
-            // Named scopes filter in SQL; a people *count* has to be applied in
-            // order, so that one is filtered below.
-            ...(userScope.type === 'named' ? { userName: { [Op.in]: userScope.names } } : {}),
-        },
-        attributes: ['messageId', 'userName', 'text'],
-        order: [['messageId', 'ASC']],
+    const rows = await listChatCommandSequentialCandidates({
+        chatId,
+        targetMessageId,
+        commandMessageId,
+        // Named scopes filter in SQL; a people *count* has to be applied in
+        // order, so that one is filtered below.
+        ...(userScope.type === 'named' ? { userNames: userScope.names } : {}),
         limit: MAX_SCANNED_ROWS,
     });
 

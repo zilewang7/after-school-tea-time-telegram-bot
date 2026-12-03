@@ -1,22 +1,38 @@
 import type { Bot } from "grammy";
 import type { Api } from "grammy";
 import { match } from "ts-pattern";
-import { saveMessage, findBotResponseByMessageId, BotResponse, MediaCache, LinkPreviewCache, MessageLink, ButtonState } from "../db/index.js";
-import { MessageAttachment } from '../db/messageAttachmentDTO.js';
-import { CustomEmojiAsset } from '../db/customEmojiAssetDTO.js';
-import { MessageRevision } from '../db/messageRevisionDTO.js';
-import { deleteMessageMediaForKeys } from '../db/queries/message-media-queries.js';
-import { deleteOrphanReactions, deleteReactionsForMessageKeys } from '../db/queries/reaction-queries.js';
-import {
-    deleteOrphanReplyParts,
-    deleteReplyPartsForCanonical,
-    deleteReplyPartsForMessageKeys,
-} from '../db/queries/reply-part-queries.js';
-import { sequelize } from '../db/config.js';
+import { saveMessage, findBotResponseByMessageId, BotResponse, ButtonState } from "../db/index.js";
+import { deleteOrphanReactions } from '../db/queries/reaction-queries.js';
+import { deleteOrphanReplyParts, deleteReplyPartsForCanonical } from '../db/queries/reply-part-queries.js';
+import { runInTransaction } from '../db/transaction.js';
 import { parseChatCommand, serializeChatCommand } from "../shared/chat-command-parser.js";
 import { withBusyRetry } from "../db/busy-retry.js";
 import { Message } from "../db/messageDTO.js";
-import { Op } from "@sequelize/core";
+import {
+    clearMessageFileBytesByKeys,
+    deleteBotResponsesByKeys,
+    deleteCustomEmojiAssetsByIds,
+    deleteLinkPreviewsByUrls,
+    deleteMediaCacheByIds,
+    deleteMessageLinksByIds,
+    deleteSettingsAuditByIds,
+    deleteStaleMessageChunk,
+    deleteStaleWorkspaceFilesByIds,
+    deleteTgMessageLinksByUrls,
+    listMessagesWithStaleFileBytes,
+    listStaleBotResponseKeys,
+    listStaleCustomEmojiAssetIds,
+    listStaleGcsMediaCacheRows,
+    listStaleLinkPreviewUrls,
+    listStaleMediaCacheIds,
+    listStaleMessageKeys,
+    listStaleMessageLinkIds,
+    listStaleSettingsAuditIds,
+    listStaleTgMessageLinkUrls,
+    listStaleWorkspaceFileIds,
+    type RetentionMessageKey,
+    type StaleMessageDeleteCounts,
+} from '../db/queries/retention-cleanup-queries.js';
 import {
     getMediaGroupIdTemp,
     setMediaGroupIdTemp,
@@ -41,7 +57,6 @@ import { acquireLinkPreview, extractFirstUrl, isLuoxuPreviewEnabled } from '../s
 import { acquireTgMessageLinkPreviews, type TgChatLookup } from '../services/tg-message-link-service.js';
 import { extractTelegramMessageLinks } from '../shared/telegram-message-link.js';
 import { chatTitleOf } from '../telegram/chat-title.js';
-import { TgMessageLinkCache } from '../db/tgMessageLinkCacheDTO.js';
 import { primeDanmakuSnapshot } from '../services/bilibili-danmaku-service.js';
 import { acquireOcr, isLuoxuOcrEnabled } from '../services/luoxu-ocr-service.js';
 import { convertTgsToWebm, normalizeShortVideo, renderTgsStill } from '../services/tgs-client.js';
@@ -50,8 +65,6 @@ import { readFile, unlink } from 'node:fs/promises';
 import type { Document, Message as TgMessage, MessageEntity, MessageOrigin, RichBlock, RichMessage, TextQuote, User } from 'grammy/types';
 import { upsertTelegramUser } from '../db/queries/user-queries.js';
 import { harvestChatRegistry } from '../db/queries/panel-registry.js';
-import { SettingsAudit } from '../db/settingsAuditDTO.js';
-import { WorkspaceFile } from '../db/workspaceFileDTO.js';
 import { purgeOrphanedExclusions } from '../db/queries/context-exclusions.js';
 import { sweepExpiredJailbreakSessions } from '../services/jailbreak-session-service.js';
 import { recordCleanupRun } from '../services/cleanup-status.js';
@@ -825,7 +838,7 @@ export const autoUpdate = (bot: Bot, options: AutoSaveOptions = {}) => {
 
             try {
                 const editResult = await withBusyRetry(
-                    () => sequelize.transaction(async (transaction) => {
+                    () => runInTransaction(async (transaction) => {
                         if (!(await claimMessageRevision(revisionToken, transaction))) {
                             return { accepted: false, editedMedia: undefined };
                         }
@@ -1257,7 +1270,7 @@ export const autoSave = (bot: Bot, options: AutoSaveOptions = {}) => {
                 // Text and its emoji manifest become visible atomically. Media
                 // acquisition happens afterwards and can fail independently.
                 const revisionAccepted = await withBusyRetry(
-                    () => sequelize.transaction(async (transaction) => {
+                    () => runInTransaction(async (transaction) => {
                         if (!(await claimMessageRevision(revisionToken, transaction))) return false;
                         await saveMessage({
                             chatId,
@@ -1495,17 +1508,6 @@ const CLEANUP_BATCH_SIZE = 50;
 const CLEANUP_SLOW_MS = 2000;
 
 /**
- * A message's key. The model has no declared surrogate id, and (chatId,
- * messageId) is indexed anyway.
- */
-type MessageKey = { chatId: number; messageId: number };
-
-const messageKeyOf = (row: MessageKey): MessageKey => ({
-    chatId: row.chatId,
-    messageId: row.messageId,
-});
-
-/**
  * Apply `mutateChunk` to the keys in small batches, yielding to the event loop
  * between them so a pending write gets its turn at the lock. Stops cleanly
  * between batches when `signal` aborts.
@@ -1527,18 +1529,8 @@ const mutateInChunks = async <T>(
     return mutated;
 };
 
-interface StaleMessageDeleteCounts {
-    attachments: number;
-    revisions: number;
-    reactions: number;
-    /** Delivery ledger rows of the reply parts that hung on the deleted messages */
-    replyParts: number;
-    media: number;
-    messages: number;
-}
-
 const deleteStaleMessagesInChunks = async (
-    candidateKeys: MessageKey[],
+    candidateKeys: RetentionMessageKey[],
     cutoff: Date,
     signal?: AbortSignal
 ): Promise<StaleMessageDeleteCounts> => {
@@ -1553,47 +1545,7 @@ const deleteStaleMessagesInChunks = async (
     for (let start = 0; start < candidateKeys.length; start += CLEANUP_BATCH_SIZE) {
         if (signal?.aborted) return counts;
         const candidates = candidateKeys.slice(start, start + CLEANUP_BATCH_SIZE);
-        const deleted = await sequelize.transaction(async (transaction) => {
-            const stillStale = await Message.findAll({
-                where: {
-                    [Op.and]: [
-                        { [Op.or]: candidates },
-                        { date: { [Op.lt]: cutoff.toISOString() } },
-                    ],
-                },
-                attributes: ['chatId', 'messageId'],
-                transaction,
-            });
-            const keys = stillStale.map(messageKeyOf);
-            if (keys.length === 0) {
-                return { attachments: 0, revisions: 0, reactions: 0, replyParts: 0, media: 0, messages: 0 };
-            }
-            const attachments = await MessageAttachment.destroy({
-                where: { [Op.or]: keys },
-                transaction,
-            });
-            const revisions = await MessageRevision.destroy({
-                where: { [Op.or]: keys },
-                transaction,
-            });
-            // Reactions live exactly as long as their message does
-            const reactions = await deleteReactionsForMessageKeys(keys, transaction);
-            // The delivery ledger of the reply's parts goes with its messages
-            // (by the canonical id too: most parts have no row of their own)
-            const replyParts = await deleteReplyPartsForMessageKeys(keys, transaction);
-            // The pictures of the reply (media_cache bytes are LRU-cleaned)
-            const media = await deleteMessageMediaForKeys(keys, transaction);
-            const messages = await Message.destroy({
-                where: {
-                    [Op.and]: [
-                        { [Op.or]: keys },
-                        { date: { [Op.lt]: cutoff.toISOString() } },
-                    ],
-                },
-                transaction,
-            });
-            return { attachments, revisions, reactions, replyParts, media, messages };
-        });
+        const deleted = await deleteStaleMessageChunk(candidates, cutoff);
         counts.attachments += deleted.attachments;
         counts.revisions += deleted.revisions;
         counts.reactions += deleted.reactions;
@@ -1628,15 +1580,11 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
 
         // 每一处都是「先按索引选 id（只读），再按主键分批删」，避免一条语句长时间独占写锁
         // 使用 UTC 时间，确保一致性
-        const staleMessages = await Message.findAll({
-            where: { date: { [Op.lt]: oneWeekAgo.toISOString() } },
-            attributes: ['chatId', 'messageId'],
-        });
+        const staleMessageKeys = await listStaleMessageKeys(oneWeekAgo);
         if (signal?.aborted) {
             logCleanupAborted(startedAt);
             return;
         }
-        const staleMessageKeys = staleMessages.map(messageKeyOf);
         const staleMessageDeleteCounts = await deleteStaleMessagesInChunks(
             staleMessageKeys,
             oneWeekAgo,
@@ -1653,13 +1601,10 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         const messageResult = staleMessageDeleteCounts.messages;
 
         // /chat 拉进上下文的边：消息本体都删了，边没有意义
-        const staleLinks = await MessageLink.findAll({
-            where: { createdAt: { [Op.lt]: oneWeekAgo } },
-            attributes: ['id'],
-        });
+        const staleLinkIds = await listStaleMessageLinkIds(oneWeekAgo);
         const messageLinkResult = await mutateInChunks(
-            staleLinks.map((row) => row.id),
-            (chunk) => MessageLink.destroy({ where: { id: { [Op.in]: chunk } } }),
+            staleLinkIds,
+            (chunk) => deleteMessageLinksByIds(chunk),
             signal
         );
         if (signal?.aborted) {
@@ -1669,13 +1614,10 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
 
         // 清理 BotResponse 表
         // Composite PK (chatId, messageId): deleting by messageId alone would wipe active replies in other chats.
-        const staleResponses = await BotResponse.findAll({
-            where: { createdAt: { [Op.lt]: oneWeekAgo } },
-            attributes: ['chatId', 'messageId'],
-        });
+        const staleResponses = await listStaleBotResponseKeys(oneWeekAgo);
         const botResponseResult = await mutateInChunks(
-            staleResponses.map(messageKeyOf),
-            (chunk) => BotResponse.destroy({ where: { [Op.or]: chunk } }),
+            staleResponses,
+            (chunk) => deleteBotResponsesByKeys(chunk),
             signal
         );
         if (signal?.aborted) {
@@ -1743,19 +1685,10 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
 
         // 媒体字节跟随消息行保留 7 天：面板/分享要能展示，上下文也还能回放
-        const messagesWithStaleBytes = await Message.findAll({
-            where: {
-                date: { [Op.lt]: oneWeekAgo.toISOString() },
-                file: { [Op.ne]: null },
-            },
-            attributes: ['chatId', 'messageId'],
-        });
+        const staleFileMessageKeys = await listMessagesWithStaleFileBytes(oneWeekAgo);
         const mediaClearedCount = await mutateInChunks(
-            messagesWithStaleBytes.map(messageKeyOf),
-            (chunk) => Message.update(
-                { file: null, fileMime: null },
-                { where: { [Op.or]: chunk } }
-            ),
+            staleFileMessageKeys,
+            (chunk) => clearMessageFileBytesByKeys(chunk),
             signal
         );
         if (signal?.aborted) {
@@ -1764,9 +1697,7 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
 
         // GCS 大文件引用保留 7 天：删 GCS 对象 + 删缓存行（与消息行/媒体字节同周期）
-        const staleGcsRows = await MediaCache.findAll({
-            where: { fileUri: { [Op.ne]: null }, createdAt: { [Op.lt]: oneWeekAgo } },
-        });
+        const staleGcsRows = await listStaleGcsMediaCacheRows(oneWeekAgo);
         for (const row of staleGcsRows) {
             if (signal?.aborted) {
                 logCleanupAborted(startedAt);
@@ -1776,7 +1707,7 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
         await mutateInChunks(
             staleGcsRows.map((row) => row.fileUniqueId),
-            (chunk) => MediaCache.destroy({ where: { fileUniqueId: { [Op.in]: chunk } } }),
+            (chunk) => deleteMediaCacheByIds(chunk),
             signal
         );
         if (signal?.aborted) {
@@ -1785,13 +1716,10 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
 
         // 共享媒体缓存按 LRU 清理：超 7 天未被命中续期的删除
-        const staleMediaCache = await MediaCache.findAll({
-            where: { lastUsedAt: { [Op.lt]: oneWeekAgo } },
-            attributes: ['fileUniqueId'],
-        });
+        const staleMediaCacheIds = await listStaleMediaCacheIds(oneWeekAgo);
         const mediaCacheResult = await mutateInChunks(
-            staleMediaCache.map((row) => row.fileUniqueId),
-            (chunk) => MediaCache.destroy({ where: { fileUniqueId: { [Op.in]: chunk } } }),
+            staleMediaCacheIds,
+            (chunk) => deleteMediaCacheByIds(chunk),
             signal
         );
         if (signal?.aborted) {
@@ -1799,13 +1727,10 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
             return;
         }
 
-        const staleEmojiAssets = await CustomEmojiAsset.findAll({
-            where: { lastUsedAt: { [Op.lt]: oneWeekAgo } },
-            attributes: ['customEmojiId'],
-        });
+        const staleEmojiAssetIds = await listStaleCustomEmojiAssetIds(oneWeekAgo);
         const emojiAssetResult = await mutateInChunks(
-            staleEmojiAssets.map((row) => row.customEmojiId),
-            (chunk) => CustomEmojiAsset.destroy({ where: { customEmojiId: { [Op.in]: chunk } } }),
+            staleEmojiAssetIds,
+            (chunk) => deleteCustomEmojiAssetsByIds(chunk),
             signal
         );
         if (signal?.aborted) {
@@ -1814,13 +1739,10 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
 
         // 链接预览缓存同节奏 LRU 清理（其媒体行已由上面的 MediaCache 清理覆盖）
-        const stalePreviews = await LinkPreviewCache.findAll({
-            where: { lastUsedAt: { [Op.lt]: oneWeekAgo } },
-            attributes: ['url'],
-        });
+        const stalePreviewUrls = await listStaleLinkPreviewUrls(oneWeekAgo);
         const linkPreviewResult = await mutateInChunks(
-            stalePreviews.map((row) => row.url),
-            (chunk) => LinkPreviewCache.destroy({ where: { url: { [Op.in]: chunk } } }),
+            stalePreviewUrls,
+            (chunk) => deleteLinkPreviewsByUrls(chunk),
             signal
         );
         if (signal?.aborted) {
@@ -1829,13 +1751,10 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
 
         // TG 消息链接快照同节奏 LRU 清理（媒体行同样由上面的 MediaCache 清理覆盖）
-        const staleTgLinks = await TgMessageLinkCache.findAll({
-            where: { lastUsedAt: { [Op.lt]: oneWeekAgo } },
-            attributes: ['url'],
-        });
+        const staleTgLinkUrls = await listStaleTgMessageLinkUrls(oneWeekAgo);
         const tgLinkResult = await mutateInChunks(
-            staleTgLinks.map((row) => row.url),
-            (chunk) => TgMessageLinkCache.destroy({ where: { url: { [Op.in]: chunk } } }),
+            staleTgLinkUrls,
+            (chunk) => deleteTgMessageLinksByUrls(chunk),
             signal
         );
         if (signal?.aborted) {
@@ -1845,22 +1764,17 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
 
         // 模型工作区文件同节奏 LRU 清理。删除条件里再带一次 cutoff：select 与
         // delete 之间被读/写续期的行不能被误删（与消息清理的重查同一思路）。
-        const staleWorkspaceFiles = await WorkspaceFile.findAll({
-            where: { lastUsedAt: { [Op.lt]: oneWeekAgo } },
-            attributes: ['id'],
-        });
+        const staleWorkspaceFileIds = await listStaleWorkspaceFileIds(oneWeekAgo);
         // Count what was actually deleted, not what was selected: a row renewed
         // between the select and the delete survives and must not be reported.
         let workspaceResult = 0;
-        for (let start = 0; start < staleWorkspaceFiles.length; start += CLEANUP_BATCH_SIZE) {
+        for (let start = 0; start < staleWorkspaceFileIds.length; start += CLEANUP_BATCH_SIZE) {
             if (signal?.aborted) {
                 logCleanupAborted(startedAt);
                 return;
             }
-            const chunk = staleWorkspaceFiles.slice(start, start + CLEANUP_BATCH_SIZE).map((row) => row.id);
-            workspaceResult += await WorkspaceFile.destroy({
-                where: { id: { [Op.in]: chunk }, lastUsedAt: { [Op.lt]: oneWeekAgo } },
-            });
+            const chunk = staleWorkspaceFileIds.slice(start, start + CLEANUP_BATCH_SIZE);
+            workspaceResult += await deleteStaleWorkspaceFilesByIds(chunk, oneWeekAgo);
             if (signal?.aborted) {
                 logCleanupAborted(startedAt);
                 return;
@@ -1869,13 +1783,10 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
 
         // 控制面板的设置审计保留 365 天
-        const staleAuditRows = await SettingsAudit.findAll({
-            where: { createdAt: { [Op.lt]: oneYearAgo } },
-            attributes: ['id'],
-        });
+        const staleAuditIds = await listStaleSettingsAuditIds(oneYearAgo);
         const settingsAuditResult = await mutateInChunks(
-            staleAuditRows.map((row) => row.id),
-            (chunk) => SettingsAudit.destroy({ where: { id: { [Op.in]: chunk } } }),
+            staleAuditIds,
+            (chunk) => deleteSettingsAuditByIds(chunk),
             signal
         );
         if (signal?.aborted) {

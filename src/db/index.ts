@@ -1,5 +1,6 @@
 export { initDatabase } from './bootstrap.js';
 export { closeDatabase } from './config.js';
+export { runInTransaction, type DbTransaction } from './transaction.js';
 export { writeBotMessageRow, type BotMessageRow } from './bot-message-row.js';
 export { saveMessage, getMessage, rewriteMessageText, type SaveMessageInfo } from './queries/message-store.js';
 export {

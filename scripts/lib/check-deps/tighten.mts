@@ -31,10 +31,12 @@ const describeChanges = (before: Baseline, after: Baseline): string[] => {
     const changes: string[] = [];
     const goneCycleEdges = before.importCycles.length - after.importCycles.length;
     const goneUpwardImports = before.upwardImports.length - after.upwardImports.length;
+    const goneDbBoundary = before.dbBoundary.length - after.dbBoundary.length;
     const lowerIndexFiles = loweredFileCount(before.indexFileCode, after.indexFileCode);
     const lowerAssertionFiles = loweredFileCount(before.typeAssertions, after.typeAssertions);
     if (goneCycleEdges > 0) changes.push(`${goneCycleEdges} import cycle edge(s) gone`);
     if (goneUpwardImports > 0) changes.push(`${goneUpwardImports} upward import(s) gone`);
+    if (goneDbBoundary > 0) changes.push(`${goneDbBoundary} db boundary violation(s) gone`);
     if (lowerIndexFiles > 0) changes.push(`less code in ${lowerIndexFiles} index file(s)`);
     if (lowerAssertionFiles > 0) changes.push(`fewer type assertions in ${lowerAssertionFiles} file(s)`);
     return changes;
@@ -48,6 +50,7 @@ export const tightenBaseline = (baseline: Baseline, findings: Findings): Tighten
     const tightened: Baseline = {
         importCycles: keepOccurring(baseline.importCycles, findings.importCycles),
         upwardImports: keepOccurring(baseline.upwardImports, findings.upwardImports),
+        dbBoundary: keepOccurring(baseline.dbBoundary, findings.dbBoundary),
         indexFileCode: lowerCounts(baseline.indexFileCode, findings.indexFileCode),
         typeAssertions: lowerCounts(baseline.typeAssertions, findings.typeAssertions),
     };

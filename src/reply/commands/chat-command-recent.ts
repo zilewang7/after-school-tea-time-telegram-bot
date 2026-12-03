@@ -5,8 +5,7 @@
  * replied to), stops at the first gap longer than RECENT_GAP_MS, and silently
  * keeps at most `maxMessages` — unlike `a`, there is no "too many" refusal.
  */
-import { Op } from '@sequelize/core';
-import { Message } from '../../db/messageDTO.js';
+import { listChatCommandRecentCandidates } from '../../db/queries/chat-command-queries.js';
 import { getContextMessage, saveMessageLinks } from '../../db/queries/context-queries.js';
 import type { UserScope } from './chat-command-parser.js';
 import { selectRecentMessageIds } from './chat-command-selection.js';
@@ -33,10 +32,9 @@ export const attachRecentConversation = async (
     const anchor =
         targetMessageId === undefined ? null : await getContextMessage(chatId, targetMessageId);
 
-    const rows = await Message.findAll({
-        where: { chatId, messageId: { [Op.lt]: anchorMessageId } },
-        attributes: ['messageId', 'userName', 'text', 'date'],
-        order: [['messageId', 'DESC']],
+    const rows = await listChatCommandRecentCandidates({
+        chatId,
+        beforeMessageId: anchorMessageId,
         limit: options.maxScannedRows,
     });
 

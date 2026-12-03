@@ -1,3 +1,4 @@
+import { findDbBoundaryViolations } from './db-boundary.mts';
 import type { FileFacts } from './file-facts.mts';
 import { findImportCycles } from './import-cycles.mts';
 import { buildImportGraph, isSrcFile } from './import-graph.mts';
@@ -11,6 +12,7 @@ export interface Findings {
     cycleCount: number;
     importCycles: KeyedViolation[];
     upwardImports: KeyedViolation[];
+    dbBoundary: KeyedViolation[];
     /** src/ entries without a layer; the baseline never covers these */
     unlistedEntries: KeyedViolation[];
     indexFileCode: LinesByFile;
@@ -40,6 +42,7 @@ export const analyzeFacts = (factsByPath: ReadonlyMap<string, FileFacts>): Findi
         cycleCount: cycles.cycleCount,
         importCycles: cycles.violations,
         upwardImports: findUpwardImports(edges),
+        dbBoundary: findDbBoundaryViolations(factsByPath),
         unlistedEntries: findUnlistedEntries([...factsByPath.keys()].filter(isSrcFile)),
         indexFileCode: nonEmpty(factsByPath, (facts) => facts.indexFileCode),
         typeAssertions: nonEmpty(factsByPath, (facts) => facts.typeAssertions),

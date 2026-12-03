@@ -11,7 +11,7 @@
  * synchronously and only touches the database for the member lookup the
  * automatic candidates need, and only while the chat's auto switch is on.
  */
-import { sequelize } from '../db/config.js';
+import { runInTransaction } from '../db/transaction.js';
 import { withBusyRetry } from '../db/busy-retry.js';
 import { PromptTemplateRecord } from '../db/promptTemplateDTO.js';
 import { isJsonObject } from '../shared/json-object.js';
@@ -168,7 +168,7 @@ export const createPromptTemplate = (input: unknown, actor: SettingsActor): Prom
         assertNameAvailable(fields.name, createdBy, null);
         const record = await withBusyRetry(
             () =>
-                sequelize.transaction((transaction) =>
+                runInTransaction((transaction) =>
                     PromptTemplateRecord.create(
                         {
                             name: fields.name,
@@ -202,7 +202,7 @@ export const updatePromptTemplate = (
         if (fields.name !== current.name) assertNameAvailable(fields.name, current.createdBy, id);
         const record = await withBusyRetry(
             () =>
-                sequelize.transaction(async (transaction) => {
+                runInTransaction(async (transaction) => {
                     const row = await PromptTemplateRecord.findByPk(id, { transaction });
                     if (row === null) return null;
                     row.name = fields.name;
@@ -230,7 +230,7 @@ export const deletePromptTemplate = (id: number, actor: SettingsActor): Promise<
         editableTemplateOf(id, actor);
         await withBusyRetry(
             () =>
-                sequelize.transaction((transaction) =>
+                runInTransaction((transaction) =>
                     PromptTemplateRecord.destroy({ where: { id }, transaction })
                 ),
             `prompt template delete ${id}`

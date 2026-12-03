@@ -42,6 +42,7 @@ results.push(
         expect(findings.fileCount === 5, 'all five files are analyzed');
         expect(findings.cycleCount === 0 && findings.importCycles.length === 0, 'no import cycle');
         expect(findings.upwardImports.length === 0, 'no upward import');
+        expect(findings.dbBoundary.length === 0, 'no db boundary violation');
         expect(findings.unlistedEntries.length === 0, 'every entry has a layer');
         expect(findings.indexFileCode.size === 0, 'the index file only re-exports');
         expect(findings.typeAssertions.size === 0, 'no type assertion');
@@ -325,10 +326,42 @@ results.push(
 );
 
 results.push(
+    await runCase('db boundary forbids @sequelize/* and src/db/config.ts outside src/db/', () => {
+        const findings = analyzeSources(
+            sourcesOf({
+                ...CLEAN_TREE,
+                'src/db/config.ts': `import { Sequelize } from '@sequelize/core';\nexport const sequelize = new Sequelize({});\n`,
+                'src/db/queries/sample.ts': `import { Op } from '@sequelize/core';\nimport { sequelize } from '../config.js';\nexport const q = [Op, sequelize];\n`,
+                'src/services/bad-orm.ts': `import { Op } from '@sequelize/core';\nimport type { Transaction } from '@sequelize/core';\nexport type Tx = Transaction;\nexport const x = Op;\n`,
+                'src/panel/bad-config.ts': `import { sequelize } from '../db/config.js';\nexport const run = () => sequelize;\n`,
+                'src/reply/bad-dynamic.ts': `export const load = () => import('@sequelize/sqlite3');\n`,
+                'scripts/offline/db-tool.mts': `import { QueryTypes } from '@sequelize/core';\nimport { sequelize } from '../../src/db/config.js';\nexport const ok = [QueryTypes, sequelize];\n`,
+            }),
+        );
+        expect(
+            keysOf(findings.dbBoundary).join('|') ===
+                'src/panel/bad-config.ts -> src/db/config.ts|src/reply/bad-dynamic.ts -> @sequelize/sqlite3|src/services/bad-orm.ts -> @sequelize/core',
+            'only src/ files outside src/db/ are reported; src/db/ and scripts/ are allowed',
+        );
+        const orm = findings.dbBoundary.find((violation) => violation.path === 'src/services/bad-orm.ts');
+        expect(orm?.line === 1, 'points at the first @sequelize import line');
+        expect(orm?.message.includes('src/db/queries/') === true, 'gives remediation advice');
+        const config = findings.dbBoundary.find((violation) => violation.path === 'src/panel/bad-config.ts');
+        expect(config?.line === 1 && config.message.includes('src/db/config.ts'), 'names src/db/config.ts');
+
+        const newViolations = findNewViolations(findings, EMPTY_BASELINE);
+        expect(newViolations.length === 3, 'all three violations fail against an empty baseline');
+        const accepted = baselineOf(findings);
+        expect(findNewViolations(findings, accepted).length === 0, 'accepted baseline covers all three');
+    }),
+);
+
+results.push(
     await runCase('the ratchet drops what no longer occurs and lowers counts, but never adds', () => {
         const baseline = {
             importCycles: ['src/a.ts -> src/b.ts', 'src/b.ts -> src/a.ts'],
             upwardImports: ['src/db/store.ts -> src/reply/answer.ts', 'src/db/gone.ts -> src/reply/answer.ts'],
+            dbBoundary: ['src/services/fixed.ts -> @sequelize/core'],
             indexFileCode: new Map([['src/telegram/index.ts', 2]]),
             typeAssertions: new Map([
                 ['scripts/sample.mts', 3],
@@ -349,13 +382,14 @@ results.push(
         const tightening = tightenBaseline(baseline, findings);
         expect(tightening.baseline.importCycles.length === 0, 'the fixed cycle is gone');
         expect(tightening.baseline.upwardImports.join('|') === 'src/db/store.ts -> src/reply/answer.ts', 'the gone edge is dropped, the new one not added');
+        expect(tightening.baseline.dbBoundary.length === 0, 'the fixed db boundary violation is gone');
         expect(tightening.baseline.indexFileCode.get('src/telegram/index.ts') === 2, 'an unchanged count stays');
         expect(tightening.baseline.typeAssertions.get('scripts/sample.mts') === 2, 'a lower count is lowered');
         expect(!tightening.baseline.typeAssertions.has('scripts/fixed.mts'), 'a file at zero drops out');
         expect(tightening.baseline.typeAssertions.get('scripts/same.mts') === 2, 'a grown count is not raised');
         expect(
             tightening.changes.join(', ') ===
-                '2 import cycle edge(s) gone, 1 upward import(s) gone, fewer type assertions in 2 file(s)',
+                '2 import cycle edge(s) gone, 1 upward import(s) gone, 1 db boundary violation(s) gone, fewer type assertions in 2 file(s)',
             'the changes are summed up',
         );
         expect(tightenBaseline(tightening.baseline, findings).changes.length === 0, 'a second pass changes nothing');
@@ -367,6 +401,7 @@ results.push(
         const baseline = {
             importCycles: ['src/b.ts -> src/a.ts', 'src/a.ts -> src/b.ts'],
             upwardImports: ['src/db/z.ts -> src/reply/a.ts', 'src/db/a.ts -> src/reply/a.ts'],
+            dbBoundary: ['src/services/b.ts -> @sequelize/core', 'src/services/a.ts -> src/db/config.ts'],
             indexFileCode: new Map([['src/x/index.ts', 1]]),
             typeAssertions: new Map([
                 ['src/z.ts', 2],

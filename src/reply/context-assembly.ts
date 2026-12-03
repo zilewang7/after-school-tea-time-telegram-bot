@@ -5,8 +5,7 @@
  * process state, nothing is written), so buildContext and the panel's tree
  * view share it and number the same messages the same way.
  */
-import { Op } from '@sequelize/core';
-import { MessageLink } from '../db/messageLinkDTO.js';
+import { listLinkedMessageIdsForSources } from '../db/queries/chat-command-queries.js';
 import {
     getContextMessage,
     loadContextExclusions,
@@ -51,11 +50,7 @@ const linkedConversationRootIds = async (
     recover: boolean
 ): Promise<number[]> => {
     if (messageIds.length === 0) return [];
-    const links = await MessageLink.findAll({
-        where: { chatId, sourceMessageId: { [Op.in]: [...messageIds] } },
-        attributes: ['linkedMessageId'],
-    });
-    const linkedIds = [...new Set(links.map((link) => link.linkedMessageId))];
+    const linkedIds = await listLinkedMessageIdsForSources(chatId, messageIds);
     const roots = await findRootMessageIds(chatId, linkedIds, known, { recover });
     return [...new Set(roots.values())].sort((left, right) => left - right);
 };

@@ -11,10 +11,15 @@
  * execution. The reply tools own the model-facing wording; this module owns the
  * invariants (path normalization, quotas, atomic writes, LRU refresh).
  */
-import { Op, type Transaction } from '@sequelize/core';
-import { sequelize } from '../db/config.js';
+import { runInTransaction, type DbTransaction } from '../db/transaction.js';
 import { withBusyRetry } from '../db/busy-retry.js';
 import { WorkspaceFile } from '../db/workspaceFileDTO.js';
+import {
+    computeWorkspaceUsageExcluding,
+    listWorkspaceContentRowsByPaths,
+    listWorkspaceRowsByConversationRoots,
+    touchWorkspaceFileRowIfStale,
+} from '../db/queries/workspace-queries.js';
 import { formatBytes, mimeForFileName } from '../shared/file-name.js';
 
 /** How much one conversation's workspace may hold (built from the tool config per reply) */
@@ -186,11 +191,7 @@ export const loadWorkspaceSnapshots = async (
 ): Promise<Map<number, WorkspaceSnapshot>> => {
     const snapshots = new Map<number, WorkspaceSnapshot>();
     if (conversationRootIds.length === 0) return snapshots;
-    const rows = await WorkspaceFile.findAll({
-        where: { chatId, conversationRootId: { [Op.in]: [...conversationRootIds] } },
-        attributes: ['conversationRootId', 'path', 'sizeBytes', 'summary', 'mimeType', 'updatedAt'],
-        order: [['updatedAt', 'DESC'], ['path', 'ASC']],
-    });
+    const rows = await listWorkspaceRowsByConversationRoots(chatId, conversationRootIds);
     const byRoot = new Map<number, WorkspaceFile[]>();
     for (const row of rows) {
         const list = byRoot.get(row.conversationRootId);
@@ -237,10 +238,7 @@ export const loadWorkspaceContents = async (
 ): Promise<Map<string, string>> => {
     const contents = new Map<string, string>();
     if (paths.length === 0) return contents;
-    const rows = await WorkspaceFile.findAll({
-        where: { chatId, conversationRootId, path: { [Op.in]: [...paths] } },
-        attributes: ['path', 'content'],
-    });
+    const rows = await listWorkspaceContentRowsByPaths(chatId, conversationRootId, paths);
     for (const row of rows) contents.set(row.path, row.content.toString('utf8'));
     return contents;
 };
@@ -253,34 +251,19 @@ export const loadWorkspaceContents = async (
 export const touchWorkspaceFile = async (id: number, now: Date = new Date()): Promise<void> => {
     const oneHourAgo = new Date(now.getTime() - 60 * 60 * 1000);
     await withBusyRetry(
-        () =>
-            WorkspaceFile.update(
-                { lastUsedAt: now },
-                { where: { id, lastUsedAt: { [Op.lt]: oneHourAgo } } }
-            ),
+        () => touchWorkspaceFileRowIfStale(id, now, oneHourAgo),
         `workspace touch ${id}`
     );
 };
 
 /** Quota context of one write: the conversation's current totals and the global total */
-const usageExcluding = async (
+const usageExcluding = (
     chatId: number,
     conversationRootId: number,
     excludeId: number | null,
-    transaction: Transaction
-): Promise<{ fileCount: number; totalBytes: number; globalBytes: number }> => {
-    const exclude = excludeId === null ? {} : { id: { [Op.ne]: excludeId } };
-    const [fileCount, totalBytes, globalBytes] = await Promise.all([
-        WorkspaceFile.count({ where: { chatId, conversationRootId, ...exclude }, transaction }),
-        WorkspaceFile.sum('sizeBytes', { where: { chatId, conversationRootId, ...exclude }, transaction }),
-        WorkspaceFile.sum('sizeBytes', { where: exclude, transaction }),
-    ]);
-    return {
-        fileCount: Number(fileCount ?? 0),
-        totalBytes: Number(totalBytes ?? 0),
-        globalBytes: Number(globalBytes ?? 0),
-    };
-};
+    transaction: DbTransaction
+): Promise<{ fileCount: number; totalBytes: number; globalBytes: number }> =>
+    computeWorkspaceUsageExcluding(chatId, conversationRootId, excludeId, transaction);
 
 const quotaError = (
     quota: WorkspaceQuota,
@@ -333,7 +316,7 @@ export const writeWorkspaceFile = async (
 
     return withBusyRetry(
         () =>
-            sequelize.transaction(async (transaction): Promise<WorkspaceResult<WorkspaceWriteOk>> => {
+            runInTransaction(async (transaction): Promise<WorkspaceResult<WorkspaceWriteOk>> => {
                 const existing = await WorkspaceFile.findOne({
                     where: { chatId, conversationRootId, path },
                     transaction,
@@ -499,7 +482,7 @@ export const editWorkspaceFile = async (
 
     return withBusyRetry(
         () =>
-            sequelize.transaction(async (transaction): Promise<WorkspaceResult<WorkspaceEditOk>> => {
+            runInTransaction(async (transaction): Promise<WorkspaceResult<WorkspaceEditOk>> => {
                 const existing = await WorkspaceFile.findOne({
                     where: { chatId, conversationRootId, path },
                     transaction,
@@ -591,7 +574,7 @@ export const deleteWorkspaceFile = async (
 ): Promise<WorkspaceResult<WorkspaceDeleteOk>> =>
     withBusyRetry(
         () =>
-            sequelize.transaction(async (transaction): Promise<WorkspaceResult<WorkspaceDeleteOk>> => {
+            runInTransaction(async (transaction): Promise<WorkspaceResult<WorkspaceDeleteOk>> => {
                 const existing = await WorkspaceFile.findOne({
                     where: { chatId, conversationRootId, path },
                     transaction,
@@ -737,7 +720,7 @@ export const copyWorkspaceFile = async (
     const { from, to, quota } = input;
     return withBusyRetry(
         () =>
-            sequelize.transaction(async (transaction): Promise<WorkspaceResult<WorkspaceCopyOk>> => {
+            runInTransaction(async (transaction): Promise<WorkspaceResult<WorkspaceCopyOk>> => {
                 const source = await WorkspaceFile.findOne({
                     where: { chatId, conversationRootId, path: from },
                     transaction,

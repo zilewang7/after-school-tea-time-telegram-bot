@@ -6,9 +6,8 @@
  * startup. Reads are one indexed lookup per reply — the reply path must not
  * depend on a cache that a restart would have to rebuild.
  */
-import { Op, QueryTypes } from '@sequelize/core';
-import { sequelize } from '../db/config.js';
 import { JailbreakSessionRecord } from '../db/jailbreakSessionDTO.js';
+import { deleteExpiredAndOrphanedJailbreakSessions } from '../db/queries/jailbreak-session-queries.js';
 import { ensurePromptTemplatesCacheLoaded, getPromptTemplate } from './prompt-templates-cache.js';
 
 /**
@@ -113,19 +112,8 @@ export const listJailbreakSessions = async (
  *
  * Runs at startup and from the hourly cleanup, right after the message purge.
  */
-export const sweepExpiredJailbreakSessions = async (now: number = Date.now()): Promise<number> => {
-    const expired = await JailbreakSessionRecord.destroy({ where: { expiresAt: { [Op.lte]: new Date(now) } } });
-    const orphaned = await sequelize.query(
-        `DELETE FROM jailbreak_sessions
-          WHERE NOT EXISTS (
-              SELECT 1 FROM telegram_messages m
-               WHERE m.chatId = jailbreak_sessions.chatId
-                 AND m.messageId = jailbreak_sessions.rootMessageId
-          )`,
-        { type: QueryTypes.DELETE }
-    );
-    return expired + (typeof orphaned === 'number' ? orphaned : 0);
-};
+export const sweepExpiredJailbreakSessions = async (now: number = Date.now()): Promise<number> =>
+    deleteExpiredAndOrphanedJailbreakSessions(new Date(now));
 
 /** The policy text of one session, from the prompt-templates cache */
 export const jailbreakPolicyText = async (session: JailbreakSession): Promise<string | null> => {
