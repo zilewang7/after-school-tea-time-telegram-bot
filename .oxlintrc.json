@@ -23,6 +23,22 @@
             "rules": {
                 "eslint/no-useless-escape": "off"
             }
+        },
+        {
+            "files": ["tgs-converter/**", "widget-render/**"],
+            "rules": {
+                "eslint/no-restricted-imports": [
+                    "error",
+                    {
+                        "patterns": [
+                            {
+                                "group": ["**", "!node:*", "!node:*/**", "!./**", "!../**"],
+                                "message": "Sidecars have zero npm dependencies; use node:* built-ins or relative imports only."
+                            }
+                        ]
+                    }
+                ]
+            }
         }
     ],
     "ignorePatterns": [
@@ -33,7 +49,6 @@
         "tmp/**",
         "docs/**",
         "tgs-converter/**",
-        "widget-render/**",
         "tools/**"
     ]
 }

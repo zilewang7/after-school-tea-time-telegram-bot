@@ -22,5 +22,5 @@
     "strictNullChecks": true
   },
   "include": ["src"],
-  "exclude": ["node_modules", "dist", "tgs-converter", "docs"]
+  "exclude": ["node_modules", "dist", "tgs-converter", "widget-render", "docs"]
 }

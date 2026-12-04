@@ -25,6 +25,7 @@ const PROJECTS: readonly Project[] = [
     { name: 'scripts', config: 'tsconfig.scripts.json' },
     // Tests of browser code (scripts/offline/webapp-*.mts) need the DOM types
     { name: 'scripts-dom', config: 'tsconfig.scripts-dom.json' },
+    { name: 'sidecars', config: 'tsconfig.sidecars.json' },
     { name: 'webapp', config: 'webapp/tsconfig.json' },
 ];
 
