@@ -103,20 +103,42 @@ const dir = mkdtempSync(join(tmpdir(), 'og-probe-'));
 const localPy = join(dir, 'og-probe.py');
 writeFileSync(localPy, probePy, 'utf8');
 
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * @param {string[]} args
+ * @returns {string}
+ */
 const docker = (args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 
 try {
     docker(['exec', CONTAINER, 'cp', '/app/mybot.session', '/tmp/og-probe.session']);
     docker(['cp', localPy, `${CONTAINER}:/tmp/og-probe.py`]);
     const output = docker(['exec', CONTAINER, 'python3', '/tmp/og-probe.py', ...urls]);
-    const parsed = JSON.parse(output.trim().split('\n').at(-1));
+    const lastLine = output.trim().split('\n').at(-1);
+    if (!lastLine) {
+        throw new Error('link-preview probe returned empty output');
+    }
+    /** @type {unknown} */
+    const parsed = JSON.parse(lastLine);
+    if (isRecord(parsed) && typeof parsed.error === 'string') {
+        throw new Error(parsed.error);
+    }
+    if (!isRecord(parsed) || !Array.isArray(parsed.results)) {
+        throw new Error(`unexpected link-preview probe output: ${lastLine.slice(0, 200)}`);
+    }
     for (const row of parsed.results) {
+        if (!isRecord(row)) continue;
         const page = row.webpage;
         const verdict =
-            page && page !== 'pending' && page !== 'empty'
-                ? `type=${page.type} large=${String(page.large)} photo=${JSON.stringify(page.photo)} site=${JSON.stringify(page.site)} title=${JSON.stringify(page.title)} description=${JSON.stringify(page.description)} url=${page.url}`
+            isRecord(page)
+                ? `type=${String(page.type)} large=${String(page.large)} photo=${JSON.stringify(page.photo)} site=${JSON.stringify(page.site)} title=${JSON.stringify(page.title)} description=${JSON.stringify(page.description)} url=${String(page.url)}`
                 : `webpage=${String(page)}`;
-        console.log(`${row.text}\n  ${verdict}`);
+        console.log(`${String(row.text)}\n  ${verdict}`);
     }
 } finally {
     try {

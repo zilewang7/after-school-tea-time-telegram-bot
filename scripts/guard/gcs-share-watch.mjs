@@ -21,30 +21,40 @@
  * Env: GUARD_WATCH_INTERVAL_MIN=30 (throttle), GUARD_AUTO_GRANT=1 (0 = alert
  * only), GUARD_PROBE_MODEL=gemini-3.1-pro-preview.
  */
-import 'dotenv/config';
+import { config as loadDotenv } from 'dotenv';
 import {
     DEFAULT_PREFIX,
     DEFAULT_ROLE,
     REVOKE_HINT,
     SA_PATTERN,
     envNumber,
+    errorMessage,
     grantServiceAgent,
+    isDirectRun,
     readState,
     requireCredentials,
     sendAlert,
     writeState,
 } from './lib.mjs';
 
-const flags = new Set(process.argv.slice(2));
-const dryRun = flags.has('--dry-run');
-const force = flags.has('--force');
-const asJson = flags.has('--json');
-const autoGrant = (process.env.GUARD_AUTO_GRANT ?? '1') !== '0';
-const intervalMinutes = envNumber('GUARD_WATCH_INTERVAL_MIN', 30);
+/**
+ * @typedef {import('./lib.mjs').GuardState} GuardState
+ * @typedef {{ kind: 'needs-grant', serviceAgent: string, detail: string }
+ *   | { kind: 'hub-error' | 'gs-unsupported' | 'hub-unavailable' | 'unknown', detail: string }
+ *   | { kind: 'authorised', detail?: undefined }
+ * } SingleProbeClassification
+ * @typedef {SingleProbeClassification & { streaming: boolean }} SingleProbeResult
+ * @typedef {{ kind: 'needs-grant', serviceAgents: string[], results: SingleProbeResult[] }
+ *   | { kind: 'authorised', detail?: undefined, results: SingleProbeResult[] }
+ *   | { kind: 'gs-unsupported' | 'hub-unavailable' | 'unknown', detail: string, results: SingleProbeResult[] }
+ * } ProbeResult
+ * @typedef {{ base: string, key: string, bucket: string }} ProbeTarget
+ */
 
-const probeModel = process.env.GUARD_PROBE_MODEL ?? 'gemini-3.1-pro-preview';
-
-/** The dedicated key for requests that carry gs:// media, when one is set. */
+/**
+ * The dedicated key for requests that carry gs:// media, when one is set.
+ * @returns {ProbeTarget}
+ */
 const probeTarget = () => {
     // Probe the host large media actually uses (the primary host's CDN cuts long
     // requests at 100s), falling back to the bot's endpoint.
@@ -63,6 +73,11 @@ const probeTarget = () => {
     return { base, key, bucket };
 };
 
+/**
+ * @param {number} status
+ * @param {string} text
+ * @returns {SingleProbeClassification}
+ */
 const classify = (status, text) => {
     if (text.trimStart().startsWith('<')) return { kind: 'hub-error', detail: `HTTP ${status} (HTML)` };
     const serviceAgent = SA_PATTERN.exec(text)?.[0];
@@ -80,7 +95,11 @@ const classify = (status, text) => {
     return { kind: 'unknown', detail: text.slice(0, 200) };
 };
 
-const probeOnce = async ({ base, key, bucket, streaming }) => {
+/**
+ * @param {ProbeTarget & { streaming: boolean, probeModel: string }} options
+ * @returns {Promise<SingleProbeResult>}
+ */
+const probeOnce = async ({ base, key, bucket, streaming, probeModel }) => {
     const body = JSON.stringify({
         contents: [
             {
@@ -102,36 +121,64 @@ const probeOnce = async ({ base, key, bucket, streaming }) => {
     return { ...classify(response.status, text), streaming };
 };
 
-const probe = async () => {
+/**
+ * @param {string} probeModel
+ * @returns {Promise<ProbeResult>}
+ */
+const probe = async (probeModel) => {
     const target = probeTarget();
+    /** @type {SingleProbeResult[]} */
     const results = [];
     // Sequential on purpose: the first probe may already identify an un-granted
     // project, and the second only matters for the mode that was missed.
-    for (const streaming of [true, false]) results.push(await probeOnce({ ...target, streaming }));
+    for (const streaming of [true, false]) results.push(await probeOnce({ ...target, streaming, probeModel }));
 
-    const discovered = [...new Set(results.filter((r) => r.kind === 'needs-grant').map((r) => r.serviceAgent))];
+    /** @type {Set<string>} */
+    const discoveredSet = new Set();
+    for (const entry of results) {
+        if (entry.kind === 'needs-grant') discoveredSet.add(entry.serviceAgent);
+    }
+    const discovered = [...discoveredSet];
     if (discovered.length > 0) return { kind: 'needs-grant', serviceAgents: discovered, results };
-    if (results.every((r) => r.kind === 'authorised')) return { kind: 'authorised', results };
-    if (results.every((r) => r.kind === 'gs-unsupported')) {
+    if (results.every((entry) => entry.kind === 'authorised')) return { kind: 'authorised', results };
+    if (results.every((entry) => entry.kind === 'gs-unsupported')) {
         return { kind: 'gs-unsupported', detail: 'the probed key is not bound to a Vertex pool', results };
     }
-    if (results.every((r) => r.kind === 'hub-unavailable' || r.kind === 'hub-error')) {
-        return { kind: 'hub-unavailable', detail: results.map((r) => r.detail).join('; '), results };
+    if (results.every((entry) => entry.kind === 'hub-unavailable' || entry.kind === 'hub-error')) {
+        return {
+            kind: 'hub-unavailable',
+            detail: results.map((entry) => entry.detail ?? '').filter(Boolean).join('; '),
+            results,
+        };
     }
     return {
         kind: 'unknown',
-        detail: results.map((r) => `${r.streaming ? 'stream' : 'plain'}:${r.kind}${r.detail ? ` (${r.detail})` : ''}`).join('; '),
+        detail: results
+            .map((entry) => `${entry.streaming ? 'stream' : 'plain'}:${entry.kind}${entry.detail ? ` (${entry.detail})` : ''}`)
+            .join('; '),
         results,
     };
 };
 
-/** Alert only when the probe enters a degraded state, not on every run. */
-const reportDegraded = async (state, result) => {
+/**
+ * Alert only when the probe enters a degraded state, not on every run.
+ * @param {GuardState} state
+ * @param {Exclude<ProbeResult, { kind: 'needs-grant' }>} result
+ * @param {{ dryRun: boolean, asJson: boolean }} options
+ * @returns {Promise<void>}
+ */
+const reportDegraded = async (state, result, { dryRun, asJson }) => {
     const previous = state.shareWatch?.lastKind;
-    state.shareWatch = { ...state.shareWatch, lastKind: result.kind };
-    writeState(state);
+    if (!dryRun) {
+        state.shareWatch = { ...state.shareWatch, lastKind: result.kind };
+        writeState(state);
+    }
     if (result.kind === 'authorised' || previous === result.kind) return;
     if (result.kind !== 'gs-unsupported' && result.kind !== 'unknown') return;
+    if (dryRun) {
+        if (!asJson) console.log(`[dry-run] would alert: k-on-bot 大文件通道异常 (${result.kind})`);
+        return;
+    }
     await sendAlert(
         'k-on-bot 大文件通道异常',
         [
@@ -142,7 +189,15 @@ const reportDegraded = async (state, result) => {
     );
 };
 
-const main = async () => {
+/**
+ * @param {{ dryRun: boolean, force: boolean, asJson: boolean }} options
+ * @returns {Promise<void>}
+ */
+export const runShareWatch = async ({ dryRun, force, asJson }) => {
+    const autoGrant = (process.env.GUARD_AUTO_GRANT ?? '1') !== '0';
+    const intervalMinutes = envNumber('GUARD_WATCH_INTERVAL_MIN', 30);
+    const probeModel = process.env.GUARD_PROBE_MODEL ?? 'gemini-3.1-pro-preview';
+
     requireCredentials();
 
     const state = readState();
@@ -152,15 +207,17 @@ const main = async () => {
         if (!asJson) console.log(`skipped: last probe ${elapsedMinutes.toFixed(1)} min ago (< ${intervalMinutes} min)`);
         return;
     }
-    state.shareWatch = { ...state.shareWatch, lastRunAt: Date.now() };
-    writeState(state);
+    if (!dryRun) {
+        state.shareWatch = { ...state.shareWatch, lastRunAt: Date.now() };
+        writeState(state);
+    }
 
-    const result = await probe();
+    const result = await probe(probeModel);
     if (asJson) console.log(JSON.stringify(result));
 
     if (result.kind !== 'needs-grant') {
         if (!asJson) console.log(`probe: ${result.kind}${result.detail ? ` (${result.detail})` : ''}`);
-        await reportDegraded(state, result);
+        await reportDegraded(state, result, { dryRun, asJson });
         return;
     }
 
@@ -168,6 +225,10 @@ const main = async () => {
     const listed = serviceAgents.join('\n');
     if (!autoGrant) {
         if (!asJson) console.log(`probe: new upstream project(s); auto-grant disabled\n${listed}`);
+        if (dryRun) {
+            if (!asJson) console.log('[dry-run] would alert: k-on-bot 大文件需要授权新项目');
+            return;
+        }
         await sendAlert(
             'k-on-bot 大文件需要授权新项目',
             [
@@ -179,6 +240,7 @@ const main = async () => {
         return;
     }
 
+    /** @type {string[]} */
     const granted = [];
     for (const serviceAgent of serviceAgents) {
         const { changed } = await grantServiceAgent({ serviceAccount: serviceAgent, prefix: DEFAULT_PREFIX, dryRun });
@@ -198,14 +260,23 @@ const main = async () => {
     );
 };
 
-main().catch(async (error) => {
-    console.error(`share watch failed: ${String(error?.message ?? error)}`);
-    if (!dryRun) {
-        try {
-            await sendAlert('k-on-bot 共享授权巡检异常', `巡检脚本运行失败：${String(error?.message ?? error)}`);
-        } catch (nested) {
-            console.error(`could not alert: ${String(nested?.message ?? nested)}`);
+if (isDirectRun(import.meta.url)) {
+    loadDotenv();
+    const flags = new Set(process.argv.slice(2));
+    const dryRun = flags.has('--dry-run');
+    const force = flags.has('--force');
+    const asJson = flags.has('--json');
+
+    runShareWatch({ dryRun, force, asJson }).catch(async (error) => {
+        const message = errorMessage(error);
+        console.error(`share watch failed: ${message}`);
+        if (!dryRun) {
+            try {
+                await sendAlert('k-on-bot 共享授权巡检异常', `巡检脚本运行失败：${message}`);
+            } catch (nested) {
+                console.error(`could not alert: ${errorMessage(nested)}`);
+            }
         }
-    }
-    process.exit(1);
-});
+        process.exit(1);
+    });
+}

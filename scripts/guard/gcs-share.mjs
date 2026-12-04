@@ -10,45 +10,141 @@
  *
  * Credentials come from GOOGLE_APPLICATION_CREDENTIALS or ./gcp-sa.json.
  */
-import 'dotenv/config';
+import { config as loadDotenv } from 'dotenv';
 import {
-    DEFAULT_SA,
-    DEFAULT_ROLE,
+    CONDITION_TITLE,
     DEFAULT_PREFIX,
+    DEFAULT_ROLE,
+    DEFAULT_SA,
     describeBinding,
     describePolicy,
+    errorMessage,
     grantServiceAgent,
+    isDirectRun,
     listShareBindings,
     readSharePolicy,
     requireCredentials,
     revokeServiceAgent,
 } from './lib.mjs';
 
-const parseArgs = (argv) => {
-    const flags = { _: [] };
-    for (let i = 0; i < argv.length; i++) {
-        const arg = argv[i];
+const USAGE =
+    'usage: gcs-share.mjs status|grant|revoke|revoke-all [--sa <email>] [--role <role>] [--prefix <p>] [--no-condition] [--dry-run]';
+
+export class CliUsageError extends Error {
+    /** @param {string} message */
+    constructor(message) {
+        super(message);
+        this.name = 'CliUsageError';
+    }
+}
+
+/**
+ * @typedef {{
+ *   positionals: string[],
+ *   command: string,
+ *   sa: string | undefined,
+ *   role: string | undefined,
+ *   prefix: string | undefined,
+ *   dryRun: boolean,
+ *   noCondition: boolean,
+ * }} ParsedShareArgs
+ */
+
+/**
+ * Parse CLI arguments for gcs-share with explicit boolean vs value flags so
+ * boolean flags never swallow the following subcommand and value flags never
+ * silently turn into booleans.
+ *
+ * @param {readonly string[]} argv
+ * @returns {ParsedShareArgs}
+ */
+export const parseArgs = (argv) => {
+    /** @type {string[]} */
+    const positionals = [];
+    /** @type {string | undefined} */
+    let sa;
+    /** @type {string | undefined} */
+    let role;
+    /** @type {string | undefined} */
+    let prefix;
+    let dryRun = false;
+    let noCondition = false;
+
+    for (let index = 0; index < argv.length; index += 1) {
+        const arg = argv[index];
+        if (arg === undefined) continue;
+        if (arg === '--') {
+            positionals.push(...argv.slice(index + 1));
+            break;
+        }
         if (!arg.startsWith('--')) {
-            flags._.push(arg);
+            positionals.push(arg);
             continue;
         }
-        const [rawKey, inlineValue] = arg.slice(2).split('=');
-        const key = rawKey.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-        if (inlineValue !== undefined) flags[key] = inlineValue;
-        else if (argv[i + 1] && !argv[i + 1].startsWith('--')) flags[key] = argv[++i];
-        else flags[key] = true;
+        const eqIndex = arg.indexOf('=');
+        const rawKey = eqIndex === -1 ? arg.slice(2) : arg.slice(2, eqIndex);
+        const inlineValue = eqIndex === -1 ? undefined : arg.slice(eqIndex + 1);
+
+        if (rawKey === 'dry-run' || rawKey === 'no-condition') {
+            if (inlineValue !== undefined) {
+                throw new CliUsageError(`flag --${rawKey} does not take a value`);
+            }
+            if (rawKey === 'dry-run') dryRun = true;
+            else noCondition = true;
+            continue;
+        }
+
+        if (rawKey === 'sa' || rawKey === 'role' || rawKey === 'prefix') {
+            /** @type {string | undefined} */
+            let value;
+            if (inlineValue !== undefined) {
+                value = inlineValue;
+            } else {
+                const next = argv[index + 1];
+                if (next === undefined || next.startsWith('--')) {
+                    throw new CliUsageError(`missing value for --${rawKey}`);
+                }
+                value = next;
+                index += 1;
+            }
+            if (value === '') {
+                throw new CliUsageError(`missing value for --${rawKey}`);
+            }
+            if (rawKey === 'sa') sa = value;
+            else if (rawKey === 'role') role = value;
+            else prefix = value;
+            continue;
+        }
+
+        throw new CliUsageError(`unknown flag: --${rawKey}`);
     }
-    return flags;
+
+    return {
+        positionals,
+        command: positionals[0] ?? 'status',
+        sa,
+        role,
+        prefix,
+        dryRun,
+        noCondition,
+    };
 };
 
-const flags = parseArgs(process.argv.slice(2));
-const command = flags._[0] ?? 'status';
-const serviceAccount = flags.sa ?? process.env.HUB_VERTEX_SA ?? DEFAULT_SA;
-const role = flags.role ?? DEFAULT_ROLE;
-const prefix = flags.prefix ?? DEFAULT_PREFIX;
-const dryRun = Boolean(flags.dryRun);
+/**
+ * @param {ParsedShareArgs} parsed
+ * @returns {Promise<void>}
+ */
+const main = async (parsed) => {
+    const command = parsed.command;
+    const serviceAccount = parsed.sa ?? process.env.HUB_VERTEX_SA ?? DEFAULT_SA;
+    const role = parsed.role ?? DEFAULT_ROLE;
+    const prefix = parsed.prefix ?? DEFAULT_PREFIX;
+    const dryRun = parsed.dryRun;
 
-const main = async () => {
+    if (command !== 'status' && command !== 'grant' && command !== 'revoke' && command !== 'revoke-all') {
+        throw new CliUsageError(`unknown command: ${command}`);
+    }
+
     requireCredentials();
 
     if (command === 'status') {
@@ -67,7 +163,7 @@ const main = async () => {
             serviceAccount,
             role,
             prefix,
-            withCondition: !flags.noCondition,
+            withCondition: !parsed.noCondition,
             dryRun,
         });
         if (!result.changed) {
@@ -89,32 +185,41 @@ const main = async () => {
         return;
     }
 
-    if (command === 'revoke-all') {
-        const policy = await readSharePolicy();
-        const targets = (policy.bindings ?? [])
-            .filter((binding) => binding.role === role && binding.condition?.title?.startsWith('hub-vertex-media-read'))
-            .flatMap((binding) => binding.members ?? []);
-        if (targets.length === 0) {
-            console.log('no hub share bindings found');
-            return;
-        }
-        for (const member of targets) {
-            await revokeServiceAgent({
-                serviceAccount: member.replace(/^serviceAccount:/, ''),
-                role,
-                dryRun,
-            });
-            console.log(`${dryRun ? 'would revoke' : 'revoked'} ${member}`);
-        }
+    const policy = await readSharePolicy();
+    const targets = (policy.bindings ?? [])
+        .filter((binding) => binding.role === role && binding.condition?.title?.startsWith(CONDITION_TITLE))
+        .flatMap((binding) => binding.members ?? []);
+    if (targets.length === 0) {
+        console.log('no hub share bindings found');
         return;
     }
-
-    console.error(`unknown command: ${command}`);
-    console.error('usage: gcs-share.mjs status|grant|revoke|revoke-all [--sa <email>] [--prefix <p>] [--no-condition] [--dry-run]');
-    process.exit(2);
+    for (const member of targets) {
+        await revokeServiceAgent({
+            serviceAccount: member.replace(/^serviceAccount:/, ''),
+            role,
+            dryRun,
+        });
+        console.log(`${dryRun ? 'would revoke' : 'revoked'} ${member}`);
+    }
 };
 
-main().catch((error) => {
-    console.error('failed:', error?.message ?? error);
-    process.exit(1);
-});
+if (isDirectRun(import.meta.url)) {
+    loadDotenv();
+    let parsed;
+    try {
+        parsed = parseArgs(process.argv.slice(2));
+    } catch (error) {
+        console.error(errorMessage(error));
+        console.error(USAGE);
+        process.exit(2);
+    }
+    main(parsed).catch((error) => {
+        if (error instanceof CliUsageError) {
+            console.error(error.message);
+            console.error(USAGE);
+            process.exit(2);
+        }
+        console.error('failed:', errorMessage(error));
+        process.exit(1);
+    });
+}

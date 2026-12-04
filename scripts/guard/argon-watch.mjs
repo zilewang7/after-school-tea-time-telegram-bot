@@ -25,25 +25,35 @@
  *      ARGON_WATCH_INTERVAL_MIN=15          throttle between runs
  *      ARGON_WATCH_PROBE_TIMEOUT_MS=60000   live probe timeout
  */
-import 'dotenv/config';
+import { config as loadDotenv } from 'dotenv';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
-import { envNumber, sendAlert } from './lib.mjs';
+import { envNumber, errorMessage, isDirectRun, isRecord, sendAlert } from './lib.mjs';
 
-const flags = new Set(process.argv.slice(2));
-const dryRun = flags.has('--dry-run');
-const force = flags.has('--force');
-const asJson = flags.has('--json');
-
-const model = process.env.ARGON_WATCH_MODEL ?? 'gemini-4-argon';
-const intervalMinutes = envNumber('ARGON_WATCH_INTERVAL_MIN', 15);
-const probeTimeoutMs = envNumber('ARGON_WATCH_PROBE_TIMEOUT_MS', 60_000);
-const stateFile = resolve(process.cwd(), process.env.ARGON_WATCH_STATE_FILE ?? 'tmp/argon-watch-state.json');
+/**
+ * @typedef {{
+ *   lastRunAt?: number,
+ *   lastProbe?: string,
+ *   model?: string,
+ *   upstreamModel?: string,
+ *   lastFailure?: string | null,
+ * }} ArgonWatchState
+ * @typedef {{
+ *   verdict: string,
+ *   status: number,
+ *   upstreamModel: string,
+ *   latencyMs: number,
+ *   errorMessage: string | undefined,
+ *   text: string,
+ * }} ArgonProbeResult
+ */
 
 /** Mirrors src/ai/platforms/opencode-go-fetch.ts: request id -> upstream id */
 const DEFAULT_MODEL_MAP = { 'gemini-4-argon': 'gemini-4-argon-contributor' };
 
+/** @returns {Record<string, string>} */
 const parseModelMap = () => {
+    /** @type {Record<string, string>} */
     const map = { ...DEFAULT_MODEL_MAP };
     for (const pair of (process.env.OPENCODE_GO_MODEL_MAP ?? '').split(',')) {
         const [from, to] = pair.split('=').map((part) => part.trim());
@@ -52,24 +62,104 @@ const parseModelMap = () => {
     return map;
 };
 
-const readWatchState = () => {
+/** @returns {string} */
+const resolveStateFile = () => resolve(process.cwd(), process.env.ARGON_WATCH_STATE_FILE ?? 'tmp/argon-watch-state.json');
+
+/**
+ * @param {string} stateFile
+ * @returns {ArgonWatchState}
+ */
+const readWatchState = (stateFile) => {
     try {
-        return JSON.parse(readFileSync(stateFile, 'utf8'));
+        /** @type {unknown} */
+        const parsed = JSON.parse(readFileSync(stateFile, 'utf8'));
+        if (!isRecord(parsed) || !isRecord(parsed.argonWatch)) return {};
+        const raw = parsed.argonWatch;
+        /** @type {ArgonWatchState} */
+        const watch = {};
+        if (typeof raw.lastRunAt === 'number') watch.lastRunAt = raw.lastRunAt;
+        if (typeof raw.lastProbe === 'string') watch.lastProbe = raw.lastProbe;
+        if (typeof raw.model === 'string') watch.model = raw.model;
+        if (typeof raw.upstreamModel === 'string') watch.upstreamModel = raw.upstreamModel;
+        if (typeof raw.lastFailure === 'string' || raw.lastFailure === null) watch.lastFailure = raw.lastFailure;
+        return watch;
     } catch {
         return {};
     }
 };
 
-const writeWatchState = (watch) => {
+/**
+ * @param {string} stateFile
+ * @param {ArgonWatchState} watch
+ * @returns {void}
+ */
+const writeWatchState = (stateFile, watch) => {
     mkdirSync(dirname(stateFile), { recursive: true });
     writeFileSync(stateFile, JSON.stringify({ argonWatch: watch }, null, 2));
 };
 
 /**
+ * Extract non-thought text from a Gemini SSE stream (or single JSON response).
+ * Parts marked `thought: true` are excluded so a thinking-only truncation is
+ * never mistaken for an available answer.
+ *
+ * @param {string} body
+ * @returns {string}
+ */
+export const extractVisibleAnswerText = (body) => {
+    /** @type {string[]} */
+    const chunks = [];
+    let parsedAnySseJson = false;
+
+    /** @param {unknown} payload */
+    const collectFromPayload = (payload) => {
+        if (!isRecord(payload) || !Array.isArray(payload.candidates)) return;
+        for (const candidate of payload.candidates) {
+            if (!isRecord(candidate) || !isRecord(candidate.content) || !Array.isArray(candidate.content.parts)) continue;
+            for (const part of candidate.content.parts) {
+                if (!isRecord(part)) continue;
+                if (part.thought === true) continue;
+                if (typeof part.text === 'string') chunks.push(part.text);
+            }
+        }
+    };
+
+    for (const rawLine of body.split(/\r?\n/)) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice('data:'.length).trim();
+        if (data === '' || data === '[DONE]') continue;
+        try {
+            /** @type {unknown} */
+            const parsed = JSON.parse(data);
+            parsedAnySseJson = true;
+            collectFromPayload(parsed);
+        } catch {
+            // Ignore partial or non-JSON SSE frames
+        }
+    }
+
+    if (!parsedAnySseJson) {
+        try {
+            /** @type {unknown} */
+            const parsed = JSON.parse(body);
+            collectFromPayload(parsed);
+        } catch {
+            // Non-JSON error body
+        }
+    }
+
+    return chunks.join('');
+};
+
+/**
  * The end-to-end question: does the Go subscription still serve the model the
  * way the bot asks for it? Streaming only -- that is what the bot does.
+ *
+ * @param {{ model: string, probeTimeoutMs: number }} options
+ * @returns {Promise<ArgonProbeResult>}
  */
-const probeLive = async () => {
+const probeLive = async ({ model, probeTimeoutMs }) => {
     const base = process.env.OPENCODE_GO_API_URL ?? 'https://opencode.ai';
     const key = process.env.OPENCODE_GO_API_KEY;
     if (!key) throw new Error('OPENCODE_GO_API_KEY is required (.env)');
@@ -97,10 +187,8 @@ const probeLive = async () => {
     );
     const body = await response.text();
     const latencyMs = Date.now() - startedAt;
-    const text = [...body.matchAll(/"text":\s*"((?:[^"\\]|\\.)*)"/g)]
-        .map((match) => match[1])
-        .join('');
-    const errorMessage = body.match(/"message":\s*"((?:[^"\\]|\\.)*)"/)?.[1]?.slice(0, 200);
+    const text = extractVisibleAnswerText(body);
+    const parsedErrorMessage = body.match(/"message":\s*"((?:[^"\\]|\\.)*)"/)?.[1]?.slice(0, 200);
 
     const verdictOf = () => {
         if (response.status === 200 && text.trim().length > 0) return 'available';
@@ -118,12 +206,16 @@ const probeLive = async () => {
         status: response.status,
         upstreamModel,
         latencyMs,
-        errorMessage,
+        errorMessage: parsedErrorMessage,
         text: text.slice(0, 80),
     };
 };
 
-/** Human-readable meaning for each verdict, so the SMS is actionable */
+/**
+ * Human-readable meaning for each verdict, so the SMS is actionable.
+ * @param {ArgonProbeResult} probe
+ * @returns {string}
+ */
 const explain = (probe) => {
     switch (probe.verdict) {
         case 'consent-required':
@@ -143,16 +235,26 @@ const explain = (probe) => {
     }
 };
 
-const main = async () => {
-    const watch = readWatchState().argonWatch ?? {};
+/**
+ * @param {{ dryRun: boolean, force: boolean, asJson: boolean }} options
+ * @returns {Promise<void>}
+ */
+export const runArgonWatch = async ({ dryRun, force, asJson }) => {
+    const model = process.env.ARGON_WATCH_MODEL ?? 'gemini-4-argon';
+    const intervalMinutes = envNumber('ARGON_WATCH_INTERVAL_MIN', 15);
+    const probeTimeoutMs = envNumber('ARGON_WATCH_PROBE_TIMEOUT_MS', 60_000);
+    const stateFile = resolveStateFile();
+
+    const watch = readWatchState(stateFile);
     const elapsedMinutes = watch.lastRunAt ? (Date.now() - watch.lastRunAt) / 60_000 : Infinity;
     if (!force && elapsedMinutes < intervalMinutes) {
         if (!asJson) console.log(`skipped: last run ${elapsedMinutes.toFixed(1)} min ago (< ${intervalMinutes} min)`);
         return;
     }
 
-    const probe = await probeLive();
+    const probe = await probeLive({ model, probeTimeoutMs });
     const previousProbe = watch.lastProbe ?? null;
+    /** @type {string[]} */
     const alerts = [];
     if (probe.verdict === 'available' && previousProbe !== 'available') {
         alerts.push([
@@ -181,6 +283,7 @@ const main = async () => {
 
     // Rewrite the state wholesale: the previous version of this script stored
     // hub-listing fields that no longer mean anything.
+    /** @type {ArgonWatchState} */
     const nextWatch = {
         lastRunAt: Date.now(),
         lastProbe: probe.verdict,
@@ -188,7 +291,7 @@ const main = async () => {
         upstreamModel: probe.upstreamModel,
         lastFailure: probe.verdict === 'available' ? null : explain(probe),
     };
-    if (!dryRun) writeWatchState(nextWatch);
+    if (!dryRun) writeWatchState(stateFile, nextWatch);
 
     if (asJson) {
         console.log(JSON.stringify({ model, probe, alerts: alerts.length }));
@@ -201,4 +304,23 @@ const main = async () => {
     }
 };
 
-await main();
+if (isDirectRun(import.meta.url)) {
+    loadDotenv();
+    const flags = new Set(process.argv.slice(2));
+    const dryRun = flags.has('--dry-run');
+    const force = flags.has('--force');
+    const asJson = flags.has('--json');
+
+    runArgonWatch({ dryRun, force, asJson }).catch(async (error) => {
+        const message = errorMessage(error);
+        console.error(`argon-watch failed: ${message}`);
+        if (!dryRun) {
+            try {
+                await sendAlert('k-on-bot argon 监控异常', `巡检脚本运行失败：${message}`);
+            } catch (nested) {
+                console.error(`could not alert: ${errorMessage(nested)}`);
+            }
+        }
+        process.exit(1);
+    });
+}
