@@ -307,8 +307,8 @@ results.push(
             "DELETE FROM schema_migrations WHERE name = '20261203_link_preview_iv_rechecked_at'"
         );
 
-        await runSchemaMigrations();
-        await runSchemaMigrations();
+        await runSchemaMigrations({ force: true });
+        await runSchemaMigrations({ force: true });
 
         const columns = await sequelize.query<{ name: string }>(
             'PRAGMA table_info(link_preview_cache)',

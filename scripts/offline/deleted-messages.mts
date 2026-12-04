@@ -356,7 +356,7 @@ results.push(
         expect(await columnsOf().then((columns) => columns.has('deletedAt')), 'the column exists after the normal startup');
         await sequelize.query('ALTER TABLE telegram_messages DROP COLUMN deletedAt');
         expect((await columnsOf()).has('deletedAt') === false, 'simulated old database without the column');
-        await runSchemaMigrations();
+        await runSchemaMigrations({ force: true });
         expect((await columnsOf()).has('deletedAt'), 'the migration restores the column');
     })
 );

@@ -131,9 +131,9 @@ const appliedMigrations = async (): Promise<string[]> => {
 const hasEvery = (columns: readonly string[], wanted: readonly string[]): boolean =>
     wanted.every((column) => columns.includes(column));
 
-/** Startup as initDatabase() runs it: migrations first, then a plain sync */
+/** Startup as initDatabase() runs it: forced migrations (simulating old schema), then a plain sync */
 const startUp = async (): Promise<void> => {
-    await runSchemaMigrations();
+    await runSchemaMigrations({ force: true });
     await sequelize.sync();
 };
 
@@ -196,7 +196,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
 
             await sequelize.query('DROP TABLE reply_metrics');
             await sequelize.query('DROP TABLE chat_settings');
-            await runSchemaMigrations();
+            await runSchemaMigrations({ force: true });
             expect(
                 !(await tableExists('reply_metrics')) && !(await tableExists('chat_settings')),
                 'the migrations neither fail nor create the tables themselves'

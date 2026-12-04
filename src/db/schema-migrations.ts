@@ -1,4 +1,4 @@
-import { QueryTypes, type Transaction } from '@sequelize/core';
+import { QueryTypes, TransactionType, type Transaction } from '@sequelize/core';
 import type { ModelCapabilitiesNormalization, ModelCatalogCapabilities } from '../config/model-capabilities.js';
 import { GPT_IMAGE_CALL_USD } from '../config/model-pricing.js';
 import { isJsonObject } from '../shared/json-object.js';
@@ -17,9 +17,6 @@ type MigratedTable =
   | 'chat_settings'
   | 'reply_metrics'
   | 'telegram_messages'
-  | 'price_watch_runs'
-  | 'price_change_proposals'
-  | 'model_capability_proposals'
   | 'model_catalog'
   | 'message_reactions'
   | 'bot_responses';
@@ -188,11 +185,7 @@ const migrateMessageMedia = async (transaction: Transaction): Promise<void> => {
 };
 
 const migratePreviewOcrRevision = async (transaction: Transaction): Promise<void> => {
-  const tables = await sequelize.query<{ name: string }>(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'link_preview_cache'",
-    { type: QueryTypes.SELECT, transaction }
-  );
-  if (tables.length === 0) return;
+  if (!(await tableExists('link_preview_cache', transaction))) return;
   await ensureColumn(
     'link_preview_cache',
     'ocrSourceTimestamp',
@@ -251,11 +244,7 @@ const migrateLinkPreviewIvRecheckedAt = async (transaction: Transaction): Promis
  * the column, and this migration runs before that sync.
  */
 const migrateMediaCacheDurationSeconds = async (transaction: Transaction): Promise<void> => {
-  const tables = await sequelize.query<{ name: string }>(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'media_cache'",
-    { type: QueryTypes.SELECT, transaction }
-  );
-  if (tables.length === 0) return;
+  if (!(await tableExists('media_cache', transaction))) return;
   await ensureColumn('media_cache', 'durationSeconds', 'INTEGER', transaction);
 };
 
@@ -450,11 +439,7 @@ export const rollbackBotResponsesCompositeKey = async (): Promise<{
  * restart finds them and does nothing.
  */
 const migrateHarnessIssuePanelColumns = async (transaction: Transaction): Promise<void> => {
-  const tables = await sequelize.query<{ name: string }>(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'harness_issues'",
-    { type: QueryTypes.SELECT, transaction }
-  );
-  if (tables.length === 0) return;
+  if (!(await tableExists('harness_issues', transaction))) return;
   await ensureColumn('harness_issues', 'note', 'TEXT', transaction);
   await ensureColumn('harness_issues', 'source', "VARCHAR(255) NOT NULL DEFAULT 'model'", transaction);
   await ensureColumn('harness_issues', 'createdBy', 'INTEGER', transaction);
@@ -466,11 +451,7 @@ const migrateHarnessIssuePanelColumns = async (transaction: Transaction): Promis
  * the DTO at sync time, which runs after this).
  */
 const migrateChatSettingsToolOverrides = async (transaction: Transaction): Promise<void> => {
-  const tables = await sequelize.query<{ name: string }>(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'chat_settings'",
-    { type: QueryTypes.SELECT, transaction }
-  );
-  if (tables.length === 0) return;
+  if (!(await tableExists('chat_settings', transaction))) return;
   await ensureColumn('chat_settings', 'toolOverrides', 'TEXT', transaction);
 };
 
@@ -703,14 +684,35 @@ const migrateToolLogPages = async (transaction: Transaction): Promise<void> => {
   );
 };
 
-/** Apply additive, idempotent DDL without altering the large message table. */
-/**
- * Indexes that Sequelize's sync cannot express (partial unique index): a
- * pending price proposal is unique per (model, tier, effectiveFrom, kind).
- *
- * Runs after sequelize.sync() (the tables are created there), and is
- * idempotent, so a restart is harmless.
- */
+const recordMigrationApplied = async (
+  name: string,
+  appliedAt: string,
+  transaction: Transaction
+): Promise<void> => {
+  await sequelize.query(
+    `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
+     VALUES (:name, :appliedAt)`,
+    { replacements: { name, appliedAt }, transaction }
+  );
+};
+
+const runStandaloneBackfill = async (
+  name: string,
+  action: (transaction: Transaction) => Promise<boolean | void>
+): Promise<void> => {
+  const applied = await sequelize.query<{ name: string }>(
+    'SELECT name FROM schema_migrations WHERE name = :name',
+    { type: QueryTypes.SELECT, replacements: { name } }
+  );
+  if (applied.length > 0) return;
+  await sequelize.transaction({ type: TransactionType.IMMEDIATE }, async (transaction) => {
+    const outcome = await action(transaction);
+    if (outcome !== false) {
+      await recordMigrationApplied(name, new Date().toISOString(), transaction);
+    }
+  });
+};
+
 /**
  * One-off cleanup of the too-broad auto-add the first catalog watch performed
  * (2026-11-13): a family-prefix match alone also accepted old models (gpt-4o,
@@ -718,34 +720,24 @@ const migrateToolLogPages = async (transaction: Transaction): Promise<void> => {
  * price rows the watcher had proposed for those models. Recorded in
  * schema_migrations so it runs exactly once; later auto-adds are untouched.
  */
-export const backfillCatalogSeedsOnly = async (): Promise<void> => {
-    const { modelConfigs } = await import('../config/models.js');
-    const name = '20261113_catalog_legacy_cleanup';
-    const applied = await sequelize.query<{ name: string }>(
-        'SELECT name FROM schema_migrations WHERE name = :name',
-        { type: QueryTypes.SELECT, replacements: { name } }
-    );
-    if (applied.length > 0) return;
-    const seedIds = modelConfigs.map((model) => model.id);
-    const placeholders = seedIds.map((_, index) => `:seed${index}`).join(', ');
-    const replacements = Object.fromEntries(seedIds.map((id, index) => [`seed${index}`, id]));
-    await sequelize.transaction(async (transaction) => {
-        await sequelize.query(
-            `DELETE FROM model_catalog WHERE id NOT IN (${placeholders})`,
-            { replacements, transaction }
-        );
-        await sequelize.query(
-            `DELETE FROM model_price_entries
-              WHERE source = 'models-dev' AND model NOT IN (${placeholders})`,
-            { replacements, transaction }
-        );
-        await sequelize.query(
-            `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-             VALUES (:name, :appliedAt)`,
-            { replacements: { name, appliedAt: new Date().toISOString() }, transaction }
-        );
-    });
+const backfillCatalogSeedsOnlyCore = async (transaction: Transaction): Promise<void> => {
+  const { modelConfigs } = await import('../config/models.js');
+  const seedIds = modelConfigs.map((model) => model.id);
+  const placeholders = seedIds.map((_, index) => `:seed${index}`).join(', ');
+  const replacements = Object.fromEntries(seedIds.map((id, index) => [`seed${index}`, id]));
+  await sequelize.query(
+    `DELETE FROM model_catalog WHERE id NOT IN (${placeholders})`,
+    { replacements, transaction }
+  );
+  await sequelize.query(
+    `DELETE FROM model_price_entries
+      WHERE source = 'models-dev' AND model NOT IN (${placeholders})`,
+    { replacements, transaction }
+  );
 };
+
+export const backfillCatalogSeedsOnly = async (): Promise<void> =>
+  runStandaloneBackfill('20261113_catalog_legacy_cleanup', backfillCatalogSeedsOnlyCore);
 
 /**
  * Menu labels of the seeded models (2026-11-13): the first seed stored the id
@@ -756,41 +748,31 @@ export const backfillCatalogSeedsOnly = async (): Promise<void> => {
  * Recorded in schema_migrations: the old defaults exist only once.
  */
 const OLD_SEED_LABELS: Readonly<Record<string, string>> = {
-    'grok-4.20-multi-agent-0309': 'grok-4.20-multi-agent',
+  'grok-4.20-multi-agent-0309': 'grok-4.20-multi-agent',
 };
 
-export const backfillCatalogLabels = async (): Promise<void> => {
-    const name = '20261113_catalog_labels';
-    const applied = await sequelize.query<{ name: string }>(
-        'SELECT name FROM schema_migrations WHERE name = :name',
-        { type: QueryTypes.SELECT, replacements: { name } }
+const backfillCatalogLabelsCore = async (transaction: Transaction): Promise<void> => {
+  const { modelConfigs } = await import('../config/models.js');
+  const updatedAt = new Date().toISOString();
+  for (const model of modelConfigs) {
+    await sequelize.query(
+      `UPDATE model_catalog SET label = :label, updatedAt = :updatedAt
+        WHERE id = :id AND label = :oldLabel`,
+      {
+        replacements: {
+          id: model.id,
+          label: model.name,
+          oldLabel: OLD_SEED_LABELS[model.id] ?? model.id,
+          updatedAt,
+        },
+        transaction,
+      }
     );
-    if (applied.length > 0) return;
-    const { modelConfigs } = await import('../config/models.js');
-    const updatedAt = new Date().toISOString();
-    await sequelize.transaction(async (transaction) => {
-        for (const model of modelConfigs) {
-            await sequelize.query(
-                `UPDATE model_catalog SET label = :label, updatedAt = :updatedAt
-                  WHERE id = :id AND label = :oldLabel`,
-                {
-                    replacements: {
-                        id: model.id,
-                        label: model.name,
-                        oldLabel: OLD_SEED_LABELS[model.id] ?? model.id,
-                        updatedAt,
-                    },
-                    transaction,
-                }
-            );
-        }
-        await sequelize.query(
-            `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-             VALUES (:name, :appliedAt)`,
-            { replacements: { name, appliedAt: updatedAt }, transaction }
-        );
-    });
+  }
 };
+
+export const backfillCatalogLabels = async (): Promise<void> =>
+  runStandaloneBackfill('20261113_catalog_labels', backfillCatalogLabelsCore);
 
 /**
  * The menu after the first "a newer version replaces the old one" watch run
@@ -798,35 +780,25 @@ export const backfillCatalogLabels = async (): Promise<void> => {
  * the menu (gpt-6-sol is superseded by gpt-6.1-sol). Runs once; later
  * replacements happen when the watcher adds the newer model.
  */
-export const backfillCatalogSuperseded = async (): Promise<void> => {
-    const name = '20261113_catalog_superseded';
-    const applied = await sequelize.query<{ name: string }>(
-        'SELECT name FROM schema_migrations WHERE name = :name',
-        { type: QueryTypes.SELECT, replacements: { name } }
+const backfillCatalogSupersededCore = async (transaction: Transaction): Promise<void> => {
+  const { isNewerVersionOfSameLine } = await import('../shared/model-line.js');
+  const enabled = await sequelize.query<{ id: string }>(
+    'SELECT id FROM model_catalog WHERE enabled = 1',
+    { type: QueryTypes.SELECT, transaction }
+  );
+  const ids = enabled.map((row) => row.id);
+  const superseded = ids.filter((id) => ids.some((other) => isNewerVersionOfSameLine(other, id)));
+  const updatedAt = new Date().toISOString();
+  for (const id of superseded) {
+    await sequelize.query(
+      'UPDATE model_catalog SET enabled = 0, updatedAt = :updatedAt WHERE id = :id',
+      { replacements: { id, updatedAt }, transaction }
     );
-    if (applied.length > 0) return;
-    const { isNewerVersionOfSameLine } = await import('../shared/model-line.js');
-    const enabled = await sequelize.query<{ id: string }>(
-        'SELECT id FROM model_catalog WHERE enabled = 1',
-        { type: QueryTypes.SELECT }
-    );
-    const ids = enabled.map((row) => row.id);
-    const superseded = ids.filter((id) => ids.some((other) => isNewerVersionOfSameLine(other, id)));
-    const updatedAt = new Date().toISOString();
-    await sequelize.transaction(async (transaction) => {
-        for (const id of superseded) {
-            await sequelize.query(
-                'UPDATE model_catalog SET enabled = 0, updatedAt = :updatedAt WHERE id = :id',
-                { replacements: { id, updatedAt }, transaction }
-            );
-        }
-        await sequelize.query(
-            `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-             VALUES (:name, :appliedAt)`,
-            { replacements: { name, appliedAt: updatedAt }, transaction }
-        );
-    });
+  }
 };
+
+export const backfillCatalogSuperseded = async (): Promise<void> =>
+  runStandaloneBackfill('20261113_catalog_superseded', backfillCatalogSupersededCore);
 
 /**
  * The relay-only GPT image id had no price row until the image-billing design
@@ -837,41 +809,32 @@ export const backfillCatalogSuperseded = async (): Promise<void> => {
  * Runs after sync (model_price_entries exists) and before loadModelPrices()
  * reads the table; recorded in schema_migrations so it happens once.
  */
-export const backfillGptImagePrice = async (): Promise<void> => {
-  const name = '20261116_gpt_image_price';
-  const applied = await sequelize.query<{ name: string }>(
-    'SELECT name FROM schema_migrations WHERE name = :name',
-    { type: QueryTypes.SELECT, replacements: { name } }
-  );
-  if (applied.length > 0) return;
+const backfillGptImagePriceCore = async (transaction: Transaction): Promise<boolean> => {
   const counts = await sequelize.query<{ count: number }>(
     'SELECT COUNT(*) AS count FROM model_price_entries',
-    { type: QueryTypes.SELECT }
+    { type: QueryTypes.SELECT, transaction }
   );
   // seedIfEmpty() (loadModelPrices) fills a fresh table from SEED_SPECS, gpt row included
-  if ((counts[0]?.count ?? 0) === 0) return;
+  if ((counts[0]?.count ?? 0) === 0) return false;
   const now = new Date().toISOString();
-  await sequelize.transaction(async (transaction) => {
-    await sequelize.query(
-      `INSERT INTO model_price_entries
-         (model, tier, inputPerM, cachedInputPerM, cacheWritePerM, outputPerM,
-          imageOutputPerM, perImageUsd, effectiveFrom, effectiveTo, source,
-          sourceUrl, checkedOn, confidence, note, createdAt, updatedAt)
-       SELECT 'gpt-image-2.5-dev', 'standard', 0, 0, NULL, 0, NULL, :perImageUsd,
-              '1970-01-01T00:00:00.000Z', NULL, 'manual',
-              'https://api.ephone.ai/api/pricing', '2026-11-16', 'low',
-              'relay bills per call (CNY 0.7 on 2026-11-16); list-price estimate',
-              :now, :now
-       WHERE NOT EXISTS (SELECT 1 FROM model_price_entries WHERE model = 'gpt-image-2.5-dev')`,
-      { replacements: { perImageUsd: GPT_IMAGE_CALL_USD, now }, transaction }
-    );
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES (:name, :appliedAt)`,
-      { replacements: { name, appliedAt: now }, transaction }
-    );
-  });
+  await sequelize.query(
+    `INSERT INTO model_price_entries
+       (model, tier, inputPerM, cachedInputPerM, cacheWritePerM, outputPerM,
+        imageOutputPerM, perImageUsd, effectiveFrom, effectiveTo, source,
+        sourceUrl, checkedOn, confidence, note, createdAt, updatedAt)
+     SELECT 'gpt-image-2.5-dev', 'standard', 0, 0, NULL, 0, NULL, :perImageUsd,
+            '1970-01-01T00:00:00.000Z', NULL, 'manual',
+            'https://api.ephone.ai/api/pricing', '2026-11-16', 'low',
+            'relay bills per call (CNY 0.7 on 2026-11-16); list-price estimate',
+            :now, :now
+     WHERE NOT EXISTS (SELECT 1 FROM model_price_entries WHERE model = 'gpt-image-2.5-dev')`,
+    { replacements: { perImageUsd: GPT_IMAGE_CALL_USD, now }, transaction }
+  );
+  return true;
 };
+
+export const backfillGptImagePrice = async (): Promise<void> =>
+  runStandaloneBackfill('20261116_gpt_image_price', backfillGptImagePriceCore);
 
 /**
  * The menu's Gemini 4 swap (2026-11-19): gemini-4-neon replaced gemini-4-argon
@@ -883,19 +846,13 @@ export const backfillGptImagePrice = async (): Promise<void> => {
  *
  * Recorded in schema_migrations so it runs once; runs after sequelize.sync().
  */
-export const backfillNeonMenuSwap = async (): Promise<void> => {
-  const name = '20261119_neon_menu_swap';
-  const applied = await sequelize.query<{ name: string }>(
-    'SELECT name FROM schema_migrations WHERE name = :name',
-    { type: QueryTypes.SELECT, replacements: { name } }
-  );
-  if (applied.length > 0) return;
+const backfillNeonMenuSwapCore = async (transaction: Transaction): Promise<boolean> => {
   const counts = await sequelize.query<{ count: number }>(
     'SELECT COUNT(*) AS count FROM model_catalog',
-    { type: QueryTypes.SELECT }
+    { type: QueryTypes.SELECT, transaction }
   );
   // A fresh database has no rows yet: loadModelCatalog() seeds it with neon
-  if ((counts[0]?.count ?? 0) === 0) return;
+  if ((counts[0]?.count ?? 0) === 0) return false;
   const { capabilitySeedOf } = await import('../config/model-capability-seed.js');
   const capabilities = capabilitySeedOf('gemini-4-neon');
   if (capabilities === null) {
@@ -906,49 +863,46 @@ export const backfillNeonMenuSwap = async (): Promise<void> => {
     { tier: 'standard', inputPerM: 3, cachedInputPerM: 0.15, outputPerM: 15 },
     { tier: 'priority', inputPerM: 5.4, cachedInputPerM: 0.27, outputPerM: 27 },
   ] as const;
-  await sequelize.transaction(async (transaction) => {
+  await sequelize.query(
+    `INSERT INTO model_catalog
+       (id, label, enabled, capabilities, platform, catalogKey, source, sourceUrl,
+        checkedOn, confidence, note, createdAt, updatedAt)
+     VALUES ('gemini-4-neon', 'Gemini 4 Neon', 1, :capabilities, 'gemini', NULL, 'manual', NULL,
+             '2026-11-19', 'high', NULL, :now, :now)
+     ON CONFLICT(id) DO UPDATE SET
+       label = excluded.label,
+       enabled = 1,
+       capabilities = excluded.capabilities,
+       platform = excluded.platform,
+       source = excluded.source,
+       sourceUrl = excluded.sourceUrl,
+       checkedOn = excluded.checkedOn,
+       confidence = excluded.confidence,
+       updatedAt = excluded.updatedAt`,
+    { replacements: { capabilities: JSON.stringify(capabilities), now }, transaction }
+  );
+  await sequelize.query("DELETE FROM model_catalog WHERE id = 'gemini-4-argon'", { transaction });
+  for (const row of priceRows) {
     await sequelize.query(
-      `INSERT INTO model_catalog
-         (id, label, enabled, capabilities, platform, catalogKey, source, sourceUrl,
-          checkedOn, confidence, note, createdAt, updatedAt)
-       VALUES ('gemini-4-neon', 'Gemini 4 Neon', 1, :capabilities, 'gemini', NULL, 'manual', NULL,
-               '2026-11-19', 'high', NULL, :now, :now)
-       ON CONFLICT(id) DO UPDATE SET
-         label = excluded.label,
-         enabled = 1,
-         capabilities = excluded.capabilities,
-         platform = excluded.platform,
-         source = excluded.source,
-         sourceUrl = excluded.sourceUrl,
-         checkedOn = excluded.checkedOn,
-         confidence = excluded.confidence,
-         updatedAt = excluded.updatedAt`,
-      { replacements: { capabilities: JSON.stringify(capabilities), now }, transaction }
+      `INSERT INTO model_price_entries
+         (model, tier, inputPerM, cachedInputPerM, cacheWritePerM, outputPerM,
+          imageOutputPerM, perImageUsd, effectiveFrom, effectiveTo, source,
+          sourceUrl, checkedOn, confidence, note, createdAt, updatedAt)
+       SELECT 'gemini-4-neon', :tier, :inputPerM, :cachedInputPerM, NULL, :outputPerM,
+              NULL, NULL, '1970-01-01T00:00:00.000Z', NULL, 'manual',
+              'https://cloud.google.com/vertex-ai/generative-ai/pricing', '2026-11-19', 'high',
+              NULL, :now, :now
+       WHERE NOT EXISTS (
+         SELECT 1 FROM model_price_entries WHERE model = 'gemini-4-neon' AND tier = :tier
+       )`,
+      { replacements: { ...row, now }, transaction }
     );
-    await sequelize.query("DELETE FROM model_catalog WHERE id = 'gemini-4-argon'", { transaction });
-    for (const row of priceRows) {
-      await sequelize.query(
-        `INSERT INTO model_price_entries
-           (model, tier, inputPerM, cachedInputPerM, cacheWritePerM, outputPerM,
-            imageOutputPerM, perImageUsd, effectiveFrom, effectiveTo, source,
-            sourceUrl, checkedOn, confidence, note, createdAt, updatedAt)
-         SELECT 'gemini-4-neon', :tier, :inputPerM, :cachedInputPerM, NULL, :outputPerM,
-                NULL, NULL, '1970-01-01T00:00:00.000Z', NULL, 'manual',
-                'https://cloud.google.com/vertex-ai/generative-ai/pricing', '2026-11-19', 'high',
-                NULL, :now, :now
-         WHERE NOT EXISTS (
-           SELECT 1 FROM model_price_entries WHERE model = 'gemini-4-neon' AND tier = :tier
-         )`,
-        { replacements: { ...row, now }, transaction }
-      );
-    }
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES (:name, :appliedAt)`,
-      { replacements: { name, appliedAt: now }, transaction }
-    );
-  });
+  }
+  return true;
 };
+
+export const backfillNeonMenuSwap = async (): Promise<void> =>
+  runStandaloneBackfill('20261119_neon_menu_swap', backfillNeonMenuSwapCore);
 
 /** The capability source a legacy catalog row's source maps to */
 const capabilitySourceOfRowSource = (source: string): string | undefined => {
@@ -1033,13 +987,7 @@ const wrapLegacyCapabilities = (
  * free: the seed is the 2026-11-13 snapshot the watcher compares against.
  * Recorded in schema_migrations; runs after sequelize.sync().
  */
-export const backfillCatalogCapabilities = async (): Promise<void> => {
-  const name = '20261113_catalog_capabilities';
-  const applied = await sequelize.query<{ name: string }>(
-    'SELECT name FROM schema_migrations WHERE name = :name',
-    { type: QueryTypes.SELECT, replacements: { name } }
-  );
-  if (applied.length > 0) return;
+const backfillCatalogCapabilitiesCore = async (transaction: Transaction): Promise<void> => {
   const { capabilitySeedOf } = await import('../config/model-capability-seed.js');
   const { normalizeModelCapabilities } = await import('../config/model-capabilities.js');
   const rows = await sequelize.query<{
@@ -1050,13 +998,12 @@ export const backfillCatalogCapabilities = async (): Promise<void> => {
     confidence: string;
   }>(
     'SELECT id, capabilities, source, checkedOn, confidence FROM model_catalog',
-    { type: QueryTypes.SELECT }
+    { type: QueryTypes.SELECT, transaction }
   );
   const updatedAt = new Date().toISOString();
   let upgraded = 0;
   let skipped = 0;
   const writeCapabilities = async (
-    transaction: Transaction,
     id: string,
     capabilities: ModelCatalogCapabilities
   ): Promise<void> => {
@@ -1066,49 +1013,45 @@ export const backfillCatalogCapabilities = async (): Promise<void> => {
     );
     upgraded += 1;
   };
-  await sequelize.transaction(async (transaction) => {
-    for (const row of rows) {
-      const seed = capabilitySeedOf(row.id);
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(row.capabilities);
-      } catch {
-        if (seed === null) {
-          console.warn(`[catalog] ${row.id} 的 capabilities 不是合法 JSON 且没有 seed，backfill 跳过`);
-          skipped += 1;
-          continue;
-        }
-        // Design §1.5: a row the code seed knows gets the seed, even from bad JSON
-        console.warn(`[catalog] ${row.id} 的 capabilities 不是合法 JSON，backfill 写入 seed`);
-        await writeCapabilities(transaction, row.id, normalizeModelCapabilities(seed).capabilities);
-        continue;
-      }
-      if (isJsonObject(parsed) && parsed.schema !== undefined && parsed.schema !== 1) {
-        // Design §1.1-5: a future schema's JSON is preserved untouched
-        console.warn(`[catalog] ${row.id} 的 capabilities.schema 是 ${String(parsed.schema)}，backfill 保留原 JSON`);
+  for (const row of rows) {
+    const seed = capabilitySeedOf(row.id);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.capabilities);
+    } catch {
+      if (seed === null) {
+        console.warn(`[catalog] ${row.id} 的 capabilities 不是合法 JSON 且没有 seed，backfill 跳过`);
         skipped += 1;
         continue;
       }
-      const legacy = normalizeModelCapabilities(parsed).capabilities;
-      if (legacy.schema === 1) continue;
-      const wrapped = seed ?? wrapLegacyCapabilities(legacy, row, normalizeModelCapabilities);
-      if (wrapped === null) {
-        console.warn(`[catalog] ${row.id} 的 capabilities 是占位值且没有 seed，backfill 保持不变`);
-        skipped += 1;
-        continue;
-      }
-      await writeCapabilities(transaction, row.id, wrapped);
+      // Design §1.5: a row the code seed knows gets the seed, even from bad JSON
+      console.warn(`[catalog] ${row.id} 的 capabilities 不是合法 JSON，backfill 写入 seed`);
+      await writeCapabilities(row.id, normalizeModelCapabilities(seed).capabilities);
+      continue;
     }
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES (:name, :appliedAt)`,
-      { replacements: { name, appliedAt: updatedAt }, transaction }
-    );
-  });
+    if (isJsonObject(parsed) && parsed.schema !== undefined && parsed.schema !== 1) {
+      // Design §1.1-5: a future schema's JSON is preserved untouched
+      console.warn(`[catalog] ${row.id} 的 capabilities.schema 是 ${String(parsed.schema)}，backfill 保留原 JSON`);
+      skipped += 1;
+      continue;
+    }
+    const legacy = normalizeModelCapabilities(parsed).capabilities;
+    if (legacy.schema === 1) continue;
+    const wrapped = seed ?? wrapLegacyCapabilities(legacy, row, normalizeModelCapabilities);
+    if (wrapped === null) {
+      console.warn(`[catalog] ${row.id} 的 capabilities 是占位值且没有 seed，backfill 保持不变`);
+      skipped += 1;
+      continue;
+    }
+    await writeCapabilities(row.id, wrapped);
+  }
   if (upgraded > 0 || skipped > 0) {
     console.log(`[catalog] capabilities backfill: ${upgraded} 行升级为 schema 1, ${skipped} 行保持原样`);
   }
 };
+
+export const backfillCatalogCapabilities = async (): Promise<void> =>
+  runStandaloneBackfill('20261113_catalog_capabilities', backfillCatalogCapabilitiesCore);
 
 const migrateReplyMetricsCapabilityColumns = async (transaction: Transaction): Promise<void> => {
   if (!(await tableExists('reply_metrics', transaction))) return;
@@ -1121,15 +1064,8 @@ const migrateReplyMetricsCapabilityColumns = async (transaction: Transaction): P
  * 2026-1114-0510 §3.1 #6): probe imported the seed fallback `high` before the
  * official doc value (`medium`) was checked. Owner manual edits stay untouched.
  */
-export const migrateOpusDefaultEffort = async (transaction: Transaction): Promise<void> => {
-  if (!(await tableExists('model_catalog', transaction))) return;
-  const name = '20261120_opus_default_effort';
-  const applied = await sequelize.query<{ name: string }>(
-    'SELECT name FROM schema_migrations WHERE name = :name',
-    { type: QueryTypes.SELECT, replacements: { name }, transaction }
-  );
-  if (applied.length > 0) return;
-
+const migrateOpusDefaultEffortCore = async (transaction: Transaction): Promise<boolean> => {
+  if (!(await tableExists('model_catalog', transaction))) return false;
   const rows = await sequelize.query<{ id: string; capabilities: string }>(
     "SELECT id, capabilities FROM model_catalog WHERE id = 'claude-opus-5-5'",
     { type: QueryTypes.SELECT, transaction }
@@ -1162,11 +1098,20 @@ export const migrateOpusDefaultEffort = async (transaction: Transaction): Promis
       // Leave malformed JSON untouched
     }
   }
-  await sequelize.query(
-    `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-     VALUES (:name, :appliedAt)`,
-    { replacements: { name, appliedAt: now }, transaction }
+  return true;
+};
+
+export const migrateOpusDefaultEffort = async (transaction: Transaction): Promise<void> => {
+  const name = '20261120_opus_default_effort';
+  const applied = await sequelize.query<{ name: string }>(
+    'SELECT name FROM schema_migrations WHERE name = :name',
+    { type: QueryTypes.SELECT, replacements: { name }, transaction }
   );
+  if (applied.length > 0) return;
+  const ran = await migrateOpusDefaultEffortCore(transaction);
+  if (ran) {
+    await recordMigrationApplied(name, new Date().toISOString(), transaction);
+  }
 };
 
 /**
@@ -1197,306 +1142,41 @@ const migrateJailbreakSessions = async (transaction: Transaction): Promise<void>
   );
 };
 
-export const runSchemaMigrations = async (): Promise<void> => {
-  await sequelize.query(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      name VARCHAR(255) PRIMARY KEY,
-      appliedAt DATETIME NOT NULL
-    )
-  `);
-
-  await sequelize.transaction(async (transaction) => {
-    await migrateCustomEmojiSchema(transaction);
-    await migrateMessageMedia(transaction);
-    await migratePreviewOcrRevision(transaction);
-    await migrateLinkPreviewUrlFallback(transaction);
-    await migrateLinkPreviewMediaCompleteness(transaction);
-    await migrateLinkPreviewIvRecheckedAt(transaction);
-    await migrateMediaCacheDurationSeconds(transaction);
-    await migrateHarnessIssuePanelColumns(transaction);
-    await migrateChatSettingsToolOverrides(transaction);
-    await migrateShareLinks(transaction);
-    await migratePanelWebSessions(transaction);
-    await migrateThinkingLinks(transaction);
-    await migrateSearchLinks(transaction);
-    await migrateToolLogPages(transaction);
-    await migrateReplyMetricsResumeColumns(transaction);
-    await migrateChatSettingsGeminiPriority(transaction);
-    await migrateThinkingEffortColumns(transaction);
-    await migrateRichRepliesColumn(transaction);
-    await migrateChatSettingsPromptTemplates(transaction);
-    await migrateJailbreakSessions(transaction);
-    await migrateReplyMetricsImageUsageColumn(transaction);
-    await migrateReplyMetricsCapabilityColumns(transaction);
-    await migrateMessageDeletedAt(transaction);
-    await migrateMessageKindColumns(transaction);
-    await migrateMessageReactionsParts(transaction);
-    await migrateBotResponsesCompositeKey(transaction);
-    await migrateOpusDefaultEffort(transaction);
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20260908_custom_emoji_phase1', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261010_media_cache_duration_seconds', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // tg_message_link_cache is a brand-new table: sequelize.sync() below creates
-    // it, this row only records that the feature's schema has been applied.
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261021_tg_message_link_cache', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // harness_issues is also new: the DTO creates the table at sync time, this
-    // row records the feature. Only people change its status column.
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261104_harness_issues', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // The control panel's tables (chats, chat_members_seen, chat_settings,
-    // global_settings, settings_audit) are new: sync creates them from their
-    // DTOs, this row records the feature. Their first rows come from
-    // backfillPanelRegistry below.
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261106_miniapp_panel', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // harness_issues gained note / source / createdBy (migrateHarnessIssuePanelColumns)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261107_harness_issue_panel_columns', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // chat_settings gained toolOverrides (migrateChatSettingsToolOverrides)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261108_chat_settings_tool_overrides', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // message_media is a brand-new table, created by migrateMessageMedia above
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261115_message_media', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // telegram_messages gained deletedAt (migrateMessageDeletedAt)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261118_message_deleted_at', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // telegram_messages gained messageKind / messageDetail (migrateMessageKindColumns)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261124_message_kind_columns', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // share_links is a brand-new table, created by migrateShareLinks above
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261109_share_links', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // panel_web_sessions is a brand-new table, created by migratePanelWebSessions above
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261109_panel_web_sessions', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // thinking_links is a brand-new table, created by migrateThinkingLinks above
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261111_thinking_links', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // workspace_files is also new: the DTO creates the table at sync time, this
-    // row records the feature (its rows are LRU-cleaned by clearExpiredData).
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261112_workspace_files', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // access_applications / user_access are new tables too: their DTOs create
-    // them at sync time, this row only records the feature.
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261112_user_access', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // reply_metrics gained the resume and Priority PayGo columns (migrateReplyMetricsResumeColumns)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261112_reply_metrics_resume_priority', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // chat_settings gained geminiPriority (migrateChatSettingsGeminiPriority)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261112_chat_settings_gemini_priority', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // model_price_entries / price_change_proposals / price_watch_runs /
-    // model_catalog are new tables: their DTOs create them at sync time, the
-    // partial unique index comes from ensureModelPriceIndexes.
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261113_model_prices', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // chat_settings and reply_metrics gained the thinking-effort columns
-    // (migrateThinkingEffortColumns)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261113_thinking_effort_columns', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // model_capability_proposals is a new table: its DTO creates it at sync
-    // time, the pending unique index comes from ensureCapabilityProposalIndexes.
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261113_model_capability_proposals', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // search_links is a brand-new table, created by migrateSearchLinks above
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261113_search_links', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // tool_log_pages is a brand-new table, created by migrateToolLogPages above
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261119_tool_log_pages', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // chat_settings gained richReplies (migrateRichRepliesColumn)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261114_chat_settings_rich_replies', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // reply_metrics gained imageGenerationUsage (migrateReplyMetricsImageUsageColumn)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261116_trial_quota_metrics', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // chat_settings gained the prompt-template columns (migrateChatSettingsPromptTemplates)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261119_prompt_templates', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // price_watch_runs warnings/capabilityProposals + proposal lastNotifiedAt
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261120_price_watch_round1', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // reply_metrics gained catalogVersion and capabilityEvents
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261120_reply_metrics_capability_columns', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // message_reactions is a brand-new table: its DTO creates it at sync time,
-    // this row only records the feature (the hourly cleanup deletes rows with
-    // their message, see deleteStaleMessagesInChunks).
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261120_message_reactions', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // link_preview_cache gained lastAttemptAt and source (migrateLinkPreviewUrlFallback)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261120_link_preview_url_fallback', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // link_preview_cache gained mediaExpected and mediaFailed
-    // (migrateLinkPreviewMediaCompleteness)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261201_link_preview_media_completeness', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // link_preview_cache gained ivRecheckedAt (migrateLinkPreviewIvRecheckedAt)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261203_link_preview_iv_rechecked_at', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // message_reactions gained source/part columns (migrateMessageReactionsParts)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261123_reaction_parts', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // bot_responses primary key became (chatId, messageId) (migrateBotResponsesCompositeKey)
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261123_bot_responses_composite_key', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-    // bot_reply_messages is a brand-new table: its DTO creates it at sync time
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES ('20261123_bot_reply_messages', :appliedAt)`,
-      { replacements: { appliedAt: new Date().toISOString() }, transaction }
-    );
-  });
-};
-
 /**
  * Upgrade existing `model_catalog` schema-1 rows to carry explicit field-level
  * `provenance` (design 2026-1114-0510 §3.2): reasoning fields inherit
  * `reasoning.source` (with `defaultEffort` marked `code` when derived from the
  * seed), and other asserted fields inherit the row-level `source`.
  */
-export const backfillCatalogProvenance = async (): Promise<void> => {
-  const name = '20261120_catalog_provenance';
-  const applied = await sequelize.query<{ name: string }>(
-    'SELECT name FROM schema_migrations WHERE name = :name',
-    { type: QueryTypes.SELECT, replacements: { name } }
-  );
-  if (applied.length > 0) return;
-
+const backfillCatalogProvenanceCore = async (transaction: Transaction): Promise<boolean> => {
+  if (!(await tableExists('model_catalog', transaction))) return false;
   const { deriveFieldProvenance, normalizeModelCapabilities } = await import('../config/model-capabilities.js');
   const now = new Date().toISOString();
-  await sequelize.transaction(async (transaction) => {
-    if (!(await tableExists('model_catalog', transaction))) return;
-    const rows = await sequelize.query<{ id: string; capabilities: string }>(
-      'SELECT id, capabilities FROM model_catalog',
-      { type: QueryTypes.SELECT, transaction }
-    );
-    for (const row of rows) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(row.capabilities);
-      } catch {
-        continue;
-      }
-      if (!isJsonObject(parsed) || parsed.schema !== 1 || parsed.provenance !== undefined) continue;
-      const normalized = normalizeModelCapabilities(parsed).capabilities;
-      const provenance = deriveFieldProvenance(normalized);
-      const next = { ...normalized, provenance };
-      await sequelize.query(
-        'UPDATE model_catalog SET capabilities = :capabilities, updatedAt = :updatedAt WHERE id = :id',
-        { replacements: { id: row.id, capabilities: JSON.stringify(next), updatedAt: now }, transaction }
-      );
+  const rows = await sequelize.query<{ id: string; capabilities: string }>(
+    'SELECT id, capabilities FROM model_catalog',
+    { type: QueryTypes.SELECT, transaction }
+  );
+  for (const row of rows) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.capabilities);
+    } catch {
+      continue;
     }
+    if (!isJsonObject(parsed) || parsed.schema !== 1 || parsed.provenance !== undefined) continue;
+    const normalized = normalizeModelCapabilities(parsed).capabilities;
+    const provenance = deriveFieldProvenance(normalized);
+    const next = { ...normalized, provenance };
     await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES (:name, :appliedAt)`,
-      { replacements: { name, appliedAt: now }, transaction }
+      'UPDATE model_catalog SET capabilities = :capabilities, updatedAt = :updatedAt WHERE id = :id',
+      { replacements: { id: row.id, capabilities: JSON.stringify(next), updatedAt: now }, transaction }
     );
-  });
+  }
+  return true;
 };
+
+export const backfillCatalogProvenance = async (): Promise<void> =>
+  runStandaloneBackfill('20261120_catalog_provenance', backfillCatalogProvenanceCore);
 
 /**
  * Historical GIFs were captured as documents (the animation branch is newer):
@@ -1507,39 +1187,28 @@ export const backfillCatalogProvenance = async (): Promise<void> => {
  * when runSchemaMigrations executes. Recorded so the LIKE scan over the large
  * message table happens once; the statements themselves are idempotent.
  */
-export const backfillAnimationMediaKind = async (): Promise<void> => {
-  const name = '20261027_animation_media_kind';
-  const applied = await sequelize.query<{ name: string }>(
-    'SELECT name FROM schema_migrations WHERE name = :name',
-    { type: QueryTypes.SELECT, replacements: { name } }
+const backfillAnimationMediaKindCore = async (transaction: Transaction): Promise<void> => {
+  await sequelize.query(
+    `UPDATE telegram_messages
+        SET mediaHint = 'an animation'
+      WHERE fileMime LIKE 'video/%'
+        AND mediaHint LIKE 'a file: %.gif.mp4%'`,
+    { transaction }
   );
-  if (applied.length > 0) return;
-
-  await sequelize.transaction(async (transaction) => {
-    await sequelize.query(
-      `UPDATE telegram_messages
-          SET mediaHint = 'an animation'
-        WHERE fileMime LIKE 'video/%'
-          AND mediaHint LIKE 'a file: %.gif.mp4%'`,
-      { transaction }
-    );
-    await sequelize.query(
-      `UPDATE media_cache
-          SET kind = 'animation'
-        WHERE mime = 'video/mp4'
-          AND kind = 'document'
-          AND fileUniqueId IN (
-              SELECT DISTINCT fileUniqueId FROM telegram_messages WHERE mediaHint = 'an animation'
-          )`,
-      { transaction }
-    );
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES (:name, :appliedAt)`,
-      { replacements: { name, appliedAt: new Date().toISOString() }, transaction }
-    );
-  });
+  await sequelize.query(
+    `UPDATE media_cache
+        SET kind = 'animation'
+      WHERE mime = 'video/mp4'
+        AND kind = 'document'
+        AND fileUniqueId IN (
+            SELECT DISTINCT fileUniqueId FROM telegram_messages WHERE mediaHint = 'an animation'
+        )`,
+    { transaction }
+  );
 };
+
+export const backfillAnimationMediaKind = async (): Promise<void> =>
+  runStandaloneBackfill('20261027_animation_media_kind', backfillAnimationMediaKindCore);
 
 /**
  * Seed the panel's chat registry from the messages already stored, once.
@@ -1556,43 +1225,256 @@ export const backfillAnimationMediaKind = async (): Promise<void> => {
  * Runs after sequelize.sync() (the tables are new); INSERT OR IGNORE keeps it
  * from touching rows autoSave already wrote.
  */
-export const backfillPanelRegistry = async (): Promise<void> => {
-  const name = '20261106_miniapp_panel_backfill';
-  const applied = await sequelize.query<{ name: string }>(
-    'SELECT name FROM schema_migrations WHERE name = :name',
-    { type: QueryTypes.SELECT, replacements: { name } }
+const backfillPanelRegistryCore = async (transaction: Transaction): Promise<void> => {
+  await sequelize.query(
+    `INSERT OR IGNORE INTO chats (chatId, type, title, username, firstSeenAt, lastSeenAt)
+     SELECT chatId,
+            CASE WHEN chatId > 0 THEN 'private'
+                 WHEN chatId <= -1000000000000 THEN 'supergroup'
+                 ELSE 'group' END,
+            NULL, NULL, MIN(seenAt), MAX(seenAt)
+       FROM (SELECT chatId, date AS seenAt FROM telegram_messages
+             UNION ALL
+             SELECT chatId, createdAt AS seenAt FROM bot_responses)
+      GROUP BY chatId`,
+    { transaction }
   );
-  if (applied.length > 0) return;
+  await sequelize.query(
+    `INSERT OR IGNORE INTO chat_members_seen (chatId, userId, firstSeenAt, lastSeenAt, messageCount)
+     SELECT m.chatId, m.userId, MIN(m.date), MAX(m.date), COUNT(*)
+       FROM telegram_messages m
+       LEFT JOIN telegram_users u ON u.userId = m.userId
+      WHERE m.chatId < 0 AND m.fromBotSelf = 0 AND m.userId IS NOT NULL
+        AND m.userId NOT IN (0, 777000, 1087968824)
+        AND COALESCE(u.isBot, 0) = 0
+      GROUP BY m.chatId, m.userId`,
+    { transaction }
+  );
+};
 
-  await sequelize.transaction(async (transaction) => {
-    await sequelize.query(
-      `INSERT OR IGNORE INTO chats (chatId, type, title, username, firstSeenAt, lastSeenAt)
-       SELECT chatId,
-              CASE WHEN chatId > 0 THEN 'private'
-                   WHEN chatId <= -1000000000000 THEN 'supergroup'
-                   ELSE 'group' END,
-              NULL, NULL, MIN(seenAt), MAX(seenAt)
-         FROM (SELECT chatId, date AS seenAt FROM telegram_messages
-               UNION ALL
-               SELECT chatId, createdAt AS seenAt FROM bot_responses)
-        GROUP BY chatId`,
-      { transaction }
-    );
-    await sequelize.query(
-      `INSERT OR IGNORE INTO chat_members_seen (chatId, userId, firstSeenAt, lastSeenAt, messageCount)
-       SELECT m.chatId, m.userId, MIN(m.date), MAX(m.date), COUNT(*)
-         FROM telegram_messages m
-         LEFT JOIN telegram_users u ON u.userId = m.userId
-        WHERE m.chatId < 0 AND m.fromBotSelf = 0 AND m.userId IS NOT NULL
-          AND m.userId NOT IN (0, 777000, 1087968824)
-          AND COALESCE(u.isBot, 0) = 0
-        GROUP BY m.chatId, m.userId`,
-      { transaction }
-    );
-    await sequelize.query(
-      `INSERT OR IGNORE INTO schema_migrations (name, appliedAt)
-       VALUES (:name, :appliedAt)`,
-      { replacements: { name, appliedAt: new Date().toISOString() }, transaction }
-    );
+export const backfillPanelRegistry = async (): Promise<void> =>
+  runStandaloneBackfill('20261106_miniapp_panel_backfill', backfillPanelRegistryCore);
+
+export type MigrationPhase = 'pre-sync' | 'post-sync';
+
+export interface MigrationStep {
+  readonly version: number;
+  readonly name: string;
+  readonly phase: MigrationPhase;
+  /**
+   * Idempotent migration step. Returning `false` signals that the step skipped
+   * intentionally (for example on an empty fresh table) and must not be
+   * recorded in `schema_migrations`.
+   */
+  readonly up: (transaction: Transaction) => Promise<boolean | void>;
+}
+
+const noopMigration = async (): Promise<void> => {};
+
+/**
+ * Ordered schema migration registry gated by SQLite `PRAGMA user_version`.
+ *
+ * Versions 1..46 capture the complete historical ledger (44 existing production
+ * names plus 2 previously unrecorded idempotent checks). Any future schema
+ * change appends a new step with `version: CURRENT_SCHEMA_VERSION + 1`.
+ */
+export const MIGRATION_STEPS: readonly MigrationStep[] = [
+  { version: 1, name: '20260908_custom_emoji_phase1', phase: 'pre-sync', up: migrateCustomEmojiSchema },
+  { version: 2, name: '20260909_preview_ocr_revision', phase: 'pre-sync', up: migratePreviewOcrRevision },
+  { version: 3, name: '20261010_media_cache_duration_seconds', phase: 'pre-sync', up: migrateMediaCacheDurationSeconds },
+  // tg_message_link_cache is created by sequelize.sync()
+  { version: 4, name: '20261021_tg_message_link_cache', phase: 'pre-sync', up: noopMigration },
+  { version: 5, name: '20261027_animation_media_kind', phase: 'post-sync', up: backfillAnimationMediaKindCore },
+  // harness_issues is created by sequelize.sync()
+  { version: 6, name: '20261104_harness_issues', phase: 'pre-sync', up: noopMigration },
+  // Panel tables (chats, chat_members_seen, chat_settings, global_settings, settings_audit) are created by sequelize.sync()
+  { version: 7, name: '20261106_miniapp_panel', phase: 'pre-sync', up: noopMigration },
+  { version: 8, name: '20261106_miniapp_panel_backfill', phase: 'post-sync', up: backfillPanelRegistryCore },
+  { version: 9, name: '20261107_harness_issue_panel_columns', phase: 'pre-sync', up: migrateHarnessIssuePanelColumns },
+  { version: 10, name: '20261108_chat_settings_tool_overrides', phase: 'pre-sync', up: migrateChatSettingsToolOverrides },
+  { version: 11, name: '20261109_share_links', phase: 'pre-sync', up: migrateShareLinks },
+  { version: 12, name: '20261109_panel_web_sessions', phase: 'pre-sync', up: migratePanelWebSessions },
+  { version: 13, name: '20261111_thinking_links', phase: 'pre-sync', up: migrateThinkingLinks },
+  // workspace_files is created by sequelize.sync()
+  { version: 14, name: '20261112_workspace_files', phase: 'pre-sync', up: noopMigration },
+  // Historical feature ledger marker (tables retired in Phase 1.1)
+  { version: 15, name: '20261112_user_access', phase: 'pre-sync', up: noopMigration },
+  { version: 16, name: '20261112_reply_metrics_resume_priority', phase: 'pre-sync', up: migrateReplyMetricsResumeColumns },
+  { version: 17, name: '20261112_chat_settings_gemini_priority', phase: 'pre-sync', up: migrateChatSettingsGeminiPriority },
+  // model_price_entries and model_catalog are created by sequelize.sync()
+  { version: 18, name: '20261113_model_prices', phase: 'pre-sync', up: noopMigration },
+  { version: 19, name: '20261113_thinking_effort_columns', phase: 'pre-sync', up: migrateThinkingEffortColumns },
+  // Historical feature ledger marker (table retired in Phase 1.1)
+  { version: 20, name: '20261113_model_capability_proposals', phase: 'pre-sync', up: noopMigration },
+  { version: 21, name: '20261113_search_links', phase: 'pre-sync', up: migrateSearchLinks },
+  { version: 22, name: '20261113_catalog_legacy_cleanup', phase: 'post-sync', up: backfillCatalogSeedsOnlyCore },
+  { version: 23, name: '20261113_catalog_labels', phase: 'post-sync', up: backfillCatalogLabelsCore },
+  { version: 24, name: '20261113_catalog_superseded', phase: 'post-sync', up: backfillCatalogSupersededCore },
+  { version: 25, name: '20261113_catalog_capabilities', phase: 'post-sync', up: backfillCatalogCapabilitiesCore },
+  { version: 26, name: '20261114_chat_settings_rich_replies', phase: 'pre-sync', up: migrateRichRepliesColumn },
+  { version: 27, name: '20261115_message_media', phase: 'pre-sync', up: migrateMessageMedia },
+  { version: 28, name: '20261116_trial_quota_metrics', phase: 'pre-sync', up: migrateReplyMetricsImageUsageColumn },
+  { version: 29, name: '20261116_gpt_image_price', phase: 'post-sync', up: backfillGptImagePriceCore },
+  { version: 30, name: '20261118_message_deleted_at', phase: 'pre-sync', up: migrateMessageDeletedAt },
+  { version: 31, name: '20261119_tool_log_pages', phase: 'pre-sync', up: migrateToolLogPages },
+  { version: 32, name: '20261119_prompt_templates', phase: 'pre-sync', up: migrateChatSettingsPromptTemplates },
+  { version: 33, name: '20261119_neon_menu_swap', phase: 'post-sync', up: backfillNeonMenuSwapCore },
+  // Historical feature ledger marker (tables retired in Phase 1.1)
+  { version: 34, name: '20261120_price_watch_round1', phase: 'pre-sync', up: noopMigration },
+  { version: 35, name: '20261120_reply_metrics_capability_columns', phase: 'pre-sync', up: migrateReplyMetricsCapabilityColumns },
+  // message_reactions is created by sequelize.sync()
+  { version: 36, name: '20261120_message_reactions', phase: 'pre-sync', up: noopMigration },
+  { version: 37, name: '20261120_link_preview_url_fallback', phase: 'pre-sync', up: migrateLinkPreviewUrlFallback },
+  { version: 38, name: '20261120_opus_default_effort', phase: 'pre-sync', up: migrateOpusDefaultEffortCore },
+  { version: 39, name: '20261120_catalog_provenance', phase: 'post-sync', up: backfillCatalogProvenanceCore },
+  { version: 40, name: '20261123_reaction_parts', phase: 'pre-sync', up: migrateMessageReactionsParts },
+  { version: 41, name: '20261123_bot_responses_composite_key', phase: 'pre-sync', up: migrateBotResponsesCompositeKey },
+  // bot_reply_messages is created by sequelize.sync()
+  { version: 42, name: '20261123_bot_reply_messages', phase: 'pre-sync', up: noopMigration },
+  { version: 43, name: '20261124_message_kind_columns', phase: 'pre-sync', up: migrateMessageKindColumns },
+  { version: 44, name: '20261128_jailbreak_sessions', phase: 'pre-sync', up: migrateJailbreakSessions },
+  { version: 45, name: '20261201_link_preview_media_completeness', phase: 'pre-sync', up: migrateLinkPreviewMediaCompleteness },
+  { version: 46, name: '20261203_link_preview_iv_rechecked_at', phase: 'pre-sync', up: migrateLinkPreviewIvRecheckedAt },
+];
+
+export const CURRENT_SCHEMA_VERSION = MIGRATION_STEPS.length;
+
+export const ensureSchemaMigrationsTable = async (): Promise<void> => {
+  await sequelize.query(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      name VARCHAR(255) PRIMARY KEY,
+      appliedAt DATETIME NOT NULL
+    )
+  `);
+};
+
+export const readSchemaUserVersion = async (): Promise<number> => {
+  const rows = await sequelize.query<{ user_version?: number }>(
+    'PRAGMA user_version',
+    { type: QueryTypes.SELECT }
+  );
+  const version = rows[0]?.user_version;
+  return typeof version === 'number' && Number.isInteger(version) && version >= 0 ? version : 0;
+};
+
+export const writeSchemaUserVersion = async (version: number): Promise<void> => {
+  if (!Number.isInteger(version) || version < 0) {
+    throw new Error(`Invalid schema user_version: ${String(version)}`);
+  }
+  await sequelize.query(`PRAGMA user_version = ${version}`);
+};
+
+export const loadAppliedMigrationNames = async (): Promise<Set<string>> => {
+  const rows = await sequelize.query<{ name: string }>(
+    'SELECT name FROM schema_migrations',
+    { type: QueryTypes.SELECT }
+  );
+  return new Set(rows.map((row) => row.name));
+};
+
+export interface RunSchemaMigrationsOptions {
+  /** Re-run all steps regardless of PRAGMA user_version and schema_migrations */
+  readonly force?: boolean;
+  /** Pre-read user_version supplied by bootstrap to avoid duplicate PRAGMAs */
+  readonly userVersion?: number;
+  /** Pre-loaded applied migration names shared across pre-sync and post-sync */
+  readonly appliedNames?: Set<string>;
+}
+
+const selectPendingSteps = (
+  phase: MigrationPhase,
+  userVersion: number,
+  appliedNames: ReadonlySet<string>,
+  force: boolean
+): readonly MigrationStep[] =>
+  MIGRATION_STEPS.filter((step) => {
+    if (step.phase !== phase) return false;
+    if (force) return true;
+    return step.version > userVersion && !appliedNames.has(step.name);
   });
+
+/**
+ * Run pending pre-sync schema migrations inside a single transaction.
+ * Skips immediately when `userVersion >= CURRENT_SCHEMA_VERSION` unless forced.
+ */
+export const runPreSyncMigrations = async (
+  options: RunSchemaMigrationsOptions = {}
+): Promise<string[]> => {
+  const force = options.force === true;
+  const userVersion = force ? 0 : (options.userVersion ?? (await readSchemaUserVersion()));
+  if (!force && userVersion >= CURRENT_SCHEMA_VERSION) {
+    return [];
+  }
+
+  if (options.appliedNames === undefined) {
+    await ensureSchemaMigrationsTable();
+  }
+  const appliedNames = force
+    ? new Set<string>()
+    : (options.appliedNames ?? (await loadAppliedMigrationNames()));
+  const pending = selectPendingSteps('pre-sync', userVersion, appliedNames, force);
+  if (pending.length === 0) {
+    return [];
+  }
+
+  const executed: string[] = [];
+  await sequelize.transaction({ type: TransactionType.IMMEDIATE }, async (transaction) => {
+    for (const step of pending) {
+      const outcome = await step.up(transaction);
+      if (outcome !== false) {
+        await recordMigrationApplied(step.name, new Date().toISOString(), transaction);
+        appliedNames.add(step.name);
+      }
+      executed.push(step.name);
+    }
+  });
+  return executed;
+};
+
+/**
+ * Run pending post-sync data backfills after `sequelize.sync()`.
+ * Each step runs in its own transaction, preserving historical isolation.
+ */
+export const runPostSyncMigrations = async (
+  options: RunSchemaMigrationsOptions = {}
+): Promise<string[]> => {
+  const force = options.force === true;
+  const userVersion = force ? 0 : (options.userVersion ?? (await readSchemaUserVersion()));
+  if (!force && userVersion >= CURRENT_SCHEMA_VERSION) {
+    return [];
+  }
+
+  if (options.appliedNames === undefined) {
+    await ensureSchemaMigrationsTable();
+  }
+  const appliedNames = force
+    ? new Set<string>()
+    : (options.appliedNames ?? (await loadAppliedMigrationNames()));
+  const pending = selectPendingSteps('post-sync', userVersion, appliedNames, force);
+  if (pending.length === 0) {
+    return [];
+  }
+
+  const executed: string[] = [];
+  for (const step of pending) {
+    await sequelize.transaction({ type: TransactionType.IMMEDIATE }, async (transaction) => {
+      const outcome = await step.up(transaction);
+      if (outcome !== false) {
+        await recordMigrationApplied(step.name, new Date().toISOString(), transaction);
+        appliedNames.add(step.name);
+      }
+    });
+    executed.push(step.name);
+  }
+  return executed;
+};
+
+/**
+ * Run pre-sync schema migrations. Pass `{ force: true }` in offline schema
+ * regression tests to re-run all additive DDL even on a current database.
+ */
+export const runSchemaMigrations = async (
+  options?: RunSchemaMigrationsOptions
+): Promise<void> => {
+  await runPreSyncMigrations(options);
 };

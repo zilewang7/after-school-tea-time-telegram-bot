@@ -274,7 +274,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         body: async () => {
             await expectPanelColumns('fresh database');
             await sequelize.query('DROP TABLE harness_issues');
-            await runSchemaMigrations();
+            await runSchemaMigrations({ force: true });
             expect(!(await tableExists('harness_issues')), 'the migration does not create the table itself');
             await sequelize.sync();
             await expectPanelColumns('after sync');
@@ -306,7 +306,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const before = await columnsOf('harness_issues');
             expect(!before.has('note') && !before.has('source') && !before.has('createdBy'), 'the old table has none of them');
 
-            await runSchemaMigrations();
+            await runSchemaMigrations({ force: true });
             await expectPanelColumns('migrated');
             const legacy = await service.listHarnessIssues({ status: 'all' });
             const old = legacy.records.find((record) => record.title === '旧条目');
@@ -316,7 +316,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
 
             // A restart: migrations, then sync, as initDatabase() runs them
-            await runSchemaMigrations();
+            await runSchemaMigrations({ force: true });
             await sequelize.sync();
             expect((await columnsOf('harness_issues')).size === before.size + 3, 'still exactly three more columns');
             const applied: unknown[] = await sequelize.query(

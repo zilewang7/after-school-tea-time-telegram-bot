@@ -147,8 +147,8 @@ results.push(
             "DELETE FROM schema_migrations WHERE name = '20261120_link_preview_url_fallback'"
         );
 
-        await runSchemaMigrations();
-        await runSchemaMigrations();
+        await runSchemaMigrations({ force: true });
+        await runSchemaMigrations({ force: true });
 
         const columns = await columnNamesOf('link_preview_cache');
         expect(columns.has('lastAttemptAt'), 'lastAttemptAt exists after the migration');

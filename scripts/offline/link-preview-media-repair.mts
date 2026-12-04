@@ -142,8 +142,8 @@ results.push(
             "DELETE FROM schema_migrations WHERE name = '20261201_link_preview_media_completeness'"
         );
 
-        await runSchemaMigrations();
-        await runSchemaMigrations();
+        await runSchemaMigrations({ force: true });
+        await runSchemaMigrations({ force: true });
 
         const columns = await columnNamesOf('link_preview_cache');
         expect(columns.has('mediaExpected'), 'mediaExpected exists after the migration');

@@ -2880,7 +2880,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 'the old table has neither of the two columns'
             );
 
-            await runSchemaMigrations();
+            await runSchemaMigrations({ force: true });
             const after = await columnsOf('chat_settings');
             expect(
                 after.includes('promptTemplateIds') && after.includes('promptTemplatesAuto'),
@@ -2905,7 +2905,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
             expect(numberOf(objectOf(migrationRows[0]).count) === 1, 'the migration is recorded exactly once');
 
-            await runSchemaMigrations();
+            await runSchemaMigrations({ force: true });
             expect((await columnsOf('chat_settings')).length === after.length, 'a second run adds nothing');
 
             await settingsService.loadChatSettingsCache();

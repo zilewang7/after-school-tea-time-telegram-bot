@@ -1183,7 +1183,7 @@ results.push(
         const old = await columnsOf();
         expect(!old.has('messageKind') && !old.has('messageDetail'), 'simulated old database without the columns');
 
-        await runSchemaMigrations();
+        await runSchemaMigrations({ force: true });
         const migrated = await columnsOf();
         expect(
             migrated.has('messageKind') && migrated.has('messageDetail'),
