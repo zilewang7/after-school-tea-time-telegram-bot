@@ -16,7 +16,6 @@
     "scripts/offline/panel-api.mts": 1,
     "scripts/offline/public-share.mts": 2,
     "scripts/offline/reverse-image.mts": 1,
-    "scripts/offline/run.mts": 10,
     "scripts/offline/share-preview.mts": 1,
     "scripts/offline/share-redaction.mts": 1,
     "scripts/offline/tools-image.mts": 1,

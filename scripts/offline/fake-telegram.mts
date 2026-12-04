@@ -49,6 +49,7 @@ export interface FakeTelegramOptions {
 const SENDING_METHODS: ReadonlySet<string> = new Set([
     'sendMessage',
     'sendPhoto',
+    'sendVideo',
     'sendDocument',
     'sendAnimation',
     'sendRichMessage',

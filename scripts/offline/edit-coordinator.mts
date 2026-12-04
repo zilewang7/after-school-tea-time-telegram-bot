@@ -190,4 +190,60 @@ results.push(
     })
 );
 
+results.push(
+    await runCase('a rejected entity edit retries without links before going plain', async () => {
+        // Last line of defence behind the splitter budget: if the server still
+        // refuses the entities, drop the links only. Stripping every entity is
+        // what turned a collapsed block into a wall of bare text.
+        const telegram = createFakeTelegram({
+            refuse: (call) => {
+                const entities = Array.isArray(call.payload.entities) ? call.payload.entities : [];
+                const hasUrl = entities.some(
+                    (entity) =>
+                        typeof entity === 'object' &&
+                        entity !== null &&
+                        'url' in entity &&
+                        Boolean(entity.url)
+                );
+                return hasUrl
+                    ? { error_code: 400, description: 'Bad Request: ENTITIES_TOO_LONG' }
+                    : null;
+            },
+        });
+
+        const delivered = await submitEdit(
+            telegram.api,
+            -1009999001,
+            7,
+            'GoogleSearch body',
+            {
+                entities: [
+                    { type: 'expandable_blockquote', offset: 0, length: 18 },
+                    {
+                        type: 'text_link',
+                        offset: 0,
+                        length: 7,
+                        url: 'https://vertexaisearch.cloud.google.com/grounding-api-redirect/x',
+                    },
+                ],
+                isFinal: true,
+            }
+        );
+
+        expect(delivered, 'the linkless retry is delivered, not dropped');
+        const edits = telegram.callsOf('editMessageText');
+        expect(edits.length === 2, `exactly one retry (got ${edits.length})`);
+        const retried = Array.isArray(edits[1]?.payload.entities) ? edits[1].payload.entities : [];
+        const firstEntity = retried[0];
+        expect(
+            retried.length === 1 &&
+                typeof firstEntity === 'object' &&
+                firstEntity !== null &&
+                'type' in firstEntity &&
+                firstEntity.type === 'expandable_blockquote',
+            `only the link is dropped, the fold survives (got ${JSON.stringify(retried)})`
+        );
+    })
+);
+
 reportResults(results);
