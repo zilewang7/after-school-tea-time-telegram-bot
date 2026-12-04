@@ -13,6 +13,16 @@ export interface StatusChat {
     username: string | null;
 }
 
+export type StatusMcpServerState = 'connected' | 'connecting' | 'degraded';
+
+export interface StatusMcpServerView {
+    readonly name: string;
+    readonly toolCount: number;
+    readonly state?: StatusMcpServerState;
+    readonly consecutiveFailures?: number;
+    readonly lastError?: string | null;
+}
+
 export interface ProcessStatus {
     online: true;
     startedAt: string;
@@ -21,7 +31,7 @@ export interface ProcessStatus {
     testInstance: boolean;
     globalDefaultModel: string;
     globalDefaultModelSource: 'panel' | 'env';
-    mcpServers: readonly { readonly name: string; readonly toolCount: number }[];
+    mcpServers: readonly StatusMcpServerView[];
     lastCleanup: { readonly finishedAt: string; readonly elapsedMs: number; readonly summary: string } | null;
 }
 

@@ -6,16 +6,20 @@
  *
  * Units: times are ISO strings, durations milliseconds / seconds as named.
  */
-import { listMcpServers } from '../../ai/mcp/client.js';
+import { listMcpServerStatuses } from '../../ai/mcp/index.js';
 import { isTestInstance } from '../../config/instance.js';
 import type { ChatRow } from '../../db/queries/panel-registry.js';
 import type { ChatType } from '../../shared/contracts/common.js';
-import type { ChatActiveRepliesResponse, ChatActiveReply } from '../../shared/contracts/status.js';
+import type {
+    ChatActiveRepliesResponse,
+    ChatActiveReply,
+    StatusMcpServerView,
+} from '../../shared/contracts/status.js';
 import { getGlobalDefaultModel, getGlobalDefaultModelSource } from '../../services/chat-settings-service.js';
 import { getLastCleanupRun } from '../../services/cleanup-status.js';
 import type { BotMessageSession } from '../../services/bot-message-service.js';
 import type { RecentReplyError } from '../../services/recent-reply-errors.js';
-import type { ErrorKind } from '../../shared/error-kind.js';
+import { summarizeErrorMessage, type ErrorKind } from '../../shared/error-kind.js';
 import type { TriggerSummary } from '../queries/trigger-messages.js';
 import type { VisibleAccess } from '../types.js';
 
@@ -29,8 +33,8 @@ export interface ProcessStatusView {
     readonly testInstance: boolean;
     readonly globalDefaultModel: string;
     readonly globalDefaultModelSource: 'panel' | 'env';
-    /** Connected MCP servers only; failed ones are only in the startup log */
-    readonly mcpServers: readonly { readonly name: string; readonly toolCount: number }[];
+    /** Configured MCP servers with live connection health state */
+    readonly mcpServers: readonly StatusMcpServerView[];
     /** The last hourly cleanup of this process; null until the first one */
     readonly lastCleanup: { readonly finishedAt: string; readonly elapsedMs: number; readonly summary: string } | null;
 }
@@ -101,7 +105,13 @@ export const buildProcessStatus = (
         testInstance: isTestInstance(),
         globalDefaultModel: getGlobalDefaultModel(),
         globalDefaultModelSource: getGlobalDefaultModelSource(),
-        mcpServers: listMcpServers().map((server) => ({ name: server.name, toolCount: server.tools.length })),
+        mcpServers: listMcpServerStatuses().map((server) => ({
+            name: server.name,
+            toolCount: server.toolCount,
+            state: server.state,
+            consecutiveFailures: server.consecutiveFailures,
+            lastError: server.lastError === null ? null : summarizeErrorMessage(server.lastError),
+        })),
         lastCleanup:
             cleanup === null
                 ? null

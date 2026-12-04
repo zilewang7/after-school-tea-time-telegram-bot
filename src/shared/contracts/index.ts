@@ -293,6 +293,8 @@ export type {
     ReplyPhase,
     StatusChat,
     StatusError,
+    StatusMcpServerState,
+    StatusMcpServerView,
     StatusResponse,
     TriggerSummary,
 } from './status.js';

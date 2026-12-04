@@ -6,3 +6,35 @@
     gap: 4px;
     padding: 8px 0;
 }
+
+.status-mcp-summary {
+    display: block;
+}
+
+.status-mcp-list {
+    list-style: none;
+    margin: 4px 0 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.status-mcp-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.status-mcp-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.status-mcp-error {
+    color: var(--color-hint);
+    font-size: 12px;
+    line-height: 1.35;
+}

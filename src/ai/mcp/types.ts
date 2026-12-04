@@ -39,3 +39,30 @@ export interface McpCallOptions {
     /** Per-call timeout; the SDK default (60s) applies when absent */
     readonly timeoutMs?: number;
 }
+
+export type McpServerState = 'connected' | 'connecting' | 'degraded';
+
+export interface McpServerStatus {
+    readonly name: string;
+    readonly state: McpServerState;
+    readonly toolCount: number;
+    readonly consecutiveFailures: number;
+    readonly lastError: string | null;
+    /** Epoch ms of the next scheduled recovery retry; 0 when connected */
+    readonly nextRetryAt: number;
+}
+
+export interface ConnectMcpServerOptions {
+    /** Aborts the connect + listTools handshake */
+    readonly signal?: AbortSignal;
+    /** Independent timeout for connect + listTools */
+    readonly timeoutMs?: number;
+}
+
+export interface McpResilienceConfig {
+    readonly baseBackoffMs: number;
+    readonly maxBackoffMs: number;
+    readonly jitterRatio: number;
+    readonly connectTimeoutMs: number;
+    readonly random: () => number;
+}
