@@ -8,6 +8,7 @@
  * one when the renderer is configured.
  */
 import type { Context, Hono } from 'hono';
+import { readCachedMediaBytes } from '../../services/media-cache-service.js';
 import { isWidgetRenderConfigured, renderWidgetPng } from '../../widget-image/index.js';
 import type { PanelEnv } from '../context.js';
 import {
@@ -56,6 +57,10 @@ export const registerSignedWidgetRoute = (app: Hono<PanelEnv>, options: SignedWi
         if (content === null) return notFound(context);
 
         if (payload.k === 'doc') return documentResponse(widgetDocumentOf(content.html, theme));
+        if (content.imageMediaKey !== null) {
+            const cachedBytes = await readCachedMediaBytes(content.imageMediaKey);
+            if (cachedBytes !== null) return pngResponse(cachedBytes);
+        }
         if (content.imageBase64 !== null) return pngResponse(Buffer.from(content.imageBase64, 'base64'));
 
         if (!isWidgetRenderConfigured()) return notFound(context);

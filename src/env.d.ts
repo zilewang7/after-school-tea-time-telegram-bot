@@ -205,6 +205,12 @@ declare global {
             EDIT_COORDINATOR_TIME_SCALE?: string
             /** Database file; the default is used only inside the production container */
             DB_PATH?: string
+            /** Directory for externalized media_cache binary blobs; defaults to `<dbDir>/<dbName>.blobs` */
+            MEDIA_BLOB_DIR?: string
+            /** 'true'/'1' writes media externally to MediaBlobStore; 'false'/'0' keeps legacy inline writes */
+            MEDIA_EXTERNAL_WRITE?: string
+            /** Disk byte budget for externalized media_cache blobs before LRU eviction (default 2 GiB) */
+            MEDIA_BLOB_MAX_BYTES?: string
             /** How long the pool keeps an idle connection, in ms; tests only, unset in production */
             DB_POOL_IDLE_MS?: string
             /** Comma-separated allowlisted chat/user ids (Fail-Closed; empty = owner DM only) */

@@ -92,11 +92,11 @@ const LEGACY_44_PRODUCTION_MIGRATIONS: readonly string[] = [
 ];
 
 /**
- * Contract guard baseline (R5): table -> sorted column names at schema v46.
- * When a DTO gains/changes tables or columns, add a new MigrationStep (v47+),
+ * Contract guard baseline (R5): table -> sorted column names at schema v47.
+ * When a DTO gains/changes tables or columns, add a new MigrationStep (v48+),
  * bump CURRENT_SCHEMA_VERSION, and update this baseline if desired.
  */
-const SCHEMA_BASELINE_VERSION = 46;
+const SCHEMA_BASELINE_VERSION = 47;
 const SCHEMA_BASELINE_TABLES: Readonly<Record<string, readonly string[]>> = {
     bili_danmaku_snapshots: ['capturedAt', 'entries', 'entryCount', 'videoKey'],
     bot_reply_messages: ['canonicalMessageId', 'chatId', 'createdAt', 'id', 'messageId', 'part', 'partIndex'],
@@ -182,7 +182,7 @@ const SCHEMA_BASELINE_TABLES: Readonly<Record<string, readonly string[]>> = {
         'title',
         'url',
     ],
-    media_cache: ['createdAt', 'data', 'durationSeconds', 'fileUniqueId', 'fileUri', 'kind', 'lastUsedAt', 'mime', 'sizeBytes'],
+    media_cache: ['blobPath', 'createdAt', 'data', 'durationSeconds', 'fileUniqueId', 'fileUri', 'kind', 'lastUsedAt', 'mime', 'sizeBytes'],
     message_attachments: [
         'chatId',
         'createdAt',
@@ -478,7 +478,7 @@ results.push(
             CURRENT_SCHEMA_VERSION === MIGRATION_STEPS.length,
             `CURRENT_SCHEMA_VERSION (${CURRENT_SCHEMA_VERSION}) equals MIGRATION_STEPS.length (${MIGRATION_STEPS.length})`
         );
-        expect(CURRENT_SCHEMA_VERSION >= 46, `at least 46 migration steps (got ${CURRENT_SCHEMA_VERSION})`);
+        expect(CURRENT_SCHEMA_VERSION >= 47, `at least 47 migration steps (got ${CURRENT_SCHEMA_VERSION})`);
         const seenNames = new Set<string>();
         for (let index = 0; index < MIGRATION_STEPS.length; index += 1) {
             const step = MIGRATION_STEPS[index];
@@ -552,7 +552,7 @@ results.push(
 );
 
 results.push(
-    await runCase('contract guard (R5): fresh bootstrap matches all DTOs + extra sequelize.sync() and v46 baseline', async () => {
+    await runCase('contract guard (R5): fresh bootstrap matches all DTOs + extra sequelize.sync() and v47 baseline', async () => {
         const dbDirUrl = new URL('../../src/db/', import.meta.url);
         const dtoFiles = readdirSync(dbDirUrl)
             .filter((entry) => entry.endsWith('DTO.ts'))
@@ -656,8 +656,12 @@ results.push(
         expect(boot.status === 'migrated', `legacy production DB migrated (got ${boot.status})`);
         expect(boot.fromVersion === 0 && boot.toVersion === CURRENT_SCHEMA_VERSION, 'user_version upgraded 0 -> CURRENT');
         expect(
-            json(boot.preSyncRan) === json(['20260909_preview_ocr_revision', '20261128_jailbreak_sessions']),
-            `only the 2 previously unrecorded idempotent checks ran (got ${json(boot.preSyncRan)})`
+            json(boot.preSyncRan) === json([
+                '20260909_preview_ocr_revision',
+                '20261128_jailbreak_sessions',
+                '20261204_media_cache_blob_path',
+            ]),
+            `only the 3 previously unrecorded/new idempotent checks ran (got ${json(boot.preSyncRan)})`
         );
         expect(
             boot.postSyncRan.length === 0,
@@ -669,9 +673,10 @@ results.push(
         );
 
         const applied = await loadAppliedMigrationNames();
-        expect(applied.size === 46, `all 46 migration names now recorded (got ${applied.size})`);
+        expect(applied.size === 47, `all 47 migration names now recorded (got ${applied.size})`);
         expect(applied.has('20260909_preview_ocr_revision'), 'preview OCR revision check recorded');
         expect(applied.has('20261128_jailbreak_sessions'), 'jailbreak_sessions check recorded');
+        expect(applied.has('20261204_media_cache_blob_path'), 'media_cache blobPath migration recorded');
 
         // Verify none of the sentinels were touched
         expect(
@@ -728,13 +733,13 @@ results.push(
     await runCase('future incremental migration simulation (user_version = CURRENT - 1) runs only the final step', async () => {
         const finalStep = MIGRATION_STEPS[MIGRATION_STEPS.length - 1];
         expect(
-            finalStep?.name === '20261203_link_preview_iv_rechecked_at',
-            `final step is 20261203_link_preview_iv_rechecked_at (got ${String(finalStep?.name)})`
+            finalStep?.name === '20261204_media_cache_blob_path',
+            `final step is 20261204_media_cache_blob_path (got ${String(finalStep?.name)})`
         );
 
-        await sequelize.query('ALTER TABLE link_preview_cache DROP COLUMN ivRecheckedAt');
+        await sequelize.query('ALTER TABLE media_cache DROP COLUMN blobPath');
         await sequelize.query(
-            "DELETE FROM schema_migrations WHERE name = '20261203_link_preview_iv_rechecked_at'"
+            "DELETE FROM schema_migrations WHERE name = '20261204_media_cache_blob_path'"
         );
         // Also delete an older migration ledger entry to prove version > userVersion gates it out
         await sequelize.query(
@@ -749,7 +754,7 @@ results.push(
             'version moved from CURRENT - 1 to CURRENT'
         );
         expect(
-            json(boot.preSyncRan) === json(['20261203_link_preview_iv_rechecked_at']),
+            json(boot.preSyncRan) === json(['20261204_media_cache_blob_path']),
             `only the final step ran (got ${json(boot.preSyncRan)})`
         );
         expect(
@@ -762,12 +767,12 @@ results.push(
         );
 
         const columns = await sequelize.query<{ name: string }>(
-            'PRAGMA table_info(link_preview_cache)',
+            'PRAGMA table_info(media_cache)',
             { type: QueryTypes.SELECT }
         );
-        expect(columns.some((col) => col.name === 'ivRecheckedAt'), 'ivRecheckedAt column restored by final step');
+        expect(columns.some((col) => col.name === 'blobPath'), 'blobPath column restored by final step');
         const applied = await loadAppliedMigrationNames();
-        expect(applied.has('20261203_link_preview_iv_rechecked_at'), 'final step recorded in schema_migrations');
+        expect(applied.has('20261204_media_cache_blob_path'), 'final step recorded in schema_migrations');
     })
 );
 

@@ -9,9 +9,17 @@
 import { match } from 'ts-pattern';
 import { ButtonState, type ResponseVersion } from '../db/botResponseDTO.js';
 
-/** A version with neither text nor an image gives switching nothing to show */
+/** A version with neither text nor any attachment gives switching nothing to show */
 const hasBody = (version: ResponseVersion): boolean =>
-    Boolean(version.text.trim() || version.imageBase64);
+    Boolean(
+        version.text.trim() ||
+        version.imageBase64 ||
+        (version.media?.length ?? 0) > 0 ||
+        version.fileMediaKey ||
+        version.fileBase64 ||
+        version.sticker ||
+        version.widget
+    );
 
 export interface FinalButtonStateInput {
     /** All versions, current one included as the last element */

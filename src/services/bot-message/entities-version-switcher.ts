@@ -37,6 +37,7 @@ import {
     isMediaOnlyVersion,
     mediaWithoutUnsentAttachments,
     pictureUploadsOf,
+    versionFileBytesOf,
     versionMediaMessageIdsOf,
     versionPicturesOf,
     widgetImageOf,
@@ -77,7 +78,10 @@ export const switchVersion = async (
     // the trailing ones are re-sent as messages after the text, inline ones
     // only belong to a rich body.
     const newPictures = await versionPicturesOf(newVersion);
-    const pictureAttachments = newPictures.filter((picture) => picture.placement === 'attachment');
+    const pictureAttachments =
+        newVersion.sticker !== undefined
+            ? []
+            : newPictures.filter((picture) => picture.placement === 'attachment');
     // Pictures whose bytes media_cache still has; the rest cannot be replayed
     const replayableAttachments = pictureAttachments.filter((picture) => picture.data !== undefined);
 
@@ -132,6 +136,8 @@ export const switchVersion = async (
         !content.text &&
         !newVersion.imageBase64 &&
         !newVersion.fileBase64 &&
+        !newVersion.fileMediaKey &&
+        newVersion.file === undefined &&
         (newVersion.media?.length ?? 0) === 0 &&
         newVersion.sticker === undefined &&
         newVersion.widget === undefined
@@ -139,11 +145,15 @@ export const switchVersion = async (
         content = plainText(EMPTY_RESPONSE_TEXT);
     }
 
-    const imageBuffer = newVersion.imageBase64 ? Buffer.from(newVersion.imageBase64, 'base64') : null;
+    const imageBuffer = newVersion.imageBase64
+        ? Buffer.from(newVersion.imageBase64, 'base64')
+        : newVersion.sticker !== undefined
+          ? newPictures[0]?.data ?? null
+          : null;
     const sticker = newVersion.sticker;
     const storedFile = newVersion.file;
     const storedWidget = newVersion.widget;
-    const fileBuffer = newVersion.fileBase64 ? Buffer.from(newVersion.fileBase64, 'base64') : null;
+    const fileBuffer = await versionFileBytesOf(newVersion);
     // The card's rendered PNG is part of the version (the bot row replays it);
     // a version stored without one renders now, and the switch fails if it
     // cannot — the alternative is a version whose card the next turn cannot see.

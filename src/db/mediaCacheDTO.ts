@@ -20,9 +20,11 @@ export class MediaCache extends Model<
 > {
   declare fileUniqueId: string;
   declare mime: string;
-  // Inline bytes for small media. Null when bytes live in GCS instead (see fileUri).
+  // Inline bytes for small media. Null when bytes live on disk (blobPath) or in GCS (fileUri).
   declare data: Buffer | null;
-  // GCS gs:// reference for large media (> INLINE_MAX_BYTES). Null for inline.
+  // Relative path under MediaBlobStore (e.g. aa/bb/<sha256>.bin). Never stored in fileUri.
+  declare blobPath: CreationOptional<string | null>;
+  // GCS gs:// reference for large media (> INLINE_MAX_BYTES). Null for inline or local blob.
   declare fileUri: CreationOptional<string | null>;
   // Original file size in bytes (for logging / observability). Null if unknown.
   declare sizeBytes: CreationOptional<number | null>;
@@ -47,6 +49,11 @@ MediaCache.init({
   data: {
     type: DataTypes.BLOB,
     allowNull: true,
+  },
+  blobPath: {
+    type: DataTypes.TEXT,
+    allowNull: true,
+    defaultValue: null,
   },
   fileUri: {
     type: DataTypes.STRING,

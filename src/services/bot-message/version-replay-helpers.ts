@@ -4,11 +4,12 @@
  * keyboard re-application.
  */
 import type { Api } from 'grammy';
+import { isMediaExternalWriteEnabled } from '../../config/media-store-config.js';
 import type { ResponseVersion } from '../../db/index.js';
 import type { StoredWidget } from '../../db/botResponseDTO.js';
 import { sniffMediaMime } from '../../ai/image-generation/image-mime.js';
 import { formatErrorForUser } from '../../shared/errors.js';
-import type { ReplyMediaPlacement, StoredReplyMedia } from '../../shared/reply-media.js';
+import { replyWidgetMediaKeyOf, type ReplyMediaPlacement, type StoredReplyMedia } from '../../shared/reply-media.js';
 import type { ReplyPartKind } from '../../shared/reply-part.js';
 import { to } from '../../shared/result.js';
 import { searchPageLinkOfToken, type SearchPageLink } from '../../shared/search-page.js';
@@ -25,7 +26,7 @@ import { buildImageCaption } from '../../telegram/image-message.js';
 import { deliveryOrderOf, type ReplyImageUpload } from '../../telegram/reply-images-send.js';
 import type { buildResponseButtons } from '../../telegram/response-buttons.js';
 import { isWidgetRenderConfigured, renderWidgetPng } from '../../widget-image/index.js';
-import { getCachedMedia } from '../media-cache-service.js';
+import { getCachedMedia, putCachedMedia, readCachedMediaBytes } from '../media-cache-service.js';
 import { registerReplyPart } from '../reply-part-registry.js';
 
 /** One picture of a stored version, with its bytes loaded for re-delivery when the cache still has them */
@@ -162,22 +163,75 @@ export const isMediaOnlyVersion = (version: ResponseVersion): boolean => {
     // A rich body is an editable message even when pictures ride inside it
     if (version.delivery !== undefined) return false;
     const hasPictures = (version.media?.length ?? 0) > 0;
-    const hasLegacyMedia = Boolean(version.imageBase64 || version.fileBase64 || version.sticker || version.widget);
+    const hasLegacyMedia = Boolean(
+        version.imageBase64 ||
+        version.fileBase64 ||
+        version.fileMediaKey ||
+        version.file ||
+        version.sticker ||
+        version.widget
+    );
     return (hasPictures || hasLegacyMedia) && !buildVersionMessages(version)[0]?.text;
 };
 
 /**
- * The rendered 600px card image of a stored widget version. A version stored
- * without one (the renderer was down when it went out) renders now and keeps
- * the result, so a later switch does not pay for it again.
+ * The rendered 600px card image of a stored widget version.
+ * Read priority: `widget.imageMediaKey` (media_cache) -> `widget.imageBase64`
+ * (legacy inline) -> live render fallback. Lazy backfill writes `imageMediaKey`
+ * when external writes are enabled, or legacy `imageBase64` otherwise.
  */
 export const widgetImageOf = async (widget: StoredWidget): Promise<Buffer | null> => {
-    if (widget.imageBase64 !== undefined) return Buffer.from(widget.imageBase64, 'base64');
+    if (typeof widget.imageMediaKey === 'string' && widget.imageMediaKey !== '') {
+        try {
+            const cachedBytes = await readCachedMediaBytes(widget.imageMediaKey);
+            if (cachedBytes !== null) return cachedBytes;
+        } catch (error) {
+            console.error('[bot-message-service] widget image cache read failed:', widget.imageMediaKey, error);
+        }
+    }
+    if (typeof widget.imageBase64 === 'string' && widget.imageBase64 !== '') {
+        return Buffer.from(widget.imageBase64, 'base64');
+    }
     if (!isWidgetRenderConfigured()) return null;
     const rendered = await renderWidgetPng(widget.html, { width: 600 });
     if (rendered === null) return null;
-    widget.imageBase64 = rendered.png.toString('base64');
+    if (isMediaExternalWriteEnabled()) {
+        const mediaKey = replyWidgetMediaKeyOf(rendered.png);
+        try {
+            await putCachedMedia({
+                fileUniqueId: mediaKey,
+                mime: 'image/png',
+                kind: 'widget',
+                data: rendered.png,
+                sizeBytes: rendered.png.length,
+            });
+            widget.imageMediaKey = mediaKey;
+        } catch (error) {
+            console.error('[bot-message-service] widget image cache write failed:', mediaKey, error);
+        }
+    } else {
+        widget.imageBase64 = rendered.png.toString('base64');
+    }
     return rendered.png;
+};
+
+/**
+ * Bytes of a stored `send_file` attachment.
+ * Read priority: `version.fileMediaKey` (media_cache) -> `version.fileBase64` (legacy).
+ */
+export const versionFileBytesOf = async (version: ResponseVersion): Promise<Buffer | null> => {
+    if (typeof version.fileMediaKey === 'string' && version.fileMediaKey !== '') {
+        try {
+            const cachedBytes = await readCachedMediaBytes(version.fileMediaKey);
+            if (cachedBytes !== null) return cachedBytes;
+        } catch (error) {
+            console.error('[bot-message-service] file cache read failed:', version.fileMediaKey, error);
+        }
+    }
+    if (typeof version.fileBase64 === 'string' && version.fileBase64 !== '') {
+        return Buffer.from(version.fileBase64, 'base64');
+    }
+    return null;
 };
 
 /** The version's pictures: `media[]` when present, else the legacy single-image slot */
@@ -225,6 +279,8 @@ export const versionMediaMessageIdsOf = (version: ResponseVersion): number[] => 
     const hasLegacyAttachment =
         version.imageBase64 !== undefined ||
         version.fileBase64 !== undefined ||
+        version.fileMediaKey !== undefined ||
+        version.file !== undefined ||
         version.sticker !== undefined ||
         version.widget !== undefined;
     if (hasLegacyAttachment) {

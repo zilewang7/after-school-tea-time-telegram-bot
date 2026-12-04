@@ -5,6 +5,7 @@
  */
 import { findBotResponseByMessageId, getMessage } from '../../db/index.js';
 import { getFileContentsOfMessage } from '../../services/context-media-service.js';
+import { readCachedMediaBytes } from '../../services/media-cache-service.js';
 import { sniffImageMime } from '../../ai/image-generation/image-mime.js';
 
 /** One image stored with a message */
@@ -50,7 +51,24 @@ export const loadMessageImages = async (chatId: number, messageId: number): Prom
     const anchoredImages = await storedImagesOf(chatId, botResponse.messageId);
     if (anchoredImages.length) return anchoredImages;
 
-    const versionImage = botResponse.getCurrentVersion()?.imageBase64;
+    const currentVersion = botResponse.getCurrentVersion();
+    if (!currentVersion) return [];
+
+    const mediaItems = currentVersion.media ?? [];
+    if (mediaItems.length > 0) {
+        const fromCache: MessageImage[] = [];
+        for (const item of mediaItems) {
+            if (typeof item.mediaKey !== 'string' || item.mediaKey === '') continue;
+            const bytes = await readCachedMediaBytes(item.mediaKey);
+            if (bytes === null) continue;
+            const mimeType =
+                sniffImageMime(bytes) ?? (item.mimeType.startsWith('image/') ? item.mimeType : 'image/png');
+            fromCache.push({ data: bytes.toString('base64'), mimeType });
+        }
+        if (fromCache.length > 0) return fromCache;
+    }
+
+    const versionImage = currentVersion.imageBase64;
     if (!versionImage) return [];
     const bytes = Buffer.from(versionImage, 'base64');
     return [{ data: versionImage, mimeType: sniffImageMime(bytes) ?? 'image/png' }];

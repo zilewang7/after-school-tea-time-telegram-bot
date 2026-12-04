@@ -257,6 +257,27 @@ export interface SubImageMessage {
  * the model side folds them into the parent's media; display surfaces read
  * them here instead.
  */
+/** Load legacy inline `file` BLOBs only for rows without a `fileUniqueId` cache reference. */
+const loadLegacyFileBlobs = async (
+    chatId: number,
+    messageIds: readonly number[]
+): Promise<Map<number, Buffer>> => {
+    const byId = new Map<number, Buffer>();
+    if (messageIds.length === 0) return byId;
+    const rows = await Message.findAll({
+        where: {
+            chatId,
+            messageId: { [Op.in]: [...messageIds] },
+            file: { [Op.ne]: null },
+        },
+        attributes: ['messageId', 'file'],
+    });
+    for (const row of rows) {
+        if (row.file !== null) byId.set(row.messageId, row.file);
+    }
+    return byId;
+};
+
 export const listSubImageMessages = async (
     chatId: number,
     parentMessageIds: readonly number[]
@@ -266,9 +287,18 @@ export const listSubImageMessages = async (
 
     const rows = await Message.findAll({
         where: { chatId, replyToId: { [Op.in]: [...parentMessageIds] } },
-        attributes: ['messageId', 'replyToId', 'text', 'file', 'fileMime', 'fileUniqueId', 'mediaHint'],
+        attributes: ['messageId', 'replyToId', 'text', 'fileMime', 'fileUniqueId', 'mediaHint'],
         order: [['messageId', 'ASC']],
     });
+
+    const matchedRows: Array<{
+        parentMessageId: number;
+        messageId: number;
+        fileMime: string | null;
+        fileUniqueId: string | null;
+        mediaHint: string | null;
+    }> = [];
+    const legacyFileIds: number[] = [];
 
     for (const row of rows) {
         const parentMessageId = row.replyToId;
@@ -277,16 +307,28 @@ export const listSubImageMessages = async (
         // The marker must name the row this one replies to: a message merely
         // quoting another album's marker is not one of its items.
         if (SUB_IMAGE_TEXT_PATTERN.exec(text)?.[1] !== String(parentMessageId)) continue;
-        const item: SubImageMessage = {
+        matchedRows.push({
             parentMessageId,
             messageId: row.messageId,
-            file: row.file,
             fileMime: row.fileMime,
             fileUniqueId: row.fileUniqueId,
             mediaHint: row.mediaHint,
+        });
+        if (row.fileUniqueId === null) legacyFileIds.push(row.messageId);
+    }
+
+    const legacyFiles = await loadLegacyFileBlobs(chatId, legacyFileIds);
+    for (const matched of matchedRows) {
+        const item: SubImageMessage = {
+            parentMessageId: matched.parentMessageId,
+            messageId: matched.messageId,
+            file: legacyFiles.get(matched.messageId) ?? null,
+            fileMime: matched.fileMime,
+            fileUniqueId: matched.fileUniqueId,
+            mediaHint: matched.mediaHint,
         };
-        const items = byParentId.get(parentMessageId);
-        if (items === undefined) byParentId.set(parentMessageId, [item]);
+        const items = byParentId.get(matched.parentMessageId);
+        if (items === undefined) byParentId.set(matched.parentMessageId, [item]);
         else items.push(item);
     }
     return byParentId;
@@ -383,8 +425,14 @@ export const listContextMessagesByIds = async (
     if (messageIds.length === 0) return [];
     const rows = await Message.findAll({
         where: { chatId, messageId: { [Op.in]: [...messageIds] } },
+        attributes: { exclude: ['file'] },
     });
-    return rows.map(toContextMessage);
+    const legacyIds = rows.filter((row) => row.fileUniqueId === null).map((row) => row.messageId);
+    const legacyFiles = await loadLegacyFileBlobs(chatId, legacyIds);
+    return rows.map((row) => ({
+        ...toContextMessage(row),
+        file: legacyFiles.get(row.messageId) ?? null,
+    }));
 };
 
 /**

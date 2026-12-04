@@ -71,6 +71,9 @@ services:
       - TGS_CONVERTER_URL=http://tgs-converter:8080
       - GOOGLE_APPLICATION_CREDENTIALS=/app/k-on-bot/gcp-sa.json
       - DB_PATH=database.test.sqlite
+      # Keep externalized media blobs out of the mounted working tree so the
+      # root test container never creates root-owned `.blobs/` files on the host.
+      - MEDIA_BLOB_DIR=/var/lib/k-on-bot-test-blobs
       # Keep pnpm's store inside the container: it runs as root and would
       # otherwise create root-owned files in the mounted working tree.
       - pnpm_config_store_dir=/tmp/pnpm-store
@@ -100,6 +103,7 @@ services:
       # working tree break `pnpm build` and `pnpm install` on the host.
       - k-on-bot-test-dist:/app/k-on-bot/dist
       - k-on-bot-test-checks-node-modules:/app/k-on-bot/tools/checks/node_modules
+      - k-on-bot-test-blobs:/var/lib/k-on-bot-test-blobs
       # matches the package.json "link:../../projects/telegram-md-entities"
       - /home/ubuntu/projects/telegram-md-entities:/projects/telegram-md-entities:ro
     command:
@@ -214,3 +218,4 @@ volumes:
   k-on-bot-test-webapp-dist:
   k-on-bot-test-dist:
   k-on-bot-test-checks-node-modules:
+  k-on-bot-test-blobs:

@@ -15,13 +15,20 @@ import type { InputMediaPhoto } from 'grammy/types';
 import { match } from 'ts-pattern';
 import { getBotNameOrDefault, getBotUserIdNumber } from '../../config/bot-identity.js';
 import {
+    isMediaExternalWriteEnabled,
+    MEDIA_INLINE_MAX_BYTES,
+} from '../../config/media-store-config.js';
+import {
     getComfyFastPollMs,
     getComfyPictureJobTimeoutMs,
     getComfyVideoJobTimeoutMs,
 } from '../../config/tuning.js';
 import { formatErrorForUser } from '../../shared/errors.js';
+import { generatedMediaKeyOf } from '../../shared/reply-media.js';
 import { to, isErr } from '../../shared/result.js';
 import { saveMessage } from '../../db/index.js';
+import { isGcsEnabled, uploadBytesToGcs } from '../../services/gcs-service.js';
+import { putCachedMedia } from '../../services/media-cache-service.js';
 import { recordGenerationMetric } from '../../services/reply-metric-record.js';
 import {
     ComfyError,
@@ -221,6 +228,47 @@ const storeGeneratedMedia = async (
     bytes: Buffer
 ): Promise<void> => {
     const label = run.kind === 'video' ? '[生成的视频]' : '[生成的图片]';
+    const mime = run.kind === 'video' ? 'video/mp4' : 'image/png';
+    const externalWrite = isMediaExternalWriteEnabled();
+
+    let fileBuffer: Buffer | undefined = bytes;
+    let fileUniqueId: string | undefined;
+
+    if (externalWrite) {
+        const mediaKey = generatedMediaKeyOf(bytes);
+        const cacheKind = run.kind === 'video' ? 'generated-video' : 'generated-image';
+        const [cacheError] = await to(
+            (async () => {
+                if (bytes.length > MEDIA_INLINE_MAX_BYTES) {
+                    if (!isGcsEnabled()) return;
+                    const fileUri = await uploadBytesToGcs(bytes, mediaKey, mime);
+                    await putCachedMedia({
+                        fileUniqueId: mediaKey,
+                        fileUri,
+                        sizeBytes: bytes.length,
+                        mime,
+                        kind: cacheKind,
+                    });
+                    return;
+                }
+                await putCachedMedia({
+                    fileUniqueId: mediaKey,
+                    data: bytes,
+                    sizeBytes: bytes.length,
+                    mime,
+                    kind: cacheKind,
+                });
+            })()
+        );
+        if (cacheError === null && (bytes.length <= MEDIA_INLINE_MAX_BYTES || isGcsEnabled())) {
+            fileUniqueId = mediaKey;
+        } else if (cacheError !== null) {
+            console.error(`[gen] failed to cache generated media ${messageId}:`, cacheError.message);
+        }
+        // Never write binary BLOB into telegram_messages.file when external writes are enabled
+        fileBuffer = undefined;
+    }
+
     const [error] = await to(
         saveMessage({
             chatId: run.chatId,
@@ -230,8 +278,9 @@ const storeGeneratedMedia = async (
             userName: botName,
             message: `${label} ${run.request.prompt}`.trim(),
             replyToId: run.userMessageId,
-            fileBuffer: bytes,
-            fileMime: run.kind === 'video' ? 'video/mp4' : 'image/png',
+            ...(fileBuffer === undefined ? {} : { fileBuffer }),
+            ...(fileUniqueId === undefined ? {} : { fileUniqueId }),
+            fileMime: mime,
         })
     );
     if (error) {

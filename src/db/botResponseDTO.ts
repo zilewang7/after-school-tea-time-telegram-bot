@@ -75,8 +75,10 @@ export interface StoredWidget {
     zlibBytes: number;
     /** The original A2UI surface, when mode is a2ui */
     surface?: unknown;
-    /** 600px-wide rendered PNG (base64); absent when the renderer was unavailable */
+    /** 600px-wide rendered PNG (base64); absent when externalized or renderer was unavailable */
     imageBase64?: string;
+    /** media_cache key of the 600px-wide rendered PNG (`out:widget:sha256:...`) */
+    imageMediaKey?: string;
     /** Delivered as the native widget (private chat) or as a Mini App link fallback (groups) */
     deliveredAs?: 'widget' | 'link';
     /** Share page URL used by the link fallback's preview (groups only) */
@@ -134,9 +136,11 @@ export interface ResponseVersion {
     imageCaption?: string;
     /** Set when the visual attachment was a sticker, not an image */
     sticker?: StoredSticker;
-    /** Set when the attachment was a file; the bytes are in `fileBase64` */
+    /** Set when the attachment was a file; bytes live in `fileMediaKey` (media_cache) or legacy `fileBase64` */
     file?: StoredFile;
-    /** File bytes as base64 (version switching re-uploads them) */
+    /** media_cache key of the file bytes (`out:file:sha256:...`) */
+    fileMediaKey?: string;
+    /** File bytes as base64 (legacy inline copy; version switching prefers `fileMediaKey`) */
     fileBase64?: string;
     /** Set when the attachment was a chat UI card */
     widget?: StoredWidget;

@@ -249,6 +249,16 @@ const migrateMediaCacheDurationSeconds = async (transaction: Transaction): Promi
 };
 
 /**
+ * Relative path under MediaBlobStore for externalized local media bytes.
+ * Nullable and left NULL on legacy inline BLOB / GCS rows; never reuses fileUri
+ * so rollbacks and GCS paths stay isolated.
+ */
+const migrateMediaCacheBlobPath = async (transaction: Transaction): Promise<void> => {
+  if (!(await tableExists('media_cache', transaction))) return;
+  await ensureColumn('media_cache', 'blobPath', 'TEXT DEFAULT NULL', transaction);
+};
+
+/**
  * When Telegram no longer has the message (see Message.deletedAt). The column
  * is nullable and stays NULL on every row the deletion watcher has not proven
  * deleted, so old rows need no backfill; readers treat NULL as "not known
@@ -1335,6 +1345,7 @@ export const MIGRATION_STEPS: readonly MigrationStep[] = [
   { version: 44, name: '20261128_jailbreak_sessions', phase: 'pre-sync', up: migrateJailbreakSessions },
   { version: 45, name: '20261201_link_preview_media_completeness', phase: 'pre-sync', up: migrateLinkPreviewMediaCompleteness },
   { version: 46, name: '20261203_link_preview_iv_rechecked_at', phase: 'pre-sync', up: migrateLinkPreviewIvRecheckedAt },
+  { version: 47, name: '20261204_media_cache_blob_path', phase: 'pre-sync', up: migrateMediaCacheBlobPath },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATION_STEPS.length;

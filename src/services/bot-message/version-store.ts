@@ -7,6 +7,7 @@
 import type { Api } from 'grammy';
 import { match } from 'ts-pattern';
 import { sniffMediaMime } from '../../ai/image-generation/image-mime.js';
+import { isMediaExternalWriteEnabled } from '../../config/media-store-config.js';
 import {
     ButtonState,
     findProcessingResponses,
@@ -20,7 +21,13 @@ import {
     type StoredSticker,
 } from '../../db/index.js';
 import { STOPPED_RESPONSE_TEXT } from '../../shared/reply-copy.js';
-import type { DeliveredReplyImage, StoredReplyMedia } from '../../shared/reply-media.js';
+import {
+    replyFileMediaKeyOf,
+    replyMediaKeyOf,
+    replyWidgetMediaKeyOf,
+    type DeliveredReplyImage,
+    type StoredReplyMedia,
+} from '../../shared/reply-media.js';
 import { to } from '../../shared/result.js';
 import { consumePendingEditWhileProcessing } from '../../state.js';
 import { runApiCall } from '../../telegram/edit-coordinator.js';
@@ -129,6 +136,27 @@ export const deliveredReplyPicturesOf = (
     };
 };
 
+const ensureCachedAsset = async (
+    fileUniqueId: string,
+    mime: string,
+    kind: string,
+    data: Buffer
+): Promise<void> => {
+    try {
+        const cached = await getCachedMedia(fileUniqueId);
+        if (cached !== null) return;
+        await putCachedMedia({
+            fileUniqueId,
+            mime,
+            kind,
+            data,
+            sizeBytes: data.length,
+        });
+    } catch (error) {
+        console.error('[bot-message-service] media cache write failed:', fileUniqueId, error);
+    }
+};
+
 /**
  * Put the delivered pictures in media_cache once (content-addressed): a hit
  * only refreshes the LRU stamp, a miss inserts the bytes. Never fails the
@@ -136,19 +164,7 @@ export const deliveredReplyPicturesOf = (
  */
 export const cacheDeliveredReplyPictures = async (pictures: DeliveredReplyPictures): Promise<void> => {
     for (const picture of pictures.writes) {
-        try {
-            const cached = await getCachedMedia(picture.mediaKey);
-            if (cached !== null) continue;
-            await putCachedMedia({
-                fileUniqueId: picture.mediaKey,
-                mime: picture.mimeType,
-                kind: 'photo',
-                data: picture.data,
-                sizeBytes: picture.sizeBytes,
-            });
-        } catch (error) {
-            console.error('[bot-message-service] media cache write failed:', picture.mediaKey, error);
-        }
+        await ensureCachedAsset(picture.mediaKey, picture.mimeType, 'photo', picture.data);
     }
 };
 
@@ -201,6 +217,7 @@ interface BuiltVersionResult {
     readonly version: ResponseVersion;
     readonly pictureBuffer: Buffer | undefined;
     readonly rowPicture: Buffer | undefined;
+    readonly rowFileUniqueId: string | null;
     readonly mediaMime: string | null;
     readonly imageCaption: string | undefined;
 }
@@ -211,10 +228,11 @@ export const buildResponseVersion = (
     deliveredPictures: DeliveredReplyPictures,
     options?: FinalizeOptions
 ): BuiltVersionResult => {
+    const externalWrite = isMediaExternalWriteEnabled();
     const inlinePictures = deliveredPictures.stored.filter((media) => media.placement === 'inline');
     // Only one static attachment and nothing inline keeps the legacy slots
-    // (imageBase64 in the version, bytes in the message row): old readers and
-    // old tests keep working for the single-image path.
+    // (imageBase64 in the version, bytes in the message row) when external
+    // writes are off: old readers and old tests keep working for the single-image path.
     const legacySinglePicture =
         deliveredPictures.stored.length === 1 &&
         deliveredPictures.stored[0]?.placement === 'attachment' &&
@@ -232,11 +250,49 @@ export const buildResponseVersion = (
             : undefined;
     // Picture bytes: an image, or the sticker's webp. A file has its own slot.
     // The row keeps picture bytes only: a file is named by its mediaHint, its
-    // bytes live in the version (for a version switch), never in the prompt.
+    // bytes live in the version/cache (for a version switch), never in the prompt.
     // A card's rendered PNG takes the same slot, so the next context sees it.
     const pictureBuffer = sticker ? session.stickerBytes : legacySinglePicture?.data;
-    const rowPicture = pictureBuffer ?? widgetImage;
-    const mediaMime = rowPicture ? sniffMediaMime(rowPicture) : null;
+    const rawRowPicture = pictureBuffer ?? widgetImage;
+    const rawMediaMime = rawRowPicture ? sniffMediaMime(rawRowPicture) : null;
+
+    const stickerMediaEntry: StoredReplyMedia | undefined =
+        externalWrite && sticker !== undefined && session.stickerBytes !== undefined && session.stickerBytes.length > 0
+            ? {
+                  placement: 'attachment',
+                  mediaKey: replyMediaKeyOf(session.stickerBytes),
+                  mimeType: sniffMediaMime(session.stickerBytes) ?? 'image/webp',
+                  sizeBytes: session.stickerBytes.length,
+              }
+            : undefined;
+    const fileMediaKey = externalWrite && file !== undefined ? replyFileMediaKeyOf(file.data) : undefined;
+    const widgetImageMediaKey =
+        externalWrite && widget !== undefined && widgetImage !== undefined
+            ? replyWidgetMediaKeyOf(widgetImage)
+            : undefined;
+
+    const versionMedia: StoredReplyMedia[] =
+        deliveredPictures.stored.length > 0
+            ? deliveredPictures.stored
+            : stickerMediaEntry !== undefined
+              ? [stickerMediaEntry]
+              : [];
+
+    const rowPicture = externalWrite ? undefined : rawRowPicture;
+    const rowFileUniqueId = externalWrite
+        ? (deliveredPictures.stored[0]?.mediaKey ??
+          stickerMediaEntry?.mediaKey ??
+          widgetImageMediaKey ??
+          null)
+        : (rowPicture === undefined && deliveredPictures.stored.length > 0
+              ? deliveredPictures.stored[0]?.mediaKey ?? null
+              : null);
+    const mediaMime = externalWrite
+        ? (deliveredPictures.stored[0]?.mimeType ??
+          stickerMediaEntry?.mimeType ??
+          (widgetImageMediaKey !== undefined ? 'image/png' : null))
+        : (rawMediaMime ?? (rowFileUniqueId === null ? null : deliveredPictures.stored[0]?.mimeType ?? null));
+
     // Only the legacy single attachment has a caption in the legacy slots;
     // multi-image and inline versions keep every caption in `media[]`.
     const imageCaption =
@@ -301,9 +357,11 @@ export const buildResponseVersion = (
                       htmlBytes: widget.htmlBytes,
                       zlibBytes: widget.zlibBytes,
                       ...(widget.surface === undefined ? {} : { surface: widget.surface }),
-                      ...(session.widgetImageBase64 !== undefined
-                          ? { imageBase64: session.widgetImageBase64 }
-                          : {}),
+                      ...(widgetImageMediaKey !== undefined
+                          ? { imageMediaKey: widgetImageMediaKey }
+                          : session.widgetImageBase64 !== undefined
+                            ? { imageBase64: session.widgetImageBase64 }
+                            : {}),
                       ...(session.widgetDeliveredAs !== undefined
                           ? { deliveredAs: session.widgetDeliveredAs }
                           : {}),
@@ -312,7 +370,7 @@ export const buildResponseVersion = (
                           : {}),
                   },
               }),
-        imageBase64: pictureBuffer?.toString('base64'),
+        ...(externalWrite || pictureBuffer === undefined ? {} : { imageBase64: pictureBuffer.toString('base64') }),
         imageCaption: sticker !== undefined || file !== undefined ? undefined : imageCaption,
         // The rich layout this version went out as, plus the replay snapshot;
         // only a delivered rich body has them (see versionDeliveryOf)
@@ -323,7 +381,7 @@ export const buildResponseVersion = (
                   richAnswerMarkdown: richSnapshot,
                   richRenderer: 'v1' as const,
               }),
-        ...(deliveredPictures.stored.length === 0 ? {} : { media: deliveredPictures.stored }),
+        ...(versionMedia.length === 0 ? {} : { media: versionMedia }),
         ...(attachmentMessageIds.length === 0 ? {} : { mediaMessageIds: attachmentMessageIds }),
         ...(sticker === undefined
             ? {}
@@ -345,11 +403,13 @@ export const buildResponseVersion = (
                       sizeBytes: file.data.length,
                       ...(fileCaption ? { caption: fileCaption } : {}),
                   } satisfies StoredFile,
-                  fileBase64: file.data.toString('base64'),
+                  ...(fileMediaKey !== undefined
+                      ? { fileMediaKey }
+                      : { fileBase64: file.data.toString('base64') }),
               }),
     };
 
-    return { version, pictureBuffer, rowPicture, mediaMime, imageCaption };
+    return { version, pictureBuffer, rowPicture, rowFileUniqueId, mediaMime, imageCaption };
 };
 
 /**
@@ -360,6 +420,7 @@ export const persistFinalizedVersion = async (
     session: BotMessageSession,
     options?: FinalizeOptions
 ): Promise<ResponseVersion> => {
+    const externalWrite = isMediaExternalWriteEnabled();
     // The pictures this reply actually delivered, inline first then trailing
     // attachments; an errored reply keeps none.
     const deliveredPictures =
@@ -368,7 +429,36 @@ export const persistFinalizedVersion = async (
             : EMPTY_DELIVERED_PICTURES;
     await cacheDeliveredReplyPictures(deliveredPictures);
 
-    const { version, pictureBuffer, rowPicture, mediaMime, imageCaption } = buildResponseVersion(
+    if (externalWrite && options?.errorMessage === undefined) {
+        if (session.sticker !== undefined && session.stickerBytes !== undefined && session.stickerBytes.length > 0) {
+            const stickerMime = sniffMediaMime(session.stickerBytes) ?? 'image/webp';
+            await ensureCachedAsset(
+                replyMediaKeyOf(session.stickerBytes),
+                stickerMime,
+                'sticker',
+                session.stickerBytes
+            );
+        }
+        if (session.file !== undefined) {
+            await ensureCachedAsset(
+                replyFileMediaKeyOf(session.file.data),
+                session.file.mimeType,
+                'reply-file',
+                session.file.data
+            );
+        }
+        if (session.widget !== undefined && session.widgetImageBase64 !== undefined) {
+            const widgetPng = Buffer.from(session.widgetImageBase64, 'base64');
+            await ensureCachedAsset(
+                replyWidgetMediaKeyOf(widgetPng),
+                'image/png',
+                'widget',
+                widgetPng
+            );
+        }
+    }
+
+    const { version, pictureBuffer, rowPicture, rowFileUniqueId, mediaMime, imageCaption } = buildResponseVersion(
         session,
         deliveredPictures,
         options
@@ -427,12 +517,6 @@ export const persistFinalizedVersion = async (
     // Also save to Message table for context building: the bot's reply is
     // ONE row with text + its first image, overwritten whole so nothing of an
     // earlier version survives in it.
-    // Multi-image and inline versions keep their bytes in media_cache and point
-    // the row at the first picture; the legacy single attachment keeps the BLOB.
-    const rowFileUniqueId =
-        (rowPicture === null || rowPicture === undefined) && deliveredPictures.stored.length > 0
-            ? deliveredPictures.stored[0]?.mediaKey ?? null
-            : null;
     await writeBotMessageRow({
         chatId: session.chatId,
         messageId: session.firstMessageId,
@@ -458,7 +542,7 @@ export const persistFinalizedVersion = async (
         }),
         modelParts: options?.modelParts ?? null,
         file: rowPicture ?? null,
-        fileMime: mediaMime ?? (rowFileUniqueId === null ? null : deliveredPictures.stored[0]?.mimeType ?? null),
+        fileMime: mediaMime,
         fileUniqueId: rowFileUniqueId,
         ...(sticker !== undefined
             ? { mediaHint: 'sticker' }
@@ -512,17 +596,55 @@ export const persistVersionSwitch = async (input: PersistVersionSwitchInput): Pr
     response.setVersions(versions);
     await response.save();
 
-    await replaceMessageMedia(chatId, firstMessageId, messageMediaRowsOf(newVersion.media ?? []));
+    await replaceMessageMedia(
+        chatId,
+        firstMessageId,
+        newVersion.sticker !== undefined ? [] : messageMediaRowsOf(newVersion.media ?? [])
+    );
 
-    const rowPicture = imageBuffer ?? widgetImage;
-    // Multi-image and inline versions keep their bytes in media_cache and point
-    // the row at the first picture; the legacy single attachment keeps the BLOB.
-    const rowFileUniqueId =
-        rowPicture === null && (newVersion.media?.length ?? 0) > 0
-            ? newVersion.media?.[0]?.mediaKey ?? null
-            : null;
+    const externalWrite = isMediaExternalWriteEnabled();
     const storedFile = newVersion.file;
     const storedWidget = newVersion.widget;
+    let rowPicture: Buffer | null = null;
+    let rowFileUniqueId: string | null = null;
+    let rowFileMime: string | null = null;
+
+    if (externalWrite) {
+        const firstMedia = newVersion.media?.[0];
+        if (firstMedia?.mediaKey !== undefined && firstMedia.mediaKey !== '') {
+            rowFileUniqueId = firstMedia.mediaKey;
+            rowFileMime = firstMedia.mimeType;
+        } else if (imageBuffer !== null) {
+            const mime = sniffMediaMime(imageBuffer) ?? (newVersion.sticker !== undefined ? 'image/webp' : 'image/png');
+            const key = replyMediaKeyOf(imageBuffer);
+            await ensureCachedAsset(key, mime, newVersion.sticker !== undefined ? 'sticker' : 'photo', imageBuffer);
+            rowFileUniqueId = key;
+            rowFileMime = mime;
+        } else if (storedWidget !== undefined) {
+            if (typeof storedWidget.imageMediaKey === 'string' && storedWidget.imageMediaKey !== '') {
+                rowFileUniqueId = storedWidget.imageMediaKey;
+                rowFileMime = 'image/png';
+            } else if (widgetImage !== null) {
+                const key = replyWidgetMediaKeyOf(widgetImage);
+                await ensureCachedAsset(key, 'image/png', 'widget', widgetImage);
+                rowFileUniqueId = key;
+                rowFileMime = 'image/png';
+            }
+        }
+    } else {
+        rowPicture = imageBuffer ?? widgetImage;
+        // Multi-image, inline, or externalized versions keep their bytes in
+        // media_cache and point the row at the cache key; legacy single copies keep the BLOB.
+        if (rowPicture !== null) {
+            rowFileMime = sniffMediaMime(rowPicture);
+        } else if ((newVersion.media?.length ?? 0) > 0 && newVersion.media?.[0]?.mediaKey) {
+            rowFileUniqueId = newVersion.media[0].mediaKey;
+            rowFileMime = newVersion.media[0].mimeType ?? null;
+        } else if (typeof storedWidget?.imageMediaKey === 'string' && storedWidget.imageMediaKey !== '') {
+            rowFileUniqueId = storedWidget.imageMediaKey;
+            rowFileMime = 'image/png';
+        }
+    }
 
     await writeBotMessageRow({
         chatId,
@@ -545,11 +667,7 @@ export const persistVersionSwitch = async (input: PersistVersionSwitchInput): Pr
         }),
         modelParts: newVersion.modelParts ?? null,
         file: rowPicture,
-        fileMime: rowPicture
-            ? sniffMediaMime(rowPicture)
-            : rowFileUniqueId === null
-              ? null
-              : newVersion.media?.[0]?.mimeType ?? null,
+        fileMime: rowFileMime,
         fileUniqueId: rowFileUniqueId,
         ...(newVersion.sticker !== undefined
             ? { mediaHint: 'sticker' }

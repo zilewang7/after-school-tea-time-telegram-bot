@@ -149,6 +149,7 @@ export const splitSignedTokenAndTheme = (
 export interface WidgetVersionContent {
     html: string;
     imageBase64: string | null;
+    imageMediaKey: string | null;
 }
 
 /** The widget of the signed version; the current version when the id is gone */
@@ -161,6 +162,7 @@ export const loadSignedWidgetContent = async (payload: SignedWidgetPayload): Pro
     return {
         html: widget.html,
         imageBase64: widget.imageBase64 !== undefined && widget.imageBase64 !== '' ? widget.imageBase64 : null,
+        imageMediaKey: widget.imageMediaKey !== undefined && widget.imageMediaKey !== '' ? widget.imageMediaKey : null,
     };
 };
 

@@ -188,7 +188,15 @@ export const toReplySummaryView = (
 
 const attachmentsOf = (version: ResponseVersion): AttachmentView[] => {
     const attachments: AttachmentView[] = [];
-    if (typeof version.imageBase64 === 'string' && version.imageBase64 !== '') {
+    if (Array.isArray(version.media) && version.media.length > 0) {
+        for (const item of version.media) {
+            attachments.push({
+                kind: version.sticker !== undefined ? 'sticker' : 'image',
+                mimeType: item.mimeType,
+                sizeBytes: item.sizeBytes,
+            });
+        }
+    } else if (typeof version.imageBase64 === 'string' && version.imageBase64 !== '') {
         const head = Buffer.from(version.imageBase64.slice(0, BASE64_SNIFF_CHARS), 'base64');
         attachments.push({
             kind: version.sticker !== undefined ? 'sticker' : 'image',
@@ -202,7 +210,9 @@ const attachmentsOf = (version: ResponseVersion): AttachmentView[] => {
             mimeType: 'text/html',
             sizeBytes: version.widget.htmlBytes,
             deliveredAs: version.widget.deliveredAs ?? 'widget',
-            hasImage: typeof version.widget.imageBase64 === 'string' && version.widget.imageBase64 !== '',
+            hasImage:
+                (typeof version.widget.imageMediaKey === 'string' && version.widget.imageMediaKey !== '') ||
+                (typeof version.widget.imageBase64 === 'string' && version.widget.imageBase64 !== ''),
         });
     }
     if (version.file !== undefined) {

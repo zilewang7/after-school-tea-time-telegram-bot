@@ -5,7 +5,8 @@
  * (`src/ingest/auto-save.ts`) can chunk writes, yield to the event loop, and
  * honor shutdown AbortSignals between batches.
  */
-import { Op } from '@sequelize/core';
+import { Op, QueryTypes } from '@sequelize/core';
+import { sequelize } from '../config.js';
 import { runInTransaction } from '../transaction.js';
 import { BotResponse } from '../botResponseDTO.js';
 import { CustomEmojiAsset } from '../customEmojiAssetDTO.js';
@@ -14,10 +15,12 @@ import { MediaCache } from '../mediaCacheDTO.js';
 import { MessageAttachment } from '../messageAttachmentDTO.js';
 import { Message } from '../messageDTO.js';
 import { MessageLink } from '../messageLinkDTO.js';
+import { MessageMedia } from '../messageMediaDTO.js';
 import { MessageRevision } from '../messageRevisionDTO.js';
 import { SettingsAudit } from '../settingsAuditDTO.js';
 import { TgMessageLinkCache } from '../tgMessageLinkCacheDTO.js';
 import { WorkspaceFile } from '../workspaceFileDTO.js';
+import { listConversationMessageIds } from './context-queries.js';
 import { deleteMessageMediaForKeys } from './message-media-queries.js';
 import { deleteReactionsForMessageKeys } from './reaction-queries.js';
 import { deleteReplyPartsForMessageKeys } from './reply-part-queries.js';
@@ -136,25 +139,207 @@ export const clearMessageFileBytesByKeys = async (keys: readonly RetentionMessag
     );
 };
 
+export interface StaleMediaCacheRow {
+    readonly fileUniqueId: string;
+    readonly blobPath: string | null;
+}
+
+export interface StaleGcsMediaCacheRow {
+    readonly fileUniqueId: string;
+    readonly fileUri: string | null;
+    readonly blobPath: string | null;
+}
+
+export interface LruBlobEvictionCandidate {
+    readonly fileUniqueId: string;
+    readonly blobPath: string;
+    readonly sizeBytes: number;
+}
+
 export const listStaleGcsMediaCacheRows = async (
     cutoff: Date
-): Promise<Array<{ fileUniqueId: string; fileUri: string | null }>> => {
+): Promise<StaleGcsMediaCacheRow[]> => {
     const rows = await MediaCache.findAll({
         where: { fileUri: { [Op.ne]: null }, createdAt: { [Op.lt]: cutoff } },
+        attributes: ['fileUniqueId', 'fileUri', 'blobPath'],
     });
-    return rows.map((row) => ({ fileUniqueId: row.fileUniqueId, fileUri: row.fileUri }));
+    return rows.map((row) => ({
+        fileUniqueId: row.fileUniqueId,
+        fileUri: row.fileUri,
+        blobPath: row.blobPath ?? null,
+    }));
 };
 
-export const listStaleMediaCacheIds = async (cutoff: Date): Promise<string[]> => {
+export const listStaleMediaCacheRows = async (cutoff: Date): Promise<StaleMediaCacheRow[]> => {
     const rows = await MediaCache.findAll({
         where: { lastUsedAt: { [Op.lt]: cutoff } },
-        attributes: ['fileUniqueId'],
+        attributes: ['fileUniqueId', 'blobPath'],
     });
-    return rows.map((row) => row.fileUniqueId);
+    return rows.map((row) => ({
+        fileUniqueId: row.fileUniqueId,
+        blobPath: row.blobPath ?? null,
+    }));
 };
 
-export const deleteMediaCacheByIds = async (ids: readonly string[]): Promise<number> =>
-    MediaCache.destroy({ where: { fileUniqueId: { [Op.in]: [...ids] } } });
+export const listStaleMediaCacheIds = async (cutoff: Date): Promise<string[]> =>
+    (await listStaleMediaCacheRows(cutoff)).map((row) => row.fileUniqueId);
+
+export const deleteMediaCacheByIds = async (ids: readonly string[]): Promise<number> => {
+    if (ids.length === 0) return 0;
+    return MediaCache.destroy({ where: { fileUniqueId: { [Op.in]: [...ids] } } });
+};
+
+/** Total declared bytes of all `media_cache` entries stored on local disk. */
+export const getMediaBlobTotalBytes = async (): Promise<number> => {
+    const rows = await sequelize.query<{ totalBytes: number | null }>(
+        'SELECT COALESCE(SUM(COALESCE(sizeBytes, 0)), 0) AS totalBytes FROM media_cache WHERE blobPath IS NOT NULL',
+        { type: QueryTypes.SELECT }
+    );
+    const total = Number(rows[0]?.totalBytes ?? 0);
+    return Number.isFinite(total) && total > 0 ? total : 0;
+};
+
+/** Collect media keys referenced by a BotResponse's stored versions. */
+const collectVersionMediaKeys = (response: BotResponse, target: Set<string>): void => {
+    for (const version of response.getVersions()) {
+        for (const item of version.media ?? []) {
+            if (typeof item.mediaKey === 'string' && item.mediaKey !== '') {
+                target.add(item.mediaKey);
+            }
+        }
+        if (typeof version.fileMediaKey === 'string' && version.fileMediaKey !== '') {
+            target.add(version.fileMediaKey);
+        }
+        const widgetKey = version.widget?.imageMediaKey;
+        if (typeof widgetKey === 'string' && widgetKey !== '') {
+            target.add(widgetKey);
+        }
+    }
+};
+
+/**
+ * Media cache keys referenced by active (non-revoked) `share_links`.
+ * Used by byte-budget LRU eviction so shared pages keep their media intact.
+ */
+export const listProtectedShareMediaKeys = async (): Promise<Set<string>> => {
+    const protectedKeys = new Set<string>();
+    const tables = await sequelize.query<{ name: string }>(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'share_links'",
+        { type: QueryTypes.SELECT }
+    );
+    if (tables.length === 0) return protectedKeys;
+
+    const activeShares = await sequelize.query<{
+        kind: string;
+        chatId: number;
+        firstMessageId: number | null;
+        rootId: number | null;
+    }>(
+        'SELECT kind, chatId, firstMessageId, rootId FROM share_links WHERE revokedAt IS NULL',
+        { type: QueryTypes.SELECT }
+    );
+    if (activeShares.length === 0) return protectedKeys;
+
+    const messageIdsByChat = new Map<number, Set<number>>();
+    const addTarget = (chatId: number, messageId: number): void => {
+        const set = messageIdsByChat.get(chatId);
+        if (set === undefined) messageIdsByChat.set(chatId, new Set([messageId]));
+        else set.add(messageId);
+    };
+
+    for (const share of activeShares) {
+        if (share.kind === 'reply' && share.firstMessageId !== null) {
+            addTarget(share.chatId, share.firstMessageId);
+        } else if (share.kind === 'conversation' && share.rootId !== null) {
+            const treeIds = await listConversationMessageIds(share.chatId, share.rootId);
+            for (const messageId of treeIds) addTarget(share.chatId, messageId);
+        }
+    }
+
+    for (const [chatId, messageIdSet] of messageIdsByChat) {
+        const messageIds = [...messageIdSet];
+        if (messageIds.length === 0) continue;
+
+        const [responses, messageMediaRows, messages] = await Promise.all([
+            BotResponse.findAll({
+                where: { chatId, messageId: { [Op.in]: messageIds } },
+                attributes: ['chatId', 'messageId', 'versions'],
+            }),
+            MessageMedia.findAll({
+                where: { chatId, messageId: { [Op.in]: messageIds } },
+                attributes: ['mediaKey'],
+            }),
+            Message.findAll({
+                where: { chatId, messageId: { [Op.in]: messageIds }, fileUniqueId: { [Op.ne]: null } },
+                attributes: ['fileUniqueId'],
+            }),
+        ]);
+
+        for (const response of responses) collectVersionMediaKeys(response, protectedKeys);
+        for (const row of messageMediaRows) {
+            if (row.mediaKey !== '') protectedKeys.add(row.mediaKey);
+        }
+        for (const message of messages) {
+            if (message.fileUniqueId !== null && message.fileUniqueId !== '') {
+                protectedKeys.add(message.fileUniqueId);
+            }
+        }
+    }
+
+    return protectedKeys;
+};
+
+/**
+ * Oldest on-disk `media_cache` entries eligible for byte-budget LRU eviction,
+ * ordered by `lastUsedAt ASC` while protecting media created/used after
+ * `protectedAfter` and media referenced by active `share_links`.
+ */
+export const listLruBlobEvictionCandidates = async (options: {
+    readonly protectedAfter: Date;
+    readonly excludedKeys?: ReadonlySet<string>;
+    readonly limit: number;
+}): Promise<LruBlobEvictionCandidate[]> => {
+    const excluded = options.excludedKeys ?? new Set<string>();
+    const where: Record<string, unknown> = {
+        blobPath: { [Op.ne]: null },
+        createdAt: { [Op.lt]: options.protectedAfter },
+        lastUsedAt: { [Op.lt]: options.protectedAfter },
+    };
+    if (excluded.size > 0) {
+        where.fileUniqueId = { [Op.notIn]: [...excluded] };
+    }
+    const rows = await MediaCache.findAll({
+        where,
+        attributes: ['fileUniqueId', 'blobPath', 'sizeBytes'],
+        order: [['lastUsedAt', 'ASC']],
+        limit: options.limit,
+    });
+    const candidates: LruBlobEvictionCandidate[] = [];
+    for (const row of rows) {
+        if (row.blobPath === null || row.blobPath === '') continue;
+        candidates.push({
+            fileUniqueId: row.fileUniqueId,
+            blobPath: row.blobPath,
+            sizeBytes: row.sizeBytes ?? 0,
+        });
+    }
+    return candidates;
+};
+
+/** Every non-null `blobPath` currently referenced in `media_cache` (for orphan sweeping). */
+export const listAllActiveBlobPaths = async (): Promise<Set<string>> => {
+    const rows = await MediaCache.findAll({
+        where: { blobPath: { [Op.ne]: null } },
+        attributes: ['blobPath'],
+    });
+    const active = new Set<string>();
+    for (const row of rows) {
+        if (row.blobPath !== null && row.blobPath !== '') {
+            active.add(row.blobPath);
+        }
+    }
+    return active;
+};
 
 export const listStaleCustomEmojiAssetIds = async (cutoff: Date): Promise<string[]> => {
     const rows = await CustomEmojiAsset.findAll({

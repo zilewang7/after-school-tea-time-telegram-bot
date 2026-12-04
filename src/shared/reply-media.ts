@@ -36,9 +36,30 @@ export const MAX_ALBUM_IMAGES = 10;
  */
 export const REPLY_MEDIA_KEY_PREFIX = 'out:sha256:';
 
+/** Key prefix of a delivered reply file (`send_file`) in media_cache */
+export const REPLY_FILE_KEY_PREFIX = 'out:file:sha256:';
+
+/** Key prefix of a rendered widget PNG in media_cache */
+export const REPLY_WIDGET_KEY_PREFIX = 'out:widget:sha256:';
+
+/** Key prefix of a generated image/video (`/pic`, `/vid`) in media_cache */
+export const GENERATED_MEDIA_KEY_PREFIX = 'gen:sha256:';
+
 /** The media_cache key of a delivered picture's bytes */
 export const replyMediaKeyOf = (data: Buffer): string =>
     `${REPLY_MEDIA_KEY_PREFIX}${createHash('sha256').update(data).digest('hex')}`;
+
+/** The media_cache key of a delivered reply file's bytes */
+export const replyFileMediaKeyOf = (data: Buffer): string =>
+    `${REPLY_FILE_KEY_PREFIX}${createHash('sha256').update(data).digest('hex')}`;
+
+/** The media_cache key of a rendered widget PNG's bytes */
+export const replyWidgetMediaKeyOf = (data: Buffer): string =>
+    `${REPLY_WIDGET_KEY_PREFIX}${createHash('sha256').update(data).digest('hex')}`;
+
+/** The media_cache key of a `/pic` or `/vid` generated media asset */
+export const generatedMediaKeyOf = (data: Buffer): string =>
+    `${GENERATED_MEDIA_KEY_PREFIX}${createHash('sha256').update(data).digest('hex')}`;
 
 /** Where one picture of the reply goes: inside the rich body or after it */
 export type ReplyMediaPlacement = 'inline' | 'attachment';

@@ -24,6 +24,7 @@ import {
     type MessageMediaItem,
 } from '../media/media-content.js';
 import { getLinkPreviewParts } from '../../services/luoxu-preview-service.js';
+import { readCachedMediaBytes } from '../../services/media-cache-service.js';
 import { listReactionsForMessages } from '../../db/queries/reaction-queries.js';
 import { plainExcerptOf } from '../views/excerpt.js';
 import { richAnswerSnapshotOf } from '../views/rich-snapshot.js';
@@ -157,18 +158,36 @@ export interface ShareConversationContent {
 
 export type ShareContent = ShareReplyContent | ShareConversationContent;
 
-const widgetOf = (version: ResponseVersion): ShareWidgetContent | null => {
+const widgetOf = async (version: ResponseVersion): Promise<ShareWidgetContent | null> => {
     const widget = version.widget;
     if (widget === undefined) return null;
+    let imageBase64: string | null = null;
+    if (typeof widget.imageMediaKey === 'string' && widget.imageMediaKey !== '') {
+        const bytes = await readCachedMediaBytes(widget.imageMediaKey);
+        if (bytes !== null) imageBase64 = bytes.toString('base64');
+    }
+    if (imageBase64 === null && widget.imageBase64 !== undefined && widget.imageBase64 !== '') {
+        imageBase64 = widget.imageBase64;
+    }
     return {
         html: widget.html,
         caption: widget.caption ?? null,
-        imageBase64: widget.imageBase64 !== undefined && widget.imageBase64 !== '' ? widget.imageBase64 : null,
+        imageBase64,
     };
 };
 
-const hasImageOf = (version: ResponseVersion): boolean =>
-    typeof version.imageBase64 === 'string' && version.imageBase64 !== '';
+const previewImageBase64Of = async (version: ResponseVersion): Promise<string> => {
+    for (const item of version.media ?? []) {
+        if (typeof item.mediaKey !== 'string' || item.mediaKey === '') continue;
+        if (!item.mimeType.startsWith('image/')) continue;
+        const bytes = await readCachedMediaBytes(item.mediaKey);
+        if (bytes !== null) return bytes.toString('base64');
+    }
+    if (typeof version.imageBase64 === 'string' && version.imageBase64 !== '') {
+        return version.imageBase64;
+    }
+    return '';
+};
 
 /** The author name a bot bubble carries on the share pages */
 const BOT_AUTHOR_NAME = 'k-on-bot';
@@ -246,13 +265,13 @@ export const selectVersion = (response: BotResponse, versionId: number | null): 
     return { version: current, number: response.currentVersionIndex + 1 };
 };
 
-const previewSnapshotOfReply = (
+const previewSnapshotOfReply = async (
     chatTitle: string | null,
     version: ResponseVersion,
     widget: ShareWidgetContent | null
-): PreviewSnapshot => {
+): Promise<PreviewSnapshot> => {
     const widgetImageBase64 = widget?.imageBase64 ?? null;
-    const imageBase64 = hasImageOf(version) ? (version.imageBase64 ?? '') : '';
+    const imageBase64 = await previewImageBase64Of(version);
     return {
         chatTitle,
         createdAt: version.createdAt,
@@ -260,7 +279,7 @@ const previewSnapshotOfReply = (
         ...(widget === null ? {} : { widgetHtml: widget.html }),
         ...(widgetImageBase64 === null ? {} : { widgetImageBase64 }),
         ...(imageBase64 === '' ? {} : { imageBase64 }),
-        caption: widget?.caption ?? version.imageCaption ?? null,
+        caption: widget?.caption ?? version.imageCaption ?? version.media?.[0]?.caption ?? null,
     };
 };
 
@@ -277,7 +296,7 @@ export const loadReplyShareContent = async (
     const { version, number } = selected;
     const chat = await findChat(chatId);
     const chatTitle = chat?.title ?? null;
-    const widget = widgetOf(version);
+    const widget = await widgetOf(version);
     const snapshot = richAnswerSnapshotOf(version);
     const reactions = reactionPillsOf(await listReactionsForMessages(chatId, [firstMessageId]));
     return {
@@ -294,7 +313,7 @@ export const loadReplyShareContent = async (
         widget,
         media: versionMediaDescriptorsOf(version),
         reactions,
-        preview: previewSnapshotOfReply(chatTitle, version, widget),
+        preview: await previewSnapshotOfReply(chatTitle, version, widget),
     };
 };
 
@@ -328,12 +347,12 @@ const userBubbleOf = (
     reactions: [...reactions],
 });
 
-const botBubbleOf = (
+const botBubbleOf = async (
     message: ContextMessage,
     response: BotResponse | undefined,
     replyTo: ShareReplyTarget | null,
     reactions: readonly ShareReactionPill[]
-): ShareBotBubble => {
+): Promise<ShareBotBubble> => {
     const version = response?.getCurrentVersion() ?? null;
     const descriptors = version === null ? [] : versionMediaDescriptorsOf(version);
     const snapshot = richAnswerSnapshotOf(version);
@@ -344,7 +363,7 @@ const botBubbleOf = (
         deleted: message.deletedAt !== null,
         text: version !== null && typeof version.text === 'string' ? version.text : (message.text ?? ''),
         ...(snapshot === undefined ? {} : { richAnswerMarkdown: snapshot }),
-        widget: version === null ? null : widgetOf(version),
+        widget: version === null ? null : await widgetOf(version),
         replyTo,
         media: descriptors.map((descriptor, index) => ({
             messageId: message.messageId,
@@ -357,16 +376,16 @@ const botBubbleOf = (
 };
 
 /** The preview snapshot of a conversation: its newest bot reply that has a widget */
-const previewSnapshotOfConversation = (
+const previewSnapshotOfConversation = async (
     chatTitle: string | null,
     ordered: readonly ContextMessage[],
     responses: ReadonlyMap<number, BotResponse>
-): PreviewSnapshot => {
+): Promise<PreviewSnapshot> => {
     for (const message of [...ordered].reverse()) {
         if (!message.fromBotSelf) continue;
         const version = responses.get(message.messageId)?.getCurrentVersion() ?? null;
         if (version === null) continue;
-        const widget = widgetOf(version);
+        const widget = await widgetOf(version);
         if (widget !== null) return previewSnapshotOfReply(chatTitle, version, widget);
     }
     // No widget anywhere: the snapshot is text only, so the page has no image
@@ -409,12 +428,8 @@ export const loadConversationShareContent = async (
     const reactionsByMessageId = groupReactionPillsByMessage(
         await listReactionsForMessages(chatId, ordered.map((message) => message.messageId))
     );
-    return {
-        kind: 'conversation',
-        chatId,
-        chatTitle,
-        rootId,
-        bubbles: ordered.map((message) => {
+    const bubbles = await Promise.all(
+        ordered.map(async (message): Promise<ShareBubble> => {
             const replyTo = replyTargetOf(message, messageById, responseById);
             const reactions = reactionsByMessageId.get(message.messageId) ?? [];
             return message.fromBotSelf
@@ -427,8 +442,15 @@ export const loadConversationShareContent = async (
                     replyTo,
                     reactions
                 );
-        }),
-        preview: previewSnapshotOfConversation(chatTitle, ordered, responseById),
+        })
+    );
+    return {
+        kind: 'conversation',
+        chatId,
+        chatTitle,
+        rootId,
+        bubbles,
+        preview: await previewSnapshotOfConversation(chatTitle, ordered, responseById),
     };
 };
 

@@ -2,6 +2,7 @@ import type { Bot } from "grammy";
 import type { Api } from "grammy";
 import { match } from "ts-pattern";
 import { getBotUserIdNumber, getBotUserName, getBotUserNameRaw } from "../config/bot-identity.js";
+import { mediaBlobMaxBytes } from "../config/media-store-config.js";
 import { getLocalApiRoot } from "../config/runtime.js";
 import { saveMessage, findBotResponseByMessageId, BotResponse, ButtonState } from "../db/index.js";
 import { deleteOrphanReactions } from '../db/queries/reaction-queries.js';
@@ -21,12 +22,16 @@ import {
     deleteStaleMessageChunk,
     deleteStaleWorkspaceFilesByIds,
     deleteTgMessageLinksByUrls,
+    getMediaBlobTotalBytes,
+    listAllActiveBlobPaths,
+    listLruBlobEvictionCandidates,
     listMessagesWithStaleFileBytes,
+    listProtectedShareMediaKeys,
     listStaleBotResponseKeys,
     listStaleCustomEmojiAssetIds,
     listStaleGcsMediaCacheRows,
     listStaleLinkPreviewUrls,
-    listStaleMediaCacheIds,
+    listStaleMediaCacheRows,
     listStaleMessageKeys,
     listStaleMessageLinkIds,
     listStaleSettingsAuditIds,
@@ -35,6 +40,7 @@ import {
     type RetentionMessageKey,
     type StaleMessageDeleteCounts,
 } from '../db/queries/retention-cleanup-queries.js';
+import { deleteBlob, sweepOrphanBlobs } from '../services/media-blob-store.js';
 import {
     getMediaGroupIdTemp,
     setMediaGroupIdTemp,
@@ -1698,7 +1704,7 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
             return;
         }
 
-        // GCS 大文件引用保留 7 天：删 GCS 对象 + 删缓存行（与消息行/媒体字节同周期）
+        // GCS 大文件引用保留 7 天：删 GCS 对象 + 删缓存行 + 同步回收本地磁盘文件（如有）
         const staleGcsRows = await listStaleGcsMediaCacheRows(oneWeekAgo);
         for (const row of staleGcsRows) {
             if (signal?.aborted) {
@@ -1708,8 +1714,12 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
             if (row.fileUri) await deleteGcsObject(row.fileUri);
         }
         await mutateInChunks(
-            staleGcsRows.map((row) => row.fileUniqueId),
-            (chunk) => deleteMediaCacheByIds(chunk),
+            staleGcsRows,
+            async (chunk) => {
+                const deleted = await deleteMediaCacheByIds(chunk.map((row) => row.fileUniqueId));
+                await unlinkBlobPaths(chunk.map((row) => row.blobPath));
+                return deleted;
+            },
             signal
         );
         if (signal?.aborted) {
@@ -1717,13 +1727,31 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
             return;
         }
 
-        // 共享媒体缓存按 LRU 清理：超 7 天未被命中续期的删除
-        const staleMediaCacheIds = await listStaleMediaCacheIds(oneWeekAgo);
+        // 共享媒体缓存按 LRU 清理：超 7 天未被命中续期的先删 DB 行，再异步回收对应磁盘文件
+        const staleMediaCacheRows = await listStaleMediaCacheRows(oneWeekAgo);
         const mediaCacheResult = await mutateInChunks(
-            staleMediaCacheIds,
-            (chunk) => deleteMediaCacheByIds(chunk),
+            staleMediaCacheRows,
+            async (chunk) => {
+                const deleted = await deleteMediaCacheByIds(chunk.map((row) => row.fileUniqueId));
+                await unlinkBlobPaths(chunk.map((row) => row.blobPath));
+                return deleted;
+            },
             signal
         );
+        if (signal?.aborted) {
+            logCleanupAborted(startedAt);
+            return;
+        }
+
+        // 外置磁盘媒体总字节配额 LRU 驱逐（默认 2 GiB，保护最近 24h 与活跃 share_links）
+        const budgetEvictedCount = await evictMediaBlobsOverBudget(signal);
+        if (signal?.aborted) {
+            logCleanupAborted(startedAt);
+            return;
+        }
+
+        // 每 24 小时低频扫描一次磁盘目录，清扫 >1h 无 DB 引用的 .tmp-* 与孤儿 .bin 文件
+        const orphanSweptCount = await maybeSweepOrphanBlobs(signal);
         if (signal?.aborted) {
             logCleanupAborted(startedAt);
             return;
@@ -1797,7 +1825,7 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
 
         const elapsedMs = Date.now() - startedAt;
-        const summary = `Cleared ${messageResult} messages, ${attachmentResult} attachments, ${revisionResult} revisions, ${reactionResult} message reactions, ${orphanReactionResult} orphaned message reactions, ${replyPartResult} reply part rows, ${orphanReplyPartResult} orphaned reply part rows, ${mediaResult} reply media rows, ${messageLinkResult} message links, ${botResponseResult} bot responses before ${oneWeekAgo.toISOString()}; dropped ${exclusionResult} orphaned context exclusions; cleared media bytes of ${mediaClearedCount} messages before ${oneWeekAgo.toISOString()}; deleted ${staleGcsRows.length} GCS refs; evicted ${mediaCacheResult} media cache entries, ${emojiAssetResult} emoji assets, ${linkPreviewResult} link previews, ${tgLinkResult} tg message link snapshots, ${workspaceResult} workspace files; cleared ${settingsAuditResult} settings audit rows before ${oneYearAgo.toISOString()} (${elapsedMs}ms)`;
+        const summary = `Cleared ${messageResult} messages, ${attachmentResult} attachments, ${revisionResult} revisions, ${reactionResult} message reactions, ${orphanReactionResult} orphaned message reactions, ${replyPartResult} reply part rows, ${orphanReplyPartResult} orphaned reply part rows, ${mediaResult} reply media rows, ${messageLinkResult} message links, ${botResponseResult} bot responses before ${oneWeekAgo.toISOString()}; dropped ${exclusionResult} orphaned context exclusions; cleared media bytes of ${mediaClearedCount} messages before ${oneWeekAgo.toISOString()}; deleted ${staleGcsRows.length} GCS refs; evicted ${mediaCacheResult} media cache entries (${budgetEvictedCount} over byte budget, ${orphanSweptCount} orphan blobs swept), ${emojiAssetResult} emoji assets, ${linkPreviewResult} link previews, ${tgLinkResult} tg message link snapshots, ${workspaceResult} workspace files; cleared ${settingsAuditResult} settings audit rows before ${oneYearAgo.toISOString()} (${elapsedMs}ms)`;
         recordCleanupRun(summary, elapsedMs);
         if (elapsedMs > CLEANUP_SLOW_MS) {
             console.warn(`[autoClear] slow cleanup — ${summary}`);
@@ -1806,6 +1834,86 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
     } catch (error) {
         console.error('Error during message cleanup:', error);
+    }
+};
+
+const BLOB_RECENT_PROTECTION_MS = 24 * 60 * 60 * 1000;
+const ORPHAN_SWEEP_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+let lastOrphanSweepAtMs = 0;
+
+/** Reset the 24h orphan-sweep throttle clock (tests only). */
+export const resetOrphanBlobSweepClockForTests = (): void => {
+    lastOrphanSweepAtMs = 0;
+};
+
+/** Best-effort unlink of on-disk blobs after their `media_cache` rows are deleted. */
+const unlinkBlobPaths = async (blobPaths: readonly (string | null)[]): Promise<void> => {
+    for (const relPath of blobPaths) {
+        if (relPath === null || relPath === '') continue;
+        try {
+            await deleteBlob(relPath);
+        } catch (error) {
+            console.warn(`[autoClear] failed to unlink media blob ${relPath}:`, error);
+        }
+    }
+};
+
+/**
+ * Enforce the total disk byte budget for externalized `media_cache` blobs.
+ * Protects entries created or used within the last 24h and entries referenced
+ * by active (non-revoked) `share_links`. Deletes DB rows before unlinking disk files.
+ */
+export const evictMediaBlobsOverBudget = async (signal?: AbortSignal): Promise<number> => {
+    const budgetBytes = mediaBlobMaxBytes();
+    let totalBytes = await getMediaBlobTotalBytes();
+    if (totalBytes <= budgetBytes) return 0;
+
+    const protectedAfter = new Date(Date.now() - BLOB_RECENT_PROTECTION_MS);
+    const protectedKeys = await listProtectedShareMediaKeys();
+    let evictedCount = 0;
+
+    while (totalBytes > budgetBytes) {
+        if (signal?.aborted) break;
+        const candidates = await listLruBlobEvictionCandidates({
+            protectedAfter,
+            excludedKeys: protectedKeys,
+            limit: CLEANUP_BATCH_SIZE,
+        });
+        if (candidates.length === 0) break;
+
+        const chosen: typeof candidates = [];
+        let plannedReclaim = 0;
+        for (const candidate of candidates) {
+            chosen.push(candidate);
+            plannedReclaim += candidate.sizeBytes;
+            if (totalBytes - plannedReclaim <= budgetBytes) break;
+        }
+
+        const deleted = await deleteMediaCacheByIds(chosen.map((row) => row.fileUniqueId));
+        await unlinkBlobPaths(chosen.map((row) => row.blobPath));
+        evictedCount += deleted;
+        totalBytes = Math.max(0, totalBytes - plannedReclaim);
+        if (deleted === 0) break;
+        await new Promise((resolve) => setImmediate(resolve));
+    }
+
+    return evictedCount;
+};
+
+const maybeSweepOrphanBlobs = async (signal?: AbortSignal): Promise<number> => {
+    const nowMs = Date.now();
+    if (nowMs - lastOrphanSweepAtMs < ORPHAN_SWEEP_INTERVAL_MS) return 0;
+    if (signal?.aborted) return 0;
+    try {
+        const activePaths = await listAllActiveBlobPaths();
+        if (signal?.aborted) return 0;
+        const result = await sweepOrphanBlobs(activePaths);
+        lastOrphanSweepAtMs = nowMs;
+        return result.removedBlobs + result.removedTemps;
+    } catch (error) {
+        console.warn('[autoClear] orphan blob sweep failed:', error);
+        return 0;
     }
 };
 

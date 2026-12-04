@@ -9,7 +9,7 @@
  */
 import { Readable } from 'node:stream';
 import type { Context } from 'hono';
-import { MediaCache, getMessage, type BotResponse, type ResponseVersion } from '../../db/index.js';
+import { getMessage, type BotResponse, type ResponseVersion, type StoredFile } from '../../db/index.js';
 import {
     listLinkPreviewMediaItemsByUrls,
     listMediaCacheMetadataByKeys,
@@ -23,6 +23,11 @@ import { listMessageMedia } from '../../db/queries/message-media-queries.js';
 import { sniffMediaMime } from '../../ai/image-generation/image-mime.js';
 import { getGcsObjectSize, openGcsReadStream } from '../../services/gcs-service.js';
 import { extractFirstUrl } from '../../services/luoxu-preview-service.js';
+import {
+    getCachedMediaMetadata,
+    openCachedMediaStream,
+    readCachedMediaBytes,
+} from '../../services/media-cache-service.js';
 import { base64ByteLength } from '../views/byte-size.js';
 import type { PanelEnv } from '../context.js';
 
@@ -50,9 +55,13 @@ export interface MediaDescriptor {
     id?: string | null;
 }
 
-/** A descriptor plus the bytes (inline) or the object (GCS) they live in */
+/** A descriptor plus the bytes (inline), local disk blob, or GCS object they live in */
 export interface ResolvedMedia extends MediaDescriptor {
     inlineData: Buffer | null;
+    /** Relative path in MediaBlobStore when backed by a local disk file */
+    blobPath?: string | null;
+    /** MediaCache key for disk streaming via openCachedMediaStream */
+    cacheKey?: string | null;
     gsUri: string | null;
 }
 
@@ -138,12 +147,22 @@ export const versionMediaDescriptorOf = (version: ResponseVersion): MediaDescrip
         };
     }
     const file = version.file;
+    const fileMediaKey = version.fileMediaKey;
     const fileBase64 = version.fileBase64;
-    if (file !== undefined && typeof fileBase64 === 'string' && fileBase64 !== '') {
+    if (
+        file !== undefined &&
+        ((typeof fileMediaKey === 'string' && fileMediaKey !== '') ||
+            (typeof fileBase64 === 'string' && fileBase64 !== ''))
+    ) {
         return {
             kind: 'file',
             mimeType: file.mimeType,
-            sizeBytes: file.sizeBytes > 0 ? file.sizeBytes : base64ByteLength(fileBase64),
+            sizeBytes:
+                file.sizeBytes > 0
+                    ? file.sizeBytes
+                    : typeof fileBase64 === 'string' && fileBase64 !== ''
+                      ? base64ByteLength(fileBase64)
+                      : null,
             fileName: file.name,
         };
     }
@@ -153,17 +172,17 @@ export const versionMediaDescriptorOf = (version: ResponseVersion): MediaDescrip
 /**
  * The media a stored bot version carries, in delivery order (v5 unified media).
  *
- * A version with a `media[]` list shows every picture it delivered — inline
- * ones in body order, then the album / single attachment messages. Older
- * versions have no list and keep showing their one image / sticker / file slot.
+ * A version with a `media[]` list shows every picture (or externalized sticker)
+ * it delivered — inline ones in body order, then the album / single attachment
+ * messages. Older versions have no list and keep showing their one image /
+ * sticker / file slot.
  */
 export const versionMediaDescriptorsOf = (version: ResponseVersion): MediaDescriptor[] => {
     const media = version.media;
     if (Array.isArray(media) && media.length > 0) {
+        const isSticker = version.sticker !== undefined;
         return media.map((item) => ({
-            // Every stored reply picture is a still photo; a sticker / file never
-            // enters `media[]` (it rides the legacy single slot instead)
-            kind: kindOf(item.mimeType, false),
+            kind: kindOf(item.mimeType, isSticker),
             mimeType: item.mimeType,
             sizeBytes: item.sizeBytes,
             fileName: null,
@@ -177,25 +196,90 @@ export const versionMediaDescriptorsOf = (version: ResponseVersion): MediaDescri
 };
 
 /**
- * The bytes / object of one reply picture: its content-addressed media_cache
- * entry, which delivers as an inline BLOB or as a >20 MB gs:// reference.
+ * Resolve one `media_cache` key through the unified service facade with
+ * priority `blobPath` (streamed from disk) -> `data` (legacy BLOB) -> `fileUri` (GCS).
+ */
+const resolveMediaCacheEntry = async (
+    mediaKey: string,
+    buildDescriptor: (mime: string) => MediaDescriptor,
+    fallbackSizeBytes: number | null = null
+): Promise<ResolvedMedia | null> => {
+    const meta = await getCachedMediaMetadata(mediaKey);
+    if (meta === null) return null;
+    const descriptor = buildDescriptor(meta.mime);
+
+    if (meta.blobAvailable && meta.blobPath !== null) {
+        return {
+            ...descriptor,
+            sizeBytes: meta.sizeBytes ?? fallbackSizeBytes,
+            inlineData: null,
+            blobPath: meta.blobPath,
+            cacheKey: mediaKey,
+            gsUri: null,
+        };
+    }
+
+    const inlineBytes = await readCachedMediaBytes(mediaKey);
+    if (inlineBytes !== null) {
+        return {
+            ...descriptor,
+            sizeBytes: meta.sizeBytes ?? inlineBytes.length ?? fallbackSizeBytes,
+            inlineData: inlineBytes,
+            blobPath: null,
+            cacheKey: mediaKey,
+            gsUri: null,
+        };
+    }
+
+    if (meta.fileUri !== null) {
+        return {
+            ...descriptor,
+            sizeBytes: meta.sizeBytes ?? (await getGcsObjectSize(meta.fileUri)) ?? fallbackSizeBytes,
+            inlineData: null,
+            blobPath: null,
+            cacheKey: mediaKey,
+            gsUri: meta.fileUri,
+        };
+    }
+
+    return null;
+};
+
+/**
+ * The bytes / object of one reply picture (or externalized sticker): its
+ * content-addressed media_cache entry, served from disk blob, inline BLOB, or GCS.
  */
 const cachedReplyMediaOf = async (
     mediaKey: string,
-    sizeBytes: number
-): Promise<ResolvedMedia | null> => {
-    const cached = await MediaCache.findByPk(mediaKey);
-    if (cached === null) return null;
-    const descriptor: MediaDescriptor = {
-        kind: kindOf(cached.mime, false),
-        mimeType: cached.mime,
-        sizeBytes: cached.sizeBytes ?? sizeBytes,
-        fileName: null,
-    };
-    if (cached.data !== null) return { ...descriptor, inlineData: cached.data, gsUri: null };
-    if (cached.fileUri !== null) return { ...descriptor, inlineData: null, gsUri: cached.fileUri };
-    return null;
-};
+    sizeBytes: number,
+    animatedSticker = false
+): Promise<ResolvedMedia | null> =>
+    resolveMediaCacheEntry(
+        mediaKey,
+        (mime) => ({
+            kind: kindOf(mime, animatedSticker),
+            mimeType: mime,
+            sizeBytes,
+            fileName: null,
+        }),
+        sizeBytes
+    );
+
+/** The bytes / object of an externalized `send_file` attachment in media_cache. */
+const cachedReplyFileOf = async (
+    mediaKey: string,
+    file: StoredFile
+): Promise<ResolvedMedia | null> =>
+    resolveMediaCacheEntry(
+        mediaKey,
+        () => ({
+            kind: 'file',
+            mimeType: file.mimeType,
+            sizeBytes: file.sizeBytes > 0 ? file.sizeBytes : null,
+            fileName: file.name,
+        }),
+        file.sizeBytes > 0 ? file.sizeBytes : null
+    );
 
 const chooseVersion = (response: BotResponse | null, versionId: number | null): ResponseVersion | null => {
     if (response === null) return null;
@@ -223,7 +307,11 @@ export const resolveVersionMedia = async (
         const item = media[mediaIndex];
         if (item === undefined) return null;
         if (item.mediaKey !== undefined && item.mediaKey !== '') {
-            const resolved = await cachedReplyMediaOf(item.mediaKey, item.sizeBytes);
+            const resolved = await cachedReplyMediaOf(
+                item.mediaKey,
+                item.sizeBytes,
+                version.sticker !== undefined
+            );
             if (resolved !== null) return resolved;
         }
         // The cache may have lost this picture while the version still keeps its
@@ -240,11 +328,17 @@ export const resolveVersionMedia = async (
         return { ...descriptor, inlineData, gsUri: null };
     }
     const file = version.file;
-    const fileBase64 = version.fileBase64;
-    if (file !== undefined && typeof fileBase64 === 'string' && fileBase64 !== '') {
-        const descriptor = versionMediaDescriptorOf(version);
-        if (descriptor === null) return null;
-        return { ...descriptor, inlineData: Buffer.from(fileBase64, 'base64'), gsUri: null };
+    if (file !== undefined) {
+        if (typeof version.fileMediaKey === 'string' && version.fileMediaKey !== '') {
+            const resolved = await cachedReplyFileOf(version.fileMediaKey, file);
+            if (resolved !== null) return resolved;
+        }
+        const fileBase64 = version.fileBase64;
+        if (typeof fileBase64 === 'string' && fileBase64 !== '') {
+            const descriptor = versionMediaDescriptorOf(version);
+            if (descriptor === null) return null;
+            return { ...descriptor, inlineData: Buffer.from(fileBase64, 'base64'), gsUri: null };
+        }
     }
     return null;
 };
@@ -278,22 +372,11 @@ export const resolveMessageMedia = async (
 
     const fileUniqueId = message.fileUniqueId;
     if (fileUniqueId !== null) {
-        const cached = await MediaCache.findByPk(fileUniqueId);
-        if (cached !== null) {
-            const descriptor = descriptorOf(cached.mime, message.mediaHint);
-            const sizeBytes = cached.sizeBytes ?? cached.data?.length ?? null;
-            if (cached.data !== null) {
-                return { ...descriptor, sizeBytes, inlineData: cached.data, gsUri: null };
-            }
-            if (cached.fileUri !== null) {
-                return {
-                    ...descriptor,
-                    sizeBytes: sizeBytes ?? (await getGcsObjectSize(cached.fileUri)),
-                    inlineData: null,
-                    gsUri: cached.fileUri,
-                };
-            }
-        }
+        const resolved = await resolveMediaCacheEntry(
+            fileUniqueId,
+            (mime) => descriptorOf(mime, message.mediaHint)
+        );
+        if (resolved !== null) return resolved;
     }
 
     const legacyBytes = message.file;
@@ -491,15 +574,8 @@ export const loadLinkPreviewMediaDescriptors = async (
 };
 
 /** The bytes behind one preview media key, for the signed `/m/…` route */
-export const resolveCachedMediaByKey = async (mediaKey: string): Promise<ResolvedMedia | null> => {
-    const cached = await MediaCache.findByPk(mediaKey);
-    if (cached === null) return null;
-    const descriptor = descriptorOf(cached.mime, null);
-    const sizeBytes = cached.sizeBytes ?? cached.data?.length ?? null;
-    if (cached.data !== null) return { ...descriptor, sizeBytes, inlineData: cached.data, gsUri: null };
-    if (cached.fileUri !== null) return { ...descriptor, sizeBytes, inlineData: null, gsUri: cached.fileUri };
-    return null;
-};
+export const resolveCachedMediaByKey = async (mediaKey: string): Promise<ResolvedMedia | null> =>
+    resolveMediaCacheEntry(mediaKey, (mime) => descriptorOf(mime, null));
 
 /** `bytes` for one possible HTTP range of a resource of known size */
 type ParsedRange =
@@ -586,6 +662,18 @@ export const serveMedia = async (context: Context<PanelEnv>, media: ResolvedMedi
         const body = range === null ? media.inlineData : media.inlineData.subarray(range.start, range.end + 1);
         if (range !== null && totalSize !== null) rangeHeaders(headers, range.start, range.end, totalSize);
         return new Response(new Uint8Array(body), { status: range === null ? 200 : 206, headers });
+    }
+
+    if (
+        media.blobPath !== undefined &&
+        media.blobPath !== null &&
+        media.cacheKey !== undefined &&
+        media.cacheKey !== null
+    ) {
+        const opened = await openCachedMediaStream(media.cacheKey, range ?? undefined);
+        if (opened === null) return new Response(null, { status: 404, headers: { 'Cache-Control': 'no-store' } });
+        if (range !== null && totalSize !== null) rangeHeaders(headers, range.start, range.end, totalSize);
+        return new Response(webStreamOf(opened.stream), { status: range === null ? 200 : 206, headers });
     }
 
     if (media.gsUri !== null) {
