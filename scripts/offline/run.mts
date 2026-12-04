@@ -2713,8 +2713,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                     workflowName: 'Z-Image Turbo 文生图',
                 });
                 expect(
-                    editedTexts.some((text) => text.includes('CUDA out of memory')),
-                    `a failed job reports why (got ${JSON.stringify(editedTexts)})`
+                    editedTexts.some((text) => text === '生成失败：生成服务返回异常，请稍后重试'),
+                    `a failed job reports a sanitized Chinese failure (got ${JSON.stringify(editedTexts)})`
                 );
             } finally {
                 comfyStub.reset();

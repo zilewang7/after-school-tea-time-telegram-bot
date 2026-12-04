@@ -11,6 +11,7 @@
  * any earlier would find nothing.
  */
 import type { Context } from 'grammy';
+import { formatErrorForUser } from '../../shared/errors.js';
 import { to } from '../../shared/result.js';
 import {
     isComfyConfigured,
@@ -137,6 +138,6 @@ export const handlePicCommand = async (ctx: Context): Promise<void> => {
     const [error] = await to(startRun(ctx, parsed.spec));
     if (error) {
         console.error('[pic] unhandled failure:', error);
-        await replyWith(ctx, `生图失败：${error.message}`);
+        await replyWith(ctx, `生图失败：${formatErrorForUser(error)}`);
     }
 };

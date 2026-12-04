@@ -41,6 +41,7 @@ const stream = await import('../../src/panel/thinking/thinking-stream.js');
 const store = await import('../../src/panel/thinking/thinking-store.js');
 const routes = await import('../../src/panel/thinking/thinking-routes.js');
 const page = await import('../../src/panel/thinking/thinking-page.js');
+const { buildReplyDetailView } = await import('../../src/panel/views/reply-view.js');
 const { createPanelApp } = await import('../../src/panel/app.js');
 
 type MembershipLookup = import('../../src/panel/access/membership.js').MembershipLookup;
@@ -431,18 +432,57 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const emptyPage = await (await app.request(`/t/${emptyRef.token}`)).text();
             expect(emptyPage.includes('没有可查看的思考过程'), 'the page says there is no thinking');
 
-            // (e) the version's error line reaches the page and the API
+            // (e) the version's error line reaches the public page and API sanitized,
+            // while the internal Mini App reply view keeps raw errorMessage for owner troubleshooting
             const failedReply = takeMessageId();
+            const rawTimeoutError = 'Request timed out while reading upstream stream';
             await makeReply(GROUP, failedReply, [
-                versionOf(1, { model: MODEL, thinkingText: '思考到一半', errorMessage: '请求超时' }),
+                versionOf(1, { model: MODEL, thinkingText: '思考到一半', errorMessage: rawTimeoutError }),
             ]);
             const failedRef = requireRef(
                 await service.beginThinkingLink({ chatId: GROUP, firstMessageId: failedReply, versionId: 1, model: MODEL })
             );
             const failed = await jsonOf(await app.request(`/api/public/thinking/${failedRef.token}`));
-            expect(failed.status === 'done' && failed.errorMessage === '请求超时', 'the version error is reported');
+            expect(
+                failed.status === 'done' && failed.errorMessage === '请求超时，请稍后重试',
+                `the public API sanitizes the timeout error (got ${JSON.stringify(failed.errorMessage)})`
+            );
             const failedPage = await (await app.request(`/t/${failedRef.token}`)).text();
-            expect(failedPage.includes('⚠') && failedPage.includes('请求超时'), 'the page shows the error line');
+            expect(
+                failedPage.includes('⚠') &&
+                    failedPage.includes('请求超时，请稍后重试') &&
+                    !failedPage.includes(rawTimeoutError),
+                'the public page shows the sanitized Chinese error line and hides raw English'
+            );
+
+            // (f) unconfigured platform & upstream errors never leak env-var names or stack details on /t/:token
+            const leakedReply = takeMessageId();
+            const rawPlatformError =
+                'Platform "openai" is not configured (missing OPENAI_API_KEY): Missing credentials';
+            await makeReply(GROUP, leakedReply, [
+                versionOf(1, { model: MODEL, thinkingText: '准备调用', errorMessage: rawPlatformError }),
+            ]);
+            const leakedRef = requireRef(
+                await service.beginThinkingLink({ chatId: GROUP, firstMessageId: leakedReply, versionId: 1, model: MODEL })
+            );
+            const leakedJson = await jsonOf(await app.request(`/api/public/thinking/${leakedRef.token}`));
+            expect(
+                leakedJson.errorMessage === '当前模型平台暂未配置，请联系管理员或切换其他模型',
+                `the public API masks env-var config errors (got ${JSON.stringify(leakedJson.errorMessage)})`
+            );
+            const leakedPage = await (await app.request(`/t/${leakedRef.token}`)).text();
+            expect(
+                leakedPage.includes('当前模型平台暂未配置，请联系管理员或切换其他模型') &&
+                    !leakedPage.includes('OPENAI_API_KEY'),
+                'the public /t/:token page never leaks OPENAI_API_KEY'
+            );
+            const storedLeaked = await db.getBotResponse(GROUP, leakedReply);
+            if (storedLeaked === null) throw new Error('expected stored BotResponse');
+            const ownerView = await buildReplyDetailView(storedLeaked, 'member');
+            expect(
+                ownerView.versions[0]?.errorMessage === rawPlatformError,
+                `internal Mini App reply-view keeps raw errorMessage for owner (got ${JSON.stringify(ownerView.versions[0]?.errorMessage)})`
+            );
         },
     },
     {

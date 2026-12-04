@@ -6,7 +6,7 @@
  * its text is all there is.
  */
 import { match, P } from 'ts-pattern';
-import { AppError } from './errors.js';
+import { AppError } from './app-error.js';
 import { isJsonObject } from './json-object.js';
 
 export type ErrorKind =
@@ -90,7 +90,12 @@ const errorFactsOf = (error: unknown): ErrorFacts => {
         appCode: error instanceof AppError ? error.code ?? null : null,
         code: stringField(error, 'code') ?? stringField(cause, 'code'),
         name: error instanceof Error ? error.name : '',
-        message: error instanceof Error ? error.message : typeof error === 'string' ? error : '',
+        message:
+            error instanceof Error
+                ? error.message
+                : typeof error === 'string'
+                  ? error
+                  : (stringField(error, 'message') ?? ''),
     };
 };
 

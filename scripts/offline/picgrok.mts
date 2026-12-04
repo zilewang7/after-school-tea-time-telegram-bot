@@ -372,12 +372,12 @@ results.push(
 
         expect(callsOf(telegram, 'sendPhoto').length === 0, 'no picture is sent');
         const errorEdits = callsOf(telegram, 'editMessageText').filter((call) =>
-            textOf(call).includes('生成图片失败')
+            textOf(call).includes('AI 服务暂时不可用，请稍后重试')
         );
-        expect(errorEdits.length >= 1, `a readable error edit (got ${errorEdits.length})`);
+        expect(errorEdits.length >= 1, `a sanitized upstream error edit (got ${errorEdits.length})`);
         expect(
-            textOf(errorEdits.at(-1)).includes('offline upstream exploded'),
-            `the upstream reason is readable (got ${JSON.stringify(textOf(errorEdits.at(-1)))})`
+            !textOf(errorEdits.at(-1)).includes('offline upstream exploded'),
+            `the raw upstream error never leaks to Telegram (got ${JSON.stringify(textOf(errorEdits.at(-1)))})`
         );
         const keyboard = json(fieldsOf(errorEdits.at(-1)?.payload.reply_markup));
         expect(keyboard.includes('resp:retry'), `the retry button rides the error (got ${keyboard})`);
@@ -390,8 +390,8 @@ results.push(
         expect(
             version !== undefined &&
                 typeof version.errorMessage === 'string' &&
-                version.errorMessage.includes('生成图片失败'),
-            `the failed version keeps the error (got ${json(version?.errorMessage)})`
+                version.errorMessage.includes('offline upstream exploded'),
+            `the failed version keeps the raw error for troubleshooting (got ${json(version?.errorMessage)})`
         );
         expect(response.getMetadata().commandType === 'picgrok', 'the metadata still names the command');
         const [metric] = await findReplyMetricsByReply(chatId, response.messageId);
@@ -454,7 +454,7 @@ results.push(
         const response = await BotResponse.findOne({ where: { chatId, userMessageId } });
         if (response === null) throw new Error('the stopped reply was not stored');
         const lastEdit = textOf(callsOf(telegram, 'editMessageText').at(-1));
-        expect(lastEdit.includes('[stopped]'), `the stop terminal state (got ${JSON.stringify(lastEdit)})`);
+        expect(lastEdit.includes('（已停止）'), `the stop terminal state (got ${JSON.stringify(lastEdit)})`);
         expect(callsOf(telegram, 'sendPhoto').length === 0, 'no picture');
         const [metric] = await findReplyMetricsByReply(chatId, response.messageId);
         expect(metric !== undefined && metric.outcome === 'stopped', `the metrics row says stopped (got ${json(metric)})`);
@@ -489,8 +489,9 @@ results.push(
         const response = await BotResponse.findOne({ where: { chatId, userMessageId } });
         if (response === null) throw new Error('the routed reply vanished');
 
+        const { INITIAL_STREAM_STATUS } = await import('../../src/shared/reply-copy.js');
         expect(
-            callsOf(telegram, 'sendMessage').some((call) => textOf(call) === '✽ Thinking...'),
+            callsOf(telegram, 'sendMessage').some((call) => textOf(call) === INITIAL_STREAM_STATUS),
             'the reply pipeline owns the placeholder'
         );
         expect(
@@ -570,8 +571,10 @@ results.push(
             `the failed retry keeps its error (got ${json(failed?.errorMessage)})`
         );
         expect(callsOf(telegram, 'sendPhoto').length === 0, 'no picture on the failed retry');
-        const errorEdit = callsOf(telegram, 'editMessageText').filter((call) => textOf(call).includes('生成图片失败'));
-        expect(errorEdit.length >= 1, 'a readable error edit');
+        const errorEdit = callsOf(telegram, 'editMessageText').filter((call) =>
+            textOf(call).includes('AI 服务暂时不可用，请稍后重试')
+        );
+        expect(errorEdit.length >= 1, 'a sanitized error edit');
         expect(
             json(fieldsOf(errorEdit.at(-1)?.payload.reply_markup)).includes('resp:retry'),
             'the retry button is offered again'

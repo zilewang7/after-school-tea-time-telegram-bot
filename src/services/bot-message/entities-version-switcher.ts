@@ -10,6 +10,7 @@ import { sniffMediaMime } from '../../ai/image-generation/image-mime.js';
 import type { StoredWidget } from '../../db/botResponseDTO.js';
 import { ButtonState, getBotResponse } from '../../db/index.js';
 import { miniAppShortName } from '../../shared/public-url.js';
+import { EMPTY_RESPONSE_TEXT } from '../../shared/reply-copy.js';
 import { isErr, to, type Result } from '../../shared/result.js';
 import { showsResumableVersion } from '../../state.js';
 import { toApiEntities } from '../../telegram/api-entities.js';
@@ -135,7 +136,7 @@ export const switchVersion = async (
         newVersion.sticker === undefined &&
         newVersion.widget === undefined
     ) {
-        content = plainText('[Empty response]');
+        content = plainText(EMPTY_RESPONSE_TEXT);
     }
 
     const imageBuffer = newVersion.imageBase64 ? Buffer.from(newVersion.imageBase64, 'base64') : null;
@@ -429,7 +430,7 @@ export const switchVersion = async (
             }
         } else {
             // Old was image-only → new has text: send text message
-            const firstText: FinalMessageChunk = content.text ? content : plainText('[Empty response]');
+            const firstText: FinalMessageChunk = content.text ? content : plainText(EMPTY_RESPONSE_TEXT);
             const [sendErr, sentMsg] = await to(
                 ctx.api.sendMessage(chatId, firstText.text, {
                     entities: toApiEntities(firstText.entities),
@@ -558,7 +559,7 @@ export const switchVersion = async (
             const editor = createMessageEditor(ctx.api, chatId, oldFirstMsgId);
             const delivered = await editMessage(
                 editor,
-                content.text ? content : plainText('[Empty response]'),
+                content.text ? content : plainText(EMPTY_RESPONSE_TEXT),
                 hasMedia ? undefined : versionButtons
             );
             const chunkPart = contentChunkParts[0];

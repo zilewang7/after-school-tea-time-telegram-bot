@@ -9,12 +9,12 @@ export const registerReactCommand = (bot: Bot) => {
         const chatId = ctx.message?.chat.id;
 
         if (!firstEmoji) {
-            ctx.reply("No emoji found");
+            ctx.reply("请提供要回应的表情符号");
             return;
         }
 
         if (!replyId || !chatId) {
-            ctx.reply("No reply found");
+            ctx.reply("请回复一条消息后再使用此命令");
             return;
         }
 

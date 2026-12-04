@@ -22,6 +22,7 @@
 import { renderMarkdown, toRichHtml, toRichMarkdown } from 'telegram-md-entities';
 import type { RenderedMessage } from 'telegram-md-entities';
 import type { AgentStats, GroundingData } from '../../ai/types.js';
+import { STOPPED_RESPONSE_TEXT } from '../../shared/reply-copy.js';
 import { contextTextLinker, linkifyContextNumbers, type ContextLinkResolver } from './context-links.js';
 import { plainText } from './entity-text.js';
 import { withCitations } from './final-message-builder.js';
@@ -200,7 +201,7 @@ const bodyBlockMessages = (
         (section): section is RenderedMessage => section !== null
     );
     return [
-        ...(input.wasStoppedByUser ? [plainText('[stopped]')] : []),
+        ...(input.wasStoppedByUser ? [plainText(STOPPED_RESPONSE_TEXT)] : []),
         ...toolSections.map((section) => linkify(section)),
         ...(inlineFooter ? [linkify(footer)] : []),
     ];

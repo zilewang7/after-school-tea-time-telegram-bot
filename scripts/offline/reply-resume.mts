@@ -72,7 +72,7 @@ const expectStoppedThenContinued = async (reply: AskedReply, label: string): Pro
     vertex.reset([answer('第二轮重新回答。')]);
     const thrown = await bench.continueReply(reply);
     expect(thrown === null, `${label}: the click went through (got ${String(thrown)})`);
-    expect(bench.toasts().includes('继续中...'), `${label}: answered 继续中... (got ${json(bench.toasts())})`);
+    expect(bench.toasts().includes('继续中…'), `${label}: answered 继续中… (got ${json(bench.toasts())})`);
     expect(deletedMessages().includes(fileMessageId ?? -1), `${label}: the stopped version's file message is deleted (got ${json(deletedMessages())})`);
     expect(sentDocuments().length === 1, `${label}: the new version delivers the file once (got ${sentDocuments().length})`);
     const resumed = await bench.latestVersion(reply);
@@ -287,8 +287,9 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 const failed = await bench.latestVersion(reply);
                 expect(failed.thinkingLinkToken === undefined && failed.messageIds.length >= 3, `the failed version took several messages (got ${failed.messageIds.length})`);
 
+                const { CONTINUATION_PLACEHOLDER } = await import('../../src/shared/reply-copy.js');
                 const continuationsSent = (): number =>
-                    telegram.callsOf('sendMessage').filter((call) => call.payload.text === 'continued').length;
+                    telegram.callsOf('sendMessage').filter((call) => call.payload.text === CONTINUATION_PLACEHOLDER).length;
                 let continuationsBeforeRequest = -1;
                 vertex.reset([
                     roundOf({ label: 'r2', text: ['第二轮的话。'] }, () => {
@@ -323,9 +324,10 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 });
                 const failed = await bench.latestVersion(reply);
 
+                const { CONTINUATION_PLACEHOLDER } = await import('../../src/shared/reply-copy.js');
                 // Telegram refuses every continuation message of the replay
                 for (let index = 0; index < 20; index += 1) {
-                    bench.hooks.push({ method: 'sendMessage', when: (payload) => payload.text === 'continued', fail: true });
+                    bench.hooks.push({ method: 'sendMessage', when: (payload) => payload.text === CONTINUATION_PLACEHOLDER, fail: true });
                 }
                 vertex.reset([answer('没有被问到的一轮。')]);
                 telegram.reset();
@@ -628,9 +630,10 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 const failed = await bench.latestVersion(reply);
                 const held = gate();
                 const caught = gate();
+                const { CONTINUATION_PLACEHOLDER } = await import('../../src/shared/reply-copy.js');
                 bench.hooks.push({
                     method: 'sendMessage',
-                    when: (payload) => payload.text === 'continued',
+                    when: (payload) => payload.text === CONTINUATION_PLACEHOLDER,
                     onCaught: () => caught.open(),
                     holdUntil: held.opened,
                 });
@@ -640,7 +643,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 await caught.opened;
                 // The replay is held at its first continuation message: stop now
                 await bench.stopReply(reply);
-                expect(bench.toasts().includes('停止中...'), `the stop is taken (got ${json(bench.toasts())})`);
+                expect(bench.toasts().includes('停止中…'), `the stop is taken (got ${json(bench.toasts())})`);
                 await waitUntil(
                     'the stop to reach the resumed session',
                     () => getActiveSession(reply.chatId, reply.firstMessageId)?.streamController.isAborted() === true

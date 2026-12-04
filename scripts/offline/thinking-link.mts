@@ -325,9 +325,10 @@ results.push(
             'the continuation is a new message'
         );
 
+        const { CONTINUATION_PLACEHOLDER } = await import('../../src/shared/reply-copy.js');
         const sendMessages = telegram.callsOf('sendMessage');
         expect(
-            sendMessages.some((call) => payloadText(call.payload) === 'continued'),
+            sendMessages.some((call) => payloadText(call.payload) === CONTINUATION_PLACEHOLDER),
             'the continuation was opened with the processing placeholder'
         );
 
@@ -767,8 +768,9 @@ results.push(
             linkPreviewOf(finalLink ?? {}).url === link?.fastPageUrl,
             'with its preview card'
         );
+        const { CONTINUATION_PLACEHOLDER } = await import('../../src/shared/reply-copy.js');
         expect(
-            !started.telegram.callsOf('sendMessage').some((call) => payloadText(call.payload) === 'continued'),
+            !started.telegram.callsOf('sendMessage').some((call) => payloadText(call.payload) === CONTINUATION_PLACEHOLDER),
             'no continuation was opened for an answer that never started'
         );
 
@@ -806,8 +808,9 @@ results.push(
             linkPreviewOf(finalLink ?? {}).url === link?.fastPageUrl,
             'with its preview card'
         );
+        const { CONTINUATION_PLACEHOLDER } = await import('../../src/shared/reply-copy.js');
         expect(
-            !started.telegram.callsOf('sendMessage').some((call) => payloadText(call.payload) === 'continued'),
+            !started.telegram.callsOf('sendMessage').some((call) => payloadText(call.payload) === CONTINUATION_PLACEHOLDER),
             'no continuation message was opened'
         );
 
@@ -837,11 +840,11 @@ results.push(
         const link = started.chatContext.session.thinkingLink;
         expect(link !== undefined && link.emitted === false, 'the long thinking is in link mode');
         expect(
-            started.chatContext.currentState?.thinkingBuffer.startsWith('[reasoning truncated') === true,
+            started.chatContext.currentState?.thinkingBuffer.startsWith('（思考过程较长，已省略前 ') === true,
             'the display buffer degraded to its placeholder'
         );
         expect(
-            response.thinkingText.startsWith('[reasoning truncated'),
+            response.thinkingText.startsWith('（思考过程较长，已省略前 '),
             'the stream returns the display buffer, not the full thinking'
         );
         expect(
@@ -1124,7 +1127,7 @@ results.push(
             keep
         );
         expect(
-            state.thinkingBuffer.startsWith('[reasoning truncated'),
+            state.thinkingBuffer.startsWith('（思考过程较长，已省略前 '),
             'the display buffer still degrades to the placeholder'
         );
         expect(state.fullThinking.length === 15000, 'the full thinking keeps every character');
@@ -1182,7 +1185,7 @@ results.push(
             `the sample crosses the display flood cap (got ${thinking.length})`
         );
         expect(
-            started.chatContext.currentState?.thinkingBuffer.startsWith('[reasoning truncated') ===
+            started.chatContext.currentState?.thinkingBuffer.startsWith('（思考过程较长，已省略前 ') ===
                 true,
             'the display buffer did degrade to the placeholder'
         );
@@ -1204,7 +1207,7 @@ results.push(
         expect(lastEdit.includes('TailSection'), 'the preview shows the newest real section');
         expect(lastEdit.includes('最后一段真实推理内容'), 'and its text');
         expect(
-            linkEdits().every((text) => !text.includes('reasoning truncated')),
+            linkEdits().every((text) => !text.includes('思考过程较长，已省略前')),
             'the flood omission note never reaches the link preview'
         );
         expect(lastEdit.length < 2100, `the preview stays bounded (got ${lastEdit.length})`);

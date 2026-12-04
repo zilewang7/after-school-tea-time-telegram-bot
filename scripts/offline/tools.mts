@@ -1700,13 +1700,14 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const messageId = 7;
             const telegram = createFakeTelegram(chatId);
             const edits = (): string[] => editsOf(telegram, messageId);
+            const { INITIAL_STREAM_STATUS } = await import('../../src/shared/reply-copy.js');
             const editor = telegramModule.createStreamingEditor({
                 api: telegram.api,
                 chatId,
                 messageId,
                 idleInterval: 600_000,
                 statusLingerMs: 60,
-                initialContent: '✽ Thinking...',
+                initialContent: INITIAL_STREAM_STATUS,
                 getButtons: () => ({ inline_keyboard: [] }),
             });
             editor.setStatus(DRAWING.text);
@@ -1722,7 +1723,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 `clearing is lazy: the finished status is not replaced at once (got ${json(edits())})`
             );
             expect(
-                await waitFor(() => edits().includes('正文\n✽ Thinking...')),
+                await waitFor(() => edits().includes(`正文\n${INITIAL_STREAM_STATUS}`)),
                 `the spinner comes back after the linger (got ${json(edits())})`
             );
             // A status that arrives while a cleared one lingers wins at once

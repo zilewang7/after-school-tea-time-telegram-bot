@@ -489,7 +489,7 @@ cases.push(
             bench.vertex.reset([answer('继续完成')]);
             bench.telegram.reset();
             await bench.continueReply(reply);
-            expect(bench.toasts().includes('继续中...'), `the restored setting continues (got ${json(bench.toasts())})`);
+            expect(bench.toasts().includes('继续中…'), `the restored setting continues (got ${json(bench.toasts())})`);
             const version = await bench.latestVersion(reply);
             expect(
                 version.text.includes('继续完成') && version.errorMessage === undefined,
@@ -530,7 +530,7 @@ cases.push(
             bench.vertex.reset([answer('继续完成')]);
             bench.telegram.reset();
             await bench.continueReply(reply);
-            expect(bench.toasts().includes('继续中...'), `the unchanged level continues (got ${json(bench.toasts())})`);
+            expect(bench.toasts().includes('继续中…'), `the unchanged level continues (got ${json(bench.toasts())})`);
             expect(
                 json(lastGeminiConfig().thinkingEffort) === json({ mode: 'explicit', value: 'high' }),
                 `the resumed request carries the same level (got ${json(lastGeminiConfig().thinkingEffort)})`

@@ -1584,10 +1584,11 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const imageOnly = await deliver(-1003900000042, reply({ images: [PNG_BYTES], imageCaption: '只有图' }), bothRefused);
             const processingId = imageOnly.chatContext.session.firstMessageId;
             expect(callsOf(imageOnly.telegram, 'deleteMessage').length === 0, 'without text the processing message is kept');
+            const { IMAGE_NOT_SENT_TEXT } = await import('../../src/reply/delivery/reply-delivery-plan.js');
             expect(
                 callsOf(imageOnly.telegram, 'editMessageText').some(
                     (telegramCall) =>
-                        telegramCall.payload.message_id === processingId && telegramCall.payload.text === '[image failed to send]'
+                        telegramCall.payload.message_id === processingId && telegramCall.payload.text === IMAGE_NOT_SENT_TEXT
                 ),
                 'and says the image did not go out'
             );
@@ -1807,10 +1808,11 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 retried?.firstMessageId === retryFirst && json(retried?.messageIds) === json([retryFirst]),
                 `the retry regenerates into the message already in the chat (got ${json(retried?.messageIds)})`
             );
+            const { INITIAL_STREAM_STATUS } = await import('../../src/shared/reply-copy.js');
             expect(
                 retryEdits.length === 1 &&
                     retryEdits[0]?.payload.message_id === retryFirst &&
-                    retryEdits[0]?.payload.text === '✽ Thinking...' &&
+                    retryEdits[0]?.payload.text === INITIAL_STREAM_STATUS &&
                     callsOf(retryTelegram, 'sendMessage').length === 0 &&
                     callsOf(retryTelegram, 'deleteMessage').length === 0,
                 `the message turns back into a processing one in place (got ${json(retryEdits.map((telegramCall) => telegramCall.payload.text))})`

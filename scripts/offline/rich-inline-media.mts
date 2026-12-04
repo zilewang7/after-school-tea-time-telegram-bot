@@ -460,7 +460,7 @@ results.push(
         expect(legacy !== null && legacy === viaAnswer, 'the wrapper and the answer-based builder agree byte for byte');
         expect(legacy?.startsWith('<blockquote expandable>'), 'the thinking quote leads');
         expect(
-            legacy?.includes('| 1 | 2 |') === true && legacy.indexOf('<p>[stopped]</p>') > legacy.indexOf('| 1 | 2 |'),
+            legacy?.includes('| 1 | 2 |') === true && legacy.indexOf('<p>（已停止）</p>') > legacy.indexOf('| 1 | 2 |'),
             `the stop marker follows the answer (got ${JSON.stringify(legacy?.slice(-120))})`
         );
         expect(legacy?.includes('Tools'), 'the tool record is there');

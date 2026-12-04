@@ -160,7 +160,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             expect(pressed.every((error) => error === null), `both clicks are answered (got ${json(pressed)})`);
             expect(retryStarts.length === 1, `one retry started (got ${retryStarts.length})`);
             expect(
-                json([...toasts()].sort()) === json(['重试中...', CLAIMED_NOTICE].sort()),
+                json([...toasts()].sort()) === json(['重试中…', CLAIMED_NOTICE].sort()),
                 `one click starts it, the other hears it is being handled (got ${json(toasts())})`
             );
             expect(editsOf().length === 0, `nobody touched the buttons (got ${json(editsOf())})`);
@@ -178,7 +178,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             retryRun = async () => undefined;
             await press(chatId, firstMessageId, 'resp:retry');
             await waitUntil('the next retry to start', () => retryStarts.length === 2);
-            expect(lastToastOf(telegram) === '重试中...', 'once it ended, retry works again');
+            expect(lastToastOf(telegram) === '重试中…', 'once it ended, retry works again');
             await waitUntil('that claim to be released', () => !state.isReplyRerunClaimed(chatId, firstMessageId));
         },
     },
@@ -232,7 +232,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             await settle();
             const afterStop = await storedOf(chatId, firstMessageId);
             expect(
-                lastToastOf(telegram) === '停止中...' && editsOf().length === 0 && afterStop.buttonState === ButtonState.PROCESSING,
+                lastToastOf(telegram) === '停止中…' && editsOf().length === 0 && afterStop.buttonState === ButtonState.PROCESSING,
                 `the claimed run keeps its state (got ${json({ toast: lastToastOf(telegram), edits: editsOf(), state: afterStop.buttonState })})`
             );
 
@@ -320,7 +320,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             await waitUntil('the orphan’s buttons to be redrawn', redrawn);
             const marked = await storedOf(chatId, orphan);
             expect(
-                lastToastOf(telegram) === '停止中...' && marked.buttonState === ButtonState.RETRY_ONLY && markupOf(0).includes('resp:retry'),
+                lastToastOf(telegram) === '停止中…' && marked.buttonState === ButtonState.RETRY_ONLY && markupOf(0).includes('resp:retry'),
                 `the orphan becomes retryable (got ${json({ toast: lastToastOf(telegram), state: marked.buttonState, markup: markupOf(0) })})`
             );
 

@@ -5,6 +5,7 @@
  */
 import type { Api } from 'grammy';
 import { getBotResponse } from '../../db/index.js';
+import { EMPTY_RESPONSE_TEXT } from '../../shared/reply-copy.js';
 import { to } from '../../shared/result.js';
 import { thinkingLinkRefOfVersion } from '../../shared/thinking-page.js';
 import { showsResumableVersion } from '../../state.js';
@@ -70,7 +71,7 @@ export const refreshToFinalState = async (
             ? [...richReplay.chunks]
             : buildVersionMessages(version, resolveContextLink);
     if (chunks.length === 0) {
-        chunks.push(plainText('[Empty response]'));
+        chunks.push(plainText(EMPTY_RESPONSE_TEXT));
     }
 
     const buttons = buildResponseButtons(response.buttonState, response.currentVersionIndex, versions.length, {

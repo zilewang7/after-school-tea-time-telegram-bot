@@ -793,7 +793,7 @@ results.push(
 
         const bodyEdit = lastEditOf(started.telegram, started.firstMessageId);
         expect(
-            payloadText(bodyEdit?.payload ?? {}).includes('[stopped]'),
+            payloadText(bodyEdit?.payload ?? {}).includes('（已停止）'),
             `the stop line stays in the body (got ${JSON.stringify(
                 payloadText(bodyEdit?.payload ?? {})
             )})`

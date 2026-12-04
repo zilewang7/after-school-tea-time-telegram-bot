@@ -429,7 +429,10 @@ cases.push(
         await quietly(() => runGeneration(runFor(telegram, chatId, commandId)));
 
         const finalEdit = telegram.callsOf('editMessageText').at(-1);
-        expect(textOf(finalEdit).startsWith('发送失败：'), `the send error is shown (got ${textOf(finalEdit)})`);
+        expect(
+            textOf(finalEdit) === '发送失败，请稍后重试',
+            `the sanitized send error is shown (got ${textOf(finalEdit)})`
+        );
 
         const rows = await botRows(chatId);
         expect(rows.length === 1, `only the outcome row exists — no media row (got ${rows.length})`);
@@ -483,7 +486,7 @@ cases.push(
 
         const rows = await botRows(chatId);
         expect(rows.length === 1, `only the terminal failure is recorded (got ${rows.length})`);
-        expect(rows[0]?.text === '生成失败：CUDA out of memory', 'with the job error');
+        expect(rows[0]?.text === '生成失败：生成服务返回异常，请稍后重试', 'with the sanitized job error');
         expect(rows[0]?.messageId === placeholderId, 'the progress placeholder becomes the terminal row');
     })
 );

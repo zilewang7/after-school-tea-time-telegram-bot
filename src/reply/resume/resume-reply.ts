@@ -30,6 +30,7 @@ import {
     recordThinkingEffort,
     setCatalogVersion,
 } from '../../services/reply-metrics-draft.js';
+import { userFacingError } from '../../shared/errors.js';
 import { to } from '../../shared/result.js';
 import { setContextNumbering } from '../../state.js';
 import { resolveContextRoot } from '../context-root.js';
@@ -77,12 +78,12 @@ const continueFromCheckpoint = async (
     const [msgErr, userMessage] = await to(getMessage(chatId, userMessageId));
     if (msgErr || !userMessage) {
         console.error('[resume] Failed to get user message:', msgErr);
-        await handleResponseError(chatContext, msgErr ?? new Error('Original user message not found'));
+        await handleResponseError(chatContext, msgErr ?? userFacingError('找不到原消息，请重新发送'));
         return;
     }
     const chat = ctx.chat;
     if (chat === undefined) {
-        await handleResponseError(chatContext, new Error('The click carries no chat'));
+        await handleResponseError(chatContext, userFacingError('无法识别当前会话，请重试'));
         return;
     }
 

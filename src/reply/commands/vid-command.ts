@@ -12,6 +12,7 @@
  * arriving in the same update is still downloading when the update lands.
  */
 import type { Api, Context } from 'grammy';
+import { formatErrorForUser } from '../../shared/errors.js';
 import { to } from '../../shared/result.js';
 import {
     isComfyConfigured,
@@ -167,7 +168,7 @@ const writeStoryboard = async (
     const rewriteMarkup = buildRewriteButton(rememberAction(replan));
 
     if (error) {
-        const reason = error instanceof H3PromptError ? error.userReason : error.message;
+        const reason = error instanceof H3PromptError ? error.userReason : formatErrorForUser(error);
         console.warn('[vid] storyboard failed, falling back to the raw brief:', error.message);
         // A plain-text failure notice: it stays in the chat, so record it
         const text = `⚠️ ${reason}，直接用你的原话生成`;
@@ -335,6 +336,6 @@ export const handleVidCommand = async (ctx: Context): Promise<void> => {
     const [error] = await to(startRun(target, parsed.spec));
     if (error) {
         console.error('[vid] unhandled failure:', error);
-        await replyWithOutcome(target, `生成视频失败：${error.message}`);
+        await replyWithOutcome(target, `生成视频失败：${formatErrorForUser(error)}`);
     }
 };

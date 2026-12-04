@@ -7,6 +7,7 @@ import type { ToolLoopCheckpoint } from '../../ai/tools/tool-loop-checkpoint.js'
 import type { ResponseState } from '../../ai/types.js';
 import { ButtonState, type CommandType } from '../../db/index.js';
 import { createSession, type BotMessageSession } from '../../services/index.js';
+import { INITIAL_STREAM_STATUS } from '../../shared/reply-copy.js';
 import type { ReplyImageDelivery, ReplyImageDeliveryMode } from '../../shared/reply-media.js';
 import type { ContextLinkResolver } from '../../telegram/formatters/context-links.js';
 import {
@@ -146,7 +147,7 @@ const buildChatContext = ({
         chatId,
         messageId: session.currentMessageId,
         idleInterval: 2500,
-        initialContent: '✽ Thinking...', // Initial message content to avoid duplicate edits
+        initialContent: INITIAL_STREAM_STATUS, // Initial message content to avoid duplicate edits
         getButtons: () => {
             // Stop idle updates when finalized or stream aborted (stop button)
             if (

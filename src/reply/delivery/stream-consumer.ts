@@ -16,6 +16,10 @@ import {
 import { liveThinkingKeyOf, type BotMessageSession } from '../../services/index.js';
 import { noteStreamChunk } from '../../services/reply-metrics-draft.js';
 import { registerBodyReplyPart, registerReplyPart } from '../../services/reply-part-registry.js';
+import {
+    CONTINUATION_PLACEHOLDER,
+    formatReasoningTruncatedNotice,
+} from '../../shared/reply-copy.js';
 import type { ProducedReplyImage } from '../../shared/reply-media.js';
 import { isErr, to } from '../../shared/result.js';
 import { THINKING_MAX_CHARS, THINKING_TRUNCATION_MARK } from '../../shared/thinking-limits.js';
@@ -113,7 +117,7 @@ export const processChunk = (
             // Display buffer: bounded so a long CoT cannot flood the message
             if (newThinkingBuffer.length > THINKING_BUFFER_LIMIT) {
                 truncatedChars += newThinkingBuffer.length;
-                newThinkingBuffer = `[reasoning truncated, ${truncatedChars} chars omitted to avoid telegram flood]\n`;
+                newThinkingBuffer = formatReasoningTruncatedNotice(truncatedChars);
             }
 
             // Full buffer: what the version stores and the thinking page reads.
@@ -308,7 +312,7 @@ const createContinuationMessage = async (chatContext: ChatContext): Promise<numb
     // Use a simple status placeholder - StreamingEditor will manage actual status
     const sendResult = await to(
         runApiCall(chatId, () =>
-            ctx.api.sendMessage(chatId, 'continued', {
+            ctx.api.sendMessage(chatId, CONTINUATION_PLACEHOLDER, {
                 reply_parameters: { message_id: userMessageId },
                 reply_markup: buttons,
             })
@@ -336,7 +340,7 @@ const createContinuationMessage = async (chatContext: ChatContext): Promise<numb
         chatId,
         messageId: newMessage.message_id,
         idleInterval: 2500,
-        initialContent: 'continued',
+        initialContent: CONTINUATION_PLACEHOLDER,
         getButtons: () => {
             // Stop idle updates when finalized or stream aborted (stop button)
             if (chatContext.isFinalized || session.streamController.isAborted()) {

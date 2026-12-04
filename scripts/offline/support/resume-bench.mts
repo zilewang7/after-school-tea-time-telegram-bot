@@ -494,7 +494,7 @@ export const createResumeBench = async () => {
         toastsBefore: number
     ): boolean =>
         !state.isReplyRerunClaimed(reply.chatId, reply.firstMessageId) ||
-        (toasts().slice(toastsBefore).includes('继续中...') &&
+        (toasts().slice(toastsBefore).includes('继续中…') &&
             checkpointRegistry.peek(reply.chatId, reply.firstMessageId) === undefined);
 
     /** The update handler alone: it returns as Telegram's next update could be taken */

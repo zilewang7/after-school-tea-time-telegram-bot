@@ -8,6 +8,7 @@ import type { Context } from 'grammy';
 import type { Chat } from 'grammy/types';
 import { match } from 'ts-pattern';
 import { countCodePoints } from '../shared/code-points.js';
+import { userFacingError } from '../shared/errors.js';
 import { isErr, to } from '../shared/result.js';
 import { getMessage, type BotResponse } from '../db/index.js';
 import { getContextNumbering } from '../state.js';
@@ -171,8 +172,8 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
     const userMessage = msgResult[1];
     if (!userMessage) {
         const missingMessage = match(mode)
-            .with({ kind: 'new' }, () => new Error('读取消息失败'))
-            .with({ kind: 'retry' }, () => new Error('Original user message not found'))
+            .with({ kind: 'new' }, () => userFacingError('读取消息失败，请重新发送'))
+            .with({ kind: 'retry' }, () => userFacingError('找不到原消息，请重新发送'))
             .exhaustive();
         await handleResponseError(chatContext, missingMessage);
         return;

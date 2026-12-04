@@ -676,7 +676,7 @@
       "payload": {
         "chat_id": "<chat>",
         "message_id": "<message 2>",
-        "text": "想到一半\n答到一半，```ts\nconst a\n\n⚠ got status: 500 Internal Server Error",
+        "text": "想到一半\n答到一半，```ts\nconst a\n\n⚠ AI 服务暂时不可用，请稍后重试",
         "entities": [
           {
             "type": "expandable_blockquote",
@@ -686,7 +686,7 @@
           {
             "type": "italic",
             "offset": 25,
-            "length": 39
+            "length": 18
           }
         ],
         "reply_markup": {
@@ -810,7 +810,7 @@
       "payload": {
         "chat_id": "<chat>",
         "message_id": "<message 2>",
-        "text": "说到一半，还没说完\n\n[stopped]",
+        "text": "说到一半，还没说完\n\n（已停止）",
         "reply_markup": {
           "inline_keyboard": [
             [
@@ -999,7 +999,7 @@
       ],
       "payload": {
         "chat_id": "<chat>",
-        "text": "continued",
+        "text": "（续）",
         "reply_parameters": {
           "message_id": "<message 1>"
         },
@@ -1123,7 +1123,7 @@
       ],
       "payload": {
         "chat_id": "<chat>",
-        "text": "continued",
+        "text": "（续）",
         "reply_parameters": {
           "message_id": "<message 1>"
         },
@@ -2207,7 +2207,7 @@
       ],
       "payload": {
         "chat_id": "<chat>",
-        "text": "continued",
+        "text": "（续）",
         "reply_parameters": {
           "message_id": "<message 1>"
         },
@@ -2798,7 +2798,7 @@
       "payload": {
         "chat_id": "<chat>",
         "message_id": "<message 2>",
-        "text": "🧠 查看完整思考过程\n共 2,106 词，发出约拆成 2 段\n\n⚠ got status: 500 Internal Server Error",
+        "text": "🧠 查看完整思考过程\n共 2,106 词，发出约拆成 2 段\n\n⚠ AI 服务暂时不可用，请稍后重试",
         "entities": [
           {
             "type": "text_link",
@@ -2814,7 +2814,7 @@
           {
             "type": "italic",
             "offset": 33,
-            "length": 39
+            "length": 18
           }
         ],
         "reply_markup": {
@@ -3879,7 +3879,7 @@
       ],
       "payload": {
         "chat_id": "<chat>",
-        "text": "continued",
+        "text": "（续）",
         "reply_parameters": {
           "message_id": "<message 1>"
         },

@@ -13,7 +13,10 @@
 import type { Api, GrammyError, RawApi } from 'grammy';
 import type { InlineKeyboardMarkup } from 'grammy/types';
 import type { MessageEntity as RenderedEntity } from 'telegram-md-entities';
+import { INITIAL_STREAM_STATUS, STREAM_STATUS_FRAMES } from '../shared/reply-copy.js';
 import { to } from '../shared/result.js';
+
+export { INITIAL_STREAM_STATUS, STREAM_STATUS_FRAMES };
 import {
     submitEdit,
     primeSentState,
@@ -24,29 +27,6 @@ import {
 } from './edit-coordinator.js';
 import { withRichStatusLine } from './formatters/rich-blocks.js';
 import type { LinkPreviewOptions } from './link-preview.js';
-
-/**
- * Status text entries for cycling display
- */
-interface StatusEntry {
-    symbol: string;
-    message: string;
-}
-
-const statusData: StatusEntry[] = [
-    { symbol: '✽', message: 'Thinking...' },
-    { symbol: '◐', message: 'Processing...' },
-    { symbol: '◑', message: 'Analyzing...' },
-    { symbol: '◒', message: 'Computing...' },
-    { symbol: '◓', message: 'Synthesizing...' },
-    { symbol: '●', message: 'Reasoning...' },
-    { symbol: '◯', message: 'Generating...' },
-    { symbol: '◈', message: 'Composing...' },
-    { symbol: '◇', message: 'Reflecting...' },
-    { symbol: '◆', message: 'Iterating...' },
-    { symbol: '▲', message: 'Optimizing...' },
-    { symbol: '▼', message: 'Finalizing...' },
-];
 
 /** Minimum time between status rotations */
 const STATUS_ROTATE_MS = 3000;
@@ -218,11 +198,10 @@ export const createStreamingEditor = (options: StreamingEditorOptions): Streamin
         if (state.statusOverride !== undefined) return state.statusOverride;
         const now = Date.now();
         if (now - state.lastStatusRotateTime >= STATUS_ROTATE_MS) {
-            state.statusIndex = (state.statusIndex + 1) % statusData.length;
+            state.statusIndex = (state.statusIndex + 1) % STREAM_STATUS_FRAMES.length;
             state.lastStatusRotateTime = now;
         }
-        const entry = statusData[state.statusIndex] ?? statusData[0]!;
-        return `${entry.symbol} ${entry.message}`;
+        return STREAM_STATUS_FRAMES[state.statusIndex] ?? INITIAL_STREAM_STATUS;
     };
 
     const stopSpinner = (): void => {

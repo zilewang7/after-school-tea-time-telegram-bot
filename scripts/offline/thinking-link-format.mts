@@ -415,7 +415,7 @@ results.push(
             wasStoppedByUser: true,
         });
         expect(
-            stoppedWithBody[1]?.text.includes('[stopped]') === true,
+            stoppedWithBody[1]?.text.includes('（已停止）') === true,
             'with a body the stop marker rides on the body message'
         );
     })

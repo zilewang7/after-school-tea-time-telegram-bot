@@ -82,7 +82,7 @@ export const registerContextCommand = (bot: Bot) => {
             }
         } catch (error) {
             console.error(error);
-            ctx.reply(error instanceof Error ? error.message : "Unknown error");
+            ctx.reply("获取上下文失败，请稍后重试");
         }
     });
 };

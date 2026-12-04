@@ -229,7 +229,7 @@ const handleStop = async (ctx: Context): Promise<void> => {
     }
 
     // Answer callback immediately
-    await ctx.answerCallbackQuery({ text: '停止中...' });
+    await ctx.answerCallbackQuery({ text: '停止中…' });
 
     // Execute stop asynchronously
     setImmediate(async () => {
@@ -305,7 +305,7 @@ const handleRetry = async (ctx: Context): Promise<void> => {
         }
 
         // Answer callback immediately
-        await ctx.answerCallbackQuery({ text: '重试中...' });
+        await ctx.answerCallbackQuery({ text: '重试中…' });
 
         // Execute retry asynchronously; it holds the claim until it has ended
         setImmediate(() => {
@@ -423,7 +423,7 @@ const continueHoldingClaim = async (ctx: Context, response: BotResponse, message
         })
         .with({ kind: 'ready' }, async ({ start }) => {
             // A failed answer leaves the checkpoint where it is
-            await ctx.answerCallbackQuery({ text: '继续中...' });
+            await ctx.answerCallbackQuery({ text: '继续中…' });
             // start() takes the checkpoint before it first waits
             const outcome = await start();
             if (outcome === 'gone') {

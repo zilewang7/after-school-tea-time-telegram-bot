@@ -630,7 +630,12 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 const failed = await runReply(takeChatId(), [...keptRounds(2), { fail: new Error('got status: 500 upstream broke') }]);
                 await expectEndedWithoutCheckpoint(failed, 'error', 'failed');
                 const text = lastEditTextOf(failed.telegram);
-                expect(text.includes('upstream broke') && !text.includes('on purpose'), `the real error is shown (got ${json(text)})`);
+                expect(
+                    text.includes('AI 服务暂时不可用，请稍后重试') &&
+                        !text.includes('upstream broke') &&
+                        !text.includes('on purpose'),
+                    `the sanitized error is shown (got ${json(text)})`
+                );
                 expect((await storedOf(failed)).getVersions().at(-1)?.errorMessage === 'got status: 500 upstream broke', 'and stored');
                 expect(
                     failed.logs.some((line) => line.startsWith(`${KEEP_FAILED_LINE} offline: the registry's prepare failed on purpose`)),
@@ -654,7 +659,10 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 const failed = await runReply(takeChatId(), [...keptRounds(2), { fail: new Error('got status: 500 upstream broke') }]);
                 expect(json(finalButtonsOf(failed.telegram)) === json(['重试']), `[重试] only (got ${describe(failed)})`);
                 const text = lastEditTextOf(failed.telegram);
-                expect(text.includes('upstream broke') && !text.includes('已保留'), `the real error, no kept rounds line (got ${json(text)})`);
+                expect(
+                    text.includes('AI 服务暂时不可用，请稍后重试') && !text.includes('已保留'),
+                    `the sanitized error, no kept rounds line (got ${json(text)})`
+                );
                 expect(markOf(failed) === undefined, 'no mark');
                 expect(failed.logs.some((line) => line.startsWith(KEEP_FAILED_LINE)), 'the failure is logged');
 
@@ -684,7 +692,10 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
 
                 const failed = await runReply(takeChatId(), [...keptRounds(2), { fail: new Error('got status: 500 upstream broke') }]);
                 await expectEndedWithoutCheckpoint(failed, 'error', 'failed after a failed sink');
-                expect(lastEditTextOf(failed.telegram).includes('upstream broke'), 'with its own error');
+                expect(
+                    lastEditTextOf(failed.telegram).includes('AI 服务暂时不可用，请稍后重试'),
+                    'with its own sanitized error'
+                );
             });
         },
     },

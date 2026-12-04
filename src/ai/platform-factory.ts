@@ -2,6 +2,7 @@
  * AI Platform factory - creates platform instances based on model name
  */
 import { match } from 'ts-pattern';
+import { AppError } from '../shared/errors.js';
 import type { IAIPlatform, ModelCapabilities, PlatformConfig, UnifiedMessage, StreamChunk } from './types.js';
 import { GeminiPlatform } from './platforms/gemini-platform.js';
 import { OpenAIPlatform } from './platforms/openai-platform.js';
@@ -38,8 +39,11 @@ const createPlatform = (platformType: PlatformType): IAIPlatform => {
             .exhaustive();
     } catch (error) {
         const detail = error instanceof Error ? error.message : String(error);
-        throw new Error(
+        throw new AppError(
             `Platform "${platformType}" is not configured (missing ${missingConfigHint(platformType)}): ${detail}`,
+            'PLATFORM_UNCONFIGURED',
+            false,
+            false,
             { cause: error }
         );
     }

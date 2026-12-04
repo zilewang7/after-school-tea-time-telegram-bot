@@ -76,6 +76,12 @@ const { buildGoogleSearchDocument } = await import('../../src/telegram/formatter
 const { createReplyMediaState } = await import('../../src/reply/tools/reply-media-state.js');
 const { buildRichErrorDisplay } = await import('../../src/telegram/formatters/rich-reply-body.js');
 const { buildErrorLine } = await import('../../src/telegram/formatters/error-display.js');
+const { AppError, formatErrorForUser, userFacingError } = await import('../../src/shared/errors.js');
+const {
+    CONTINUATION_PLACEHOLDER,
+    INITIAL_STREAM_STATUS,
+    STOPPED_RESPONSE_TEXT,
+} = await import('../../src/shared/reply-copy.js');
 
 const USER_ID = 603421700;
 const OWNER = { userId: OWNER_USER_ID, isOwner: true };
@@ -361,7 +367,7 @@ const RUN_DEPENDENT_TOKENS: readonly (readonly [RegExp, string])[] = [
     [/\/(g|t|think)\/[\w.~-]+/g, '/$1/<token>'],
     [/startapp=([a-z])[\w-]+/g, 'startapp=$1<token>'],
     [
-        /[✽◐◑◒◓●◯◈◇◆▲▼]\s+(?:Thinking|Processing|Analyzing|Computing|Synthesizing|Reasoning|Generating|Composing|Reflecting|Iterating|Optimizing|Finalizing)\.\.\./g,
+        /[✽◐◑◒◓●◯◈◇◆▲▼]\s+(?:思考中|处理中|分析中|推演中|整合中|推理中|生成中|组织回复中|推敲中|完善中|润色中|收尾中)…/g,
         '<status>',
     ],
 ];
@@ -643,14 +649,14 @@ results.push(
             payload: { chat_id: -1, message_id: 2, text },
         });
         const longFrame = (status: string): TelegramCall => frame(`${'内容'.repeat(400)}\n${status}`);
-        const recordedStatus = normalizeCalls([frame('答案。\n✽ Thinking...'), longFrame('✽ Thinking...')]);
-        const rotated = normalizeCalls([frame('答案。\n◈ Composing...'), longFrame('◈ Composing...')]);
+        const recordedStatus = normalizeCalls([frame(`答案。\n${INITIAL_STREAM_STATUS}`), longFrame(INITIAL_STREAM_STATUS)]);
+        const rotated = normalizeCalls([frame('答案。\n◈ 组织回复中…'), longFrame('◈ 组织回复中…')]);
         expect(json(recordedStatus) === json(rotated), 'the rotating word is sealed, in a short and a hashed frame');
 
         // A status-only refresh after the seal is the same call as the one before it
         const refreshed = normalizeCalls([
-            frame('答案。\n◐ Processing...'),
-            frame('答案。\n◑ Analyzing...'),
+            frame('答案。\n◐ 处理中…'),
+            frame('答案。\n◑ 分析中…'),
         ]);
         expect(refreshed.length === 1, `a status-only refresh is dropped (got ${refreshed.length})`);
 
@@ -711,7 +717,7 @@ results.push(
         );
 
         const finalMarkdown = richMarkdownOf(final) ?? '';
-        expect(!RICH_STATUS_LINE.test(finalMarkdown) && !finalMarkdown.includes('Thinking...'), 'the final has no status line');
+        expect(!RICH_STATUS_LINE.test(finalMarkdown) && !finalMarkdown.includes(INITIAL_STREAM_STATUS), 'the final has no status line');
         expect(finalMarkdown.startsWith('<blockquote expandable>'), `the thinking is an expandable quote (got ${json(finalMarkdown.slice(0, 40))})`);
         for (const piece of ['## 结论', '<b>"重点"</b>', '<u>下划线</u>', '<tg-spoiler>剧透</tg-spoiler>', 'List&lt;String>', '| 方案 | 价格 |', '$E = mc^2$', '```ts']) {
             expect(finalMarkdown.includes(piece), `the final carries ${piece}`);
@@ -789,9 +795,12 @@ results.push(
         const [frame] = editsOf(started.telegram, started.firstMessageId);
         const frameMarkdown = richMarkdownOf(frame) ?? '';
         expect(RICH_STATUS_LINE.test(frameMarkdown), 'the frame ends with the status paragraph');
-        expect(!landsInCode(frameMarkdown, 'Thinking...'), `which no code block swallows (got ${json(frameMarkdown)})`);
+        expect(!landsInCode(frameMarkdown, '思考中…'), `which no code block swallows (got ${json(frameMarkdown)})`);
         const final = richMarkdownOf(editsOf(started.telegram, started.firstMessageId).at(-1)) ?? '';
-        expect(final.endsWith('\n\n<p>[stopped]</p>') && !landsInCode(final, '[stopped]'), `nor the stop marker (got ${json(final)})`);
+        expect(
+            final.endsWith(`\n\n<p>${STOPPED_RESPONSE_TEXT}</p>`) && !landsInCode(final, STOPPED_RESPONSE_TEXT),
+            `nor the stop marker (got ${json(final)})`
+        );
     })
 );
 
@@ -911,7 +920,7 @@ results.push(
         const lastRich = richCalls.at(-1);
         const afterDemotion = lastRich === undefined ? [] : telegram.calls.slice(telegram.calls.indexOf(lastRich) + 1);
         expect(afterDemotion.length > 0 && afterDemotion.every((call) => !isRichCall(call)), 'nothing rich after the demotion');
-        expect(telegram.callsOf('sendMessage').some((call) => textOf(call) === 'continued'), 'the stream split into a continuation');
+        expect(telegram.callsOf('sendMessage').some((call) => textOf(call) === CONTINUATION_PLACEHOLDER), 'the stream split into a continuation');
         const [version] = await versionsOf(started);
         expect(version?.text === paragraphs.join(''), 'the stored text is the whole answer');
         expect((version?.messageIds.length ?? 0) >= 8, `the final layout spans the messages it needs (got ${version?.messageIds.length})`);
@@ -938,7 +947,7 @@ results.push(
                 asRecord(lastLinkEdit?.payload.link_preview_options).url === link?.fastPageUrl,
             `the link message is entities with its preview card (got ${json(lastLinkEdit?.payload)})`
         );
-        const continuation = telegram.callsOf('sendMessage').find((call) => textOf(call) === 'continued');
+        const continuation = telegram.callsOf('sendMessage').find((call) => textOf(call) === CONTINUATION_PLACEHOLDER);
         expect(continuation !== undefined, 'the body opened a continuation');
         const [, bodyMessageId] = chatContext.session.messageIds;
         expect(bodyMessageId !== undefined, 'the body has its own message');
@@ -1146,13 +1155,17 @@ results.push(
         const markdown = richMarkdownOf(errorEdit) ?? '';
         expect(
             markdown ===
-                '<blockquote expandable>想到一半</blockquote>\n\n答到一半，还有\n\n<p><i>⚠ got status: 500 Internal Server Error</i></p>',
-            `thinking quote, partial answer, error line (got ${json(markdown)})`
+                '<blockquote expandable>想到一半</blockquote>\n\n答到一半，还有\n\n<p><i>⚠ AI 服务暂时不可用，请稍后重试</i></p>',
+            `thinking quote, partial answer, sanitized error line (got ${json(markdown)})`
         );
+        expect(!markdown.includes('Internal Server Error'), 'raw English 500 never leaks to Telegram');
         expect(json(labelsOf(errorEdit)) === json(['重试']), `with the retry button (got ${json(labelsOf(errorEdit))})`);
         expect(fallbacksIn(logs).length === 0, 'no fallback');
         const [version] = await versionsOf(started);
-        expect(version?.errorMessage !== undefined && version.text === '答到一半，还有', 'the version stores the partial text and the error');
+        expect(
+            version?.errorMessage === 'got status: 500 Internal Server Error' && version.text === '答到一半，还有',
+            'the version stores the partial text and keeps the raw error for troubleshooting'
+        );
 
         const refused = await startReply({
             richReplies: true,
@@ -1162,7 +1175,8 @@ results.push(
         const entitiesError = editsOf(refused.telegram, refused.firstMessageId).at(-1);
         expect(
             !isRichCall(entitiesError ?? { method: '', payload: {} }) &&
-                textOf(entitiesError).includes('⚠ got status: 500 Internal Server Error') &&
+                textOf(entitiesError).includes('⚠ AI 服务暂时不可用，请稍后重试') &&
+                !textOf(entitiesError).includes('Internal Server Error') &&
                 json(labelsOf(entitiesError)) === json(['重试']),
             `the entities error display follows, with the retry button (got ${json(entitiesError?.payload)})`
         );
@@ -1174,9 +1188,9 @@ results.push(
     })
 );
 
-/** A failure with about 500 characters of description: the error line's own limit */
+/** A user-safe failure with ~600 characters of description: exercises the error line's own budget limit */
 const longFailure = (): Error =>
-    new Error(`got status: 500 Internal Server Error ${'服务端返回了很长的错误说明。'.repeat(40)}`);
+    userFacingError(`服务返回了详细错误说明：${'服务端返回了很长的错误说明。'.repeat(42)}`);
 
 /** The length of the error display with nothing left out */
 const uncutErrorDisplayLength = (text: string, thinking: string | undefined, failure: Error): number =>
@@ -1188,7 +1202,7 @@ const uncutErrorDisplayLength = (text: string, thinking: string | undefined, fai
     }).length;
 
 /** Where the error line starts in a display */
-const ERROR_LINE_START = '\n\n<p><i>⚠ got status: 500 Internal Server Error';
+const ERROR_LINE_START = '\n\n<p><i>⚠ 服务返回了详细错误说明：';
 
 results.push(
     await runCase('case 11: an error display over the budget stays rich: the thinking quote goes first', async () => {
@@ -1272,6 +1286,61 @@ results.push(
 );
 
 results.push(
+    await runCase('case 11: raw errors and unconfigured platforms never leak English details or env-var names', async () => {
+        const rawUnconfigured = new AppError(
+            'Platform "openai" is not configured (missing OPENAI_API_KEY): Missing credentials',
+            'PLATFORM_UNCONFIGURED'
+        );
+        const started = await startReply({ richReplies: true });
+        await runReply(started, { steps: [], failure: rawUnconfigured });
+        const edit = editsOf(started.telegram, started.firstMessageId).at(-1);
+        const markdown = richMarkdownOf(edit) ?? '';
+        expect(
+            markdown.includes('当前模型平台暂未配置，请联系管理员或切换其他模型') &&
+                !markdown.includes('OPENAI_API_KEY') &&
+                !markdown.includes('Platform'),
+            `unconfigured platform error is sanitized in Telegram (got ${json(markdown)})`
+        );
+        const [version] = await versionsOf(started);
+        expect(
+            version?.errorMessage === rawUnconfigured.message,
+            'stored version keeps the raw error for troubleshooting'
+        );
+
+        // Verify direct formatErrorForUser mappings (live errors & `{ message }` replays)
+        expect(
+            formatErrorForUser(new Error('401 UNAUTHENTICATED: invalid api key sk-secret')) ===
+                'AI 服务鉴权异常，请联系管理员',
+            '401 auth error is sanitized'
+        );
+        expect(
+            formatErrorForUser({ message: '400 Bad Request: maximum context length exceeded' }) ===
+                '对话内容过长，请开启新话题或精简上下文后重试',
+            'context length takes precedence over generic 400'
+        );
+        expect(
+            formatErrorForUser({ message: 'got status: 400 Invalid argument' }) ===
+                '请求参数异常，请稍后重试或切换模型',
+            'generic 400 is sanitized'
+        );
+        expect(
+            formatErrorForUser(new Error('Maximum retries exceeded')) ===
+                '多次重试后仍未成功，请稍后重试',
+            'max retries is sanitized'
+        );
+        expect(
+            formatErrorForUser(new Error('unexpected internal stack frame at foo.ts:42')) ===
+                '生成回复时出错，请稍后重试',
+            'unknown error uses safe Chinese fallback instead of raw message'
+        );
+        expect(
+            formatErrorForUser('arbitrary raw string secret=123') === '生成回复时出错，请稍后重试',
+            'arbitrary string never passes through'
+        );
+    })
+);
+
+results.push(
     await runCase(
         'case 11: a kept checkpoint adds "已保留前 N 轮" to the rich error display',
         quietCase(async () => {
@@ -1308,7 +1377,7 @@ results.push(
             ],
         });
         const final = richMarkdownOf(editsOf(started.telegram, started.firstMessageId).at(-1));
-        expect(final === '说到一半，还没说完\n\n<p>[stopped]</p>', `the stop marker is its own paragraph (got ${json(final)})`);
+        expect(final === `说到一半，还没说完\n\n<p>${STOPPED_RESPONSE_TEXT}</p>`, `the stop marker is its own paragraph (got ${json(final)})`);
         const [version] = await versionsOf(started);
         expect(version?.wasStoppedByUser === true && version.text === '说到一半，还没说完', 'the version records the stop');
     })
@@ -1344,7 +1413,7 @@ results.push(
                 await bench.retryReply(reply);
                 const edits = telegram.callsOf('editMessageText');
                 expect(
-                    textOf(edits[0]) === '✽ Thinking...' && !isRichCall(edits[0] ?? { method: '', payload: {} }),
+                    textOf(edits[0]) === INITIAL_STREAM_STATUS && !isRichCall(edits[0] ?? { method: '', payload: {} }),
                     `the retry first edits the message back to the plain placeholder (got ${json(edits[0]?.payload)})`
                 );
                 // The scripted model answers within the update throttle: frames may coalesce into the final
@@ -1409,7 +1478,7 @@ results.push(
                 await asked.done;
                 const final = telegram.callsOf('editMessageText').at(-1);
                 expect(
-                    richMarkdownOf(final) === '<blockquote expandable>还在想</blockquote>\n\n说到一半\n\n<p>[stopped]</p>',
+                    richMarkdownOf(final) === `<blockquote expandable>还在想</blockquote>\n\n说到一半\n\n<p>${STOPPED_RESPONSE_TEXT}</p>`,
                     `the reply ends rich as it started (got ${json(final?.payload)})`
                 );
             } finally {
@@ -2335,7 +2404,7 @@ results.push(
         expect(
             foldMoves.length === 1 &&
                 foldMoves[0] ===
-                    `[rich] fold chat=${started.chatId} first=${started.firstMessageId} units=6053 bytes=18205 thinking=link`,
+                    `[rich] fold chat=${started.chatId} first=${started.firstMessageId} units=6049 bytes=18211 thinking=link`,
             `one fold line with the stopped body's length (got ${json(foldMoves)})`
         );
         expectFinalThinkingLink(started, 'stopped');
@@ -2343,7 +2412,7 @@ results.push(
         expect(sent.length === 1, `one rich body sent (got ${sent.length})`);
         const body = richMarkdownOf(sent[0]) ?? '';
         expect(
-            body === `${answer}\n\n<p>[stopped]</p>`,
+            body === `${answer}\n\n<p>${STOPPED_RESPONSE_TEXT}</p>`,
             `the answer and the stop marker, no quote (got ${json(body.slice(-60))})`
         );
         const delivered = deliveredIn(logs);
@@ -2351,7 +2420,7 @@ results.push(
             delivered.length === 1 &&
                 delivered[0] ===
                     `[rich] delivered chat=${started.chatId} first=${started.firstMessageId} chars=${body.length} ` +
-                        'units=6011 bytes=18043 fold=true link=true searchLink=false',
+                        'units=6007 bytes=18049 fold=true link=true searchLink=false',
             `delivered rich after the stop (got ${json(delivered)})`
         );
         expect(fallbacksIn(logs).length === 0, 'no fallback');

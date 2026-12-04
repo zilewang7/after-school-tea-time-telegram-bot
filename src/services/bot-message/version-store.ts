@@ -19,6 +19,7 @@ import {
     type StoredMessageMedia,
     type StoredSticker,
 } from '../../db/index.js';
+import { STOPPED_RESPONSE_TEXT } from '../../shared/reply-copy.js';
 import type { DeliveredReplyImage, StoredReplyMedia } from '../../shared/reply-media.js';
 import { to } from '../../shared/result.js';
 import { consumePendingEditWhileProcessing } from '../../state.js';
@@ -189,7 +190,7 @@ export const botRowTextOf = (reply: {
 }): string | null => {
     const parts = [
         reply.text,
-        reply.wasStoppedByUser ? '[stopped]' : '',
+        reply.wasStoppedByUser ? STOPPED_RESPONSE_TEXT : '',
         reply.hasImage ? reply.imageCaption ?? '' : '',
     ].filter((part) => part.length > 0);
 

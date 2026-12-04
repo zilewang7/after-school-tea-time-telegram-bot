@@ -13,6 +13,7 @@ import {
     type ResponseMetadata,
 } from '../../db/index.js';
 import type { ErrorKind } from '../../shared/error-kind.js';
+import { INITIAL_STREAM_STATUS } from '../../shared/reply-copy.js';
 import type {
     DeliveredReplyImage,
     ProducedReplyImage,
@@ -269,8 +270,8 @@ export const createSession = async (
     let firstMessageId = options.dbAnchorMessageId ?? options.existingFirstMessageId;
     let processingMsgId: number;
 
-    // Initial status text (matches first entry in streaming-editor statusData)
-    const initialStatus = '✽ Thinking...';
+    // Initial status text (single-source constant shared with streaming-editor)
+    const initialStatus = INITIAL_STREAM_STATUS;
 
     // Build stop button for processing state
     const stopButton = buildResponseButtons(ButtonState.PROCESSING);

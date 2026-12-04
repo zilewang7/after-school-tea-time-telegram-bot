@@ -14,6 +14,11 @@ import type { FinalizeOptions } from '../../services/bot-message-service.js';
 import { liveThinkingKeyOf } from '../../services/index.js';
 import { forgetReplyPart } from '../../services/reply-part-registry.js';
 import {
+    EMPTY_FALLBACK_TEXT,
+    NO_IMAGE_RESPONSE_TEXT,
+    STOPPED_RESPONSE_TEXT,
+} from '../../shared/reply-copy.js';
+import {
     MAX_REPLY_IMAGES,
     MAX_REPLY_IMAGE_TOTAL_BYTES,
     replyMediaKeyOf,
@@ -655,14 +660,14 @@ export const sendFinalResponse = async (
                 noImageInResponse,
                 notSentText,
             }) => {
-                // Add [no image in response] marker for image generation without images
+                // Add no-image marker for image generation without images
                 const finalMessage: FinalMessageChunk = noImageInResponse
                     ? {
                           ...concatMessages(
                               initialFinalMessage,
                               initialFinalMessage.text
-                                  ? '\n\n[no image in response]'
-                                  : '[no image in response]'
+                                  ? `\n\n${NO_IMAGE_RESPONSE_TEXT}`
+                                  : NO_IMAGE_RESPONSE_TEXT
                           ),
                           linkPreviewOptions: initialFinalMessage.linkPreviewOptions,
                       }
@@ -772,7 +777,7 @@ export const sendFinalResponse = async (
                     // Text response, stopped, or no image in image generation context
                     const displayMessage: RenderedMessage = finalMessage.text
                         ? finalMessage
-                        : { text: '[stopped]', entities: [] };
+                        : { text: STOPPED_RESPONSE_TEXT, entities: [] };
                     const displayed = await editor.updateContent(displayMessage.text, {
                         entities: displayMessage.entities,
                         linkPreviewOptions: finalMessage.linkPreviewOptions,
@@ -788,9 +793,8 @@ export const sendFinalResponse = async (
                         );
                     }
                 } else {
-                    // No content and not stopped - show error
-                    const fallbackMessage = '寄了';
-                    await editor.updateContent(fallbackMessage, {
+                    // No content and not stopped - show neutral empty fallback
+                    await editor.updateContent(EMPTY_FALLBACK_TEXT, {
                         replyMarkup: finalButtons,
                         isFinal: true,
                     });

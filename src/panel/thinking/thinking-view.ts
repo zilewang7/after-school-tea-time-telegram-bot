@@ -9,6 +9,7 @@
  */
 import { findBotResponseInChat } from '../../db/queries/context-queries.js';
 import type { ResponseVersion } from '../../db/index.js';
+import { formatErrorForUser } from '../../shared/errors.js';
 import { isShareToken } from '../share/token.js';
 import { thinkingAttemptKeyOf } from './thinking-link-service.js';
 import { thinkingStream } from './thinking-stream.js';
@@ -42,7 +43,10 @@ const documentOf = (
     version: ResponseVersion | null
 ): ThinkingDocument => {
     const model = modelOf(row, version);
-    const errorMessage = textOrNull(version?.errorMessage ?? null);
+    const rawErrorMessage = textOrNull(version?.errorMessage ?? null);
+    // Unauthenticated public `/t/:token` view sanitizes errors; internal Mini App keeps raw details
+    const errorMessage =
+        rawErrorMessage === null ? null : formatErrorForUser({ message: rawErrorMessage });
     if (live !== null) {
         const status: ThinkingStatus = live.done ? 'done' : 'generating';
         return {

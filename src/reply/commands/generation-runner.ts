@@ -13,6 +13,7 @@ import { InputFile, InputMediaBuilder } from 'grammy';
 import type { Api } from 'grammy';
 import type { InputMediaPhoto } from 'grammy/types';
 import { match } from 'ts-pattern';
+import { formatErrorForUser } from '../../shared/errors.js';
 import { to, isErr } from '../../shared/result.js';
 import { saveMessage } from '../../db/index.js';
 import {
@@ -175,11 +176,14 @@ const pollUntilDone = async (
             const retryable = pollError instanceof ComfyError && pollError.retryable;
             consecutiveFailures += 1;
             if (!retryable || consecutiveFailures >= MAX_CONSECUTIVE_POLL_FAILURES) {
+                if (!(pollError instanceof ComfyError)) {
+                    console.error('[gen] poll status failed:', pollError);
+                }
                 return {
                     stopped:
                         pollError instanceof ComfyError
                             ? pollError.userMessage
-                            : `查询任务状态失败：${pollError.message}`,
+                            : `查询任务状态失败：${formatErrorForUser(pollError)}`,
                 };
             }
             continue;
@@ -333,10 +337,13 @@ const deliver = async (
     for (const result of ordered) {
         const [downloadError, bytes] = await to(downloadResult(run.kind, jobId, result.index));
         if (downloadError) {
+            if (!(downloadError instanceof ComfyError)) {
+                console.error('[gen] download result failed:', downloadError);
+            }
             const reason =
                 downloadError instanceof ComfyError
                     ? downloadError.userMessage
-                    : downloadError.message;
+                    : formatErrorForUser(downloadError);
             await settlePlaceholder(
                 run,
                 placeholder,
@@ -359,7 +366,8 @@ const deliver = async (
             .exhaustive()
     );
     if (sendError) {
-        await settlePlaceholder(run, placeholder, `发送失败：${sendError.message}`, retryDelivery);
+        console.error('[gen] send result failed:', sendError);
+        await settlePlaceholder(run, placeholder, '发送失败，请稍后重试', retryDelivery);
         return;
     }
 
@@ -404,10 +412,15 @@ export const runGeneration = async (run: GenerationRun): Promise<void> => {
     const submitResult = await to(submitGeneration(run.request));
     if (isErr(submitResult)) {
         const error = submitResult[0];
+        if (!(error instanceof ComfyError)) {
+            console.error('[gen] submit failed:', error);
+        }
         await settlePlaceholder(
             run,
             placeholder,
-            error instanceof ComfyError ? error.userMessage : `提交任务失败：${error.message}`,
+            error instanceof ComfyError
+                ? error.userMessage
+                : `提交任务失败：${formatErrorForUser(error)}`,
             retryEverything
         );
         return;
@@ -446,10 +459,20 @@ export const runGeneration = async (run: GenerationRun): Promise<void> => {
     if (!outcome.job) return;
 
     if (outcome.job.status === 'failed') {
+        console.error('[gen] job failed:', outcome.job.error);
+        const rawJobError = outcome.job.error?.trim() ?? '';
+        const safeJobError =
+            rawJobError === ''
+                ? '服务端没有说明原因'
+                : /[\u4e00-\u9fff]/.test(rawJobError) && !/[A-Za-z]{4,}/.test(rawJobError)
+                  ? rawJobError.length > 120
+                      ? `${rawJobError.slice(0, 119)}…`
+                      : rawJobError
+                  : '生成服务返回异常，请稍后重试';
         await settlePlaceholder(
             run,
             placeholder,
-            `生成失败：${outcome.job.error ?? '服务端没有说明原因'}`,
+            `生成失败：${safeJobError}`,
             retryEverything
         );
         return;

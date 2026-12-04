@@ -22,6 +22,7 @@ import type { RenderedMessage } from 'telegram-md-entities';
 import type { AgentStats, GroundingData } from '../../ai/types.js';
 import { getRenderConfig } from '../../config/render-config.js';
 import { stripPerQueryResultCitations } from '../../shared/citation-markers.js';
+import { STOPPED_RESPONSE_TEXT } from '../../shared/reply-copy.js';
 import type { ReplyPartKind } from '../../shared/reply-part.js';
 import type { SearchPageLink } from '../../shared/search-page.js';
 import type { ToolLogPageLink } from '../../shared/tool-log-page.js';
@@ -339,7 +340,7 @@ const layoutPartsOf = (options: FinalMessageBuildOptions): ReplyLayoutParts => {
             toolsLink !== undefined ||
             footerPresent);
     if (stoppedMarkerFits) {
-        answerParts.push('\n\n', plainText('[stopped]'));
+        answerParts.push('\n\n', plainText(STOPPED_RESPONSE_TEXT));
     }
 
     const answer = answerParts.length ? concatMessages(...answerParts) : concatMessages();

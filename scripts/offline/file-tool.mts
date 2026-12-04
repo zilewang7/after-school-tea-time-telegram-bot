@@ -555,8 +555,9 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const fileOnly = await deliver(reply({ files: [fileOf('x', 'a.md')] }), {
                 failing: ['sendDocument'],
             });
+            const { FILE_NOT_SENT_TEXT } = await import('../../src/reply/delivery/reply-delivery-plan.js');
             expect(
-                textOf(callsOf(fileOnly.telegram, 'editMessageText').at(-1)) === '[file failed to send]',
+                textOf(callsOf(fileOnly.telegram, 'editMessageText').at(-1)) === FILE_NOT_SENT_TEXT,
                 'a file-only reply says the file did not go out'
             );
         },

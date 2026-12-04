@@ -2,6 +2,10 @@
  * Error handling utilities using ts-pattern
  */
 import { match, P } from 'ts-pattern';
+import { AppError, userFacingError } from './app-error.js';
+import { classifyErrorKind } from './error-kind.js';
+
+export { AppError, userFacingError };
 
 const fieldOf = (value: unknown, key: string): unknown => {
     if (typeof value !== 'object' || value === null) return undefined;
@@ -178,52 +182,88 @@ export const getRetryWaitTime = (error: unknown): number => {
         .otherwise(() => 2000);
 };
 
+const PLATFORM_UNCONFIGURED_MESSAGE = /platform\s+"[^"]+"\s+is not configured/i;
+const AUTH_ERROR_MESSAGE =
+    /\b(?:401|403)\b|\bUNAUTHENTICATED\b|\bPERMISSION_DENIED\b|invalid[_ ]api[_ ]key|incorrect api key/i;
+const CONTEXT_LENGTH_MESSAGE =
+    /context[_ ]length|too many tokens|token count exceeds|prompt is too long|maximum context|max(?:imum)? tokens? exceeded/i;
+const MAX_RETRIES_MESSAGE = /maximum retries exceeded/i;
+const BAD_REQUEST_MESSAGE = /invalid[_ ]argument|bad request|\b400\b/i;
+const UPSTREAM_STATUS_MESSAGE = /\b(?:500|502|503|504)\b/;
+const ZH_TIMEOUT_MESSAGE = /请求超时|连接超时/;
+const ZH_RATE_LIMIT_MESSAGE = /请求过于频繁|速率限制/;
+const ZH_NETWORK_MESSAGE = /网络连接异常|网络错误|无法连接到/;
+
+/** Extract raw text strictly for internal classification; never returned verbatim */
+const rawErrorTextOf = (error: unknown): string => {
+    if (error instanceof Error) return error.message;
+    if (typeof error === 'string') return error;
+    const message = fieldOf(error, 'message');
+    return typeof message === 'string' ? message : '';
+};
+
+/**
+ * Map any error (live Error instance or stored `{ message }` replay) to a safe,
+ * curated Chinese message. Raw English details and env-var names stay in logs
+ * and `version.errorMessage` for troubleshooting and never pass through here.
+ */
+const formatErrorMessage = (error: unknown): string => {
+    if (error instanceof AppError && error.userSafe === true) {
+        return error.message;
+    }
+
+    const appCode = error instanceof AppError ? error.code : undefined;
+    const rawText = rawErrorTextOf(error);
+
+    if (appCode === 'PLATFORM_UNCONFIGURED' || PLATFORM_UNCONFIGURED_MESSAGE.test(rawText)) {
+        return '当前模型平台暂未配置，请联系管理员或切换其他模型';
+    }
+
+    const classified = match(classifyErrorKind(error))
+        .with('rate_limit', () => '请求过于频繁，请稍后重试')
+        .with('timeout', () => '请求超时，请稍后重试')
+        .with('network', () => '网络连接异常，请稍后重试')
+        .with('upstream', () => 'AI 服务暂时不可用，请稍后重试')
+        .with('content_filter', () => '回复内容触发了安全限制，请调整提问后重试')
+        .with('pre_request', 'other', () => null)
+        .exhaustive();
+    if (classified !== null) {
+        return classified;
+    }
+
+    const status = httpStatusOf(error);
+    if (status === 401 || status === 403 || AUTH_ERROR_MESSAGE.test(rawText)) {
+        return 'AI 服务鉴权异常，请联系管理员';
+    }
+    if (CONTEXT_LENGTH_MESSAGE.test(rawText)) {
+        return '对话内容过长，请开启新话题或精简上下文后重试';
+    }
+    if (MAX_RETRIES_MESSAGE.test(rawText)) {
+        return '多次重试后仍未成功，请稍后重试';
+    }
+    if (status === 400 || BAD_REQUEST_MESSAGE.test(rawText)) {
+        return '请求参数异常，请稍后重试或切换模型';
+    }
+    if (UPSTREAM_STATUS_MESSAGE.test(rawText)) {
+        return 'AI 服务暂时不可用，请稍后重试';
+    }
+    if (ZH_TIMEOUT_MESSAGE.test(rawText)) {
+        return '请求超时，请稍后重试';
+    }
+    if (ZH_RATE_LIMIT_MESSAGE.test(rawText)) {
+        return '请求过于频繁，请稍后重试';
+    }
+    if (ZH_NETWORK_MESSAGE.test(rawText)) {
+        return '网络连接异常，请稍后重试';
+    }
+
+    return '生成回复时出错，请稍后重试';
+};
+
 /**
  * Format error for user display
  */
 export const formatErrorForUser = (error: unknown, prefix?: string): string => {
-    const message = match(error)
-        .with({ message: P.string.includes('429') }, () => '请求过于频繁，请稍后重试')
-        .with({ message: P.string.includes('Timeout') }, () => '请求超时，请重试')
-        .with({ message: P.string.includes('ECONNREFUSED') }, () => '无法连接到 AI 服务')
-        .with({ message: P.string.includes('rate limit') }, () => '已达到速率限制，请稍后重试')
-        .with({ message: P.string }, e => e.message)
-        .with(P.string, str => str)
-        .otherwise(() => '发生未知错误');
-
+    const message = formatErrorMessage(error);
     return prefix ? `${prefix}: ${message}` : message;
 };
-
-/**
- * Create a typed error class
- */
-export class AppError extends Error {
-    constructor(
-        message: string,
-        public readonly code?: string,
-        public readonly retryable: boolean = false
-    ) {
-        super(message);
-        this.name = 'AppError';
-    }
-
-    static timeout(message = '请求超时'): AppError {
-        return new AppError(message, 'TIMEOUT', true);
-    }
-
-    static rateLimit(message = '请求过于频繁'): AppError {
-        return new AppError(message, 'RATE_LIMIT', true);
-    }
-
-    static network(message = '网络错误'): AppError {
-        return new AppError(message, 'NETWORK', true);
-    }
-
-    static validation(message: string): AppError {
-        return new AppError(message, 'VALIDATION', false);
-    }
-
-    static notFound(message: string): AppError {
-        return new AppError(message, 'NOT_FOUND', false);
-    }
-}

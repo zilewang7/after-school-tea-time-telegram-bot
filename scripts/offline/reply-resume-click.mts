@@ -73,7 +73,7 @@ const expectContinues = async (reply: AskedReply, label: string, userId?: number
     vertex.reset([answer(`${label} 之后接着说完。`)]);
     telegram.reset();
     const thrown = await bench.continueReply(reply, userId);
-    expect(thrown === null && bench.toasts().includes('继续中...'), `${label}: then it continues (got ${json(bench.toasts())})`);
+    expect(thrown === null && bench.toasts().includes('继续中…'), `${label}: then it continues (got ${json(bench.toasts())})`);
     const version = await bench.latestVersion(reply);
     expect(version.text.includes(`${label} 之后接着说完。`) && version.errorMessage === undefined, `${label}: and ends normally`);
     expect(!kept(reply), `${label}: nothing is kept after it`);
@@ -157,7 +157,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 // The checks pass; while the click is answered the entry runs out
                 bench.hooks.push({
                     method: 'answerCallbackQuery',
-                    when: (payload) => payload.text === '继续中...',
+                    when: (payload) => payload.text === '继续中…',
                     onCaught: () => jump(CHECKPOINT_REGISTRY_LIMITS.ttlMs + 1000),
                 });
                 vertex.reset([]);
@@ -165,7 +165,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 const thrown = await bench.press(reply, 'resp:continue');
                 await bench.settled(reply, 'the click to give its claim back');
                 expect(thrown === null, `the click is handled (got ${String(thrown)})`);
-                expect(json(bench.toasts()) === json(['继续中...']), `the one toast it had sent (got ${json(bench.toasts())})`);
+                expect(json(bench.toasts()) === json(['继续中…']), `the one toast it had sent (got ${json(bench.toasts())})`);
                 expect(vertex.requests.length === 0 && telegram.callsOf('editMessageText').length === 0, 'nothing is resumed');
                 const redraw = telegram.callsOf('editMessageReplyMarkup');
                 const redrawn = json(redraw.at(-1)?.payload.reply_markup);
@@ -437,7 +437,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             vertex.reset([answer('照原样接着说。')]);
             telegram.reset();
             await bench.continueReply(reply);
-            expect(bench.toasts().includes('继续中...'), `the edits do not block (got ${json(bench.toasts())})`);
+            expect(bench.toasts().includes('继续中…'), `the edits do not block (got ${json(bench.toasts())})`);
             expect(vertex.requests[0]?.rawBody === failedRequest?.rawBody, 'the resumed request is the failed one, byte for byte');
             expect(!(vertex.requests[0]?.rawBody.includes('改过') ?? true), 'the edited texts are not in it');
         }),
@@ -453,7 +453,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             await bench.settled(reply);
             expect(thrown.every((error) => error === null), `both are handled (got ${json(thrown.map(String))})`);
             expect(
-                json([...bench.toasts()].sort()) === json(['继续中...', CLAIMED_NOTICE].sort()),
+                json([...bench.toasts()].sort()) === json(['继续中…', CLAIMED_NOTICE].sort()),
                 `one continues, one hears it is being handled (got ${json(bench.toasts())})`
             );
             expect(log.matching('[resume] continuing').length === continuingBefore + 1, 'one resume ran');
@@ -469,7 +469,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const caught = gate();
             bench.hooks.push({
                 method: 'answerCallbackQuery',
-                when: (payload) => payload.text === '继续中...',
+                when: (payload) => payload.text === '继续中…',
                 onCaught: () => caught.open(),
                 holdUntil: held.opened,
             });
@@ -523,7 +523,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const reply = await failedReply();
 
             // The answer fails: nothing was taken yet
-            bench.hooks.push({ method: 'answerCallbackQuery', when: (payload) => payload.text === '继续中...', fail: true });
+            bench.hooks.push({ method: 'answerCallbackQuery', when: (payload) => payload.text === '继续中…', fail: true });
             telegram.reset();
             const thrown = await bench.press(reply, 'resp:continue');
             // The click works off the update loop: its failure is logged there
@@ -536,7 +536,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const record = stored.get({ plain: true });
             bench.hooks.push({
                 method: 'answerCallbackQuery',
-                when: (payload) => payload.text === '继续中...',
+                when: (payload) => payload.text === '继续中…',
                 onCaught: async () => {
                     await stored.destroy();
                 },

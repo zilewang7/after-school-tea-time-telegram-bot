@@ -21,13 +21,13 @@ import type { ReplyImageUpload } from '../../telegram/reply-images-send.js';
 import type { RichFinalResult } from '../rich-delivery.js';
 
 /** Shown in place of a reply that was only an image Telegram would not take */
-export const IMAGE_NOT_SENT_TEXT = '[image failed to send]';
+export const IMAGE_NOT_SENT_TEXT = '（图片发送失败）';
 /** Shown in place of a reply that was only a sticker Telegram would not take */
-export const STICKER_NOT_SENT_TEXT = '[sticker failed to send]';
+export const STICKER_NOT_SENT_TEXT = '（贴纸发送失败）';
 /** Shown in place of a reply that was only a file Telegram would not take */
-export const FILE_NOT_SENT_TEXT = '[file failed to send]';
+export const FILE_NOT_SENT_TEXT = '（文件发送失败）';
 /** Shown in place of a reply that was only a widget Telegram would not take */
-export const WIDGET_NOT_SENT_TEXT = '[widget failed to send]';
+export const WIDGET_NOT_SENT_TEXT = '（卡片发送失败）';
 
 /**
  * Everything an outbound reply body must not carry: an imitated context label

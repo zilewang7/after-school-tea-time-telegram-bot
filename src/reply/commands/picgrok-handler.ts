@@ -12,6 +12,7 @@
 import type { Context } from 'grammy';
 import OpenAI from 'openai';
 import { GROK_IMAGE_MODEL } from '../../config/models.js';
+import { AppError, userFacingError } from '../../shared/errors.js';
 import { to, isErr } from '../../shared/result.js';
 import type { AIResponse } from '../../ai/types.js';
 import { sniffMediaMime } from '../../ai/image-generation/image-mime.js';
@@ -43,9 +44,6 @@ export interface PicgrokCommandData {
     prompt: string;
 }
 
-const errorMessageOf = (error: unknown): string =>
-    error instanceof Error ? error.message : String(error);
-
 /**
  * The xAI client, built on first use: constructing it at import time would make
  * every importer fail when GROK_API_KEY is unset (offline tests, a rollback).
@@ -55,11 +53,11 @@ let grokImageClient: OpenAI | null = null;
 const grokImageClientOf = (): OpenAI => {
     const apiKey = process.env.GROK_API_KEY;
     if (apiKey === undefined || apiKey.trim() === '') {
-        throw new Error('生成图片失败：没有配置 Grok 接口（GROK_API_KEY）');
+        throw new AppError('Platform "grok" is not configured (missing GROK_API_KEY)', 'PLATFORM_UNCONFIGURED');
     }
     const baseURL = process.env.GROK_API_URL;
     if (baseURL === undefined || baseURL.trim() === '') {
-        throw new Error('生成图片失败：没有配置 Grok 接口地址（GROK_API_URL）');
+        throw new AppError('Platform "grok" is not configured (missing GROK_API_URL)', 'PLATFORM_UNCONFIGURED');
     }
     grokImageClient ??= new OpenAI({ baseURL, apiKey });
     return grokImageClient;
@@ -69,30 +67,30 @@ const grokImageClientOf = (): OpenAI => {
 const downloadImageBytes = async (url: string, signal: AbortSignal): Promise<Buffer> => {
     const response = await fetch(url, { signal });
     if (!response.ok) {
-        throw new Error(`生成图片失败：下载结果图失败（HTTP ${response.status}）`);
+        throw userFacingError(`生成图片失败：下载结果图失败（HTTP ${response.status}）`);
     }
     const declaredBytes = Number(response.headers.get('content-length') ?? '0');
     if (Number.isFinite(declaredBytes) && declaredBytes > MAX_RESULT_IMAGE_BYTES) {
-        throw new Error('生成图片失败：结果图超过 20MB');
+        throw userFacingError('生成图片失败：结果图超过 20MB');
     }
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length === 0) {
-        throw new Error('生成图片失败：结果图是空的');
+        throw userFacingError('生成图片失败：结果图是空的');
     }
     if (bytes.length > MAX_RESULT_IMAGE_BYTES) {
-        throw new Error('生成图片失败：结果图超过 20MB');
+        throw userFacingError('生成图片失败：结果图超过 20MB');
     }
     // Some CDNs answer an image URL as application/octet-stream: trust the
     // bytes, the same sniff the delivery uses, not the header
     if (sniffMediaMime(bytes) === null) {
-        throw new Error(`生成图片失败：结果不是可识别的图片（${response.headers.get('content-type') ?? '未知类型'}）`);
+        throw userFacingError('生成图片失败：返回结果不是可识别的图片');
     }
     return bytes;
 };
 
 /**
  * One xAI image generation. The endpoint answers either base64 bytes or a URL;
- * both paths end in a Buffer. Every failure is a readable Chinese error.
+ * both paths end in a Buffer.
  */
 export const generatePicgrokImage: PicgrokImageGenerator = async (
     prompt: string,
@@ -110,20 +108,21 @@ export const generatePicgrokImage: PicgrokImageGenerator = async (
     if (isErr(generated)) {
         // A timeout reads differently from a stop, and a stop is handled as one
         if (deadline.aborted && !signal.aborted) {
-            throw new Error('生成图片失败：请求超时（120 秒）');
+            throw userFacingError('生成图片失败：请求超时（120 秒）', 'TIMEOUT');
         }
-        throw new Error(`生成图片失败：${errorMessageOf(generated[0])}`);
+        // Pass through raw error so handleResponseError records it and formatErrorForUser sanitizes it
+        throw generated[0];
     }
 
     const item = generated[1].data?.[0];
-    if (item === undefined) throw new Error('生成图片失败：xAI 没有返回图片');
+    if (item === undefined) throw userFacingError('生成图片失败：xAI 没有返回图片');
     if (typeof item.b64_json === 'string' && item.b64_json !== '') {
         return Buffer.from(item.b64_json, 'base64');
     }
     if (typeof item.url === 'string' && item.url !== '') {
         return downloadImageBytes(item.url, attemptSignal);
     }
-    throw new Error('生成图片失败：xAI 没有返回图片');
+    throw userFacingError('生成图片失败：xAI 没有返回图片');
 };
 
 /**
@@ -157,7 +156,7 @@ export const runPicgrokGeneration = async (
     }
     const imageBytes = generated[1];
     if (imageBytes.length === 0) {
-        await handleResponseError(chatContext, new Error('生成图片失败：返回了空图片'));
+        await handleResponseError(chatContext, userFacingError('生成图片失败：返回了空图片'));
         return;
     }
 

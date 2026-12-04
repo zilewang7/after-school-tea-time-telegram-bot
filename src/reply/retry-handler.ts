@@ -13,6 +13,7 @@ import { collectReferenceImages } from './commands/reference-images.js';
 import { startRetry } from '../services/index.js';
 import { sendMessage } from '../ai/index.js';
 import { buildContextFromParts } from './context-builder.js';
+import { userFacingError } from '../shared/errors.js';
 import { to } from '../shared/result.js';
 import {
     markRequestStarted,
@@ -88,7 +89,7 @@ const handlePicbananaRetry = async (
     const [msgErr, userMessage] = await to(getMessage(chatId, botResponse.userMessageId));
     if (msgErr || !userMessage) {
         console.error('[retry-handler] Failed to get user message:', msgErr);
-        await handleResponseError(chatContext, msgErr ?? new Error('Original user message not found'));
+        await handleResponseError(chatContext, msgErr ?? userFacingError('找不到原消息，请重新发送'));
         return;
     }
 
@@ -180,7 +181,7 @@ const handlePicgptRetry = async (
     const [msgErr, userMessage] = await to(getMessage(chatId, botResponse.userMessageId));
     if (msgErr || !userMessage) {
         console.error('[retry-handler] Failed to get user message:', msgErr);
-        await handleResponseError(chatContext, msgErr ?? new Error('Original user message not found'));
+        await handleResponseError(chatContext, msgErr ?? userFacingError('找不到原消息，请重新发送'));
         return;
     }
 
@@ -270,7 +271,7 @@ const handlePicgrokRetry = async (
     const [msgErr, userMessage] = await to(getMessage(chatId, botResponse.userMessageId));
     if (msgErr || !userMessage) {
         console.error('[retry-handler] Failed to get user message:', msgErr);
-        await handleResponseError(chatContext, msgErr ?? new Error('Original user message not found'));
+        await handleResponseError(chatContext, msgErr ?? userFacingError('找不到原消息，请重新发送'));
         return;
     }
 
@@ -282,7 +283,7 @@ const handlePicgrokRetry = async (
     const commandMatch = originalText.match(/^\/picgrok(@\S+)?\s*([\s\S]*)?$/);
     const prompt = commandMatch?.[2]?.trim() || originalText;
     if (prompt === '') {
-        await handleResponseError(chatContext, new Error('找不到原来的图片描述，请重新发送 /picgrok'));
+        await handleResponseError(chatContext, userFacingError('找不到原来的图片描述，请重新发送 /picgrok'));
         return;
     }
 

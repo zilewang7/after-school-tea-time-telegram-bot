@@ -201,7 +201,7 @@ results.push(
                 telegram.reset();
                 await sendCommand(bot, '/react');
                 expect(
-                    lastSentText(telegram) === 'No emoji found',
+                    lastSentText(telegram) === '请提供要回应的表情符号',
                     `/react handler stays registered (got ${JSON.stringify(lastSentText(telegram))})`
                 );
 
