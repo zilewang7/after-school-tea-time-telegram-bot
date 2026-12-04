@@ -4,15 +4,19 @@ import https from 'node:https';
 import { readFile, stat } from 'node:fs/promises';
 import { buffer as readStreamToBuffer } from 'node:stream/consumers';
 import type { Api } from 'grammy';
+import { getBotToken } from '../config/bot-identity.js';
+import { getBotProxy, getLocalApiRoot } from '../config/runtime.js';
 
 const DOWNLOAD_TIMEOUT_MS = 30000;
-const localApiRoot = process.env.TG_LOCAL_API_ROOT;
-const downloadProxyAgent = (!localApiRoot && process.env.BOT_PROXY)
-  ? new SocksProxyAgent(process.env.BOT_PROXY)
+const localApiRoot = getLocalApiRoot();
+const botProxy = getBotProxy();
+const downloadProxyAgent = (!localApiRoot && botProxy)
+  ? new SocksProxyAgent(botProxy)
   : undefined;
-const cloudFileBaseUrl = `https://api.telegram.org/file/bot${process.env.BOT_TOKEN}`;
+const botToken = getBotToken();
+const cloudFileBaseUrl = `https://api.telegram.org/file/bot${botToken}`;
 const fileBaseUrl = localApiRoot
-  ? `${localApiRoot}/file/bot${process.env.BOT_TOKEN}`
+  ? `${localApiRoot}/file/bot${botToken}`
   : cloudFileBaseUrl;
 
 export type TelegramApiAbortSignal = Parameters<Api['getFile']>[1];

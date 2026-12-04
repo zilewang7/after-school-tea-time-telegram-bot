@@ -29,12 +29,13 @@ import {
 } from '../shared/telegram-message-link.js';
 import type { ContextMessage } from '../db/queries/context-queries.js';
 import type { UnifiedContentPart } from '../ai/types.js';
+import { getLuoxuPreviewUrl, getTimeZone } from '../config/runtime.js';
 import {
     TG_MESSAGE_LINK_PREVIEW_PREFIX,
     TG_MESSAGE_LINK_STATUS_PREFIX,
 } from '../shared/context-markers.js';
 
-const luoxuBaseUrl = process.env.LUOXU_PREVIEW_URL;
+const luoxuBaseUrl = getLuoxuPreviewUrl();
 
 /** At most this many links per message are resolved (more is not a link drop) */
 const MAX_LINKS_PER_MESSAGE = 3;
@@ -161,7 +162,7 @@ const mediaKeyFor = (url: string): string => `tg-message-link:${urlHash(url)}:me
 const formatMessageDate = (date: Date | null): string => {
     if (!date || Number.isNaN(date.getTime())) return '时间未知';
     const parts = new Intl.DateTimeFormat('zh-CN', {
-        timeZone: process.env.TZ || 'Asia/Shanghai',
+        timeZone: getTimeZone(),
         year: 'numeric',
         month: '2-digit',
         day: '2-digit',

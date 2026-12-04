@@ -14,12 +14,13 @@
  *
  * Unconfigured (LUOXU_PREVIEW_URL empty) → every call here is a no-op.
  */
+import { getLuoxuPreviewUrl } from '../config/runtime.js';
 import { saveMessage } from '../db/index.js';
 import { entitiesToMarkdown } from 'telegram-md-entities';
 import type { MessageEntity } from 'grammy/types';
 import { luoxuRawMediaOf } from '../shared/luoxu-media-kind.js';
 
-const luoxuBaseUrl = process.env.LUOXU_PREVIEW_URL;
+const luoxuBaseUrl = getLuoxuPreviewUrl();
 
 /** Whether history backfill is available. */
 export const isMessageBackfillEnabled = (): boolean => Boolean(luoxuBaseUrl);

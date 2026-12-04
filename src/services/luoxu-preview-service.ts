@@ -27,6 +27,7 @@
  */
 import { createHash } from 'node:crypto';
 import { match } from 'ts-pattern';
+import { getLuoxuPreviewUrl } from '../config/runtime.js';
 import { LinkPreviewCache } from '../db/linkPreviewCacheDTO.js';
 import { getCachedMedia, putCachedMedia } from './media-cache-service.js';
 import { uploadBytesToGcs, isGcsEnabled } from './gcs-service.js';
@@ -36,7 +37,7 @@ import type { UnifiedContentPart } from '../ai/types.js';
 
 export { toLuoxuChannelId };
 
-const luoxuBaseUrl = process.env.LUOXU_PREVIEW_URL;
+const luoxuBaseUrl = getLuoxuPreviewUrl();
 
 /** Whether luoxu-backed link previews are configured. */
 export const isLuoxuPreviewEnabled = (): boolean => Boolean(luoxuBaseUrl);

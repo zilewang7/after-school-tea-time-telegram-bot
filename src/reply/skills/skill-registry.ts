@@ -7,6 +7,7 @@
  */
 import { readdirSync, readFileSync, statSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
+import { getSkillsDir } from '../../config/runtime.js';
 import { C0_CONTROL_CHARS, parseSkillFrontmatter } from './skill-frontmatter.js';
 import {
     KNOWN_SKILL_FLAGS,
@@ -330,8 +331,7 @@ let cachedRegistry: CachedRegistry | null = null;
 
 export const resolveSkillsDir = (overrideDir?: string): string => {
     if (overrideDir !== undefined && overrideDir.trim() !== '') return overrideDir.trim();
-    const envDir = process.env.SKILLS_DIR?.trim();
-    return envDir !== undefined && envDir !== '' ? envDir : join(process.cwd(), 'skills');
+    return getSkillsDir() ?? join(process.cwd(), 'skills');
 };
 
 /** Lazy-loaded process-wide skill registry, re-loading automatically when the directory changes */

@@ -22,6 +22,7 @@
  * disappeared later).
  */
 import { Op, QueryTypes, type Transaction } from '@sequelize/core';
+import { getBotName, getBotUserId } from '../../config/bot-identity.js';
 import { withBusyRetry } from '../busy-retry.js';
 import { BotResponse } from '../botResponseDTO.js';
 import { sequelize } from '../config.js';
@@ -184,10 +185,7 @@ const canonicalMessageExists = async (
     (await existingCanonicalIds(chatId, [messageId], transaction)).has(messageId);
 
 /** The bot's Telegram user id; rows are keyed by it so a display can mark them */
-const botUserId = (): number | null => {
-    const parsed = Number.parseInt(process.env.BOT_USER_ID ?? '', 10);
-    return Number.isFinite(parsed) ? parsed : null;
-};
+const botUserId = (): number | null => getBotUserId();
 
 /** The actor condition shared by the user-reaction delete and the bot replacement */
 const actorWhereOf = (actor: ReactionActor): Record<string, unknown> =>
@@ -276,7 +274,7 @@ export const replaceBotReactions = async (
 
     const canonicalIds = [...new Set(replacements.map((replacement) => replacement.canonicalMessageId))];
     const userId = botUserId();
-    const userName = process.env.BOT_NAME || 'Bot';
+    const userName = getBotName('Bot');
     return withBusyRetry(
         () => sequelize.transaction(async (transaction) => {
             const existing = await existingCanonicalIds(chatId, canonicalIds, transaction);

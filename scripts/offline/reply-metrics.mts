@@ -1327,6 +1327,66 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
         },
     },
+    {
+        name: 'recordGenerationMetric writes permanent /pic and /vid comfyui telemetry into reply_metrics',
+        body: async () => {
+            const { recordGenerationMetric } = await import('../../src/services/reply-metric-record.js');
+            const chatId = -1005100000099;
+            const startedAt = new Date('2026-12-04T10:00:00.000Z');
+            await recordGenerationMetric({
+                chatId,
+                userMessageId: 501,
+                firstMessageId: 502,
+                triggerUserId: 777,
+                commandType: 'pic',
+                model: 'z-image-turbo',
+                isRetry: false,
+                startedAt,
+                finishedAt: new Date('2026-12-04T10:00:05.000Z'),
+                outcome: 'ok',
+                deliveredCount: 2,
+            });
+            await recordGenerationMetric({
+                chatId,
+                userMessageId: 503,
+                firstMessageId: 504,
+                triggerUserId: 777,
+                commandType: 'vid',
+                model: 'h3-turbo',
+                isRetry: true,
+                startedAt,
+                finishedAt: new Date('2026-12-04T10:01:00.000Z'),
+                outcome: 'error',
+                errorKind: 'upstream',
+                errorSummary: 'comfyui offline',
+            });
+
+            const rows = await findReplyMetricsInWindow({ since: new Date(0), chatId });
+            expect(rows.length === 2, `two generation metric rows stored (got ${rows.length})`);
+            const pic = rows.find((entry) => entry.commandType === 'pic');
+            const vid = rows.find((entry) => entry.commandType === 'vid');
+            expect(
+                pic !== undefined &&
+                    pic.platform === 'comfyui' &&
+                    pic.model === 'z-image-turbo' &&
+                    pic.hasImage === true &&
+                    pic.imageCount === 2 &&
+                    pic.outcome === 'ok' &&
+                    pic.triggerUserId === 777,
+                `pic metric stored with image count and trigger user (got ${json(pic)})`
+            );
+            expect(
+                vid !== undefined &&
+                    vid.platform === 'comfyui' &&
+                    vid.model === 'h3-turbo' &&
+                    vid.isRetry === true &&
+                    vid.outcome === 'error' &&
+                    vid.errorKind === 'upstream' &&
+                    vid.errorSummary === 'comfyui offline',
+                `vid failure metric stored cleanly (got ${json(vid)})`
+            );
+        },
+    },
 ];
 
 const results: CaseResult[] = [];

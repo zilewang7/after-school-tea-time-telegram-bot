@@ -14,6 +14,7 @@
  */
 import type { Context } from 'grammy';
 import { match, P } from 'ts-pattern';
+import { getBotUserNameRaw } from '../../config/bot-identity.js';
 import { listChatCommandSequentialCandidates } from '../../db/queries/chat-command-queries.js';
 import { saveMessageLinks } from '../../db/queries/context-queries.js';
 import { attachLinkedConversations, describeLinkProblems } from './chat-command-link.js';
@@ -56,7 +57,7 @@ export type ChatCommandOutcome =
     /** Other conversations were spliced in — acknowledge, but do not reply */
     | { type: 'linked'; attached: number };
 
-const HELP_TEXT = `\`/chat\` 仅在需要添加上下文时使用，如无此需求请直接回复或者 @${process.env.BOT_USER_NAME} 发送消息
+const HELP_TEXT = `\`/chat\` 仅在需要添加上下文时使用，如无此需求请直接回复或者 @${getBotUserNameRaw()} 发送消息
 
 用法:
 在回复消息时添加参数, 最后可以加上你要告诉 ai 的内容

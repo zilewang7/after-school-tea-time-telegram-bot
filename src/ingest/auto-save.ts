@@ -1,6 +1,8 @@
 import type { Bot } from "grammy";
 import type { Api } from "grammy";
 import { match } from "ts-pattern";
+import { getBotUserIdNumber, getBotUserName, getBotUserNameRaw } from "../config/bot-identity.js";
+import { getLocalApiRoot } from "../config/runtime.js";
 import { saveMessage, findBotResponseByMessageId, BotResponse, ButtonState } from "../db/index.js";
 import { deleteOrphanReactions } from '../db/queries/reaction-queries.js';
 import { deleteOrphanReplyParts, deleteReplyPartsForCanonical } from '../db/queries/reply-part-queries.js';
@@ -119,7 +121,7 @@ const normalizeSmallVideo = async (
 // .env (e.g. "300M"). Defaults: cloud getFile tops out at 20MB; a self-hosted
 // local Bot API server (TG_LOCAL_API_ROOT) raises it (local mode allows up to 2GB).
 const MAX_MEDIA_BYTES = parseByteSize(process.env.MAX_MEDIA_BYTES)
-    ?? (process.env.TG_LOCAL_API_ROOT ? 200 * 1024 * 1024 : 20 * 1024 * 1024);
+    ?? (getLocalApiRoot() ? 200 * 1024 * 1024 : 20 * 1024 * 1024);
 
 // Above this, bytes go to GCS and Gemini gets a gs:// reference instead of inline
 // base64 (keeps large files out of SQLite and the request body); at or below,
@@ -824,7 +826,7 @@ export const autoUpdate = (bot: Bot, options: AutoSaveOptions = {}) => {
             const previewTaskId = createRevisionTaskId('link-preview', revisionToken);
             const ocrTaskId = createRevisionTaskId('ocr', revisionToken);
             const tgLinkTaskId = createRevisionTaskId('tg-message-link', revisionToken);
-            const tgLinkShouldAcquire = editedMsg.from?.id !== Number(process.env.BOT_USER_ID)
+            const tgLinkShouldAcquire = editedMsg.from?.id !== getBotUserIdNumber()
                 && extractTelegramMessageLinks(newText).length > 0;
 
             if (resolvedEditedMedia) addAsyncFileSaveTask(chatId, messageId, mediaTaskId);
@@ -850,7 +852,7 @@ export const autoUpdate = (bot: Bot, options: AutoSaveOptions = {}) => {
                             currentMessage = await Message.create({
                                 chatId,
                                 messageId,
-                                fromBotSelf: editedMsg.from?.id === Number(process.env.BOT_USER_ID),
+                                fromBotSelf: editedMsg.from?.id === getBotUserIdNumber(),
                                 userId: editedMsg.from?.id ?? null,
                                 date: new Date(editedMsg.date * 1000),
                                 userName: editedMsg.from?.first_name ?? '佚名',
@@ -1094,7 +1096,7 @@ const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\
  * message. With no BOT_USER_NAME the addressed form matches nothing.
  */
 export const SHARE_COMMAND_PATTERN = (): RegExp => {
-    const botUserName = escapeRegExp((process.env.BOT_USER_NAME ?? '').trim());
+    const botUserName = escapeRegExp(getBotUserName());
     const addressed = botUserName === '' ? '' : `(?:@${botUserName})?`;
     // grammy consumes `/share <anything>` as our command, so it is never stored
     return new RegExp(`^/share(?:one)?${addressed}(?:\\s[\\s\\S]*)?$`);
@@ -1109,7 +1111,7 @@ export const autoSave = (bot: Bot, options: AutoSaveOptions = {}) => {
     const chatLookup = buildChatLookup(bot);
     // 使用中间件
     bot.use(async (ctx, next) => {
-        const excludeList = ['/context', `/context@${process.env.BOT_USER_NAME ?? ''}`];
+        const excludeList = ['/context', `/context@${getBotUserNameRaw() ?? ''}`];
 
         if (ctx.chat?.id && ctx.message?.message_id && ctx.from?.id && !unsavedCommandText(ctx.message.text || '', excludeList)) {
             let replyToId = ctx.message.reply_to_message?.message_id;
@@ -1218,7 +1220,7 @@ export const autoSave = (bot: Bot, options: AutoSaveOptions = {}) => {
                     : [];
                 const previewUrl = linkPreviewUrlOf(ctx.message, baseText);
                 const shouldAcquireOcr = isLuoxuOcrEnabled() && Boolean(media || previewUrl);
-                const tgLinkText = !isSubImage && userId !== Number(process.env.BOT_USER_ID)
+                const tgLinkText = !isSubImage && userId !== getBotUserIdNumber()
                     ? baseText
                     : null;
                 const tgLinkShouldAcquire = tgLinkText !== null

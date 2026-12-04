@@ -1,4 +1,5 @@
 import type { Transaction } from '@sequelize/core';
+import { getBotUserIdNumber } from '../../config/bot-identity.js';
 import { Message } from '../messageDTO.js';
 import { getBlob } from '../../util.js';
 import { addAsyncFileSaveTask, removeAsyncFileSaveTask } from '../../state.js';
@@ -55,7 +56,7 @@ export const saveMessage = async (info: SaveMessageInfo): Promise<void> => {
         transaction,
     } = info;
 
-    const fromBotSelf = userId === Number(process.env.BOT_USER_ID);
+    const fromBotSelf = userId === getBotUserIdNumber();
     // Callers pass Number(env) shapes that can be NaN; never write that
     const authorId = Number.isFinite(userId) ? userId : null;
 

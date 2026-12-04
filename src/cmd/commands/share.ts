@@ -10,6 +10,7 @@
  */
 import type { Bot, CommandContext, Context } from 'grammy';
 import { match } from 'ts-pattern';
+import { getBotUserIdNumber } from '../../config/bot-identity.js';
 import { shareCommandEnabled } from '../../config/share-command.js';
 import { findBotResponseByMessageId } from '../../db/index.js';
 import type { ContextMessage } from '../../db/queries/context-queries.js';
@@ -236,7 +237,7 @@ const runShareCommand = async (ctx: CommandContext<Context>, kind: ShareCommandK
             try {
                 return ctx.me.id;
             } catch {
-                return Number(process.env.BOT_USER_ID);
+                return getBotUserIdNumber();
             }
         };
         const botUserId = ownUserId();

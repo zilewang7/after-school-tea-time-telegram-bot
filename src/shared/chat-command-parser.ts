@@ -8,6 +8,7 @@
  * groups, and none of them looked at a photo's caption.
  */
 import { match, P } from 'ts-pattern';
+import { getBotUserNameRaw } from '../config/bot-identity.js';
 import { parseTelegramMessageLink, type TelegramMessageLink } from './telegram-message-link.js';
 
 /** How many people's messages to pull in */
@@ -62,7 +63,7 @@ const NO_USER_SCOPE: UserScope = { type: 'anyone', limit: Infinity };
  */
 const isAddressedToUs = (mention: string | undefined): boolean => {
     if (!mention) return true;
-    const ownUserName = process.env.BOT_USER_NAME;
+    const ownUserName = getBotUserNameRaw();
     if (!ownUserName) return true; // unconfigured: keep answering as before
     return mention.toLowerCase() === ownUserName.toLowerCase();
 };

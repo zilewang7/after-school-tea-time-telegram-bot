@@ -19,6 +19,7 @@ import { GrammyError } from 'grammy';
 import type { Api } from 'grammy';
 import type { Message } from 'grammy/types';
 import type { MessageEntity as RenderedEntity } from 'telegram-md-entities';
+import { getEditCoordinatorTimeScaleRaw } from '../config/tuning.js';
 import { to } from '../shared/result.js';
 import { toApiEntities } from './api-entities.js';
 import type { LinkPreviewOptions } from './link-preview.js';
@@ -136,7 +137,7 @@ const scaledDuration = (durationMs: number, scale: number): number =>
  * allowed time, so shortening only the sleep would not shorten the wait.
  */
 const currentConfig = (): CoordinatorConfig => {
-    const scale = parseTimeScale(process.env.EDIT_COORDINATOR_TIME_SCALE);
+    const scale = parseTimeScale(getEditCoordinatorTimeScaleRaw());
     if (scale === 1) return BASE_CONFIG;
     return {
         ...BASE_CONFIG,

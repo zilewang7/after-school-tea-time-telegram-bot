@@ -16,6 +16,7 @@ import type { InlineKeyboardMarkup, Message, MessageEntity } from 'grammy/types'
 import { autoRetry } from '@grammyjs/auto-retry';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 import { requireBotToken } from '../config/bot-token.js';
+import { getBotProxy } from '../config/runtime.js';
 import { getToolConfig } from '../config/tool-config.js';
 import { to, type Result } from '../shared/result.js';
 
@@ -58,7 +59,7 @@ interface WidgetRawApi extends RawApi {
 
 
 const buildCloudClient = (apiRoot: string): Api<WidgetRawApi> => {
-    const proxyUrl = process.env.BOT_PROXY;
+    const proxyUrl = getBotProxy();
     // Only the cloud API is reached through the SOCKS proxy: the local Bot API
     // is an http URL on the docker network, and a socks5h request for that
     // hostname through WARP hangs until the fetch timeout.

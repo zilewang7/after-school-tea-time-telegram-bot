@@ -8,6 +8,7 @@
  */
 import { Op } from '@sequelize/core';
 import { getMessage, getBotResponse, findBotResponseByMessageId, BotResponse } from '../index.js';
+import { getBotName } from '../../config/bot-identity.js';
 import { isRecentSummonCommand } from '../../shared/chat-command-parser.js';
 import { Message } from '../messageDTO.js';
 import type { StoredWidget } from '../botResponseDTO.js';
@@ -15,7 +16,7 @@ import { MessageLink } from '../messageLinkDTO.js';
 import { listExcludedMessageIds } from './context-exclusions.js';
 import { listMessageMedia } from './message-media-queries.js';
 
-const botUserName = process.env.BOT_NAME || 'Bot';
+const botUserName = getBotName('Bot');
 
 /**
  * Unified message interface for context building

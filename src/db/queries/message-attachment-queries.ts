@@ -1,13 +1,10 @@
 import { Op, QueryTypes, type Transaction } from '@sequelize/core';
+import { getCustomEmojiPerMessageLimit } from '../../config/tuning.js';
 import type { MessageRevisionToken } from './message-revision-queries.js';
 import { sequelize } from '../config.js';
 import { MessageAttachment, type CustomEmojiOccurrence } from '../messageAttachmentDTO.js';
 
-const configuredPerMessageLimit = Number(process.env.CUSTOM_EMOJI_PER_MESSAGE ?? '8');
-export const CUSTOM_EMOJI_PER_MESSAGE = Number.isSafeInteger(configuredPerMessageLimit)
-  && configuredPerMessageLimit > 0
-  ? Math.min(configuredPerMessageLimit, 8)
-  : 8;
+export const CUSTOM_EMOJI_PER_MESSAGE = getCustomEmojiPerMessageLimit();
 
 export const replaceCustomEmojiAttachments = async (
   revision: MessageRevisionToken,

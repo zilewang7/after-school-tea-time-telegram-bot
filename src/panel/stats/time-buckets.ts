@@ -3,9 +3,10 @@
  * else Asia/Shanghai, the same default the runtime block uses). Labels are
  * local: `2026-11-06` for days, `2026-11-06 14:00` for hours.
  */
+import { DEFAULT_TIME_ZONE, getTimeZone } from '../../config/runtime.js';
 import type { StatsBucket } from './stats-window.js';
 
-const FALLBACK_TIME_ZONE = 'Asia/Shanghai';
+const FALLBACK_TIME_ZONE = DEFAULT_TIME_ZONE;
 const HOUR_MS = 60 * 60 * 1000;
 /** Walking step when listing day buckets; short enough that no local day is skipped across DST */
 const DAY_WALK_STEP_MS = 6 * HOUR_MS;
@@ -23,7 +24,7 @@ const partsFormatterFor = (timeZone: string): Intl.DateTimeFormat =>
 /** An unknown TZ value would throw here: fall back instead of breaking the panel */
 const createPartsFormatter = (): Intl.DateTimeFormat => {
     try {
-        return partsFormatterFor(process.env.TZ || FALLBACK_TIME_ZONE);
+        return partsFormatterFor(getTimeZone(FALLBACK_TIME_ZONE));
     } catch {
         return partsFormatterFor(FALLBACK_TIME_ZONE);
     }

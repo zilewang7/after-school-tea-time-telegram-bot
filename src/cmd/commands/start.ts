@@ -1,9 +1,10 @@
 import type { Bot } from "grammy";
+import { getBotUserNameNormalized } from "../../config/bot-identity.js";
 import { sendBotNotice } from "../../services/bot-notice-service.js";
 
 /** Resolve a readable mention from BOT_USER_NAME, falling back cleanly when unset */
 const botMention = (): string => {
-    const raw = (process.env.BOT_USER_NAME ?? "").trim().replace(/^@+/, "");
+    const raw = getBotUserNameNormalized();
     return raw === "" ? "@bot" : `@${raw}`;
 };
 

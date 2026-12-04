@@ -7,6 +7,7 @@
  * parts and the next comes from another model — and merging paired the new
  * version's text with the old version's image in every later context.
  */
+import { getBotName, getBotUserIdNumber } from '../config/bot-identity.js';
 import { Message } from './messageDTO.js';
 
 export interface BotMessageRow {
@@ -36,12 +37,12 @@ export interface BotMessageRow {
 
 /** Replaces the row's content; whatever the new content lacks is cleared, not kept */
 export const writeBotMessageRow = async (row: BotMessageRow): Promise<void> => {
-    const botUserId = Number(process.env.BOT_USER_ID);
+    const botUserId = getBotUserIdNumber();
     const content = {
         fromBotSelf: true,
         // An unset BOT_USER_ID must not be written as NaN
         userId: Number.isFinite(botUserId) ? botUserId : null,
-        userName: process.env.BOT_NAME || 'Bot',
+        userName: getBotName('Bot'),
         date: row.date,
         replyToId: row.replyToId,
         text: row.text,

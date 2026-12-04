@@ -9,12 +9,13 @@
 import { InlineKeyboard } from 'grammy';
 import type { Chat } from 'grammy/types';
 import { match } from 'ts-pattern';
+import { getWebappPublicUrlRaw } from '../../config/runtime.js';
 import { miniAppDirectLink } from '../../shared/public-url.js';
 
 export { miniAppDirectLink };
 
 /** The public Mini App URL, used for private-chat web_app buttons */
-const miniAppPublicUrl = (): string | null => process.env.WEBAPP_PUBLIC_URL?.trim() || null;
+const miniAppPublicUrl = (): string | null => getWebappPublicUrlRaw()?.trim() || null;
 
 /**
  * A keyboard that opens the Mini App from this chat; null when the chat kind

@@ -9,6 +9,7 @@
  */
 import type { Api } from 'grammy';
 import { match } from 'ts-pattern';
+import { getTimeZone } from '../config/runtime.js';
 import { findRootMessage } from './context-history-service.js';
 import {
     appendConversationKeyboardOperation,
@@ -18,11 +19,10 @@ import {
 
 const NOT_MODIFIED = 'message is not modified';
 const MESSAGE_NOT_FOUND = 'message to edit not found';
-const DEFAULT_TIME_ZONE = 'Asia/Shanghai';
 
 /** HH:MM in the bot's time zone */
 const clockOf = (now: number): string => {
-    const timeZone = process.env.TZ || DEFAULT_TIME_ZONE;
+    const timeZone = getTimeZone();
     return new Intl.DateTimeFormat('zh-CN', {
         hour: '2-digit',
         minute: '2-digit',

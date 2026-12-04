@@ -1,6 +1,9 @@
 import { existsSync } from 'node:fs';
 import { Sequelize } from '@sequelize/core';
 import { SqliteDialect } from '@sequelize/sqlite3';
+import { isTestInstance } from '../config/instance.js';
+import { getDbPathEnv } from '../config/runtime.js';
+import { getDbPoolIdleMs } from '../config/tuning.js';
 
 /**
  * How long a blocked writer waits for the lock before giving up. The driver's
@@ -23,31 +26,17 @@ const PRODUCTION_DB_FILE = 'database.sqlite';
  * scripts/offline/harness.mts first; the test instance sets DB_PATH in compose.
  */
 const resolveStoragePath = (): string => {
-    const configured = process.env.DB_PATH;
+    const configured = getDbPathEnv();
     if (configured) return configured;
     const insideContainer = existsSync('/.dockerenv');
-    if (insideContainer && process.env.TEST_INSTANCE !== '1') return PRODUCTION_DB_FILE;
+    if (insideContainer && !isTestInstance()) return PRODUCTION_DB_FILE;
     throw new Error(
         'DB_PATH is not set. Outside the production container the database path must be explicit: ' +
             'import scripts/offline/harness.mts before anything from src/ to get a scratch database.'
     );
 };
 
-const MAX_TIMER_MS = 2 ** 31 - 1;
-
-/**
- * How long the pool keeps an unused connection open. Unset in production, where
- * the pool default (ten seconds) applies. The offline harness sets a few
- * milliseconds: the pool's idle timer is otherwise the last thing that keeps a
- * finished test process alive.
- */
-const readPoolIdleMs = (): number | undefined => {
-    const parsed = Number(process.env.DB_POOL_IDLE_MS);
-    // A timer takes at most this many milliseconds; beyond it Node falls back to 1
-    return Number.isInteger(parsed) && parsed > 0 && parsed <= MAX_TIMER_MS ? parsed : undefined;
-};
-
-const poolIdleMs = readPoolIdleMs();
+const poolIdleMs = getDbPoolIdleMs();
 
 export const sequelize = new Sequelize({
     dialect: SqliteDialect,

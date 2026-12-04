@@ -14,6 +14,7 @@
  * different things: `-ar` is FLUX.2's aspect MODE for `/pic` and H3's aspect
  * RATIO for `/vid`. Only the scanning is common.
  */
+import { getBotUserNameRaw } from '../../config/bot-identity.js';
 import type { GenerationOptionValue } from '../../services/comfy-forward-service.js';
 
 /** One parameter, e.g. `-steps=20`; `=value` is optional so a bare `-steps` is caught */
@@ -33,7 +34,7 @@ export type FlagResult =
  */
 export const isAddressedToUs = (mention: string | undefined): boolean => {
     if (!mention) return true;
-    const ownUserName = process.env.BOT_USER_NAME;
+    const ownUserName = getBotUserNameRaw();
     if (!ownUserName) return true; // unconfigured: keep answering as before
     return mention.toLowerCase() === ownUserName.toLowerCase();
 };

@@ -6,15 +6,12 @@
  * stay out of the command menu, and every other user gets no reply at all.
  */
 import type { Bot } from 'grammy';
+import { isOwnerUser } from '../../config/owner.js';
 import { formatWidgetStatus, runWidgetChatProbe } from '../../telegram/widget-readiness.js';
 
 /** The owner is the only one who may probe Telegram's rollout from the bot */
-const ownerId = (): number => Number.parseInt(process.env.OWNER_USER_ID ?? '', 10);
-
-const isOwner = (user: { readonly id: number } | undefined): boolean => {
-    const id = ownerId();
-    return Number.isFinite(id) && user?.id === id;
-};
+const isOwner = (user: { readonly id: number } | undefined): boolean =>
+    user !== undefined && isOwnerUser(user.id);
 
 export const registerWidgetCommands = (bot: Bot): void => {
     bot.command('widget_status', async (ctx) => {

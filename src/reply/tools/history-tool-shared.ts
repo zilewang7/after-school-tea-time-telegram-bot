@@ -1,6 +1,7 @@
 /**
  * What both history tools need: options, failure wording, ids and anchors.
  */
+import { getTimeZone } from '../../config/runtime.js';
 import type { ToolCallLink } from '../../ai/types.js';
 import type { ToolHandler, ToolResult } from '../../ai/tools/tool-types.js';
 import { HISTORY_DEFAULT_TIME_ZONE, parseHistoryReference } from './history-args.js';
@@ -20,7 +21,7 @@ export interface HistoryToolOptions {
 }
 
 export const historyTimeZoneOf = (options: HistoryToolOptions): string =>
-    options.timeZone ?? (process.env.TZ || HISTORY_DEFAULT_TIME_ZONE);
+    options.timeZone ?? getTimeZone(HISTORY_DEFAULT_TIME_ZONE);
 
 export const describeFailure = (error: unknown): string => {
     if (error instanceof HistoryRequestError) {

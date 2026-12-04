@@ -8,6 +8,7 @@
  * docs/2026-1010-1905-设计-Gemini上下文缓存与提示词分层.md). Keep everything that
  * changes between requests in here, never in builder.ts.
  */
+import { getTimeZone } from '../../config/runtime.js';
 import { countCodePoints } from '../../shared/code-points.js';
 import type { LegendKey } from '../../shared/context-markers.js';
 import { formatUserDisplayName } from '../../shared/user-display-name.js';
@@ -15,7 +16,7 @@ import type { ContextUser } from '../types.js';
 import { renderFormatLegend } from './format-legend.js';
 
 const formatCurrentTime = (): string => {
-    const timeZone = process.env.TZ || 'Asia/Shanghai';
+    const timeZone = getTimeZone();
     const now = new Date();
     // zh-CN yields "2026/08/31", "13:49" and "周一" respectively
     const date = new Intl.DateTimeFormat('zh-CN', {

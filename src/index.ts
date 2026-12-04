@@ -12,6 +12,8 @@ import { sweepExpiredJailbreakSessions } from './services/jailbreak-session-serv
 import { settledWithin } from './shared/settled-within.js';
 import { menuLoad } from './cmd/menu.js';
 import { initMcpClients, shutdownMcp } from './ai/mcp/index.js';
+import { requireBotToken } from './config/bot-token.js';
+import { getBotProxy, getLocalApiRoot } from './config/runtime.js';
 import { isTestInstance, getAllowedChatIds, isAllowlistConfigured } from './config/instance.js';
 import { getOwnerUserId } from './config/owner.js';
 import { POLLING_ALLOWED_UPDATES } from './config/polling-updates.js';
@@ -29,15 +31,13 @@ import { loadModelPrices } from './services/model-price-service.js';
 import { loadModelCatalog } from './services/model-catalog-service.js';
 import { startDeletedMessageWatch } from './services/luoxu-deleted-service.js';
 
-if (!process.env.BOT_TOKEN) {
-    throw new Error('BOT_TOKEN must be provided');
-}
+const botToken = requireBotToken();
 
 // Slow-but-healthy large-media requests must not be cut off by fetch defaults.
 installHttpDispatcher();
 
-const proxyUrl = process.env.BOT_PROXY;
-const localApiRoot = process.env.TG_LOCAL_API_ROOT;
+const proxyUrl = getBotProxy();
+const localApiRoot = getLocalApiRoot();
 
 // Local Bot API: talk to the in-cluster server over plain HTTP (no proxy needed,
 // and it raises the getFile limit to 200MB). Otherwise use the cloud API through
@@ -57,11 +57,11 @@ const botConfig = localApiRoot
       }
     : undefined;
 
-const bot = new Bot(process.env.BOT_TOKEN, botConfig);
+const bot = new Bot(botToken, botConfig);
 
 // Private-chat membership lookups (design W2): a separate client without
 // autoRetry, so a rate limit fails fast instead of being slept on inside updates
-configurePrivateChatGate(new Api(process.env.BOT_TOKEN, botConfig?.client));
+configurePrivateChatGate(new Api(botToken, botConfig?.client));
 
 // Flood-wait safety net: retry any API call on 429 per retry_after.
 // Pacing (edit coalescing, per-chat budget) stays in edit-coordinator.

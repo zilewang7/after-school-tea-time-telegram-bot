@@ -15,6 +15,8 @@
  * renderer (panel) all build or verify the same token.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { getBotToken } from '../config/bot-identity.js';
+import { getWebappShareSecret, isToolLogLinkFlagEnabled } from '../config/runtime.js';
 import { isJsonObject } from './json-object.js';
 import { webappPublicUrl } from './public-url.js';
 import { shareSecretOf } from './share-secret.js';
@@ -42,13 +44,13 @@ const SECRET_CONTEXT = 'k-on-bot-tool-log-page';
 
 /** The switch (on unless TOOL_LOG_LINK is exactly 0) and a public origin to point at */
 export const toolLogLinkEnabled = (): boolean =>
-    (process.env.TOOL_LOG_LINK ?? '').trim() !== '0' && webappPublicUrl() !== '';
+    isToolLogLinkFlagEnabled() && webappPublicUrl() !== '';
 
 /** The relative path of one page */
 export const toolLogPagePathOf = (token: string): string => `${TOOL_LOG_PAGE_PATH_PREFIX}${token}`;
 
 const toolLogSecretOf = (): Buffer =>
-    createHmac('sha256', shareSecretOf(process.env.BOT_TOKEN ?? '', process.env.WEBAPP_SHARE_SECRET))
+    createHmac('sha256', shareSecretOf(getBotToken() ?? '', getWebappShareSecret()))
         .update(SECRET_CONTEXT)
         .digest();
 

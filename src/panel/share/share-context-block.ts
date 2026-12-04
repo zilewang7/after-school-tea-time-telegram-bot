@@ -14,6 +14,7 @@
  * to one status line — expansion never throws and never blocks a reply.
  */
 import { createHash } from 'node:crypto';
+import { isShareContextExpandEnabled } from '../../config/runtime.js';
 import {
     SHARE_CLEANED_NOTICE,
     SHARE_CONTENT_CONVERSATION_HEADER,
@@ -133,8 +134,7 @@ const EMPTY_EXPANSION: ShareMessageExpansion = { text: null, expanded: 0, expand
  * share switches), and fail closed: without a public URL nothing is ours.
  */
 export const shareContextExpansionEnabled = (): boolean =>
-    process.env.SHARE_CONTEXT_EXPAND !== '0'
-    && process.env.SHARE_ENABLED !== '0'
+    isShareContextExpandEnabled()
     && webappPublicUrl() !== '';
 
 const tokenDigestOf = (token: string): string => createHash('sha256').update(token).digest('hex').slice(0, 8);

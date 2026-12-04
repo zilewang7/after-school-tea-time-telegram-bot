@@ -13,6 +13,7 @@
  * widget, which is why the share and renderer switches are reported too.
  */
 import { GrammyError } from 'grammy';
+import { getLocalApiRootTrimmed } from '../config/runtime.js';
 import { getToolConfig } from '../config/tool-config.js';
 import { WIDGET_GUIDE_VERSION } from '../ai/widget/guides/index.js';
 import { isWidgetRenderConfigured, widgetRenderHealth } from '../widget-image/index.js';
@@ -44,7 +45,7 @@ export interface WidgetReadiness {
 }
 
 const localRoot = (): string | null => {
-    const value = process.env.TG_LOCAL_API_ROOT?.trim();
+    const value = getLocalApiRootTrimmed();
     return value ? value : null;
 };
 

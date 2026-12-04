@@ -12,6 +12,8 @@
  * renderer (panel) all build or verify the same token.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { getBotToken } from '../config/bot-identity.js';
+import { getWebappShareSecret, isSearchLinkFlagEnabled } from '../config/runtime.js';
 import { isJsonObject } from './json-object.js';
 import { webappPublicUrl } from './public-url.js';
 import { shareSecretOf } from './share-secret.js';
@@ -39,13 +41,13 @@ const SECRET_CONTEXT = 'k-on-bot-search-page';
 
 /** The switch (on unless SEARCH_LINK is exactly 0) and a public origin to point at */
 export const searchLinkEnabled = (): boolean =>
-    (process.env.SEARCH_LINK ?? '').trim() !== '0' && webappPublicUrl() !== '';
+    isSearchLinkFlagEnabled() && webappPublicUrl() !== '';
 
 /** The relative path of one page */
 export const searchPagePathOf = (token: string): string => `${SEARCH_PAGE_PATH_PREFIX}${token}`;
 
 const searchSecretOf = (): Buffer =>
-    createHmac('sha256', shareSecretOf(process.env.BOT_TOKEN ?? '', process.env.WEBAPP_SHARE_SECRET))
+    createHmac('sha256', shareSecretOf(getBotToken() ?? '', getWebappShareSecret()))
         .update(SECRET_CONTEXT)
         .digest();
 

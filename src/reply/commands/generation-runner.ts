@@ -13,9 +13,16 @@ import { InputFile, InputMediaBuilder } from 'grammy';
 import type { Api } from 'grammy';
 import type { InputMediaPhoto } from 'grammy/types';
 import { match } from 'ts-pattern';
+import { getBotNameOrDefault, getBotUserIdNumber } from '../../config/bot-identity.js';
+import {
+    getComfyFastPollMs,
+    getComfyPictureJobTimeoutMs,
+    getComfyVideoJobTimeoutMs,
+} from '../../config/tuning.js';
 import { formatErrorForUser } from '../../shared/errors.js';
 import { to, isErr } from '../../shared/result.js';
 import { saveMessage } from '../../db/index.js';
+import { recordGenerationMetric } from '../../services/reply-metric-record.js';
 import {
     ComfyError,
     checkHealth,
@@ -32,8 +39,6 @@ import { rememberAction, type GenerationActionFn } from './generation-actions.js
 import { buildCancelButton, buildRerollButton, buildRetryButton } from './generation-buttons.js';
 import { sendGenerationOutcome, settleGenerationOutcome } from './generation-outcome-notice.js';
 
-/** Poll fast while the job is likely still queued, then back off */
-const DEFAULT_FAST_POLL_MS = 2000;
 const SLOW_POLL_MS = 5000;
 const FAST_WINDOW_MS = 30_000;
 
@@ -44,21 +49,18 @@ const MAX_CONSECUTIVE_POLL_FAILURES = 3;
 const HEARTBEAT_MS = 15_000;
 
 /** Read on each poll, not at import, so a test can shorten it after loading this module */
-const fastPollMs = (): number => {
-    const configured = Number(process.env.COMFY_FAST_POLL_MS);
-    return Number.isFinite(configured) && configured > 0 ? configured : DEFAULT_FAST_POLL_MS;
-};
+const fastPollMs = (): number => getComfyFastPollMs();
 
-const pictureJobTimeoutMs = Number(process.env.COMFY_JOB_TIMEOUT_MS ?? 15 * 60 * 1000);
+const pictureJobTimeoutMs = getComfyPictureJobTimeoutMs();
 /**
  * H3 needs 1-3 minutes per clip on that box and the GPU runs one job at a
  * time, so a couple of queued videos ahead of yours already blow the picture
  * budget. Waiting longer costs nothing but a poll every 5s.
  */
-const videoJobTimeoutMs = Number(process.env.COMFY_VIDEO_JOB_TIMEOUT_MS ?? 30 * 60 * 1000);
+const videoJobTimeoutMs = getComfyVideoJobTimeoutMs();
 
-const botUserId = Number(process.env.BOT_USER_ID);
-const botName = process.env.BOT_NAME ?? 'bot';
+const botUserId = getBotUserIdNumber();
+const botName = getBotNameOrDefault('bot');
 
 export interface GenerationRun {
     api: Api;
@@ -71,6 +73,10 @@ export interface GenerationRun {
     spoiler: boolean;
     /** Human-readable workflow name, for the caption */
     workflowName: string;
+    /** Optional Telegram user id who triggered the command (for 30-day feature metrics) */
+    triggerUserId?: number | null;
+    /** True when re-entered via reroll or retry buttons */
+    isRetry?: boolean;
 }
 
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
@@ -237,7 +243,7 @@ const sendSingleImage = async (
     run: GenerationRun,
     jobId: string,
     image: Buffer
-): Promise<void> => {
+): Promise<number> => {
     const [sendError, sent] = await to(
         run.api.sendPhoto(run.chatId, new InputFile(image), {
             reply_parameters: { message_id: run.userMessageId },
@@ -248,6 +254,7 @@ const sendSingleImage = async (
     );
     if (sendError) throw sendError;
     await storeGeneratedMedia(run, sent.message_id, image);
+    return sent.message_id;
 };
 
 /**
@@ -255,7 +262,7 @@ const sendSingleImage = async (
  * batch has no 🎲 button — which is fine, since asking for `-n=4` is already
  * asking for variations.
  */
-const sendImageBatch = async (run: GenerationRun, images: Buffer[]): Promise<void> => {
+const sendImageBatch = async (run: GenerationRun, images: Buffer[]): Promise<number> => {
     const media: InputMediaPhoto[] = images.map((image, index) =>
         InputMediaBuilder.photo(new InputFile(image), {
             has_spoiler: run.spoiler,
@@ -274,6 +281,7 @@ const sendImageBatch = async (run: GenerationRun, images: Buffer[]): Promise<voi
         const image = images[index];
         if (image) await storeGeneratedMedia(run, message.message_id, image);
     }
+    return sent[0]?.message_id ?? run.userMessageId;
 };
 
 /**
@@ -281,7 +289,8 @@ const sendImageBatch = async (run: GenerationRun, images: Buffer[]): Promise<voi
  * them one by one rather than silently dropping anything past the first. Only
  * the first carries 🎲 — one reroll per job, same as a picture.
  */
-const sendVideos = async (run: GenerationRun, jobId: string, videos: Buffer[]): Promise<void> => {
+const sendVideos = async (run: GenerationRun, jobId: string, videos: Buffer[]): Promise<number> => {
+    let firstMessageId = run.userMessageId;
     for (const [index, video] of videos.entries()) {
         const [sendError, sent] = await to(
             run.api.sendVideo(run.chatId, new InputFile(video, `generated-${index}.mp4`), {
@@ -293,22 +302,31 @@ const sendVideos = async (run: GenerationRun, jobId: string, videos: Buffer[]): 
             })
         );
         if (sendError) throw sendError;
+        if (index === 0) firstMessageId = sent.message_id;
         await storeGeneratedMedia(run, sent.message_id, video);
     }
+    return firstMessageId;
 };
+
+interface DeliveryMetricSummary {
+    readonly outcome: 'ok' | 'empty' | 'error';
+    readonly firstMessageId: number;
+    readonly deliveredCount: number;
+    readonly errorSummary?: string;
+}
 
 const deliver = async (
     run: GenerationRun,
     jobId: string,
     job: GenerationJob,
     placeholder: Placeholder
-): Promise<void> => {
+): Promise<DeliveryMetricSummary> => {
     const results = resultsOf(job, run.kind);
     if (results.length === 0) {
         await settlePlaceholder(run, placeholder, '生成成功了，但服务端没有返回结果', () =>
-            runGeneration(run)
+            runGeneration({ ...run, isRetry: true })
         );
-        return;
+        return { outcome: 'empty', firstMessageId: placeholder.messageId, deliveredCount: 0 };
     }
 
     const ordered = [...results].sort((a, b) => a.index - b.index);
@@ -331,7 +349,9 @@ const deliver = async (
     // already sitting on the far side, and making the GPU redo three minutes of
     // work because the transfer stalled would be daft. If the job has aged out
     // of the server by then, the 404 says so in Chinese on its own.
-    const retryDelivery = (): Promise<void> => deliver(run, jobId, job, placeholder);
+    const retryDelivery = async (): Promise<void> => {
+        await deliver(run, jobId, job, placeholder);
+    };
 
     const downloaded: Buffer[] = [];
     for (const result of ordered) {
@@ -350,12 +370,17 @@ const deliver = async (
                 `下载生成的${noun}失败：${reason}`,
                 retryDelivery
             );
-            return;
+            return {
+                outcome: 'error',
+                firstMessageId: placeholder.messageId,
+                deliveredCount: 0,
+                errorSummary: downloadError.message,
+            };
         }
         downloaded.push(bytes);
     }
 
-    const [sendError] = await to(
+    const [sendError, firstSentMessageId] = await to(
         match(run.kind)
             .with('video', () => sendVideos(run, jobId, downloaded))
             .with('image', () =>
@@ -368,18 +393,56 @@ const deliver = async (
     if (sendError) {
         console.error('[gen] send result failed:', sendError);
         await settlePlaceholder(run, placeholder, '发送失败，请稍后重试', retryDelivery);
-        return;
+        return {
+            outcome: 'error',
+            firstMessageId: placeholder.messageId,
+            deliveredCount: 0,
+            errorSummary: sendError.message,
+        };
     }
 
     await to(run.api.deleteMessage(run.chatId, placeholder.messageId));
+    return {
+        outcome: 'ok',
+        firstMessageId: firstSentMessageId,
+        deliveredCount: downloaded.length,
+    };
 };
+
+const generationCommandTypeOf = (kind: GenerationMediaKind): 'pic' | 'vid' =>
+    kind === 'video' ? 'vid' : 'pic';
+
+const generationModelOf = (run: GenerationRun): string =>
+    run.workflowName.trim() !== '' ? run.workflowName : run.request.workflow;
 
 /**
  * Run one generation end to end. Never throws: every failure ends up in the
  * placeholder message.
  */
 export const runGeneration = async (run: GenerationRun): Promise<void> => {
-    const retryEverything = (): Promise<void> => runGeneration(run);
+    const startedAt = new Date();
+    const recordMetric = (
+        outcome: 'ok' | 'error' | 'stopped' | 'empty',
+        firstMessageId: number,
+        details: { deliveredCount?: number; errorSummary?: string | null } = {}
+    ): Promise<void> =>
+        recordGenerationMetric({
+            chatId: run.chatId,
+            userMessageId: run.userMessageId,
+            firstMessageId,
+            triggerUserId: run.triggerUserId ?? null,
+            commandType: generationCommandTypeOf(run.kind),
+            model: generationModelOf(run),
+            isRetry: run.isRetry ?? false,
+            startedAt,
+            finishedAt: new Date(),
+            outcome,
+            errorKind: outcome === 'error' ? 'upstream' : null,
+            errorSummary: details.errorSummary ?? null,
+            deliveredCount: details.deliveredCount ?? 0,
+        });
+
+    const retryEverything = (): Promise<void> => runGeneration({ ...run, isRetry: true });
 
     const health = await checkHealth();
     if (!health.ok) {
@@ -390,6 +453,7 @@ export const runGeneration = async (run: GenerationRun): Promise<void> => {
             health.reason ?? '生成服务未启动',
             buildRetryButton(rememberAction(retryEverything))
         );
+        await recordMetric('error', run.userMessageId, { errorSummary: health.reason ?? 'comfyui unhealthy' });
         return;
     }
 
@@ -405,6 +469,7 @@ export const runGeneration = async (run: GenerationRun): Promise<void> => {
     );
     if (isErr(placeholderResult)) {
         console.error('[gen] could not post the placeholder:', placeholderResult[0].message);
+        await recordMetric('error', run.userMessageId, { errorSummary: placeholderResult[0].message });
         return;
     }
     const placeholder: Placeholder = { messageId: placeholderResult[1].message_id };
@@ -423,6 +488,7 @@ export const runGeneration = async (run: GenerationRun): Promise<void> => {
                 : `提交任务失败：${formatErrorForUser(error)}`,
             retryEverything
         );
+        await recordMetric('error', placeholder.messageId, { errorSummary: error.message });
         return;
     }
     const jobId = submitResult[1];
@@ -454,6 +520,9 @@ export const runGeneration = async (run: GenerationRun): Promise<void> => {
             outcome.stopped,
             outcome.cancelled ? undefined : retryEverything
         );
+        await recordMetric(outcome.cancelled ? 'stopped' : 'error', placeholder.messageId, {
+            errorSummary: outcome.cancelled ? null : outcome.stopped,
+        });
         return;
     }
     if (!outcome.job) return;
@@ -475,8 +544,13 @@ export const runGeneration = async (run: GenerationRun): Promise<void> => {
             `生成失败：${safeJobError}`,
             retryEverything
         );
+        await recordMetric('error', placeholder.messageId, { errorSummary: rawJobError || 'job failed' });
         return;
     }
 
-    await deliver(run, jobId, outcome.job, placeholder);
+    const delivery = await deliver(run, jobId, outcome.job, placeholder);
+    await recordMetric(delivery.outcome, delivery.firstMessageId, {
+        deliveredCount: delivery.deliveredCount,
+        errorSummary: delivery.errorSummary ?? null,
+    });
 };

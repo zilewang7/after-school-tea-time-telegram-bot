@@ -11,6 +11,7 @@
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { Hono } from 'hono';
 import type { Context } from 'hono';
+import { getBotUserName } from '../../config/bot-identity.js';
 import type { WebAuthRuntime } from '../auth/web-auth-runtime.js';
 import { WEB_SESSION_COOKIE, WEB_SESSION_TTL_MS } from '../auth/web-session.js';
 import { panelUserOfWebSession } from '../auth/web-user.js';
@@ -54,7 +55,7 @@ export const registerPublicWebAuthRoutes = (app: Hono<PanelEnv>, auth: WebAuthRu
     app.get('/api/public/web-config', (context) =>
         context.json({
             webLoginEnabled: auth.enabled,
-            botUsername: (process.env.BOT_USER_NAME ?? '').trim() || null,
+            botUsername: getBotUserName() || null,
             miniAppUrl: auth.miniAppLink,
         })
     );

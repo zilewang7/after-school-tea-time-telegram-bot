@@ -3,6 +3,7 @@
  */
 import type { Context } from 'grammy';
 import type { ReactionTypeEmoji } from 'grammy/types';
+import { getBotUserIdNumber, getBotUserNameRaw } from './config/bot-identity.js';
 import { isReactionEmoji, REACTION_EMOJIS } from './shared/reaction-emoji.js';
 
 /**
@@ -42,7 +43,7 @@ export const matchFirstEmoji = (
  */
 export const removeSpecificText = (message: string, textToRemove?: string): string => {
     const regex = new RegExp(
-        `${textToRemove ? textToRemove + '|' : ''}@${process.env.BOT_USER_NAME}`,
+        `${textToRemove ? textToRemove + '|' : ''}@${getBotUserNameRaw()}`,
         'g'
     );
     return message.replace(regex, '');
@@ -70,8 +71,8 @@ export const checkIfMentioned = (
     const replyUserId = ctx.message?.reply_to_message?.from?.id;
 
     return (
-        text?.includes(`@${process.env.BOT_USER_NAME}`) ||
-        replyUserId === Number(process.env.BOT_USER_ID) ||
+        text?.includes(`@${getBotUserNameRaw()}`) ||
+        replyUserId === getBotUserIdNumber() ||
         ctx.chat?.type === 'private' ||
         Boolean(mention)
     );

@@ -7,10 +7,11 @@
  * send a bare BV id to that one bot. Courtesy traffic — fire-and-forget,
  * deduped per process, and skipped when the video is already on the Archive.
  */
+import { getLuoxuPreviewUrl } from '../config/runtime.js';
 import { avToBv, hasArchiveOrgItem } from './bilibili-danmaku-archive.js';
 import type { BilibiliVideoRef } from './bilibili-danmaku-service.js';
 
-const luoxuBaseUrl = process.env.LUOXU_PREVIEW_URL;
+const luoxuBaseUrl = getLuoxuPreviewUrl();
 
 const REQUEST_TIMEOUT_MS = 15_000;
 const SUBMITTED_MAX_ENTRIES = 1000;

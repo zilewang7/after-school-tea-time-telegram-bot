@@ -10,12 +10,13 @@
  * the footer formatter in telegram) can sign or verify without importing panel.
  */
 import { createHmac } from 'node:crypto';
+import { getWebappShareSecret } from '../config/runtime.js';
 
 /** Domain separation for the BOT_TOKEN-derived secret */
 const SECRET_CONTEXT = 'k-on-bot-share-secret';
 
 export const shareSecretOf = (botToken: string, configuredSecret: string | undefined): Buffer => {
-    const secret = (configuredSecret ?? process.env.WEBAPP_SHARE_SECRET ?? '').trim();
+    const secret = (configuredSecret ?? getWebappShareSecret() ?? '').trim();
     if (secret !== '') return Buffer.from(secret, 'utf8');
     return createHmac('sha256', botToken).update(SECRET_CONTEXT).digest();
 };

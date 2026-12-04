@@ -5,6 +5,7 @@
  * The env is read per call rather than once at import: offline cases set it
  * before invoking, and production injects it through compose.
  */
+import { isThinkingLinkFlagEnabled } from '../config/runtime.js';
 import { encodeStartParam } from './contracts/start-param.js';
 import { miniAppDirectLink, webappPublicUrl } from './public-url.js';
 import { isShareToken } from './share-token.js';
@@ -27,7 +28,7 @@ export interface ThinkingAttemptInput {
 
 /** On unless `THINKING_LINK` is exactly `0`, and only meaningful with a public URL */
 export const thinkingLinkEnabled = (): boolean =>
-    (process.env.THINKING_LINK ?? '').trim() !== '0' && webappPublicUrl() !== '';
+    isThinkingLinkFlagEnabled() && webappPublicUrl() !== '';
 
 /** The public path of one fast page */
 export const thinkingFastPagePath = (token: string): string => `/t/${token}`;

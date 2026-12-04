@@ -16,6 +16,7 @@
  * (or the 7-day message retention window when there is none), so a gap is
  * re-read instead of lost.
  */
+import { getLuoxuPreviewUrl } from '../config/runtime.js';
 import { findLatestDeletedMessageAt, markMessagesDeleted } from '../db/queries/message-deletion-queries.js';
 import { withBusyRetry } from '../db/busy-retry.js';
 import { fromLuoxuChannelId } from './luoxu-channel-id.js';
@@ -53,7 +54,7 @@ interface DeletedPage {
  */
 const latestMarkedAt = (): Promise<number | null> => findLatestDeletedMessageAt();
 
-const luoxuBaseUrl = (): string => process.env.LUOXU_PREVIEW_URL ?? '';
+const luoxuBaseUrl = (): string => getLuoxuPreviewUrl() ?? '';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null;

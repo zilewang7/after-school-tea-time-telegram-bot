@@ -181,3 +181,90 @@ export const recordReplyMetric = async (source: ReplyMetricSource, attempt: Fina
         );
     }
 };
+
+export interface GenerationMetricInput {
+    readonly chatId: number;
+    readonly userMessageId: number;
+    readonly firstMessageId: number;
+    readonly triggerUserId: number | null;
+    readonly commandType: 'pic' | 'vid';
+    readonly model: string;
+    readonly isRetry: boolean;
+    readonly startedAt: Date;
+    readonly finishedAt: Date;
+    readonly outcome: ReplyOutcome;
+    readonly errorKind?: ErrorKind | null;
+    readonly errorSummary?: string | null;
+    readonly deliveredCount?: number;
+}
+
+/**
+ * Record one `/pic` or `/vid` ComfyUI generation attempt into `reply_metrics`
+ * so 30-day feature usage reviews can track adoption beyond the 7-day message
+ * retention window. Never throws.
+ */
+export const recordGenerationMetric = async (input: GenerationMetricInput): Promise<void> => {
+    const deliveredCount = input.deliveredCount ?? 0;
+    const isImage = input.commandType === 'pic';
+    const row: ReplyMetricInput = {
+        chatId: input.chatId,
+        userMessageId: input.userMessageId,
+        firstMessageId: input.firstMessageId,
+        versionId: 0,
+        triggerUserId: input.triggerUserId,
+        model: input.model,
+        platform: 'comfyui',
+        route: null,
+        commandType: input.commandType,
+        isRetry: input.isRetry,
+        startedAt: input.startedAt,
+        requestStartedAt: input.startedAt,
+        firstChunkAt: null,
+        finishedAt: input.finishedAt,
+        outcome: input.outcome,
+        errorKind: input.outcome === 'error' ? (input.errorKind ?? 'other') : null,
+        errorSummary:
+            input.errorSummary === undefined || input.errorSummary === null
+                ? null
+                : summarizeErrorMessage(input.errorSummary),
+        rounds: 1,
+        toolCalls: 0,
+        toolFailures: 0,
+        toolUsage: [],
+        promptTokens: null,
+        cachedTokens: null,
+        cacheWriteTokens: null,
+        outputTokens: null,
+        thoughtsTokens: null,
+        imageOutputTokens: null,
+        contextMessages: null,
+        contextImages: null,
+        textChars: null,
+        thinkingChars: null,
+        hasImage: isImage && deliveredCount > 0,
+        imageCount: isImage ? deliveredCount : 0,
+        hasSticker: false,
+        hasFile: !isImage && deliveredCount > 0,
+        roundRetries: null,
+        tierRequested: null,
+        priorityRounds: null,
+        priorityPromptTokens: null,
+        priorityCachedTokens: null,
+        priorityOutputTokens: null,
+        resumedRounds: null,
+        checkpointRounds: null,
+        thinkingEffortRequested: null,
+        thinkingEffortSent: null,
+        thinkingEffortFallback: null,
+        imageGenerationUsage: [],
+        catalogVersion: null,
+        capabilityEvents: [],
+    };
+    const [error] = await to(Promise.resolve().then(() => insertReplyMetric(row)));
+    if (error) {
+        console.error(
+            `[reply-metrics] could not record ${input.commandType} generation ${input.chatId}/${input.userMessageId}:`,
+            error
+        );
+    }
+};

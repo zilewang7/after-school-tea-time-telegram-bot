@@ -11,6 +11,7 @@ import { Server as HttpServer } from 'node:http';
 import { serve, type ServerType } from '@hono/node-server';
 import { Api, type ApiClientOptions } from 'grammy';
 import { requireBotToken } from '../config/bot-token.js';
+import { getWebappPortRaw } from '../config/runtime.js';
 import { botApiMembershipLookup } from './access/membership.js';
 import { createPanelApp } from './app.js';
 import { botApiChatNameLookup, fillMissingChatNames } from './chat-names.js';
@@ -73,7 +74,7 @@ const listen = (fetch: (request: Request) => Response | Promise<Response>, port:
  * the settings cache and the MCP tools are ready, before bot.start.
  */
 export const startPanel = async (options: StartPanelOptions): Promise<void> => {
-    const port = parsePort(process.env.WEBAPP_PORT);
+    const port = parsePort(getWebappPortRaw());
     if (port === undefined) {
         console.log('[panel] disabled (WEBAPP_PORT unset)');
         return;

@@ -106,6 +106,7 @@ const startRun = async (ctx: Context, spec: PicCommandSpec): Promise<void> => {
         request: built.request,
         spoiler: spec.spoiler,
         workflowName: built.workflow.name,
+        triggerUserId: ctx.from?.id ?? null,
     });
 };
 

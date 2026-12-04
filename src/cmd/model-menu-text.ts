@@ -12,6 +12,7 @@
 import { match } from 'ts-pattern';
 import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
 import type { ModelEffort } from '../config/model-capabilities.js';
+import { getTimeZone } from '../config/runtime.js';
 import { codePolicyDefaultEffortOf } from '../ai/thinking-effort.js';
 import {
     THINKING_EFFORT_DEFAULT_LABEL,
@@ -90,7 +91,7 @@ const sourceNoteOf = (source: ModelSource): string =>
 
 /** Clock time of a change, always labeled with the zone it is shown in */
 export const formatActionTime = (date: Date = new Date()): string => {
-    const timeZone = process.env.TZ || 'Asia/Shanghai';
+    const timeZone = getTimeZone();
     return `${date.toLocaleTimeString('zh-CN', { hour12: false, timeZone })} ${timeZone}`;
 };
 

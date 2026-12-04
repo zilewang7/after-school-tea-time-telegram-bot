@@ -11,6 +11,7 @@
  * execution. The reply tools own the model-facing wording; this module owns the
  * invariants (path normalization, quotas, atomic writes, LRU refresh).
  */
+import { getTimeZone } from '../config/runtime.js';
 import { runInTransaction, type DbTransaction } from '../db/transaction.js';
 import { withBusyRetry } from '../db/busy-retry.js';
 import { WorkspaceFile } from '../db/workspaceFileDTO.js';
@@ -137,7 +138,7 @@ const pathMatchesPrefix = (path: string, prefix: string): boolean =>
 
 /** `11-11 12:04` in the deployment timezone; deterministic between requests */
 export const formatWorkspaceTime = (date: Date): string => {
-    const timeZone = process.env.TZ || 'Asia/Shanghai';
+    const timeZone = getTimeZone();
     const parts = new Intl.DateTimeFormat('zh-CN', {
         timeZone,
         month: '2-digit',

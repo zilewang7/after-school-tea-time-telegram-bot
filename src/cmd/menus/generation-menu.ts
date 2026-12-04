@@ -62,6 +62,8 @@ const handleReroll = async (ctx: Context, jobId: string): Promise<void> => {
         request,
         spoiler: job.spoiler,
         workflowName: job.workflowName,
+        triggerUserId: ctx.from?.id ?? null,
+        isRetry: true,
     });
 };
 

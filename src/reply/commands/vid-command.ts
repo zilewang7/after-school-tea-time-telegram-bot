@@ -81,6 +81,8 @@ interface RunTarget {
     userMessageId: number;
     /** Where reference images may be attached: the reply target and the command */
     sourceMessageIds: Array<number | undefined>;
+    /** Telegram user who triggered `/vid` (for 30-day feature usage metrics) */
+    triggerUserId?: number | null;
 }
 
 /**
@@ -296,6 +298,7 @@ const startRun = async (target: RunTarget, spec: VidCommandSpec): Promise<void> 
         request,
         spoiler: spec.spoiler,
         workflowName: plan.workflow.name,
+        triggerUserId: target.triggerUserId ?? null,
     });
 };
 
@@ -311,6 +314,7 @@ export const handleVidCommand = async (ctx: Context): Promise<void> => {
         chatId: ctx.chat.id,
         userMessageId: ctx.message.message_id,
         sourceMessageIds: [ctx.message.reply_to_message?.message_id, ctx.message.message_id],
+        triggerUserId: ctx.from?.id ?? null,
     };
 
     if (!isComfyConfigured()) {

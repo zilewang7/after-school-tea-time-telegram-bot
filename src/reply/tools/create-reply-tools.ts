@@ -14,6 +14,7 @@ import type { ModelCapabilities } from '../../ai/types.js';
 import { buildMcpToolHandlers } from '../../ai/tools/mcp-tool-handlers.js';
 import { createTurnTools } from '../../ai/tools/turn-tools.js';
 import type { ToolHandler, TurnTools } from '../../ai/tools/tool-types.js';
+import { getBotUserId } from '../../config/bot-identity.js';
 import { getToolConfig } from '../../config/tool-config.js';
 import { findTelegramUserIdByUsername } from '../../db/queries/user-queries.js';
 import { fetchImageBytes } from '../../services/image-fetch-service.js';
@@ -111,7 +112,7 @@ export const createReplyTools = (
         service: createHistoryService({ baseUrl: config.historyBaseUrl }),
         channelId: toLuoxuChannelId(context.chatId),
         ownerUserId: numericId(config.owner.userId),
-        botUserId: numericId(process.env.BOT_USER_ID),
+        botUserId: getBotUserId(),
     };
 
     const beforeSkillHandlers: ToolHandler[] = [
@@ -188,7 +189,7 @@ export const createReplyTools = (
                           : {}),
                       avatar: {
                           chatId: context.chatId,
-                          botUserId: numericId(process.env.BOT_USER_ID),
+                          botUserId: getBotUserId(),
                           contextIndex: context.contextIndex,
                           dependencies: {
                               api: context.api,
