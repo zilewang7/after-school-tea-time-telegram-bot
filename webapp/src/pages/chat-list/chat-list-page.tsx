@@ -48,7 +48,12 @@ export const ChatListPage = () => {
                 {shownChats.length > 0 && (
                     <ul className="list">
                         {shownChats.map((chat) => (
-                            <ChatListItem key={chat.chatId} chat={chat} globalDefaultModel={me.globalDefaultModel} />
+                            <ChatListItem
+                                key={chat.chatId}
+                                chat={chat}
+                                globalDefaultModel={me.globalDefaultModel}
+                                isOwner={me.isOwner}
+                            />
                         ))}
                     </ul>
                 )}

@@ -19,6 +19,7 @@ interface ConversationDetailViewProps {
     chatId: number;
     tree: ConversationTreeResponse;
     segment: ConversationSegment;
+    isOwner: boolean;
     onSegmentChange: (segment: ConversationSegment) => void;
     // Re-reads the tree after an exclusion or a splice
     onChanged: () => void;
@@ -27,17 +28,19 @@ interface ConversationDetailViewProps {
     chatModel: string | null;
 }
 
-/** One conversation: the tree, its model view, its statistics, and the member-only actions */
+/** One conversation: the tree, its (owner-only) model view, its statistics, and the member-only actions */
 export const ConversationDetailView = ({
     chatId,
     tree,
     segment,
+    isOwner,
     onSegmentChange,
     onChanged,
     models,
     chatModel,
 }: ConversationDetailViewProps) => {
     const member = tree.access === 'member';
+    const canViewModel = member && isOwner;
     const [panel, setPanel] = useState<OpenPanel>('none');
     // Multi-select replaces the tree view; only members can exclude at all
     const [selecting, setSelecting] = useState(false);
@@ -81,7 +84,7 @@ export const ConversationDetailView = ({
                 >
                     平铺
                 </button>
-                {member && (
+                {canViewModel && (
                     <button
                         type="button"
                         role="tab"
@@ -103,7 +106,7 @@ export const ConversationDetailView = ({
                 </button>
             </div>
         ),
-        [segment, onSegmentChange, member]
+        [segment, onSegmentChange, canViewModel]
     );
 
     if (segment === 'flat') {
@@ -122,7 +125,7 @@ export const ConversationDetailView = ({
         );
     }
 
-    if (segment === 'model' && member) {
+    if (segment === 'model' && canViewModel) {
         return (
             <>
                 {segments}

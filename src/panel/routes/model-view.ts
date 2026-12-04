@@ -9,7 +9,7 @@
 import type { Hono } from 'hono';
 import { normalizeModelId } from '../../services/chat-settings-rules.js';
 import { requireChatAccess } from '../access/require-access.js';
-import { requireAuth, type PanelEnv } from '../context.js';
+import { requireAuth, requireOwner, type PanelEnv } from '../context.js';
 import { invalid, parseChatId, parseOptionalPositiveInteger } from '../request.js';
 import { buildModelView } from '../views/model-view.js';
 import { jsonWithinLimit, type ConversationRouteDeps } from './conversation-deps.js';
@@ -27,6 +27,7 @@ const parseAsModel = (raw: string | undefined): string | undefined => {
 export const registerModelViewRoute = (app: Hono<PanelEnv>, deps: ConversationRouteDeps): void => {
     app.get('/api/chats/:chatId/conversations/:rootId/model-view', async (context) => {
         const auth = requireAuth(context);
+        requireOwner(auth);
         const chatId = parseChatId(context.req.param('chatId'));
         const granted = await requireChatAccess(auth, chatId);
         requireMember(granted);

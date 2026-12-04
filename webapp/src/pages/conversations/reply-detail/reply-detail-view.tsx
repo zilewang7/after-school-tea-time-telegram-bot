@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { match } from 'ts-pattern';
-import type { ReplyAttachment, ReplyDetail, ReplyVersion } from '../../../api';
+import type { ReplyAttachment, ReplyDetail, ReplyVersion, SourceView } from '../../../api';
 import { CollapsibleSection } from '../../../components/collapsible-section';
 import { MediaAttachmentView } from '../../../components/media-attachment-view';
 import { FoldableText } from '../../../components/foldable-text';
+import { useMe } from '../../../context/me-context';
 import { formatDateTime } from '../../../format';
 import { formatBytes } from '../../../format-metrics';
 import { conversationPath } from '../../../routing/paths';
@@ -39,15 +40,36 @@ const attachmentsTextOf = (attachments: readonly ReplyAttachment[]): string =>
         )
         .join('\n');
 
+/** Deduplicated web sources from both search grounding and tool steps, for non-owners */
+const publicSourcesOf = (version: ReplyVersion): SourceView[] => {
+    const seen = new Set<string>();
+    const sources: SourceView[] = [];
+    for (const search of version.tools.searches) {
+        for (const source of search.sources) {
+            if (seen.has(source.uri)) continue;
+            seen.add(source.uri);
+            sources.push(source);
+        }
+    }
+    for (const source of version.tools.sources) {
+        if (seen.has(source.uri)) continue;
+        seen.add(source.uri);
+        sources.push(source);
+    }
+    return sources;
+};
+
 interface ReplyBodyProps {
     version: ReplyVersion;
     // A share opened this reply: land on the widget card
     focusWidget: boolean;
+    isOwner: boolean;
 }
 
-const ReplyBody = ({ version, focusWidget }: ReplyBodyProps) => {
+const ReplyBody = ({ version, focusWidget, isOwner }: ReplyBodyProps) => {
     const attachments = useMemo(() => listedAttachmentsOf(version), [version]);
     const attachmentsText = useMemo(() => attachmentsTextOf(attachments), [attachments]);
+    const publicSources = useMemo(() => publicSourcesOf(version), [version]);
     // The rendered PNG is what a failed iframe falls back to
     const widgetHasImage = useMemo(
         () => version.attachments.some((attachment) => attachment.kind === 'widget' && attachment.hasImage === true),
@@ -93,18 +115,33 @@ const ReplyBody = ({ version, focusWidget }: ReplyBodyProps) => {
                 </CollapsibleSection>
             )}
 
-            {(version.tools.toolUsage.length > 0 ||
-                version.tools.calls.length > 0 ||
-                version.tools.callLog.length > 0 ||
-                version.tools.toolCallsTruncated > 0 ||
-                version.tools.sources.length > 0 ||
-                version.tools.searches.length > 0 ||
-                version.tools.codeInterpreter.length > 0) && (
-                <CollapsibleSection
-                    title="工具"
-                    summary={`${version.tools.toolUsage.reduce((total, tool) => total + tool.count, 0)} 次调用`}
-                >
-                    <ReplyToolsPanel tools={version.tools} />
+            {isOwner &&
+                (version.tools.toolUsage.length > 0 ||
+                    version.tools.calls.length > 0 ||
+                    version.tools.callLog.length > 0 ||
+                    version.tools.toolCallsTruncated > 0 ||
+                    version.tools.sources.length > 0 ||
+                    version.tools.searches.length > 0 ||
+                    version.tools.codeInterpreter.length > 0) && (
+                    <CollapsibleSection
+                        title="工具"
+                        summary={`${version.tools.toolUsage.reduce((total, tool) => total + tool.count, 0)} 次调用`}
+                    >
+                        <ReplyToolsPanel tools={version.tools} />
+                    </CollapsibleSection>
+                )}
+
+            {!isOwner && publicSources.length > 0 && (
+                <CollapsibleSection title="来源" summary={`${publicSources.length} 条`}>
+                    <ul className="list compact">
+                        {publicSources.map((source) => (
+                            <li key={source.uri}>
+                                <a href={source.uri} target="_blank" rel="noreferrer">
+                                    {source.title ?? source.uri}
+                                </a>
+                            </li>
+                        ))}
+                    </ul>
                 </CollapsibleSection>
             )}
 
@@ -120,7 +157,7 @@ const ReplyBody = ({ version, focusWidget }: ReplyBodyProps) => {
 
             {version.errorMessage !== null && <p className="error-text prewrap">⚠ {version.errorMessage}</p>}
             {version.wasStoppedByUser && <p className="hint">这一版被用户停止</p>}
-            {version.hasModelParts && <p className="hint">含模型签名 part（不回放）</p>}
+            {isOwner && version.hasModelParts && <p className="hint">含模型签名 part（不回放）</p>}
         </>
     );
 };
@@ -136,6 +173,8 @@ interface ReplyDetailViewProps {
 
 /** One bot reply: version chips, metrics and the full version body */
 export const ReplyDetailView = ({ chatId, chatName, reply, focusWidget }: ReplyDetailViewProps) => {
+    const { me } = useMe();
+    const isOwner = me.isOwner;
     const defaultVersion = reply.currentVersion ?? reply.versionCount;
     const [selected, setSelected] = useState<number | null>(defaultVersion >= 1 ? defaultVersion : null);
 
@@ -196,14 +235,19 @@ export const ReplyDetailView = ({ chatId, chatName, reply, focusWidget }: ReplyD
                         <p className="badges">
                             <span className="badge accent">{version.model ?? '模型未知'}</span>
                             <span className="badge">{formatDateTime(version.createdAt)}</span>
-                            {reply.commandType !== null && <span className="badge">{reply.commandType}</span>}
+                            {isOwner && reply.commandType !== null && (
+                                <span className="badge">{reply.commandType}</span>
+                            )}
                             {reply.generating && <span className="badge warning">生成中</span>}
                         </p>
-                        {version.metrics === null ? (
-                            <p className="hint">这一版没有指标（生成于指标上线之前，或指标写入失败）</p>
-                        ) : (
-                            <ReplyMetricsPanel metrics={version.metrics} />
-                        )}
+                        {isOwner &&
+                            (version.metrics === null ? (
+                                <p className="hint">这一版没有指标（生成于指标上线之前，或指标写入失败）</p>
+                            ) : (
+                                <CollapsibleSection title="回复指标与调试" summary={null}>
+                                    <ReplyMetricsPanel metrics={version.metrics} />
+                                </CollapsibleSection>
+                            ))}
                     </>
                 )}
             </section>
@@ -211,7 +255,7 @@ export const ReplyDetailView = ({ chatId, chatName, reply, focusWidget }: ReplyD
             {version !== null && (
                 <section className="section">
                     <h2 className="section-title">正文</h2>
-                    <ReplyBody version={version} focusWidget={focusWidget} />
+                    <ReplyBody version={version} focusWidget={focusWidget} isOwner={isOwner} />
                 </section>
             )}
 

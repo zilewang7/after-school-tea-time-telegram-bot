@@ -35,8 +35,10 @@ const ConversationDetailPage = ({ chatId, rootId }: ConversationDetailPageProps)
 
     const [chosenSegment, setSegment] = useState<ConversationSegment>('tree');
     const member = tree?.access === 'member';
-    // Observers have no model view; leaving the chat cannot keep it on screen (统计 stays available)
-    const segment: ConversationSegment = tree !== null && !member && chosenSegment === 'model' ? 'tree' : chosenSegment;
+    const canViewModel = member && me.isOwner;
+    // Model view is owner-only (and requires chat membership); 统计 stays open to everyone
+    const segment: ConversationSegment =
+        tree !== null && !canViewModel && chosenSegment === 'model' ? 'tree' : chosenSegment;
 
     const title = useMemo(() => {
         const rootNode = tree?.nodes.find((node) => node.messageId === tree.rootId);
@@ -83,6 +85,7 @@ const ConversationDetailPage = ({ chatId, rootId }: ConversationDetailPageProps)
                         chatId={chatId}
                         tree={data}
                         segment={segment}
+                        isOwner={me.isOwner}
                         onSegmentChange={setSegment}
                         onChanged={handleChanged}
                         models={me.models}

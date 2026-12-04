@@ -4,6 +4,7 @@ import type { BotNode, ToolUsageView } from '../../../api';
 import { CollapsibleSection } from '../../../components/collapsible-section';
 import { MediaAttachmentView } from '../../../components/media-attachment-view';
 import { FoldableText } from '../../../components/foldable-text';
+import { useMe } from '../../../context/me-context';
 import { formatDateTime } from '../../../format';
 import { parseRichAnswer } from '../../../rich/rich-answer';
 import { RichAnswerView } from '../../../rich/rich-answer-view';
@@ -50,11 +51,15 @@ interface BotNodeRowProps {
  * metrics, full tool records).
  */
 export const BotNodeRow = ({ row, node, chatId, member, pending, onExclude, onRestore }: BotNodeRowProps) => {
+    const { me } = useMe();
     const style = useMemo<{ marginLeft: string }>(() => ({ marginLeft: `${row.depth * INDENT_PX}px` }), [row.depth]);
     const reply = node.reply;
     const versionLabel = versionLabelOf(node);
     const edgeLabel = treeEdgeLabelOf(node.edge, row.parentNumber);
-    const toolLine = useMemo(() => toolLineOf(reply.toolSummary), [reply.toolSummary]);
+    const toolLine = useMemo(
+        () => (me.isOwner ? toolLineOf(reply.toolSummary) : null),
+        [me.isOwner, reply.toolSummary]
+    );
     const thinkingText = reply.thinkingText;
     const thinkingLength = useMemo(
         () => (thinkingText === null ? 0 : Array.from(thinkingText).length),

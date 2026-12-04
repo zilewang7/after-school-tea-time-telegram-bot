@@ -24,6 +24,7 @@ const BOB: InitDataUserInput = { id: 5002, first_name: 'Bob' };
 const OWNER: InitDataUserInput = { id: OWNER_ID, first_name: 'Owner' };
 
 const GROUP = -1001000000201;
+const OBSERVED_GROUP = -1001000000202;
 const PREFERENCE = '你是 PREFERENCE-LAYER-7Q 这个 bot，说话简短。';
 const ADDENDUM = 'ADDENDUM-9Z：回答前先说收到。';
 const IMAGE_MODEL = 'gemini-nano-banana-2.1';
@@ -37,7 +38,7 @@ process.env.TOOL_CHAT_IDS = String(GROUP);
 // Backfill is "on": a recovering walk would ask luoxu, which the fetch spy sees
 process.env.LUOXU_PREVIEW_URL = 'http://127.0.0.1:9';
 delete process.env.SYSTEM_PROMPT_FILE;
-process.env.ALLOWED_CHAT_IDS = String(GROUP);
+process.env.ALLOWED_CHAT_IDS = `${GROUP},${OBSERVED_GROUP}`;
 delete process.env.HISTORY_CHAT_IDS;
 
 const db = await setupOfflineDb();
@@ -54,8 +55,10 @@ type MembershipLookup = import('../../src/panel/access/membership.js').Membershi
 const grammyError = (code: number, description: string): GrammyError =>
     new GrammyError(`(${code}: ${description})`, { ok: false, error_code: code, description }, 'getChatMember', {});
 
-const fakeLookup: MembershipLookup = async (_chatId, userId) => {
-    if (userId === ALICE.id || userId === BOB.id) return { status: 'member' };
+const fakeLookup: MembershipLookup = async (chatId, userId) => {
+    if (chatId === GROUP && (userId === ALICE.id || userId === BOB.id || userId === OWNER.id)) {
+        return { status: 'member' };
+    }
     throw grammyError(400, 'Bad Request: user not found');
 };
 
@@ -67,7 +70,7 @@ const app = createPanelApp({
     version: 'test',
 });
 
-const get = async (path: string, user: InitDataUserInput = ALICE): Promise<{ status: number; body: any }> => {
+const get = async (path: string, user: InitDataUserInput = OWNER): Promise<{ status: number; body: any }> => {
     const headers = new Headers({
         'X-Init-Data': signInitData({ botToken: BOT_TOKEN, user, authDate: Math.floor(Date.now() / 1000) }),
     });
@@ -296,14 +299,46 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'every member sees the preference layer in the static head; observers get 403',
+        name: 'model-view is restricted to owner members: non-owner members and observer owners get 403',
         body: async () => {
+            const ownerView = await get(`${C1}/model-view`, OWNER);
+            expect(
+                ownerView.status === 200 && ownerView.body.systemPrompt.startsWith(PREFERENCE),
+                `owner member sees the full preference layer (got ${ownerView.status})`
+            );
             for (const member of [ALICE, BOB]) {
-                const view = (await get(`${C1}/model-view`, member)).body;
-                expect(view.systemPrompt.startsWith(PREFERENCE), `${member.first_name} sees the full preference layer`);
+                const denied = await get(`${C1}/model-view`, member);
+                expect(
+                    denied.status === 403 && denied.body.error?.code === 'forbidden',
+                    `non-owner ${member.first_name} is refused with 403 (got ${denied.status})`
+                );
             }
-            const observed = await get(`${C1}/model-view`, OWNER);
-            expect(observed.status === 403, `the observer is refused (got ${observed.status})`);
+            // Owner who is only an observer of another group still cannot open its model-view
+            await registry.upsertChatNow({ id: OBSERVED_GROUP, type: 'supergroup', title: 'Observed Group' });
+            const observedRoot = takeId();
+            await db.Message.create({
+                chatId: OBSERVED_GROUP,
+                messageId: observedRoot,
+                fromBotSelf: false,
+                userId: ALICE.id,
+                date: new Date(),
+                userName: 'Alice',
+                text: 'private group text',
+                quoteText: null,
+                file: null,
+                fileMime: null,
+                fileUniqueId: null,
+                replyToId: null,
+                chatCommand: null,
+                modelParts: null,
+                mediaHint: null,
+                forwardOrigin: null,
+                forwardFromId: null,
+                viaBot: null,
+                ocrText: null,
+            });
+            const observed = await get(`/api/chats/${OBSERVED_GROUP}/conversations/${observedRoot}/model-view`, OWNER);
+            expect(observed.status === 403, `observer owner is refused (got ${observed.status})`);
         },
     },
     {

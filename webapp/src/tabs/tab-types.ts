@@ -16,8 +16,8 @@ export interface TabVisibility {
 export interface TabDefinition {
     /** Stable id; a chat remembers its last tab by it */
     id: string;
-    /** Text in the tab bar */
-    label: string;
+    /** Text in the tab bar (may adapt by viewer role) */
+    label: string | ((visibility: TabVisibility) => string);
     /** One path segment under the layer root ("/" or "/c/:chatId"); '' is the layer's index */
     path: string;
     /** A hidden tab is left out of the bar, and its route redirects to the layer root */

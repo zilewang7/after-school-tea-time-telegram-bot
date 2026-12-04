@@ -1,9 +1,11 @@
+import { Link } from 'react-router';
 import { match } from 'ts-pattern';
 import type { ChatPromptTemplateListResponse } from '../../api';
 import { describeReadFailure } from '../../api';
 import { CHAT_ADDENDUM_MAX_CODE_POINTS } from '../../addendum';
 import { ToggleRow } from '../../components/toggle-row';
 import type { ApiQuery } from '../../hooks/use-api-query';
+import { TEMPLATES_PATH } from '../../routing/paths';
 import { PromptTemplateSelectionRow } from './prompt-template-selection-row';
 
 interface PromptTemplatesFieldProps {
@@ -42,7 +44,12 @@ export const PromptTemplatesField = ({
 
     return (
         <div className="field-group">
-            <span className="field-label">提示词模板</span>
+            <div className="field-label-row">
+                <span className="field-label">提示词模板</span>
+                <Link className="link-action" to={TEMPLATES_PATH}>
+                    管理我的模板 ›
+                </Link>
+            </div>
             <ToggleRow
                 label="按模型匹配自动加载"
                 description={`打开后，本会话自动加载当前模型（${effectiveModel}）匹配的可见模板；没有设置加载规则的模板不会被自动加载，手动启用的模板不受影响`}

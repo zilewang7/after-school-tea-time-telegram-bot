@@ -7,9 +7,10 @@ import { chatPath } from '../../routing/paths';
 interface ChatListItemProps {
     chat: ChatSummary;
     globalDefaultModel: string;
+    isOwner: boolean;
 }
 
-export const ChatListItem = ({ chat, globalDefaultModel }: ChatListItemProps) => {
+export const ChatListItem = ({ chat, globalDefaultModel, isOwner }: ChatListItemProps) => {
     const followsGlobal = chat.modelSource === 'global';
     const modelText = `${chat.model ?? globalDefaultModel} · ${followsGlobal ? '跟随全局' : '本聊天设置'}`;
 
@@ -27,10 +28,18 @@ export const ChatListItem = ({ chat, globalDefaultModel }: ChatListItemProps) =>
                 </span>
                 <span className="badges">
                     <span className="badge">{chatTypeLabel(chat.type)}</span>
-                    <span className={chat.access === 'member' ? 'badge' : 'badge accent'}>{accessLabel(chat.access)}</span>
+                    {isOwner && (
+                        <span className={chat.access === 'member' ? 'badge' : 'badge accent'}>
+                            {accessLabel(chat.access)}
+                        </span>
+                    )}
                     {chat.paused && <span className="badge warning">已暂停</span>}
                     {chat.settingsLocked && <span className="badge">已锁定</span>}
-                    {chat.openIssues > 0 && <span className="badge warning">{chat.openIssues} 个未关闭 issue</span>}
+                    {chat.openIssues > 0 && (
+                        <span className="badge warning">
+                            {isOwner ? `${chat.openIssues} 个未关闭 issue` : `${chat.openIssues} 条未处理反馈`}
+                        </span>
+                    )}
                 </span>
                 <span className="hint truncate">{modelText}</span>
                 <span className="hint">最近活动 {formatDateTime(chat.lastActivityAt)}</span>

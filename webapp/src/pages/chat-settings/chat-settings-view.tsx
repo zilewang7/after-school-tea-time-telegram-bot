@@ -1,6 +1,8 @@
 import { useCallback, useMemo } from 'react';
 import type { ChatDetailResponse, ChatSettings } from '../../api';
+import { NavListItem } from '../../components/nav-list-item';
 import type { ChatGeminiPriorityState } from '../../gemini-priority';
+import { chatSettingsAuditPath } from '../../routing/paths';
 import { ChatSettingsForm } from './chat-settings-form';
 import { RecentAudit } from './recent-audit';
 import { ToolSummaryRow } from './tool-summary-row';
@@ -70,7 +72,15 @@ export const ChatSettingsView = ({
             />
             {/* The 7-day summary lives in the 统计 tab, not here */}
             <ToolSummaryRow chatId={chat.chatId} tools={detail.tools} />
-            <RecentAudit chatId={chat.chatId} entries={detail.recentAudit} />
+            {isOwner ? (
+                <RecentAudit chatId={chat.chatId} entries={detail.recentAudit} />
+            ) : (
+                <section className="section">
+                    <ul className="list">
+                        <NavListItem to={chatSettingsAuditPath(chat.chatId)} label="设置改动记录" />
+                    </ul>
+                </section>
+            )}
         </>
     );
 };

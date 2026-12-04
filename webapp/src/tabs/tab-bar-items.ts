@@ -9,4 +9,9 @@ export const tabBarItemsOf = (
 ): TabBarItem[] =>
     tabs
         .filter((tab) => tab.isVisible(visibility))
-        .map((tab) => ({ id: tab.id, label: tab.label, to: pathOf(tab.path), badge: tab.badge ?? null }));
+        .map((tab) => ({
+            id: tab.id,
+            label: typeof tab.label === 'function' ? tab.label(visibility) : tab.label,
+            to: pathOf(tab.path),
+            badge: tab.badge ?? null,
+        }));

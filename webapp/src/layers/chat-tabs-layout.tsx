@@ -42,7 +42,7 @@ export const ChatTabsLayout = () => {
 
     return (
         <TabLayerContext.Provider value={layerValue}>
-            <ChatHeader header={header} />
+            <ChatHeader header={header} isOwner={me.isOwner} />
             <TabBar items={tabItems} activeId={activeTabId} />
             <Suspense fallback={<LoadingView />}>
                 <Outlet />

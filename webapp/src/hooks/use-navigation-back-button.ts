@@ -4,11 +4,13 @@ import { canGoBackInApp, parentPathOf } from '../routing/back-target';
 import type { LayerTabPaths } from '../routing/back-target';
 import { CHAT_TABS } from '../tabs/chat-tabs';
 import { HOME_TABS } from '../tabs/home-tabs';
+import { OPS_TABS } from '../tabs/ops-tabs';
 import { useBackButton } from './use-back-button';
 
 const TAB_PATHS: LayerTabPaths = {
     home: new Set(HOME_TABS.map((tab) => tab.path)),
     chat: new Set(CHAT_TABS.map((tab) => tab.path)),
+    ops: new Set(OPS_TABS.map((tab) => tab.path)),
 };
 
 /**

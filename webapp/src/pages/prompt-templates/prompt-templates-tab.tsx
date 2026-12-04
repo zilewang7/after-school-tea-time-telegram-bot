@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { describeWriteFailure } from '../../api';
 import type { PromptTemplateSummary } from '../../api';
+import { CollapsibleSection } from '../../components/collapsible-section';
 import { useMe } from '../../context/me-context';
 import { useApi } from '../../context/panel-context';
 import { useApiQuery } from '../../hooks/use-api-query';
@@ -83,12 +84,16 @@ export const PromptTemplatesTab = () => {
         <>
             <header className="page-header">
                 <h1>模板</h1>
-                <p className="hint">
-                    模板要在会话的「设置 → 提示词模板」里启用，或在该会话打开「按模型匹配自动加载」，才会生效；没有设置加载规则的模板只能手动启用。
-                </p>
-                <p className="hint">
-                    新建默认「全局可见」，所有面板用户都能看到并启用；「同群群聊用户可见」只对与创建者同群的面板用户可见；「完全隐藏」只有自己可见，且只能在私聊里启用。机主可以查看和管理所有模板。
-                </p>
+                <p className="hint">模板可在任意聊天的「设置 → 高级设置 → 提示词模板」中启用。</p>
+                <CollapsibleSection title="可见性与自动加载说明" summary={null}>
+                    <p className="hint">
+                        模板需要在会话里手动启用，或在该会话打开「按模型匹配自动加载」后按加载规则生效；没有设置加载规则的模板只能手动启用。
+                    </p>
+                    <p className="hint">
+                        新建默认「全局可见」，所有面板用户都能看到并启用；「同群群聊用户可见」只对与创建者同群的面板用户可见；「完全隐藏」只有自己可见，且只能在私聊里启用。
+                        {me.isOwner ? '机主可以查看和管理所有模板。' : ''}
+                    </p>
+                </CollapsibleSection>
             </header>
             <section className="section">
                 {editor.kind === 'closed' ? (

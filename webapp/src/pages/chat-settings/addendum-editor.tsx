@@ -16,6 +16,7 @@ interface AddendumEditorProps {
     // The template draft the preview composes with the custom text
     templateIds: readonly number[];
     promptTemplatesAuto: boolean;
+    showPreview: boolean;
     disabled: boolean;
     onChange: (text: string) => void;
 }
@@ -28,6 +29,7 @@ export const AddendumEditor = ({
     restoredFromDraft,
     templateIds,
     promptTemplatesAuto,
+    showPreview,
     disabled,
     onChange,
 }: AddendumEditorProps) => {
@@ -73,15 +75,19 @@ export const AddendumEditor = ({
                 onBlur={handleBlur}
             />
             {tooLong && <p className="error-text">超过 {ADDENDUM_MAX_CODE_POINTS} 字，无法保存</p>}
-            <button
-                type="button"
-                className="button secondary"
-                disabled={disabled || tooLong || previewState.kind === 'loading'}
-                onClick={handlePreview}
-            >
-                预览运行时块
-            </button>
-            <AddendumPreviewView state={previewState} currentDraft={previewDraft} />
+            {showPreview && (
+                <>
+                    <button
+                        type="button"
+                        className="button secondary"
+                        disabled={disabled || tooLong || previewState.kind === 'loading'}
+                        onClick={handlePreview}
+                    >
+                        预览运行时块
+                    </button>
+                    <AddendumPreviewView state={previewState} currentDraft={previewDraft} />
+                </>
+            )}
         </div>
     );
 };

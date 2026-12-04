@@ -1,11 +1,20 @@
 // Path builders, so the shape of each route lives in one place.
 
 export const HOME_PATH = '/';
-export const GLOBAL_SETTINGS_PATH = '/settings';
-export const GLOBAL_AUDIT_PATH = '/settings/audit';
+export const TEMPLATES_PATH = '/templates';
+export const OPS_ROOT_PATH = '/ops';
+export const OPS_STATUS_PATH = '/ops/status';
+export const OPS_STATS_PATH = '/ops/stats';
+export const OPS_ISSUES_PATH = '/ops/issues';
+export const OPS_SETTINGS_PATH = '/ops/settings';
+export const OPS_AUDIT_PATH = '/ops/settings/audit';
+export const OPS_MODEL_CATALOG_PATH = '/ops/settings/model-catalog';
 
-/** The owner's read-only model catalog page (under the owner-only settings tab) */
-export const GLOBAL_MODEL_CATALOG_PATH = '/settings/model-catalog';
+export const GLOBAL_SETTINGS_PATH = OPS_SETTINGS_PATH;
+export const GLOBAL_AUDIT_PATH = OPS_AUDIT_PATH;
+
+/** The owner's read-only model catalog page (under the owner ops cockpit) */
+export const GLOBAL_MODEL_CATALOG_PATH = OPS_MODEL_CATALOG_PATH;
 
 /** The clipboard converter home tab: markdown ⇄ Telegram entities */
 export const TOOLS_PATH = '/tools';
@@ -15,6 +24,9 @@ export const NO_ACCESS_PATH = '/no-access';
 
 /** A home tab; '' is the chat list at "/" */
 export const homeTabPath = (tabPath: string): string => (tabPath === '' ? HOME_PATH : `/${tabPath}`);
+
+/** An owner ops cockpit tab under "/ops" */
+export const opsTabPath = (tabPath: string): string => `${OPS_ROOT_PATH}/${tabPath}`;
 
 /** The chat layer's root; it redirects to the remembered or default tab */
 export const chatPath = (chatId: number): string => `/c/${chatId}`;

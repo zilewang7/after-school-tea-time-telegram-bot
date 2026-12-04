@@ -1,4 +1,5 @@
 import type { WriteFailureView } from '../api';
+import { useWebApp } from '../context/panel-context';
 import { useSaveMainButton } from '../hooks/use-save-main-button';
 import { useClosingConfirmation } from '../hooks/use-telegram-guards';
 
@@ -24,8 +25,10 @@ interface SaveBarProps {
 }
 
 /**
- * In-page save button mirrored by Telegram's MainButton, with the save outcome.
- * While there are unsaved changes, closing the panel asks for confirmation first.
+ * Save control and outcome bar.
+ * Inside Telegram Mini App (`initData !== ''`), the native MainButton owns the
+ * primary Save trigger so we hide the duplicate in-page primary button and show
+ * only status hints / failure feedback; browser Web sessions keep the in-page button.
  */
 export const SaveBar = ({
     writable,
@@ -39,22 +42,34 @@ export const SaveBar = ({
     onSave,
     onRefresh,
 }: SaveBarProps) => {
+    const webApp = useWebApp();
+    const insideTelegram = webApp.initData !== '';
     const saving = status.kind === 'saving';
     useSaveMainButton({ writable, dirty, valid, saving, label: actionLabel, onSave });
     useClosingConfirmation(writable && dirty);
 
     if (!writable) return null;
+
+    const showFailure = status.kind === 'failed';
+    const showPendingHint = status.kind === 'idle' && dirty && pendingHint !== null;
+    const showSaved = status.kind === 'idle' && !dirty && justSaved;
+    const showInPageButton = !insideTelegram;
+
+    if (!showInPageButton && !showFailure && !showPendingHint && !showSaved) return null;
+
     return (
         <div className="save-bar">
-            <button
-                type="button"
-                className="button primary"
-                disabled={!dirty || !valid || saving}
-                onClick={onSave}
-            >
-                {saving ? `${actionLabel}中…` : actionLabel}
-            </button>
-            {status.kind === 'failed' && (
+            {showInPageButton && (
+                <button
+                    type="button"
+                    className="button primary"
+                    disabled={!dirty || !valid || saving}
+                    onClick={onSave}
+                >
+                    {saving ? `${actionLabel}中…` : actionLabel}
+                </button>
+            )}
+            {showFailure && (
                 <div className="save-failure">
                     <p className="error-text">{status.view.message}</p>
                     {status.view.suggestRefresh && onRefresh !== null && (
@@ -64,8 +79,8 @@ export const SaveBar = ({
                     )}
                 </div>
             )}
-            {status.kind === 'idle' && dirty && pendingHint !== null && <p className="hint">{pendingHint}</p>}
-            {status.kind === 'idle' && !dirty && justSaved && <p className="success-text">{savedMessage}</p>}
+            {showPendingHint && <p className="hint">{pendingHint}</p>}
+            {showSaved && <p className="success-text">{savedMessage}</p>}
         </div>
     );
 };

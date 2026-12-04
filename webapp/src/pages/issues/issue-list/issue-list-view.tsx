@@ -6,6 +6,7 @@ import { IssueRow } from './issue-row';
 interface IssueListViewProps {
     state: IssueListState;
     showChat: boolean;
+    isOwner: boolean;
     onLoadMore: () => void;
     onRetry: () => void;
 }
@@ -14,7 +15,7 @@ interface IssueListViewProps {
  * The rows with 「加载更多」. While new filters load, the old rows stay dimmed
  * instead of a loading flash; a failed first page replaces them with the error.
  */
-export const IssueListView = ({ state, showChat, onLoadMore, onRetry }: IssueListViewProps) => {
+export const IssueListView = ({ state, showChat, isOwner, onLoadMore, onRetry }: IssueListViewProps) => {
     const { data, request, failure } = state;
     if (failure !== null && (data === null || failure.kind === 'first')) {
         return <ErrorView failure={failure.failure} onRetry={onRetry} />;
@@ -23,10 +24,17 @@ export const IssueListView = ({ state, showChat, onLoadMore, onRetry }: IssueLis
 
     const refreshing = request?.kind === 'first';
     const loadingMore = request?.kind === 'next';
+    const emptyText = isOwner
+        ? data.filters.openOnly
+            ? '没有未关闭的 issue'
+            : '没有 issue'
+        : data.filters.openOnly
+          ? '还没有未处理的反馈'
+          : '还没有反馈记录';
     return (
         <div className={refreshing ? 'issue-list refreshing' : 'issue-list'} aria-busy={refreshing}>
             {data.issues.length === 0 ? (
-                <p className="placeholder">{data.filters.openOnly ? '没有未关闭的 issue' : '没有 issue'}</p>
+                <p className="placeholder">{emptyText}</p>
             ) : (
                 <ul className="list">
                     {data.issues.map((issue) => (
