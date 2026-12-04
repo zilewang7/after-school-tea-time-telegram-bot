@@ -1,0 +1,25 @@
+/* Audit entries */
+
+.audit-entry {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 0;
+    overflow-wrap: anywhere;
+}
+
+.audit-change {
+    font-size: 13px;
+    color: var(--color-hint);
+}
+
+.audit-change > summary {
+    cursor: pointer;
+    color: var(--color-link);
+}
+
+details.audit-change[open] {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}

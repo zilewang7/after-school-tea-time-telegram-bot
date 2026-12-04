@@ -1,0 +1,57 @@
+/* Issues */
+
+.filter-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+/* A filter bar with a link action in the blank top-right corner of its first row */
+.filter-bar-with-action {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+}
+
+.filter-bar-with-action > .filter-bar {
+    flex: 1;
+    min-width: 0;
+}
+
+.filter-row {
+    display: flex;
+    gap: 8px;
+}
+
+.filter-row > .field {
+    flex: 1;
+    min-width: 0;
+}
+
+.issue-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    transition: opacity 0.15s;
+}
+
+/* Old rows stay on screen, dimmed, while new filters load */
+.issue-list.refreshing {
+    opacity: 0.5;
+    pointer-events: none;
+}
+
+.issue-title {
+    min-width: 0;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
+.issue-text-input {
+    min-height: 96px;
+    resize: vertical;
+    line-height: 1.5;
+}

@@ -1,13 +1,10 @@
+import type { ConversationListItem } from '../../../api';
+import type { CursorListData } from '../../../hooks/cursor-list-state';
 import { createSnapshotStore } from '../../../snapshot-store';
-import type { ConversationListData } from './conversation-list-state';
+
+export type ConversationListData = CursorListData<ConversationListItem, string | null, number>;
 
 const SNAPSHOT_CAPACITY = 20;
 
 // Rows on screen per history entry, so Back returns to them without a request
-const conversationListSnapshots = createSnapshotStore<ConversationListData>(SNAPSHOT_CAPACITY);
-
-export const readConversationListSnapshot = (key: string): ConversationListData | null =>
-    conversationListSnapshots.read(key);
-
-export const writeConversationListSnapshot = (key: string, data: ConversationListData): void =>
-    conversationListSnapshots.write(key, data);
+export const conversationListSnapshots = createSnapshotStore<ConversationListData>(SNAPSHOT_CAPACITY);

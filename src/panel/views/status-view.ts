@@ -10,6 +10,7 @@ import { listMcpServers } from '../../ai/mcp/client.js';
 import { isTestInstance } from '../../config/instance.js';
 import type { ChatRow } from '../../db/queries/panel-registry.js';
 import type { ChatType } from '../../shared/contracts/common.js';
+import type { ChatActiveRepliesResponse, ChatActiveReply } from '../../shared/contracts/status.js';
 import { getGlobalDefaultModel, getGlobalDefaultModelSource } from '../../services/chat-settings-service.js';
 import { getLastCleanupRun } from '../../services/cleanup-status.js';
 import type { BotMessageSession } from '../../services/bot-message-service.js';
@@ -144,6 +145,17 @@ export const toActiveReplyView = (input: {
         trigger: access === 'member' ? input.trigger : null,
     };
 };
+
+export const toChatActiveReplyView = (session: BotMessageSession): ChatActiveReply => ({
+    chatId: session.chatId,
+    firstMessageId: session.firstMessageId,
+    model: session.model,
+    startedAt: session.metrics.startedAt.toISOString(),
+    phase: phaseOf(session),
+    statusLine: session.statusLine,
+});
+
+export type { ChatActiveRepliesResponse, ChatActiveReply };
 
 export const toStatusErrorView = (entry: RecentReplyError, chat: StatusChatView, access: VisibleAccess): StatusErrorView => ({
     at: entry.at.toISOString(),

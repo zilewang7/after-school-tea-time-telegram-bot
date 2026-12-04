@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useReducer } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useLocation } from 'react-router';
-import { getWithRetry } from '../../../api';
+import type { ApiResult, ConversationListItem } from '../../../api';
 import { useApi } from '../../../context/panel-context';
-import { readConversationListSnapshot, writeConversationListSnapshot } from './conversation-list-snapshots';
-import { conversationListReducer, initialConversationListState } from './conversation-list-state';
-import type { ConversationListState } from './conversation-list-state';
+import type { CursorListPage, CursorListState } from '../../../hooks/cursor-list-state';
+import { useCursorList } from '../../../hooks/use-cursor-list';
+import { conversationListSnapshots } from './conversation-list-snapshots';
+
+export type ConversationListState = CursorListState<ConversationListItem, string | null, number>;
 
 export interface ConversationList {
     state: ConversationListState;
@@ -14,6 +16,8 @@ export interface ConversationList {
     reload: () => void;
 }
 
+const conversationKey = (item: ConversationListItem): number => item.rootId;
+
 /**
  * One chat's conversation list with cursor pages. Its rows are kept per
  * history entry, so Back returns to them at once (no request) and the scroll
@@ -22,34 +26,37 @@ export interface ConversationList {
 export const useConversationList = (chatId: number): ConversationList => {
     const api = useApi();
     const { key: entryKey } = useLocation();
-    const snapshotKey = `${entryKey}:${chatId}`;
-    const [state, dispatch] = useReducer(conversationListReducer, snapshotKey, (key) =>
-        initialConversationListState(readConversationListSnapshot(key))
+    const snapshot = useMemo(
+        () => ({ key: `${entryKey}:${chatId}`, store: conversationListSnapshots }),
+        [entryKey, chatId]
+    );
+    const fetchPage = useCallback(
+        async (
+            targetChatId: number,
+            before: string | null,
+            signal: AbortSignal
+        ): Promise<ApiResult<CursorListPage<ConversationListItem, string | null>>> => {
+            const result = await api.getConversations(targetChatId, before, signal);
+            if (!result.ok) return result;
+            return {
+                ok: true,
+                data: {
+                    items: result.data.conversations,
+                    nextCursor: result.data.nextBefore,
+                    meta: undefined,
+                },
+            };
+        },
+        [api]
     );
 
-    // One fetch per request; a replaced request or leaving the page aborts it
-    useEffect(() => {
-        const request = state.request;
-        if (request === null) return;
-        const controller = new AbortController();
-        void getWithRetry(
-            (signal) => api.getConversations(chatId, request.before, signal),
-            controller.signal
-        ).then((result) => {
-            if (result === null) return;
-            if (result.ok) dispatch({ type: 'pageLoaded', request, response: result.data });
-            else dispatch({ type: 'pageFailed', request, failure: result.failure });
-        });
-        return () => controller.abort();
-    }, [api, chatId, state.request]);
-
-    useEffect(() => {
-        if (state.data !== null) writeConversationListSnapshot(snapshotKey, state.data);
-    }, [snapshotKey, state.data]);
-
-    const loadMore = useCallback(() => dispatch({ type: 'moreRequested' }), []);
-    const retry = useCallback(() => dispatch({ type: 'retried' }), []);
-    const reload = useCallback(() => dispatch({ type: 'reloaded' }), []);
+    const { state, loadMore, retry, reload } = useCursorList<ConversationListItem, string | null, number>({
+        initialParams: chatId,
+        initialCursor: null,
+        fetchPage,
+        itemKey: conversationKey,
+        snapshot,
+    });
 
     return useMemo(() => ({ state, loadMore, retry, reload }), [state, loadMore, retry, reload]);
 };

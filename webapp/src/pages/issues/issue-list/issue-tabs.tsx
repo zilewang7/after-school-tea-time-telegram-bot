@@ -15,7 +15,12 @@ export const ChatIssuesTab = () => {
     return (
         <section className="section">
             <div className="filter-bar-with-action">
-                <IssueFilterBar filters={state.filters} stats={state.data?.stats ?? null} chats={null} onChange={setFilters} />
+                <IssueFilterBar
+                    filters={state.params}
+                    stats={state.data?.meta.stats ?? null}
+                    chats={null}
+                    onChange={setFilters}
+                />
                 {/* A plain link: the MainButton is reserved for submitting the form */}
                 <Link className="link-action" to={chatIssueNewPath(chatId)}>
                     {me.isOwner ? '提 issue' : '提交反馈'}
@@ -34,7 +39,12 @@ export const HomeIssuesTab = () => {
     return (
         <section className="section">
             <div className="filter-bar-with-action">
-                <IssueFilterBar filters={state.filters} stats={state.data?.stats ?? null} chats={me.chats} onChange={setFilters} />
+                <IssueFilterBar
+                    filters={state.params}
+                    stats={state.data?.meta.stats ?? null}
+                    chats={me.chats}
+                    onChange={setFilters}
+                />
                 {/* The form needs a chat, so this link asks which one first */}
                 <Link className="link-action" to={ISSUE_NEW_CHAT_PICKER_PATH}>
                     {me.isOwner ? '提 issue' : '提交反馈'}

@@ -32,11 +32,14 @@ export const registerAuditRoute = (app: Hono<PanelEnv>): void => {
         const limit = parseOptionalPositiveInteger(context.req.query('limit'), 'limit', MAX_LIMIT) ?? DEFAULT_LIMIT;
         const beforeId = parseOptionalPositiveInteger(context.req.query('beforeId'), 'beforeId');
 
-        const entries = await listSettingsAudit({
+        const rows = await listSettingsAudit({
             ...(scope !== undefined ? { scope } : {}),
-            limit,
+            limit: limit + 1,
             ...(beforeId !== undefined ? { beforeId } : {}),
         });
-        return context.json({ entries: await toAuditEntryViews(entries) });
+        const hasMore = rows.length > limit;
+        const page = hasMore ? rows.slice(0, limit) : rows;
+        const nextBeforeId = hasMore ? (page.at(-1)?.id ?? null) : null;
+        return context.json({ entries: await toAuditEntryViews(page), nextBeforeId });
     });
 };

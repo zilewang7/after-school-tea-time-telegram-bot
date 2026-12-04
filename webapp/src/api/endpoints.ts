@@ -8,6 +8,7 @@ import type {
     AddendumPreviewRequest,
     AddendumPreviewResponse,
     AuditResponse,
+    ChatActiveRepliesResponse,
     ChatDetailResponse,
     ChatPromptTemplateListResponse,
     ChatSettingsPatch,
@@ -312,6 +313,12 @@ export const createApi = (initData: string) => {
             request<StatsResponse>({ method: 'GET', path: statsPath(chatId, range), signal }),
         getStatus: (signal?: AbortSignal) =>
             request<StatusResponse>({ method: 'GET', path: '/api/status', signal }),
+        getChatActiveReplies: (chatId: number, signal?: AbortSignal) =>
+            request<ChatActiveRepliesResponse>({
+                method: 'GET',
+                path: `${chatPath(chatId)}/active-replies`,
+                signal,
+            }),
 
         // Shares (phase 5): public pages for one reply or one conversation
         // Idempotent: an active link for the same target is returned as is

@@ -12,7 +12,7 @@ export const ChatConversationsTab = () => {
 
     // Only a list that says something is generating starts polling (design §5)
     const generating = useMemo(
-        () => state.data?.conversations.some((item) => item.generating) ?? false,
+        () => state.data?.items.some((item) => item.generating) ?? false,
         [state.data]
     );
     const { active, finished } = useActiveReplies(chatId, generating);

@@ -197,4 +197,5 @@ export interface AuditEntry extends ChatAuditEntry {
 
 export interface AuditResponse {
     entries: AuditEntry[];
+    nextBeforeId: number | null;
 }

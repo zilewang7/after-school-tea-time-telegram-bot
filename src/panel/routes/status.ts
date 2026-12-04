@@ -9,14 +9,18 @@ import type { Hono } from 'hono';
 import { listChats, type ChatRow } from '../../db/queries/panel-registry.js';
 import { listActiveSessions, type BotMessageSession } from '../../services/bot-message-service.js';
 import { listRecentReplyErrors } from '../../services/recent-reply-errors.js';
+import { requireChatAccess } from '../access/require-access.js';
 import { requireAuth, type PanelEnv } from '../context.js';
 import { findTriggerSummary, type TriggerSummary } from '../queries/trigger-messages.js';
+import { parseChatId } from '../request.js';
 import type { VisibleAccess } from '../types.js';
 import {
     buildProcessStatus,
     toActiveReplyView,
+    toChatActiveReplyView,
     toStatusChatView,
     toStatusErrorView,
+    type ChatActiveRepliesResponse,
     type StatusChatView,
     type StatusResponse,
 } from '../views/status-view.js';
@@ -73,6 +77,23 @@ export const registerStatusRoute = (app: Hono<PanelEnv>, info: StatusRouteInfo):
             process: auth.user.isOwner ? buildProcessStatus(info, now) : null,
             active,
             recentErrors,
+        };
+        return context.json(body);
+    });
+
+    // Lightweight per-chat live replies endpoint (0 SQLite queries for payload)
+    app.get('/api/chats/:chatId/active-replies', async (context) => {
+        const auth = requireAuth(context);
+        const chatId = parseChatId(context.req.param('chatId'));
+        await requireChatAccess(auth, chatId);
+        const now = new Date();
+        const active = listActiveSessions()
+            .filter((session) => session.chatId === chatId)
+            .sort((first, second) => first.metrics.startedAt.getTime() - second.metrics.startedAt.getTime())
+            .map(toChatActiveReplyView);
+        const body: ChatActiveRepliesResponse = {
+            serverTime: now.toISOString(),
+            active,
         };
         return context.json(body);
     });

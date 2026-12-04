@@ -11,7 +11,7 @@ import { createAppRouter } from './router';
 import { publicThinkingSsrPath } from './routing/paths';
 import { getTelegramWebApp, readStartParam, type TelegramWebApp } from './telegram';
 import { startThemeSync } from './theme';
-import './styles.css';
+import './styles/index.css';
 
 const rootElement = document.getElementById('root');
 if (rootElement === null) throw new Error('#root is missing from index.html');

@@ -66,3 +66,18 @@ export interface StatusResponse {
     active: readonly ActiveReply[];
     recentErrors: readonly StatusError[];
 }
+
+/** Lightweight live reply entry returned by GET /api/chats/:chatId/active-replies */
+export interface ChatActiveReply {
+    chatId: number;
+    firstMessageId: number;
+    model: string;
+    startedAt: string;
+    phase: ReplyPhase;
+    statusLine: string | null;
+}
+
+export interface ChatActiveRepliesResponse {
+    serverTime: string;
+    active: readonly ChatActiveReply[];
+}

@@ -1,7 +1,7 @@
 import { describeReadFailure } from '../../../api';
 import { ErrorView, LoadingView } from '../../../components/status-views';
-import type { IssueListState } from './issue-list-state';
 import { IssueRow } from './issue-row';
+import type { IssueListState } from './use-issue-list';
 
 interface IssueListViewProps {
     state: IssueListState;
@@ -25,19 +25,19 @@ export const IssueListView = ({ state, showChat, isOwner, onLoadMore, onRetry }:
     const refreshing = request?.kind === 'first';
     const loadingMore = request?.kind === 'next';
     const emptyText = isOwner
-        ? data.filters.openOnly
+        ? data.params.openOnly
             ? '没有未关闭的 issue'
             : '没有 issue'
-        : data.filters.openOnly
+        : data.params.openOnly
           ? '还没有未处理的反馈'
           : '还没有反馈记录';
     return (
         <div className={refreshing ? 'issue-list refreshing' : 'issue-list'} aria-busy={refreshing}>
-            {data.issues.length === 0 ? (
+            {data.items.length === 0 ? (
                 <p className="placeholder">{emptyText}</p>
             ) : (
                 <ul className="list">
-                    {data.issues.map((issue) => (
+                    {data.items.map((issue) => (
                         <IssueRow key={issue.id} issue={issue} showChat={showChat} />
                     ))}
                 </ul>
@@ -50,7 +50,7 @@ export const IssueListView = ({ state, showChat, isOwner, onLoadMore, onRetry }:
                     </button>
                 </div>
             )}
-            {failure === null && !refreshing && data.nextOffset !== null && (
+            {failure === null && !refreshing && data.nextCursor !== null && (
                 <button type="button" className="button secondary" disabled={loadingMore} onClick={onLoadMore}>
                     {loadingMore ? '加载中…' : '加载更多'}
                 </button>

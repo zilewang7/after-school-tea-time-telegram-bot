@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ApiFailure, StatusResponse } from '../../api';
 import { useApi } from '../../context/panel-context';
-import { STATUS_POLL_MS } from '../../hooks/use-polling';
+import { STATUS_POLL_MS, startVisibilityPolling } from '../../hooks/visibility-polling';
 
 export interface StatusQuery {
     data: StatusResponse | null;
@@ -10,7 +10,7 @@ export interface StatusQuery {
     retry: () => void;
 }
 
-/** The live status, polled every 5s while the page is open (design §6.6) */
+/** The live status, polled every 5s while the page is open and visible (design §6.6) */
 export const useStatus = (): StatusQuery => {
     const api = useApi();
     const [attempt, setAttempt] = useState(0);
@@ -19,25 +19,21 @@ export const useStatus = (): StatusQuery => {
         failure: null,
     });
 
-    useEffect(() => {
-        const controller = new AbortController();
-        let timer: number | undefined;
-        const poll = async (): Promise<void> => {
-            const result = await api.getStatus(controller.signal);
-            if (controller.signal.aborted) return;
-            setState((previous) =>
-                result.ok ? { data: result.data, failure: null } : { data: previous.data, failure: result.failure }
-            );
-            timer = window.setTimeout(() => {
-                void poll();
-            }, STATUS_POLL_MS);
-        };
-        void poll();
-        return () => {
-            controller.abort();
-            window.clearTimeout(timer);
-        };
-    }, [api, attempt]);
+    useEffect(
+        () =>
+            startVisibilityPolling({
+                intervalMs: STATUS_POLL_MS,
+                immediate: true,
+                run: async (signal) => {
+                    const result = await api.getStatus(signal);
+                    if (signal.aborted) return;
+                    setState((previous) =>
+                        result.ok ? { data: result.data, failure: null } : { data: previous.data, failure: result.failure }
+                    );
+                },
+            }),
+        [api, attempt]
+    );
 
     const retry = useCallback(() => setAttempt((count) => count + 1), []);
     return { data: state.data, failure: state.failure, retry };

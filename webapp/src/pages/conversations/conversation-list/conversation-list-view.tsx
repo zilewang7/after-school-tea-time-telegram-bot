@@ -1,7 +1,7 @@
 import { describeReadFailure } from '../../../api';
 import { ErrorView, LoadingView } from '../../../components/status-views';
-import type { ConversationListState } from './conversation-list-state';
 import { ConversationRow } from './conversation-row';
+import type { ConversationListState } from './use-conversation-list';
 
 interface ConversationListViewProps {
     chatId: number;
@@ -25,11 +25,11 @@ export const ConversationListView = ({ chatId, state, onLoadMore, onRetry }: Con
     const loadingMore = request?.kind === 'next';
     return (
         <div className={refreshing ? 'conversation-list refreshing' : 'conversation-list'} aria-busy={refreshing}>
-            {data.conversations.length === 0 ? (
+            {data.items.length === 0 ? (
                 <p className="placeholder">最近 7 天还没有会话</p>
             ) : (
                 <ul className="list">
-                    {data.conversations.map((item) => (
+                    {data.items.map((item) => (
                         <ConversationRow key={item.rootId} chatId={chatId} item={item} />
                     ))}
                 </ul>
@@ -42,7 +42,7 @@ export const ConversationListView = ({ chatId, state, onLoadMore, onRetry }: Con
                     </button>
                 </div>
             )}
-            {failure === null && !refreshing && data.nextBefore !== null && (
+            {failure === null && !refreshing && data.nextCursor !== null && (
                 <button type="button" className="button secondary" disabled={loadingMore} onClick={onLoadMore}>
                     {loadingMore ? '加载中…' : '加载更多'}
                 </button>

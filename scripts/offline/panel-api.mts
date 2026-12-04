@@ -975,10 +975,20 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const chatAudit = await jsonOf(await call(app, `/api/audit?chatId=${GROUP_MAIN}&limit=3`, { user: ALICE }));
             expect(chatAudit.entries.length === 3, 'limit applies');
             expect(chatAudit.entries.every((entry: any) => entry.scope === `chat:${GROUP_MAIN}`), 'only that chat');
+            expect(chatAudit.nextBeforeId === chatAudit.entries[2].id, 'more pages remain -> nextBeforeId matches oldest row');
             const nextPage = await jsonOf(
-                await call(app, `/api/audit?chatId=${GROUP_MAIN}&limit=3&beforeId=${chatAudit.entries[2].id}`, { user: ALICE })
+                await call(app, `/api/audit?chatId=${GROUP_MAIN}&limit=3&beforeId=${chatAudit.nextBeforeId}`, { user: ALICE })
             );
             expect(nextPage.entries.every((entry: any) => entry.id < chatAudit.entries[2].id), 'beforeId pages backwards');
+            const allChatAudit = await jsonOf(await call(app, `/api/audit?chatId=${GROUP_MAIN}&limit=100`, { user: ALICE }));
+            expect(allChatAudit.nextBeforeId === null, 'fewer than limit -> nextBeforeId is null');
+            const exactPage = await jsonOf(
+                await call(app, `/api/audit?chatId=${GROUP_MAIN}&limit=${allChatAudit.entries.length}`, { user: ALICE })
+            );
+            expect(
+                exactPage.entries.length === allChatAudit.entries.length && exactPage.nextBeforeId === null,
+                'exact page size with nothing older -> nextBeforeId is null (no wasted extra request)'
+            );
             await expectError(await call(app, '/api/audit', { user: ALICE }), 403, 'forbidden', 'all scopes by a non-owner');
             await expectError(await call(app, `/api/audit?chatId=${GROUP_MAIN}`, { user: BOB }), 403, 'forbidden', 'a non-member');
             await expectError(await call(app, `/api/audit?chatId=${GROUP_MAIN}&limit=0`, { user: ALICE }), 400, 'invalid', 'limit 0');

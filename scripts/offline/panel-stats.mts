@@ -580,6 +580,40 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
+        name: 'per-chat active replies: lightweight payload, member and observer 200, stranger 403',
+        body: async () => {
+            const member = await quietly(() => call(`/api/chats/${GROUP_MAIN}/active-replies`, ALICE));
+            expect(member.status === 200, `member 200 (got ${member.status})`);
+            expect(typeof member.body.serverTime === 'string', 'serverTime included');
+            expect(member.body.active.length === 1, `one live reply in Main (got ${member.body.active.length})`);
+            const row = member.body.active[0];
+            expect(
+                row.chatId === GROUP_MAIN &&
+                    row.firstMessageId === liveMain.session.firstMessageId &&
+                    row.model === 'gemini-4-argon' &&
+                    row.phase === 'waiting' &&
+                    row.statusLine === '🔍 正在搜索…' &&
+                    typeof row.startedAt === 'string' &&
+                    !('trigger' in row) &&
+                    !('chat' in row) &&
+                    !('recentErrors' in member.body),
+                `lightweight fields only (got ${json(row)})`
+            );
+
+            const observer = await quietly(() => call(`/api/chats/${GROUP_MAIN}/active-replies`, OWNER));
+            expect(
+                observer.status === 200 && json(observer.body.active) === json(member.body.active),
+                'observer sees the exact same lightweight active list'
+            );
+
+            const quiet = await quietly(() => call(`/api/chats/${GROUP_CONV}/active-replies`, ALICE));
+            expect(quiet.status === 200 && quiet.body.active.length === 0, 'chat with no live reply returns []');
+
+            const stranger = await quietly(() => call(`/api/chats/${GROUP_MAIN}/active-replies`, BOB));
+            expect(stranger.status === 403, `stranger gets 403 (got ${stranger.status})`);
+        },
+    },
+    {
         name: 'a finished reply leaves the live list',
         body: async () => {
             await quietly(async () => {

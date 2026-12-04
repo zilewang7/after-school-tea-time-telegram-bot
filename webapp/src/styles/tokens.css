@@ -1,0 +1,29 @@
+/* Colors follow Telegram's themeParams (applied as --tg-theme-* on :root); fallbacks cover a plain browser. */
+:root {
+    --color-bg: var(--tg-theme-bg-color, #ffffff);
+    --color-text: var(--tg-theme-text-color, #000000);
+    --color-hint: var(--tg-theme-hint-color, #8e8e93);
+    --color-link: var(--tg-theme-link-color, #2481cc);
+    --color-button: var(--tg-theme-button-color, #2481cc);
+    --color-button-text: var(--tg-theme-button-text-color, #ffffff);
+    --color-page-bg: var(--tg-theme-secondary-bg-color, #efeff4);
+    --color-section-bg: var(--tg-theme-section-bg-color, var(--color-bg));
+    --color-section-header: var(--tg-theme-section-header-text-color, var(--color-hint));
+    --color-separator: var(--tg-theme-section-separator-color, rgba(128, 128, 128, 0.25));
+    --color-accent: var(--tg-theme-accent-text-color, var(--color-link));
+    --color-destructive: var(--tg-theme-destructive-text-color, #e53935);
+    --color-warning: #e08a00;
+    --color-success: #2e9e44;
+
+    --safe-top: max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px));
+    --safe-right: max(env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px));
+    --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px));
+    --safe-left: max(env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px));
+    /* Fullscreen (Bot API 8.0): Telegram's own buttons float below the status bar */
+    --content-safe-top: var(--tg-content-safe-area-inset-top, 0px);
+    /* Where page content starts and sticky bars stick; 0 outside fullscreen */
+    --sticky-top: calc(var(--safe-top) + var(--content-safe-top));
+
+    --radius: 12px;
+    color-scheme: light dark;
+}

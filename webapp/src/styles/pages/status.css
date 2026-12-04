@@ -1,0 +1,8 @@
+/* Live status (phase 3) */
+
+.status-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 8px 0;
+}

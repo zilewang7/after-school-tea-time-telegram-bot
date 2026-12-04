@@ -1,11 +1,16 @@
 import { useEffect, useState } from 'react';
+import { startVisibilityInterval } from './visibility-polling';
 
-/** Re-renders every `intervalMs` with the current time, for live elapsed counters */
+/** Re-renders every `intervalMs` while visible, pausing in background tabs */
 export const useNow = (intervalMs: number): number => {
     const [now, setNow] = useState(() => Date.now());
-    useEffect(() => {
-        const timer = window.setInterval(() => setNow(Date.now()), intervalMs);
-        return () => window.clearInterval(timer);
-    }, [intervalMs]);
+    useEffect(
+        () =>
+            startVisibilityInterval({
+                intervalMs,
+                tick: () => setNow(Date.now()),
+            }),
+        [intervalMs]
+    );
     return now;
 };

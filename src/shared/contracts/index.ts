@@ -287,6 +287,8 @@ export type {
 } from './stats.js';
 export type {
     ActiveReply,
+    ChatActiveRepliesResponse,
+    ChatActiveReply,
     ProcessStatus,
     ReplyPhase,
     StatusChat,

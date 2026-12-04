@@ -1,12 +1,12 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router';
-import type { ActiveReply } from '../../../api';
+import type { ChatActiveReply } from '../../../api';
 import { formatElapsed, replyPhaseLabel } from '../../../format-metrics';
 import { useNow } from '../../../hooks/use-now';
 import { replyPath } from '../../../routing/paths';
 
 interface GeneratingRowProps {
-    reply: ActiveReply;
+    reply: ChatActiveReply;
     now: number;
 }
 
@@ -27,7 +27,7 @@ const GeneratingRow = ({ reply, now }: GeneratingRowProps) => {
                 </p>
                 <p className="hint truncate">{detail}</p>
             </div>
-            <Link className="button secondary" to={replyPath(reply.chat.chatId, reply.firstMessageId)}>
+            <Link className="button secondary" to={replyPath(reply.chatId, reply.firstMessageId)}>
                 查看
             </Link>
         </li>
@@ -35,7 +35,7 @@ const GeneratingRow = ({ reply, now }: GeneratingRowProps) => {
 };
 
 interface GeneratingBannerProps {
-    replies: readonly ActiveReply[];
+    replies: readonly ChatActiveReply[];
 }
 
 /** The 「正在生成」 banner on top of the conversation list; one line per live reply */
@@ -45,7 +45,7 @@ export const GeneratingBanner = ({ replies }: GeneratingBannerProps) => {
         <section className="section generating-banner" aria-live="polite">
             <ul className="list">
                 {replies.map((reply) => (
-                    <GeneratingRow key={`${reply.chat.chatId}:${reply.firstMessageId}`} reply={reply} now={now} />
+                    <GeneratingRow key={`${reply.chatId}:${reply.firstMessageId}`} reply={reply} now={now} />
                 ))}
             </ul>
         </section>

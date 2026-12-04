@@ -1,0 +1,514 @@
+/* Sections and lists */
+
+.section {
+    background: var(--color-section-bg);
+    border-radius: var(--radius);
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.section-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+    text-transform: uppercase;
+    color: var(--color-section-header);
+}
+
+.list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+}
+
+.list > li + li {
+    border-top: 1px solid var(--color-separator);
+}
+
+.list.compact > li {
+    padding: 3px 0;
+    font-size: 13px;
+}
+
+.list.compact > li + li {
+    border-top: none;
+}
+
+.list-link {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 0;
+    color: inherit;
+    text-decoration: none;
+}
+
+.list-title {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-weight: 500;
+}
+
+.list-title-main {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.chevron {
+    color: var(--color-hint);
+    font-size: 20px;
+    line-height: 1;
+}
+
+.truncate {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.badge {
+    display: inline-block;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 12px;
+    background: var(--color-page-bg);
+    color: var(--color-hint);
+}
+
+.badge.accent {
+    color: var(--color-accent);
+}
+
+.badge.warning {
+    color: var(--color-warning);
+}
+
+.badge.success {
+    color: var(--color-success);
+}
+
+/* Text */
+
+/* The @username after a chat's name */
+.chat-username {
+    margin-left: 0.4em;
+    font-weight: normal;
+    color: var(--color-hint);
+}
+
+.hint {
+    font-size: 13px;
+    color: var(--color-hint);
+}
+
+.error-text {
+    font-size: 14px;
+    color: var(--color-destructive);
+}
+
+.success-text {
+    font-size: 14px;
+    color: var(--color-success);
+}
+
+.notice {
+    padding: 8px 10px;
+    border-radius: 8px;
+    font-size: 14px;
+    background: var(--color-page-bg);
+}
+
+.notice.warning {
+    color: var(--color-warning);
+}
+
+.placeholder {
+    padding: 16px 4px;
+    color: var(--color-hint);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.code-block {
+    margin: 0;
+    padding: 10px;
+    border-radius: 8px;
+    background: var(--color-page-bg);
+    font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 360px;
+    overflow: auto;
+}
+
+.tool-name {
+    font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+.facts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 12px;
+    margin: 0;
+}
+
+.facts dt {
+    color: var(--color-hint);
+    font-size: 14px;
+}
+
+.facts dd {
+    margin: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.prewrap {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+/* A long body starts folded, fading out at the bottom */
+.prewrap.folded {
+    max-height: 14em;
+    overflow: hidden;
+    -webkit-mask-image: linear-gradient(to bottom, #000 70%, transparent);
+    mask-image: linear-gradient(to bottom, #000 70%, transparent);
+}
+
+/* Form controls */
+
+.field-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.field-label-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.field-label {
+    font-weight: 500;
+}
+
+.field {
+    width: 100%;
+    padding: 9px 10px;
+    border: 1px solid var(--color-separator);
+    border-radius: 8px;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font: inherit;
+}
+
+.field:focus {
+    outline: 2px solid var(--color-button);
+    outline-offset: -1px;
+}
+
+.field:disabled {
+    opacity: 0.6;
+}
+
+.model-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.addendum-input {
+    min-height: 120px;
+    resize: vertical;
+    line-height: 1.5;
+}
+
+.button {
+    align-self: flex-start;
+    padding: 9px 16px;
+    border: none;
+    border-radius: 8px;
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+}
+
+/* A Link styled as a button */
+a.button {
+    display: inline-block;
+    text-decoration: none;
+}
+
+.button.primary {
+    background: var(--color-button);
+    color: var(--color-button-text);
+}
+
+.button.secondary {
+    background: var(--color-page-bg);
+    color: var(--color-link);
+}
+
+.button.danger {
+    color: var(--color-destructive);
+}
+
+.button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* A row of action buttons */
+.button-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+/* A button that reads as a link, e.g. folding a row's content open */
+.link-button {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--color-link);
+    font: inherit;
+    font-size: 14px;
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+}
+
+.link-button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.link-action {
+    flex: none;
+    /* Keeps the link text on the same baseline as the first chip row */
+    padding: 4px 0;
+    color: var(--color-link);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.save-bar,
+.save-failure,
+.preview {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.toggle-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.toggle-text {
+    display: flex;
+    flex-direction: column;
+}
+
+.switch {
+    appearance: none;
+    -webkit-appearance: none;
+    flex: none;
+    position: relative;
+    width: 44px;
+    height: 26px;
+    margin: 0;
+    border-radius: 13px;
+    background: var(--color-separator);
+    cursor: pointer;
+    transition: background 0.15s;
+}
+
+.switch::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+    transition: transform 0.15s;
+}
+
+.switch:checked {
+    background: var(--color-button);
+}
+
+.switch:checked::after {
+    transform: translateX(18px);
+}
+
+.switch:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* Choice chips (filters and single-choice fields) */
+
+.chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.chip {
+    padding: 5px 12px;
+    border: 1px solid var(--color-separator);
+    border-radius: 999px;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.chip[aria-checked='true'],
+.chip[aria-selected='true'] {
+    border-color: var(--color-button);
+    background: var(--color-button);
+    color: var(--color-button-text);
+}
+
+.chip:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+/* Segmented control (e.g. 树 | 平铺 | 统计 | 模型视角) */
+
+.segment-control {
+    display: flex;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 10px;
+    background: var(--color-section-bg);
+}
+
+.segment {
+    flex: 1;
+    padding: 8px;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    color: var(--color-text);
+    font: inherit;
+    font-size: 14px;
+    cursor: pointer;
+}
+
+.segment[aria-selected='true'] {
+    background: var(--color-button);
+    color: var(--color-button-text);
+}
+
+/* Folded blocks: thinking, tool records, advanced settings, rules */
+
+.collapsible {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.collapsible-summary {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    cursor: pointer;
+    color: var(--color-link);
+    font-size: 14px;
+}
+
+.collapsible-body {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+/* Prompt template rows: shared by the management list and the chat settings field */
+
+.template-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 0;
+}
+
+/* A reply's widget: the signed document inside a sandboxed iframe, framed like a card */
+
+.widget-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.widget-frame {
+    display: block;
+    width: 100%;
+    border: 1px solid var(--color-separator);
+    border-radius: var(--radius);
+    background: var(--color-bg);
+}
+
+.widget-fallback {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 12px;
+    border: 1px dashed var(--color-separator);
+    border-radius: var(--radius);
+    background: var(--color-page-bg);
+}
+
+/* Sharing: a bar under the version picker / in the conversation header */
+
+.share-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.page-header .share-bar {
+    margin: 8px 4px 0;
+}
+
+.share-url {
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--color-page-bg);
+    font: 13px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow-wrap: anywhere;
+}

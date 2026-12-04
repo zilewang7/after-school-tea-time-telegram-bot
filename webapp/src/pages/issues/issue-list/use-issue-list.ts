@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useMemo, useReducer } from 'react';
+import { useCallback, useMemo } from 'react';
 import { useLocation } from 'react-router';
-import { getWithRetry } from '../../../api';
+import type { ApiResult, IssueSummary } from '../../../api';
 import { useApi } from '../../../context/panel-context';
+import type { CursorListPage, CursorListState } from '../../../hooks/cursor-list-state';
+import { useCursorList } from '../../../hooks/use-cursor-list';
 import { DEFAULT_ISSUE_FILTERS, issueListQueryOf } from './issue-filters';
 import type { IssueFilters } from './issue-filters';
-import { readIssueListSnapshot, writeIssueListSnapshot } from './issue-list-snapshots';
-import { initialIssueListState, issueListReducer } from './issue-list-state';
-import type { IssueListState } from './issue-list-state';
+import { issueListSnapshots } from './issue-list-snapshots';
+import type { IssueListMeta } from './issue-list-snapshots';
+
+export type IssueListState = CursorListState<IssueSummary, number, IssueFilters, IssueListMeta>;
 
 export interface IssueList {
     state: IssueListState;
@@ -14,6 +17,8 @@ export interface IssueList {
     loadMore: () => void;
     retry: () => void;
 }
+
+const issueKey = (issue: IssueSummary): number => issue.id;
 
 /**
  * One issue list with filters and offset pages. Its rows are kept per history
@@ -25,34 +30,37 @@ export interface IssueList {
 export const useIssueList = (scopeChatId: number | null): IssueList => {
     const api = useApi();
     const { key: entryKey } = useLocation();
-    const snapshotKey = `${entryKey}:${scopeChatId ?? 'home'}`;
-    const [state, dispatch] = useReducer(issueListReducer, snapshotKey, (key) =>
-        initialIssueListState(readIssueListSnapshot(key), DEFAULT_ISSUE_FILTERS)
+    const snapshot = useMemo(
+        () => ({ key: `${entryKey}:${scopeChatId ?? 'home'}`, store: issueListSnapshots }),
+        [entryKey, scopeChatId]
+    );
+    const fetchPage = useCallback(
+        async (
+            filters: IssueFilters,
+            offset: number,
+            signal: AbortSignal
+        ): Promise<ApiResult<CursorListPage<IssueSummary, number, IssueListMeta>>> => {
+            const result = await api.getIssues(issueListQueryOf(scopeChatId, filters, offset), signal);
+            if (!result.ok) return result;
+            return {
+                ok: true,
+                data: {
+                    items: result.data.issues,
+                    nextCursor: result.data.nextOffset,
+                    meta: { matched: result.data.matched, stats: result.data.stats },
+                },
+            };
+        },
+        [api, scopeChatId]
     );
 
-    // One fetch per request; a replaced request or leaving the page aborts it
-    useEffect(() => {
-        const request = state.request;
-        if (request === null) return;
-        const controller = new AbortController();
-        void getWithRetry(
-            (signal) => api.getIssues(issueListQueryOf(scopeChatId, request.filters, request.offset), signal),
-            controller.signal
-        ).then((result) => {
-            if (result === null) return;
-            if (result.ok) dispatch({ type: 'pageLoaded', request, response: result.data });
-            else dispatch({ type: 'pageFailed', request, failure: result.failure });
-        });
-        return () => controller.abort();
-    }, [api, scopeChatId, state.request]);
+    const { state, setParams, loadMore, retry } = useCursorList<IssueSummary, number, IssueFilters, IssueListMeta>({
+        initialParams: DEFAULT_ISSUE_FILTERS,
+        initialCursor: 0,
+        fetchPage,
+        itemKey: issueKey,
+        snapshot,
+    });
 
-    useEffect(() => {
-        if (state.data !== null) writeIssueListSnapshot(snapshotKey, state.data);
-    }, [snapshotKey, state.data]);
-
-    const setFilters = useCallback((filters: IssueFilters) => dispatch({ type: 'filtersChanged', filters }), []);
-    const loadMore = useCallback(() => dispatch({ type: 'moreRequested' }), []);
-    const retry = useCallback(() => dispatch({ type: 'retried' }), []);
-
-    return useMemo(() => ({ state, setFilters, loadMore, retry }), [state, setFilters, loadMore, retry]);
+    return useMemo(() => ({ state, setFilters: setParams, loadMore, retry }), [state, setParams, loadMore, retry]);
 };

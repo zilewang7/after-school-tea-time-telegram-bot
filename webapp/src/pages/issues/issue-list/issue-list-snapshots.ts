@@ -1,24 +1,20 @@
 import type { IssueDetail, IssueStats, IssueSummary } from '../../../api';
+import type { CursorListData } from '../../../hooks/cursor-list-state';
 import { createSnapshotStore } from '../../../snapshot-store';
 import type { IssueFilters } from './issue-filters';
 
-/** Rows on screen, with the filters they were loaded for */
-export interface IssueListData {
-    filters: IssueFilters;
-    issues: IssueSummary[];
-    nextOffset: number | null;
-    matched: number;
-    stats: IssueStats;
+export interface IssueListMeta {
+    readonly matched: number;
+    readonly stats: IssueStats;
 }
+
+/** Rows on screen, with the filters and stats they were loaded for */
+export type IssueListData = CursorListData<IssueSummary, number, IssueFilters, IssueListMeta>;
 
 const SNAPSHOT_CAPACITY = 20;
 
 // One store for both issue lists (home and per chat); the detail and new-issue pages edit it too
-const issueListSnapshots = createSnapshotStore<IssueListData>(SNAPSHOT_CAPACITY);
-
-export const readIssueListSnapshot = (key: string): IssueListData | null => issueListSnapshots.read(key);
-
-export const writeIssueListSnapshot = (key: string, data: IssueListData): void => issueListSnapshots.write(key, data);
+export const issueListSnapshots = createSnapshotStore<IssueListData>(SNAPSHOT_CAPACITY);
 
 /** The list row of a loaded issue */
 export const summaryOfIssue = (issue: IssueDetail): IssueSummary => ({
@@ -40,7 +36,7 @@ export const summaryOfIssue = (issue: IssueDetail): IssueSummary => ({
 export const patchIssueInListSnapshots = (issue: IssueSummary): void =>
     issueListSnapshots.updateAll((data) => ({
         ...data,
-        issues: data.issues.map((row) => (row.id === issue.id ? issue : row)),
+        items: data.items.map((row) => (row.id === issue.id ? issue : row)),
     }));
 
 /** A new issue changes every list; they load fresh the next time they are shown */
