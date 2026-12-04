@@ -1,4 +1,34 @@
-# The image copies nothing from the build context: it clones the repository
-# (Dockerfile). Without this file the context is the whole checkout, with the
-# production database and .env in it.
-*
+# Strict build context exclusions for the multi-stage runtime image.
+# `pnpm deploy:build` also builds from a clean `git archive`, so secrets and
+# local scratch files are kept out of the image even if `docker build .` is
+# invoked manually.
+
+# VCS & local hooks
+.git
+.githooks
+
+# Docs, scratch files & local databases
+docs/
+tmp/
+db-data/
+*.sqlite*
+
+# Secrets & host-mounted runtime config
+.env
+.env.*
+gcp-sa.json
+system-prompt.md
+
+# Local installs, build outputs & check-only tooling
+node_modules/
+webapp/node_modules/
+tools/
+dist/
+webapp/dist/
+
+# Non-runtime scripts & sibling sidecar services
+scripts/offline/
+scripts/e2e/
+scripts/guard/
+tgs-converter/
+widget-render/

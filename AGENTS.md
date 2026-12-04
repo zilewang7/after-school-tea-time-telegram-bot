@@ -22,10 +22,11 @@ runs from the same directory. Most rules below exist because of that.
    `src/db/config.ts` throws when `DB_PATH` is unset outside the container.
 3. **Run files with `npx tsx <file>`**, never `pnpm tsx`.
 4. **The owner's release decision replaces the per-command ask.** Once the owner
-   has approved a release, pushing to `master` and running `docker compose
-   restart|up|down|build` (and editing `.env` or `docker-compose.yaml` on the
-   host) are that release's steps: `pnpm verify`, `pnpm deploy:check` (in-flight
-   replies, verified tree, stop signal) and `pnpm deploy:check --wait` decide
+   has approved a release, pushing to `master`, building the immutable image
+   (`pnpm deploy:build`), and running `docker compose up -d --no-build k-on-bot`
+   (plus editing `.env` or `docker-compose.yaml` on the host) are that release's
+   steps: `pnpm verify`, `pnpm deploy:check` (image revision, verified tree,
+   in-flight replies, stop signal) and `pnpm deploy:check --wait` decide
    whether the moment is safe. Never change production without an approved
    release; the bot serves real people.
 5. **Never print or copy secrets**: `.env`, `.env.test`, `gcp-sa.json`.
@@ -53,8 +54,9 @@ runs from the same directory. Most rules below exist because of that.
 | Write-lock regression | `pnpm test:lock` | ~5 s |
 | e2e against the test bot | `pnpm test:e2e:bot` (`:full`, `:tools`); ask first, one run at a time | minutes |
 | Production data | `npx tsx scripts/prod-query.mts --tables` / `--schema T` / `"SELECT …"` | |
-| Before a release | `pnpm deploy:check` (what ships, verified?, replies in progress, does a stop reach the bot) | ~3 s |
-| After a release | `pnpm deploy:check --wait` (waits for the new build, shows the build log) | |
+| Prebuild release image | `pnpm deploy:build` (builds immutable `k-on-bot:latest` from clean `git archive`, tags `k-on-bot:rollback`) | ~15–60 s |
+| Before a release | `pnpm deploy:check` (image revision, verified?, replies in progress, does a stop reach the bot) | ~3 s |
+| After a release | `pnpm deploy:check --wait` (waits for the container to answer `/api/health` on the target commit) | ~5 s |
 
 Offline test output: a first line that says how the files are run (`N files,
 3 at a time, in shared processes`), then one line per file. The per-assertion
@@ -132,7 +134,7 @@ every file has a process of its own from the start.
 | `webapp/` | React + Vite Mini App (own package); `webapp/src/api/` talks to `src/panel` |
 | `scripts/offline/` | Offline tests, `harness.mts`, `fake-telegram.mts`, `runner.mts` |
 | `scripts/e2e/` | Tests that drive the real test bot |
-| `scripts/deploy/` | Container start script, pm2 config, release checks, rehearsal |
+| `scripts/deploy/` | Immutable image builder, release checks, stop-signal probe, rehearsal |
 | `scripts/lib/` | Shared by scripts: production queries, the dependency guard's rules |
 | `scripts/guard/` | Host watchdog timers |
 | `tools/checks/` | Check-only tools that production does not install: oxlint |
@@ -167,14 +169,13 @@ table in `scripts/lib/check-deps/layers.mts`.
 
 ## Releasing
 
-Production (`k-on-bot` container) fetches `origin/master`, builds and starts on
-every container start, so the release is `docker compose restart k-on-bot`
-(a commit that is not pushed does not ship). A change to `.env`, compose
-labels or env needs `docker compose up -d k-on-bot` instead: `restart` does not
-re-read them, and recreating costs about a minute. A change to the
-`Dockerfile` (Node, pnpm or pm2 version) needs the image rebuilt as well:
-`docker compose up -d --build k-on-bot`, after
-`bash scripts/deploy/rehearse.sh --from-production` passed.
+Production (`k-on-bot` container) runs a prebuilt immutable runtime image
+(`k-on-bot:latest`, `node dist/index.js` directly under Docker `init: true`, no
+PM2 and no runtime fetch/compile). All dependency installs and compilation
+happen **before** stopping the live container via `pnpm deploy:build`, so
+switchover downtime is ~3–5 s and a failed build never touches production.
+A change to the `Dockerfile` or `scripts/deploy/` is rehearsed first with
+`bash scripts/deploy/rehearse.sh --from-production`.
 
 Production mounts `./db-data/` as a directory (with
 `DB_PATH=/app/k-on-bot/db-data/database.sqlite`), so SQLite's `-wal` and `-shm`
@@ -184,26 +185,37 @@ letting `docker stop` reach the bot flushes in-flight work and checkpoints the
 WAL cleanly via `closeDatabase()`. `pnpm deploy:check` says whether a stop
 reaches the bot.
 
-1. `pnpm verify`, push, then `pnpm deploy:check`. It must say READY: the
-   restart kills the process, so wait while a reply is being generated. Its
-   `resumable replies` line counts interrupted replies that still offer
-   "继续": their checkpoints live in memory, so the restart drops them and
-   those replies are left with "重试". It does not block the release.
-2. Restart: the owner's release decision already covers it; `deploy:check`
-   says whether a reply is in flight.
-3. `pnpm deploy:check --wait`. The `version` of `/api/health` is the commit
-   the running build came from; if a build fails the previous build keeps
-   running and this command says so. The start script also puts back the
-   packages that build was installed with (`dist/.deps`), so old code never
-   runs on the new commit's packages.
-4. After a live test in a chat, read what the model filed about its tools:
+1. `pnpm verify`, then `git push origin master` (a commit that is not pushed
+   does not ship).
+2. `pnpm deploy:build`. Exports a clean `git archive` of `origin/master`,
+   builds `k-on-bot:latest` + `k-on-bot:<short>` while the live container keeps
+   running, verifies `org.opencontainers.image.revision` and `dist/BUILD_COMMIT`,
+   and tags the previously running image as `k-on-bot:rollback`.
+3. `pnpm deploy:check`. It must say READY: verifies `origin/master` passed
+   `pnpm verify`, local `k-on-bot:latest` matches the target commit, no reply is
+   in flight, and `docker stop` reaches the bot. Its `resumable replies` line
+   counts interrupted replies that still offer "继续": their checkpoints live in
+   memory, so recreating drops them and those replies fall back to "重试". It
+   does not block the release.
+4. Recreate: `docker compose up -d --no-build k-on-bot` (the owner's release
+   decision already covers it; this also picks up `.env` and compose changes).
+5. `pnpm deploy:check --wait`. Confirms the container is `running` and
+   `/api/health` reports `version` matching the target commit.
+6. After a live test in a chat, read what the model filed about its tools:
    `npx tsx scripts/prod-query.mts "SELECT id, kind, toolName, title FROM harness_issues WHERE status = 'open' ORDER BY id DESC LIMIT 10"`.
+
+**5-second offline rollback** (if a release misbehaves):
+
+```bash
+docker tag k-on-bot:rollback k-on-bot:latest \
+  && docker compose up -d --no-build k-on-bot \
+  && pnpm deploy:check --wait
+```
 
 The test instance (`k-on-bot-test`, compose profile `test`) runs the working
 tree of the main checkout with its own bot, `.env.test` and database; only one
-session can use it at a time. A change to the start scripts (`build.sh`,
-`scripts/deploy/`) is rehearsed with `bash scripts/deploy/rehearse.sh`, never on
-production.
+session can use it at a time. A change to the `Dockerfile` or `scripts/deploy/`
+is rehearsed with `bash scripts/deploy/rehearse.sh`, never on production.
 
 ## Easy to forget
 
