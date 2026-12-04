@@ -96,11 +96,11 @@ const withEnv = async (
 const results: CaseResult[] = [];
 
 results.push(
-    await runCase('Batch A1 default writes inline BLOB; external write writes disk blob with data=null and fileUri=null', async () => {
+    await runCase('MEDIA_EXTERNAL_WRITE=false keeps inline BLOB; default/true writes disk blob with data=null and fileUri=null', async () => {
         const inlineBytes = fakePng('inline-default');
         const externalBytes = fakePng('external-on');
 
-        await withEnv({ MEDIA_EXTERNAL_WRITE: undefined }, async () => {
+        await withEnv({ MEDIA_EXTERNAL_WRITE: 'false' }, async () => {
             await putCachedMedia({
                 fileUniqueId: 'test-inline-default',
                 mime: 'image/png',
@@ -108,11 +108,11 @@ results.push(
                 data: inlineBytes,
             });
             const row = await MediaCache.findByPk('test-inline-default');
-            expect(row !== null && row.data !== null && row.data.equals(inlineBytes), 'default keeps inline data BLOB');
-            expect(row?.blobPath === null && row?.fileUri === null, 'default leaves blobPath and fileUri null');
+            expect(row !== null && row.data !== null && row.data.equals(inlineBytes), 'explicit false keeps inline data BLOB');
+            expect(row?.blobPath === null && row?.fileUri === null, 'explicit false leaves blobPath and fileUri null');
         });
 
-        await withEnv({ MEDIA_EXTERNAL_WRITE: 'true' }, async () => {
+        await withEnv({ MEDIA_EXTERNAL_WRITE: undefined }, async () => {
             await putCachedMedia({
                 fileUniqueId: 'test-external-on',
                 mime: 'image/png',

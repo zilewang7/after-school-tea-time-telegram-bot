@@ -364,9 +364,11 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 const stored = await Message.findOne({
                     where: { chatId: OFFLINE_CHAT_ID, messageId: photoMessageId },
                 });
+                const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+                const cachedPic = stored?.fileUniqueId ? await getCachedMedia(stored.fileUniqueId) : null;
                 expect(
-                    stored?.file?.equals(PNG_BYTES) === true,
-                    'the picture is stored, so the next /pic can use it as a reference'
+                    stored?.file === null && cachedPic?.data?.equals(PNG_BYTES) === true,
+                    'the picture is stored via media_cache, so the next /pic can use it as a reference'
                 );
 
                 // A backend failure has to reach the user, not just the log

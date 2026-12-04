@@ -1072,7 +1072,10 @@ results.push(
             imagePage?.html.includes('事故查询 1') === true,
             'the stored page holds the footer of the image reply'
         );
-        expect(version?.imageBase64 !== undefined, 'the image is part of the version');
+        expect(
+            (version?.media?.length ?? 0) > 0 || version?.imageBase64 !== undefined,
+            'the image is part of the version'
+        );
         const messageIds = version?.messageIds ?? [];
         expect(messageIds.length === 3, `body, link and photo are three messages (got ${messageIds.length})`);
         const imageMessageId = messageIds.at(-1) ?? 0;

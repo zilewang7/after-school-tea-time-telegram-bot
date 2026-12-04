@@ -76,8 +76,8 @@ results.push(
                     `derives sibling .blobs dir (got ${resolveMediaBlobDir()})`
                 );
                 expect(
-                    isMediaExternalWriteEnabled() === false,
-                    'MEDIA_EXTERNAL_WRITE defaults to false in Batch A1'
+                    isMediaExternalWriteEnabled() === true,
+                    'MEDIA_EXTERNAL_WRITE defaults to true in Batch A2'
                 );
                 expect(
                     mediaBlobMaxBytes() === DEFAULT_MEDIA_BLOB_MAX_BYTES,

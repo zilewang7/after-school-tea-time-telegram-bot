@@ -483,11 +483,14 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                     version.file.caption === '**说明**：拿去用',
                 `the version stores the file metadata (got ${json(version?.file)})`
             );
+            const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+            const cachedFile = version?.fileMediaKey ? await getCachedMedia(version.fileMediaKey) : null;
             expect(
-                version?.fileBase64 !== undefined &&
-                    Buffer.from(version.fileBase64, 'base64').toString('utf8') === '# Skill\n正文\n' &&
+                version?.fileBase64 === undefined &&
+                    typeof version?.fileMediaKey === 'string' &&
+                    cachedFile?.data?.toString('utf8') === '# Skill\n正文\n' &&
                     version.imageBase64 === undefined,
-                'the version keeps the bytes in fileBase64, not in imageBase64'
+                'the version keeps the bytes externalized via fileMediaKey, not in imageBase64'
             );
             expect(delivered.metadata?.hasFile === true, 'the response metadata says it has a file');
 
@@ -532,7 +535,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 `the second attempt drops entities (got ${json(documents.map((call) => call.payload.caption))})`
             );
             expect(
-                delivered.version?.file?.name === 'a.md' && delivered.version.fileBase64 !== undefined,
+                delivered.version?.file?.name === 'a.md' &&
+                    (delivered.version.fileMediaKey !== undefined || delivered.version.fileBase64 !== undefined),
                 'the file is still stored'
             );
         },

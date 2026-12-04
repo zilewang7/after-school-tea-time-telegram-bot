@@ -44,17 +44,35 @@ export const resolveMediaBlobDir = (): string => {
     return path.join(parsed.dir, `${parsed.name}.blobs`);
 };
 
+/** Default batch size and inter-batch pause for background legacy media externalization. */
+export const DEFAULT_MEDIA_MIGRATION_BATCH_SIZE = 10;
+export const DEFAULT_MEDIA_MIGRATION_DELAY_MS = 200;
+
 /**
  * Whether new media writes should externalize binary payloads to MediaBlobStore
  * and strip inline base64/BLOB copies from bot_responses and telegram_messages.
  *
- * Defaults to `false` in Batch A1 (dual-read readiness baseline).
+ * Defaults to `true` in Batch A2 (after Batch A1 dual-read readiness has been
+ * deployed as the safe `k-on-bot:rollback` baseline). Set `MEDIA_EXTERNAL_WRITE=false`
+ * to fall back to inline SQLite writes at any time.
  */
 export const isMediaExternalWriteEnabled = (): boolean => {
     const raw = process.env.MEDIA_EXTERNAL_WRITE?.trim().toLowerCase();
     if (raw === 'true' || raw === '1') return true;
     if (raw === 'false' || raw === '0') return false;
-    return false;
+    return true;
+};
+
+/**
+ * Whether startup should run the throttled background migrator for legacy
+ * inline SQLite blobs/base64 rows. Defaults to `true` when external writes
+ * are enabled; set `MEDIA_EXTERNALIZE_MIGRATE=0` to pause background migration.
+ */
+export const isMediaExternalizeMigrationEnabled = (): boolean => {
+    if (!isMediaExternalWriteEnabled()) return false;
+    const raw = process.env.MEDIA_EXTERNALIZE_MIGRATE?.trim().toLowerCase();
+    if (raw === 'false' || raw === '0') return false;
+    return true;
 };
 
 /**

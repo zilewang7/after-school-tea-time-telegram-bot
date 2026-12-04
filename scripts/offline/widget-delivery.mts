@@ -479,7 +479,14 @@ results.push(
         const stored = await dbIndex.getBotResponse(GROUP_CHAT_ID, chatContext.session.firstMessageId);
         const version = stored?.getVersions().at(-1);
         expect(version?.widget?.deliveredAs === 'link', 'the version records the link delivery');
-        expect(version?.widget?.imageBase64 === PNG_BASE64, 'the rendered card is stored on the version');
+        const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+        const widgetKey = version?.widget?.imageMediaKey;
+        const cachedWidget = widgetKey ? await getCachedMedia(widgetKey) : null;
+        expect(
+            version?.widget?.imageBase64 === undefined &&
+                cachedWidget?.data?.toString('base64') === PNG_BASE64,
+            'the rendered card is stored on the version via media_cache'
+        );
         const shareUrl = version?.widget?.shareUrl;
         expect(shareUrl !== undefined, 'the reply share page was created for the link');
         const shareToken = shareUrl === undefined ? null : shareUrl.split('/').at(-1);
@@ -498,9 +505,10 @@ results.push(
         );
 
         const row = await rowOf(GROUP_CHAT_ID, chatContext.session.firstMessageId);
+        const rowCached = row?.fileUniqueId ? await getCachedMedia(row.fileUniqueId) : null;
         expect(
-            row?.file?.equals(PNG_BYTES) === true && row.fileMime === 'image/png',
-            'the bot row carries the rendered card PNG'
+            row?.file === null && rowCached?.data?.equals(PNG_BYTES) === true && row.fileMime === 'image/png',
+            'the bot row carries the rendered card PNG via fileUniqueId'
         );
         expect(row?.mediaHint === 'a widget', 'the row still says the attachment is a widget');
     })
@@ -560,13 +568,24 @@ results.push(
         const stored = await dbIndex.getBotResponse(PRIVATE_CHAT_ID, chatContext.session.firstMessageId);
         const version = stored?.getVersions().at(-1);
         expect(version?.widget?.deliveredAs === 'widget', 'the version records the native delivery');
-        expect(version?.widget?.imageBase64 === PNG_BASE64, 'the card image is stored');
+        const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+        const widgetKey = version?.widget?.imageMediaKey;
+        const cachedWidget = widgetKey ? await getCachedMedia(widgetKey) : null;
+        expect(
+            version?.widget?.imageBase64 === undefined &&
+                cachedWidget?.data?.toString('base64') === PNG_BASE64,
+            'the card image is stored via media_cache'
+        );
         expect(version?.widget?.messageId === 424242, 'the widget message id is stored');
 
         const row = await rowOf(PRIVATE_CHAT_ID, chatContext.session.firstMessageId);
+        const rowCached = row?.fileUniqueId ? await getCachedMedia(row.fileUniqueId) : null;
         expect(
-            row?.file?.equals(PNG_BYTES) === true && row.fileMime === 'image/png' && row.mediaHint === 'a widget',
-            'the bot row carries the card image and its widget hint'
+            row?.file === null &&
+                rowCached?.data?.equals(PNG_BYTES) === true &&
+                row.fileMime === 'image/png' &&
+                row.mediaHint === 'a widget',
+            'the bot row carries the card image via fileUniqueId and its widget hint'
         );
     })
 );
@@ -771,15 +790,26 @@ results.push(
         const version = stored?.getVersions().at(-1);
         expect(version?.widget?.deliveredAs === 'widget', 'the version records the native delivery');
         expect(version?.widget?.messageId === 777_001, 'the widget message id is stored');
-        expect(version?.widget?.imageBase64 === PNG_BASE64, 'the rendered card is stored');
+        const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+        const widgetKey = version?.widget?.imageMediaKey;
+        const cachedWidget = widgetKey ? await getCachedMedia(widgetKey) : null;
+        expect(
+            version?.widget?.imageBase64 === undefined &&
+                cachedWidget?.data?.toString('base64') === PNG_BASE64,
+            'the rendered card is stored via media_cache'
+        );
         expect(
             !telegram.callsOf('sendMessage').some((call) => String(call.payload.text).includes(WIDGET_LINK_LABEL)),
             'no link message goes out when the widget itself was accepted'
         );
         const row = await rowOf(NATIVE_CHAT_ID, chatContext.session.firstMessageId);
+        const rowCached = row?.fileUniqueId ? await getCachedMedia(row.fileUniqueId) : null;
         expect(
-            row?.file?.equals(PNG_BYTES) === true && row.fileMime === 'image/png' && row.mediaHint === 'a widget',
-            'the bot row carries the rendered card'
+            row?.file === null &&
+                rowCached?.data?.equals(PNG_BYTES) === true &&
+                row.fileMime === 'image/png' &&
+                row.mediaHint === 'a widget',
+            'the bot row carries the rendered card via fileUniqueId'
         );
     })
 );

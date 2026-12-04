@@ -116,7 +116,14 @@ results.push(
         const { getBotResponse } = await import('../../src/db/index.js');
         const stored = await getBotResponse(chatContext.chatId, chatContext.session.firstMessageId);
         const version = stored?.getVersions().at(-1);
-        expect(version?.widget?.imageBase64 === PNG_BASE64, 'the rendered card is stored on the version');
+        const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+        const widgetKey = version?.widget?.imageMediaKey;
+        const cachedWidget = widgetKey ? await getCachedMedia(widgetKey) : null;
+        expect(
+            version?.widget?.imageBase64 === undefined &&
+                cachedWidget?.data?.toString('base64') === PNG_BASE64,
+            'the rendered card is stored on the version via media_cache'
+        );
         expect(version?.widget?.deliveredAs === 'link', 'the delivery shape is stored');
         expect(
             version?.widget?.shareUrl === 'https://miniapp.example/s/tok',

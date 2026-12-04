@@ -19,6 +19,10 @@ import { getOwnerUserId } from './config/owner.js';
 import { POLLING_ALLOWED_UPDATES } from './config/polling-updates.js';
 import { registerSenderGate } from './config/sender-gate.js';
 import { startCustomEmojiRecovery } from './services/custom-emoji-service.js';
+import {
+    startBackgroundMediaMigration,
+    stopBackgroundMediaMigration,
+} from './services/media-externalize-migrator.js';
 import { logWidgetReadiness, logWidgetRendererReadiness } from './telegram/widget-readiness.js';
 import { reconcileInterruptedResponses } from './services/bot-message-service.js';
 import { getGlobalDefaultModel, loadChatSettingsCache } from './services/chat-settings-service.js';
@@ -137,6 +141,7 @@ const shutdown = async (signal: string): Promise<void> => {
     shuttingDown = true;
     console.log(`[process] ${signal} received, shutting down...`);
     // Stop hourly cleanup before draining so an active sweep releases the SQLite write lock
+    stopBackgroundMediaMigration();
     stopAutoClear();
     if (isTestInstance()) {
         const allowed = getAllowedChatIds();
@@ -212,6 +217,7 @@ async function main() {
         console.error('[startup] Failed to reconcile interrupted responses:', error);
     });
     startCustomEmojiRecovery(bot);
+    startBackgroundMediaMigration();
     // Phase 0 trigger visibility: log whether the widget methods exist on the
     // configured Bot API roots and whether the card renderer answers. Both are
     // fire-and-forget; a missing renderer only warns and never delays startup.

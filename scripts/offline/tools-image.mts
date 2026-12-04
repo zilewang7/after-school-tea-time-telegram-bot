@@ -1277,9 +1277,16 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             );
             expect(fileNameOf(photo?.payload.photo) === 'image.jpg', `named after its real format (got ${json(fileNameOf(photo?.payload.photo))})`);
             expect(captioned.version?.imageCaption === '**一只猫**', 'the version keeps the caption');
+            const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+            const captionedCached = captioned.row?.fileUniqueId
+                ? await getCachedMedia(captioned.row.fileUniqueId)
+                : null;
             expect(
-                captioned.row?.text === '画好了\n\n**一只猫**' && captioned.row.fileMime === 'image/jpeg' && captioned.row.file?.equals(JPEG_BYTES) === true,
-                `the context row reads the text, then the caption, with the image (got ${json(captioned.row?.text)})`
+                captioned.row?.text === '画好了\n\n**一只猫**' &&
+                    captioned.row.fileMime === 'image/jpeg' &&
+                    captioned.row.file === null &&
+                    captionedCached?.data?.equals(JPEG_BYTES) === true,
+                `the context row reads the text, then the caption, with the externalized image (got ${json(captioned.row?.text)})`
             );
 
             const fallback = await deliver(-1003900000002, reply({ text: '画好了', images: [WEBP_BYTES], imageCaption: '配文' }), ['sendPhoto']);
@@ -1382,8 +1389,15 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 json(resent?.payload.caption_entities) === json([{ type: 'bold', offset: 0, length: 2 }]) && fileNameOf(resent?.payload.photo) === 'image.png',
                 'rendered, under its real file name'
             );
+            const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+            const imageRowCached = imageRow?.fileUniqueId
+                ? await getCachedMedia(imageRow.fileUniqueId)
+                : null;
             expect(
-                imageRow?.text === '第一版\n\n**配文**' && imageRow.file?.equals(PNG_BYTES) === true && imageRow.fileMime === 'image/png',
+                imageRow?.text === '第一版\n\n**配文**' &&
+                    imageRow.file === null &&
+                    imageRowCached?.data?.equals(PNG_BYTES) === true &&
+                    imageRow.fileMime === 'image/png',
                 'and the row has the image version back, caption included'
             );
 
@@ -1492,7 +1506,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             await captureConsole(() => responseHandler.handleResponseError(stopped.chatContext, new Error('Aborted')));
             const stoppedVersion = (await dbIndex.getBotResponse(stoppedChatId, stopped.chatContext.session.firstMessageId))?.getVersions().at(-1);
             expect(
-                callsOf(stopped.telegram, 'sendPhoto')[0]?.payload.caption === '配文' && stoppedVersion?.imageBase64 !== undefined,
+                callsOf(stopped.telegram, 'sendPhoto')[0]?.payload.caption === '配文' &&
+                    ((stoppedVersion?.media?.length ?? 0) > 0 || stoppedVersion?.imageBase64 !== undefined),
                 'a stopped reply still delivers and stores its image'
             );
         },
@@ -1525,10 +1540,14 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const file = { name: 'notes.md', mimeType: 'text/markdown', data: Buffer.from('# 笔记\n'), caption: '笔记' };
             const withFile = await stopWith(-1003900000034, { files: [file] });
             const [document] = callsOf(withFile.telegram, 'sendDocument');
+            const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+            const stoppedCachedFile = withFile.version?.fileMediaKey
+                ? await getCachedMedia(withFile.version.fileMediaKey)
+                : null;
             expect(
                 fileNameOf(document?.payload.document) === 'notes.md' &&
                     withFile.version?.file?.name === 'notes.md' &&
-                    withFile.version.fileBase64 === file.data.toString('base64') &&
+                    stoppedCachedFile?.data?.equals(file.data) === true &&
                     withFile.version.wasStoppedByUser,
                 `the buffered file goes out with the stopped reply and is stored (got ${json(withFile.version?.file)})`
             );
@@ -1621,7 +1640,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             expect(
                 deliveredMethods.indexOf('sendPhoto') < deliveredMethods.indexOf('deleteMessage') &&
                     json(delivered.version?.messageIds) === json([photoId]) &&
-                    delivered.version?.imageBase64 !== undefined,
+                    ((delivered.version?.media?.length ?? 0) > 0 || delivered.version?.imageBase64 !== undefined),
                 `the processing message goes once the photo is out (got ${json(deliveredMethods)})`
             );
         },
@@ -1644,9 +1663,9 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 `a refused caption is retried as plain text before the picture is downgraded (got ${json(refusedEntities.telegram.calls.map((telegramCall) => telegramCall.method))})`
             );
             expect(
-                refusedEntities.version?.imageBase64 !== undefined &&
-                    refusedEntities.version.imageCaption === '**一只猫**' &&
-                    refusedEntities.version.currentMessageId === refusedEntities.telegram.sentIds('sendPhoto')[0],
+                ((refusedEntities.version?.media?.length ?? 0) > 0 || refusedEntities.version?.imageBase64 !== undefined) &&
+                    refusedEntities.version?.imageCaption === '**一只猫**' &&
+                    refusedEntities.version?.currentMessageId === refusedEntities.telegram.sentIds('sendPhoto')[0],
                 'the image and its caption are stored as sent'
             );
 
@@ -1882,7 +1901,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             );
             expect(animations[0]?.payload.caption === '动图', 'the rendered caption rides along');
             expect(
-                delivered.version?.imageBase64 !== undefined,
+                (delivered.version?.media?.length ?? 0) > 0 || delivered.version?.imageBase64 !== undefined,
                 'the GIF bytes are stored, so a version switch can re-send them'
             );
 
@@ -1896,7 +1915,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 callsOf(refused.telegram, 'sendAnimation').length === 2 &&
                     callsOf(refused.telegram, 'sendDocument').length === 1 &&
                     callsOf(refused.telegram, 'sendPhoto').length === 0 &&
-                    refused.version?.imageBase64 !== undefined,
+                    ((refused.version?.media?.length ?? 0) > 0 || refused.version?.imageBase64 !== undefined),
                 `a refused animation is retried with a plain caption, then falls back to the document (got ${json(refused.telegram.calls.map((call) => call.method))})`
             );
 
@@ -1940,17 +1959,24 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const [sent] = callsOf(delivered.telegram, 'sendSticker');
             expect(sent?.payload.sticker === 'file-7', `sent by file_id (got ${json(sent?.payload.sticker)})`);
             expect(delivered.version?.sticker?.label === '吃冰棒', 'the version keeps the sticker metadata');
+            const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+            const stickerKey = delivered.version?.media?.[0]?.mediaKey;
+            const stickerCached = stickerKey ? await getCachedMedia(stickerKey) : null;
             expect(
-                delivered.version?.imageBase64 !== undefined &&
-                    Buffer.from(delivered.version.imageBase64, 'base64').equals(WEBP_BYTES),
-                'the version keeps the webp bytes for a replay'
+                delivered.version?.imageBase64 === undefined &&
+                    stickerCached?.data?.equals(WEBP_BYTES) === true,
+                'the version keeps the webp bytes in media_cache for a replay'
             );
+            const rowCached = delivered.row?.fileUniqueId
+                ? await getCachedMedia(delivered.row.fileUniqueId)
+                : null;
             expect(
                 delivered.row?.text === '给你' &&
                     delivered.row.fileMime === 'image/webp' &&
                     delivered.row.mediaHint === 'sticker' &&
-                    delivered.row.file?.equals(WEBP_BYTES) === true,
-                `the bot row carries the text and the sticker webp (got ${json({ text: delivered.row?.text, mime: delivered.row?.fileMime, hint: delivered.row?.mediaHint })})`
+                    delivered.row.file === null &&
+                    rowCached?.data?.equals(WEBP_BYTES) === true,
+                `the bot row carries the text and the externalized sticker webp (got ${json({ text: delivered.row?.text, mime: delivered.row?.fileMime, hint: delivered.row?.mediaHint })})`
             );
         },
     },
@@ -2046,12 +2072,17 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const [resent] = callsOf(telegram, 'sendSticker');
             expect(backToSticker && resent?.payload.sticker === 'file-7', `the sticker is re-sent by file_id (got ${json(resent?.payload.sticker)})`);
             const stickerRow = await rowOf(chatId, replyId);
+            const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+            const stickerRowCached = stickerRow?.fileUniqueId
+                ? await getCachedMedia(stickerRow.fileUniqueId)
+                : null;
             expect(
-                stickerRow?.file?.equals(WEBP_BYTES) === true &&
+                stickerRow?.file === null &&
+                    stickerRowCached?.data?.equals(WEBP_BYTES) === true &&
                     stickerRow.fileMime === 'image/webp' &&
                     stickerRow.mediaHint === 'sticker' &&
                     stickerRow.text === '第一版',
-                `the row has the sticker webp and its hint (got ${json({ mime: stickerRow?.fileMime, hint: stickerRow?.mediaHint, text: stickerRow?.text })})`
+                `the row has the sticker webp via fileUniqueId and its hint (got ${json({ mime: stickerRow?.fileMime, hint: stickerRow?.mediaHint, text: stickerRow?.text })})`
             );
             const stored = await dbIndex.BotResponse.findOne({ where: { chatId, messageId: replyId } });
             expect(stored?.getCurrentVersion()?.sticker?.fileId === 'file-7', 'the version keeps the sticker metadata');
@@ -2130,14 +2161,22 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const version = stored?.getVersions().at(-1);
             const row = await rowOf(chatId, chatContext.session.firstMessageId);
             const linkMessage = callsOf(telegram, 'sendMessage').at(-1);
+            const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+            const widgetKey = version?.widget?.imageMediaKey;
+            const widgetCached = widgetKey ? await getCachedMedia(widgetKey) : null;
             expect(
-                version?.widget?.imageBase64 === PNG_BYTES.toString('base64'),
-                'the version keeps the rendered card'
+                version?.widget?.imageBase64 === undefined &&
+                    widgetCached?.data?.toString('base64') === PNG_BYTES.toString('base64'),
+                'the version keeps the rendered card in media_cache'
             );
             expect(version?.widget?.deliveredAs === 'link', 'the group got the link fallback');
+            const rowCached = row?.fileUniqueId ? await getCachedMedia(row.fileUniqueId) : null;
             expect(
-                row?.file?.equals(PNG_BYTES) === true && row.fileMime === 'image/png' && row.mediaHint === 'a widget',
-                `the bot row carries the card image (got ${json({ mime: row?.fileMime, hint: row?.mediaHint, bytes: row?.file?.length })})`
+                row?.file === null &&
+                    rowCached?.data?.equals(PNG_BYTES) === true &&
+                    row.fileMime === 'image/png' &&
+                    row.mediaHint === 'a widget',
+                `the bot row carries the card image via fileUniqueId (got ${json({ mime: row?.fileMime, hint: row?.mediaHint, key: row?.fileUniqueId })})`
             );
             const linkPayload = linkMessage?.payload ?? {};
             const linkEntities = Array.isArray(linkPayload.entities) ? linkPayload.entities.map(asRecord) : [];

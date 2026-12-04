@@ -310,9 +310,12 @@ results.push(
             pictureMessageId !== undefined && pictureMessageId !== response.messageId,
             'the version names the picture message'
         );
+        const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+        const mediaKey = version?.media?.[0]?.mediaKey;
+        const cachedPic = mediaKey ? await getCachedMedia(mediaKey) : null;
         expect(
-            typeof version?.imageBase64 === 'string' && version.imageBase64.length > 0,
-            'the version keeps the picture for replays and the next context'
+            version?.imageBase64 === undefined && cachedPic?.data !== null && cachedPic?.data !== undefined && cachedPic.data.length > 0,
+            'the version keeps the picture in media_cache for replays and the next context'
         );
 
         const bodyIds = await findBotReplyBodyMessageIds(chatId, [response.messageId]);
@@ -326,7 +329,7 @@ results.push(
         expect(row?.replyToId === userMessageId, 'answering the command message');
         expect(row?.mediaHint === 'a picture', `the row says it is a picture (got ${String(row?.mediaHint)})`);
         expect(row?.text === null, 'a picture-only reply stores no text');
-        expect(row?.file !== null, 'the single picture bytes are on the row');
+        expect(row?.file === null && row?.fileUniqueId === mediaKey, 'the row references the externalized picture via fileUniqueId');
 
         const [metric] = await findReplyMetricsByReply(chatId, response.messageId);
         expect(
@@ -353,8 +356,11 @@ results.push(
         });
         expect(callsOf(telegram, 'sendPhoto').length === 1, 'the picture went out');
         const version = versionOf(response, 0);
+        const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+        const mediaKey = version?.media?.[0]?.mediaKey;
+        const cachedPic = mediaKey ? await getCachedMedia(mediaKey) : null;
         expect(
-            typeof version?.imageBase64 === 'string' && version.imageBase64.length > 0,
+            version?.imageBase64 === undefined && cachedPic?.data !== null && cachedPic?.data !== undefined && cachedPic.data.length > 0,
             'the bytes came from b64_json'
         );
     })

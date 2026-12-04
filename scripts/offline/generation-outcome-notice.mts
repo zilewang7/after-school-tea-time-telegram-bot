@@ -459,7 +459,12 @@ cases.push(
         const rows = await botRows(chatId);
         expect(rows.length === 1, `the result picture is the only bot row (got ${rows.length})`);
         expect(rows[0]?.text === '[生成的图片] 一只猫', 'the stored media row keeps its label');
-        expect(rows[0]?.file !== null, 'with the picture bytes');
+        const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+        const cachedGen = rows[0]?.fileUniqueId ? await getCachedMedia(rows[0].fileUniqueId) : null;
+        expect(
+            rows[0]?.file === null && cachedGen?.data !== null && cachedGen?.data !== undefined && cachedGen.data.length > 0,
+            'with the picture bytes stored via media_cache'
+        );
         expect(rows[0]?.messageId !== placeholderId, 'under the id of the sent photo, not the placeholder');
         expect(rows[0]?.replyToId === commandId, 'answering the command message');
 

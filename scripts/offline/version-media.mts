@@ -253,9 +253,10 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
 
             await finalize(chatContext);
 
+            const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
             const version = await storedVersionOf(chatId, session.firstMessageId);
             const media = version?.media ?? [];
-            expect(version?.imageBase64 === JPEG_BYTES.toString('base64'), 'the legacy slot keeps the picture');
+            expect(version?.imageBase64 === undefined, 'externalized single attachment omits inline imageBase64');
             expect(version?.imageCaption === '**配文**', `the legacy caption is stored (got ${version?.imageCaption})`);
             expect(version?.delivery === undefined, 'a plain reply has no rich delivery form');
             expect(
@@ -272,12 +273,12 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
 
             const row = await rowOf(chatId, session.firstMessageId);
             expect(
-                row?.file?.equals(JPEG_BYTES) === true && row.fileMime === 'image/jpeg' && row.fileUniqueId === null,
-                'the legacy row keeps the bytes in its own slot'
+                row?.file === null && row.fileMime === 'image/jpeg' && row.fileUniqueId === replyMediaKeyOf(JPEG_BYTES),
+                'the bot row points at the externalized media_cache key with file=null'
             );
             expect((await dbIndex.listMessageMedia(chatId, session.firstMessageId)).length === 1, 'message_media has the picture');
             expect((await metricsOf(chatId, session.firstMessageId))?.imageCount === 1, 'the metric counts the delivered picture');
-            const cached = await MediaCache.findByPk(replyMediaKeyOf(JPEG_BYTES));
+            const cached = await getCachedMedia(replyMediaKeyOf(JPEG_BYTES));
             expect(cached?.data?.equals(JPEG_BYTES) === true, 'the bytes are in media_cache once');
         },
     },
@@ -329,9 +330,10 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 `message_media follows the delivery order (got ${JSON.stringify(rows)})`
             );
             expect((await metricsOf(chatId, session.firstMessageId))?.imageCount === 3, 'the metric counts three pictures');
+            const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
             for (const label of labels) {
                 expect(
-                    (await MediaCache.findByPk(replyMediaKeyOf(pictureBytes(label))))?.data?.equals(pictureBytes(label)) === true,
+                    (await getCachedMedia(replyMediaKeyOf(pictureBytes(label))))?.data?.equals(pictureBytes(label)) === true,
                     `picture ${label} is cached once`
                 );
             }
@@ -648,10 +650,12 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const version = (await dbIndex.getBotResponse(chatId, replyId))?.getVersions()[1];
             const newPhotoId = version?.messageIds[1];
             expect(newPhotoId !== undefined && version?.currentMessageId === newPhotoId, 'the single picture carries the buttons');
+            const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
             const row = await rowOf(chatId, replyId);
+            const rowCached = row?.fileUniqueId ? await getCachedMedia(row.fileUniqueId) : null;
             expect(
-                row?.file?.equals(JPEG_BYTES) === true && row.fileUniqueId === null,
-                'the legacy single picture keeps the old BLOB row'
+                row?.file === null && rowCached?.data?.equals(JPEG_BYTES) === true,
+                'switching to a legacy single picture externalizes the bot row via fileUniqueId'
             );
             expect(
                 (await dbIndex.listMessageMedia(chatId, replyId)).length === 0,
@@ -1571,10 +1575,15 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 telegram.callsOf('deleteMessage').some((call) => call.payload.message_id === oldStickerMessageId),
                 'the old sticker message is deleted'
             );
+            const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
             const row = await rowOf(chatId, replyId);
+            const rowCached = row?.fileUniqueId ? await getCachedMedia(row.fileUniqueId) : null;
             expect(
-                row?.mediaHint === 'sticker' && row.fileMime === 'image/webp' && row.file?.equals(WEBP_BYTES) === true,
-                `the row keeps the sticker slot (got ${JSON.stringify({ hint: row?.mediaHint, mime: row?.fileMime })})`
+                row?.mediaHint === 'sticker' &&
+                    row.fileMime === 'image/webp' &&
+                    row.file === null &&
+                    rowCached?.data?.equals(WEBP_BYTES) === true,
+                `the row keeps the sticker slot via fileUniqueId (got ${JSON.stringify({ hint: row?.mediaHint, mime: row?.fileMime, key: row?.fileUniqueId })})`
             );
         },
     },

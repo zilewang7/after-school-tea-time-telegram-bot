@@ -910,7 +910,10 @@ results.push(
 
         const stored = await dbIndex.getBotResponse(started.chatId, started.firstMessageId);
         const version = stored?.getVersions().at(-1);
-        expect(version?.imageBase64 !== undefined, 'the image is part of the stored version');
+        expect(
+            (version?.media?.length ?? 0) > 0 || version?.imageBase64 !== undefined,
+            'the image is part of the stored version'
+        );
         expect(version?.thinkingLinkToken === link?.token, 'and so is the link token');
     })
 );

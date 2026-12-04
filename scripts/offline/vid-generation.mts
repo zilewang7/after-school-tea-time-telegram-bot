@@ -815,8 +815,12 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 const stored = await Message.findOne({
                     where: { chatId: OFFLINE_CHAT_ID, messageId: videoMessageId },
                 });
+                const { getCachedMedia } = await import('../../src/services/media-cache-service.js');
+                const cachedClip = stored?.fileUniqueId ? await getCachedMedia(stored.fileUniqueId) : null;
                 expect(
-                    stored?.file?.equals(MP4_BYTES) === true && stored?.fileMime === 'video/mp4',
+                    stored?.file === null &&
+                        cachedClip?.data?.equals(MP4_BYTES) === true &&
+                        stored?.fileMime === 'video/mp4',
                     `the clip is stored as a video (got mime ${JSON.stringify(stored?.fileMime)})`
                 );
                 expect(
