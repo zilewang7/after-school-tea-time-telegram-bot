@@ -1,64 +1,34 @@
 /**
  * Per-chat tool switches (panel, owner-controlled).
  *
- * The panel may switch a group of tools on or off for one chat. Only the chat
- * whitelists (TOOL_CHAT_IDS / HISTORY_CHAT_IDS) are overridable; env kill
- * switches, URLs, model capabilities and the test instance's SMS guard stay
- * hard prerequisites (see resolveToolAvailability).
- *
- * Stored in chat_settings.toolOverrides as canonical JSON: keys in the order
- * below, only the keys the owner actually set, an empty object normalized to
- * NULL (nothing overridden). Unknown keys and non-boolean values are rejected.
+ * Canonical normalization and serialization live in
+ * `src/shared/contracts/tool-groups.ts`; this module adds `NO_TOOL_OVERRIDES`,
+ * `toolOverrideOf`, and lenient DB parsing with logging.
  */
 import {
     TOOL_GROUP_KEYS,
+    canonicalToolOverridesJson,
     isToolGroupKey,
+    normalizeToolOverrides,
+    toolOverridesEqual,
     type ToolGroupKey,
     type ToolOverrides,
+    type ToolOverridesNormalization,
 } from '../shared/contracts/tool-groups.js';
 
-export { TOOL_GROUP_KEYS, isToolGroupKey, type ToolGroupKey, type ToolOverrides };
+export {
+    TOOL_GROUP_KEYS,
+    canonicalToolOverridesJson,
+    isToolGroupKey,
+    normalizeToolOverrides,
+    toolOverridesEqual,
+    type ToolGroupKey,
+    type ToolOverrides,
+    type ToolOverridesNormalization,
+};
 
 /** No overrides at all: every group follows the env */
 export const NO_TOOL_OVERRIDES: ToolOverrides = Object.freeze({});
-
-export type ToolOverridesNormalization =
-    | { ok: true; value: ToolOverrides | null }
-    | { ok: false; message: string };
-
-/** Fixed key order, so stored JSON and audit text are canonical */
-const orderOverrides = (overrides: ToolOverrides): ToolOverrides => {
-    const ordered: ToolOverrides = {};
-    for (const key of TOOL_GROUP_KEYS) {
-        const value = overrides[key];
-        if (value !== undefined) ordered[key] = value;
-    }
-    return ordered;
-};
-
-/** null or an empty object means "follow the env"; bad shapes are rejected, never dropped */
-export const normalizeToolOverrides = (raw: unknown): ToolOverridesNormalization => {
-    if (raw === null) return { ok: true, value: null };
-    if (typeof raw !== 'object' || Array.isArray(raw)) {
-        return { ok: false, message: '工具开关必须是对象或 null' };
-    }
-    const overrides: ToolOverrides = {};
-    let hasAnyKey = false;
-    for (const [key, value] of Object.entries(raw)) {
-        if (!isToolGroupKey(key)) return { ok: false, message: `未知的工具组：${key}` };
-        if (typeof value !== 'boolean') return { ok: false, message: `工具开关 ${key} 必须是布尔值` };
-        overrides[key] = value;
-        hasAnyKey = true;
-    }
-    return { ok: true, value: hasAnyKey ? orderOverrides(overrides) : null };
-};
-
-/** The stored form: canonical JSON, or null when nothing is overridden */
-export const canonicalToolOverridesJson = (overrides: ToolOverrides | null): string | null =>
-    overrides === null ? null : JSON.stringify(orderOverrides(overrides));
-
-export const toolOverridesEqual = (left: ToolOverrides | null, right: ToolOverrides | null): boolean =>
-    canonicalToolOverridesJson(left) === canonicalToolOverridesJson(right);
 
 /**
  * A stored value read back. Only this service writes the column, so bad data

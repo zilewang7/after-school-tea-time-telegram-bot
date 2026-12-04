@@ -4,24 +4,11 @@
  * user as-is, so they are Chinese and never echo request data.
  */
 import { match } from 'ts-pattern';
+import type { PanelErrorBody, PanelErrorCode } from '../shared/contracts/errors.js';
 
-export type PanelErrorCode =
-    | 'invalid'
-    | 'unauthorized'
-    | 'forbidden'
-    | 'locked'
-    | 'not_found'
-    | 'conflict'
-    | 'too_large'
-    | 'rate_limited'
-    | 'internal'
-    | 'timeout';
+export type { PanelErrorBody, PanelErrorCode };
 
 export type PanelErrorStatus = 400 | 401 | 403 | 404 | 409 | 413 | 429 | 500 | 503 | 504;
-
-export interface PanelErrorBody {
-    error: { code: PanelErrorCode; message: string };
-}
 
 /** The usual HTTP status of a code; `internal` is 500 unless a 503 is asked for */
 export const statusOfCode = (code: PanelErrorCode): PanelErrorStatus =>

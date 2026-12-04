@@ -5,13 +5,14 @@
  */
 import type { Hono } from 'hono';
 import { chatAuditScope, listSettingsAudit } from '../../db/queries/settings-audit.js';
+import { AUDIT_PAGE_LIMIT_DEFAULT, AUDIT_PAGE_LIMIT_MAX } from '../../shared/contracts/common.js';
 import { requireChatAccess } from '../access/require-access.js';
 import { requireAuth, requireOwner, type PanelEnv, type RequestAuth } from '../context.js';
 import { parseChatId, parseOptionalPositiveInteger } from '../request.js';
 import { toAuditEntryViews } from '../views/audit-view.js';
 
-const DEFAULT_LIMIT = 20;
-const MAX_LIMIT = 100;
+const DEFAULT_LIMIT = AUDIT_PAGE_LIMIT_DEFAULT;
+const MAX_LIMIT = AUDIT_PAGE_LIMIT_MAX;
 
 /** The scope to list: a chat's after its access check, or every scope for the owner */
 const auditScopeFor = async (auth: RequestAuth, rawChatId: string | undefined): Promise<string | undefined> => {

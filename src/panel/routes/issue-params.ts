@@ -20,16 +20,19 @@ import {
     type HarnessIssuePatch,
     type HarnessIssueStatus,
 } from '../../services/harness-issue-service.js';
+import {
+    ISSUE_KEYWORD_MAX,
+    ISSUE_PAGE_LIMIT_DEFAULT,
+    ISSUE_PAGE_LIMIT_MAX,
+    ISSUE_PAGE_OFFSET_MAX,
+} from '../../shared/contracts/common.js';
 import type { PanelContext } from '../context.js';
 import { PANEL_MESSAGES } from '../errors.js';
 import type { JsonRecord } from '../json.js';
 import type { PanelIssueFilters } from '../queries/harness-issues.js';
 import { checkBodyKeys, invalid, parseChatId, parseOptionalPositiveInteger } from '../request.js';
 
-export const ISSUE_PAGE_LIMIT_DEFAULT = 20;
-export const ISSUE_PAGE_LIMIT_MAX = 50;
-export const ISSUE_PAGE_OFFSET_MAX = 100_000;
-export const ISSUE_KEYWORD_MAX = 100;
+export { ISSUE_KEYWORD_MAX, ISSUE_PAGE_LIMIT_DEFAULT, ISSUE_PAGE_LIMIT_MAX, ISSUE_PAGE_OFFSET_MAX };
 
 const ISSUE_ID_PATTERN = /^\d{1,10}$/;
 const OFFSET_PATTERN = /^\d{1,6}$/;

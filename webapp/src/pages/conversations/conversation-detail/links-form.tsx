@@ -1,12 +1,13 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { ChangeEvent } from 'react';
+import { CONVERSATION_LINK_SPLICE_MAX } from '../../../../../src/shared/contracts/common.js';
 import { describeSpliceFailure } from '../../../api';
 import type { LinkSpliceResponse, WriteFailureView } from '../../../api';
 import { useApi } from '../../../context/panel-context';
 import { useSuccessHaptic } from '../../../hooks/use-telegram-feedback';
 import { useVerticalSwipeLock } from '../../../hooks/use-telegram-guards';
 
-const MAX_LINKS = 20;
+const MAX_LINKS = CONVERSATION_LINK_SPLICE_MAX;
 
 const linksOf = (text: string): string[] =>
     text

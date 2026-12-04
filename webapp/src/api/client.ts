@@ -1,3 +1,4 @@
+import { parsePanelErrorCode } from '../../../src/shared/contracts/errors.js';
 import { recordServerDate } from './server-clock';
 import type { ApiErrorCode } from './types';
 
@@ -32,21 +33,7 @@ export type TextRequester = (options: RequestOptions) => Promise<TextResult>;
 // 502/503 from Traefik while the bot restarts; 52x/530 from Cloudflare when the origin is down
 const UNREACHABLE_STATUSES: ReadonlySet<number> = new Set([502, 503, 520, 521, 522, 523, 530]);
 
-const API_ERROR_CODES: readonly ApiErrorCode[] = [
-    'invalid',
-    'unauthorized',
-    'forbidden',
-    'locked',
-    'not_found',
-    'conflict',
-    'too_large',
-    'rate_limited',
-    'internal',
-    'timeout',
-];
-
-const toApiErrorCode = (code: string): ApiErrorCode | null =>
-    API_ERROR_CODES.find((knownCode) => knownCode === code) ?? null;
+const toApiErrorCode = (code: string): ApiErrorCode | null => parsePanelErrorCode(code);
 
 interface ParsedErrorBody {
     code: ApiErrorCode | null;

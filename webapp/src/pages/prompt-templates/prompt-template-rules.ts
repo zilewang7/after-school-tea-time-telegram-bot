@@ -1,17 +1,16 @@
-import { countCodePoints } from '../../addendum';
+import {
+    normalizeModelPatterns,
+    normalizeSortOrder,
+    normalizeTemplateContent,
+    normalizeTemplateName,
+} from '../../../../src/shared/contracts/prompt-templates.js';
+import { normalizeLineEndings } from '../../../../src/shared/contracts/text.js';
 import type {
     PromptTemplateCreateRequest,
     PromptTemplateDetail,
     PromptTemplatePatch,
     PromptTemplateVisibility,
 } from '../../api';
-import {
-    PROMPT_TEMPLATE_CONTENT_MAX,
-    PROMPT_TEMPLATE_NAME_MAX,
-    PROMPT_TEMPLATE_PATTERN_MAX,
-    PROMPT_TEMPLATE_PATTERNS_MAX,
-    PROMPT_TEMPLATE_SORT_ORDER_MAX,
-} from '../../prompt-templates';
 
 /** The template form's values, as typed */
 export interface PromptTemplateDraft {
@@ -38,29 +37,6 @@ export interface PromptTemplateDraftValidation {
     valid: boolean;
 }
 
-const PATTERNS_ERROR_MESSAGE = `加载规则必须是每行一个模型匹配式、每个不超过 ${PROMPT_TEMPLATE_PATTERN_MAX} 个字符；只支持 * 通配`;
-const SORT_ORDER_ERROR_MESSAGE = `排序必须是 0–${PROMPT_TEMPLATE_SORT_ORDER_MAX} 的整数`;
-
-// C0 controls the server refuses; tab and newline stay allowed
-const isUnsupportedContentCodePoint = (codePoint: number): boolean =>
-    codePoint <= 0x08 ||
-    codePoint === 0x0b ||
-    codePoint === 0x0c ||
-    (codePoint >= 0x0e && codePoint <= 0x1f) ||
-    codePoint === 0x7f ||
-    codePoint === 0xfffe ||
-    codePoint === 0xffff;
-
-const hasUnsupportedContentCharacters = (text: string): boolean => {
-    for (const character of text) {
-        const codePoint = character.codePointAt(0);
-        if (codePoint !== undefined && isUnsupportedContentCodePoint(codePoint)) return true;
-    }
-    return false;
-};
-
-const PATTERN_WHITESPACE = /\s/;
-
 /** Lines to patterns: trimmed, lower-cased, blank lines dropped, order kept, duplicates dropped */
 export const modelPatternsOf = (patternsText: string): string[] => {
     const patterns = patternsText
@@ -70,55 +46,33 @@ export const modelPatternsOf = (patternsText: string): string[] => {
     return Array.from(new Set(patterns));
 };
 
-const nameErrorOf = (name: string): string | null => {
-    const length = countCodePoints(name);
-    return length < 1 || length > PROMPT_TEMPLATE_NAME_MAX
-        ? `模板名必须是 1–${PROMPT_TEMPLATE_NAME_MAX} 个字符`
-        : null;
-};
-
-const contentErrorOf = (content: string): string | null => {
-    const length = countCodePoints(content);
-    if (length < 1 || length > PROMPT_TEMPLATE_CONTENT_MAX) {
-        return `模板内容必须是 1–${PROMPT_TEMPLATE_CONTENT_MAX} 个字符`;
-    }
-    return hasUnsupportedContentCharacters(content) ? '模板内容包含不支持的字符' : null;
-};
-
-const patternsErrorOf = (patterns: readonly string[]): string | null => {
-    if (patterns.length > PROMPT_TEMPLATE_PATTERNS_MAX) return PATTERNS_ERROR_MESSAGE;
-    const invalid = patterns.some(
-        (pattern) => pattern.length > PROMPT_TEMPLATE_PATTERN_MAX || PATTERN_WHITESPACE.test(pattern)
-    );
-    return invalid ? PATTERNS_ERROR_MESSAGE : null;
-};
-
 const sortOrderNumberOf = (sortOrderText: string): number => {
     const trimmed = sortOrderText.trim();
     return trimmed === '' ? 0 : Number(trimmed);
 };
 
-const sortOrderErrorOf = (sortOrder: number): string | null =>
-    Number.isInteger(sortOrder) && sortOrder >= 0 && sortOrder <= PROMPT_TEMPLATE_SORT_ORDER_MAX
-        ? null
-        : SORT_ORDER_ERROR_MESSAGE;
-
-/** The normalized values the server would store, plus every field error the page shows */
+/**
+ * The normalized values the server would store, plus every field error the page
+ * shows — backed by the same normalizers the backend executes on POST/PATCH.
+ */
 export const validatePromptTemplateDraft = (draft: PromptTemplateDraft): PromptTemplateDraftValidation => {
-    const name = draft.name.trim();
-    // The server normalizes CRLF and trims the content
-    const content = draft.content.replaceAll('\r\n', '\n').trim();
-    const modelPatterns = modelPatternsOf(draft.patternsText);
-    const sortOrder = sortOrderNumberOf(draft.sortOrderText);
-    const nameError = nameErrorOf(name);
-    const contentError = contentErrorOf(content);
-    const patternsError = patternsErrorOf(modelPatterns);
-    const sortOrderError = sortOrderErrorOf(sortOrder);
+    const nameResult = normalizeTemplateName(draft.name);
+    const contentResult = normalizeTemplateContent(draft.content);
+    const rawPatterns = modelPatternsOf(draft.patternsText);
+    const patternsResult = normalizeModelPatterns(rawPatterns);
+    const sortOrderNumber = sortOrderNumberOf(draft.sortOrderText);
+    const sortOrderResult = normalizeSortOrder(sortOrderNumber);
+
+    const nameError = nameResult.ok ? null : nameResult.message;
+    const contentError = contentResult.ok ? null : contentResult.message;
+    const patternsError = patternsResult.ok ? null : patternsResult.message;
+    const sortOrderError = sortOrderResult.ok ? null : sortOrderResult.message;
+
     return {
-        name,
-        content,
-        modelPatterns,
-        sortOrder,
+        name: nameResult.ok ? nameResult.value : draft.name.trim(),
+        content: contentResult.ok ? contentResult.value : normalizeLineEndings(draft.content).trim(),
+        modelPatterns: patternsResult.ok ? patternsResult.value : rawPatterns,
+        sortOrder: sortOrderResult.ok ? sortOrderResult.value : sortOrderNumber,
         nameError,
         contentError,
         patternsError,

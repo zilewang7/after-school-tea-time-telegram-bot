@@ -38,3 +38,33 @@ export const CHAT_SETTING_LABELS: Readonly<Record<ChatSettingKey, string>> = {
     thinkingEffort: '思考等级',
     richReplies: '富文本回复',
 };
+
+/** Maximum length of a model id in code points */
+export const MODEL_ID_MAX_LENGTH = 64;
+
+/** Shared refusal when someone tries to pick an image-output model as the chat model */
+export const IMAGE_MODEL_NOT_CHAT_MESSAGE = '生图模型不能设为对话模型。要画图直接让 bot 画，或用 /pic。';
+
+// ---- Priority PayGo shared texts & effective rule -------------------------
+
+export const GEMINI_PRIORITY_LABEL = 'Priority PayGo';
+
+export const GEMINI_PRIORITY_HELP =
+    'Vertex 有优先容量时按优先档服务，价格为标准档的 1.8 倍；没有容量时自动按标准档服务和计费。';
+
+export const GEMINI_PRIORITY_APPLIES_HINT = '只对 Vertex 直连的 Gemini 文字模型回复生效。';
+
+/** Shared refusal / hint when enabling Priority PayGo outside TOOL_CHAT_IDS while global is off */
+export const GEMINI_PRIORITY_NOT_ALLOWED_MESSAGE = '全局关闭时，只有工具白名单里的会话可以单独开启';
+
+export const GEMINI_PRIORITY_OWNER_ONLY_HINT = '只有机主可以开关';
+
+export const GLOBAL_GEMINI_PRIORITY_SCOPE_HINT =
+    '开：没有单独设置的聊天都按开处理，聊天可以单独关闭。关：只有工具白名单里的聊天可以单独开启。';
+
+/** Effective Priority PayGo state: chat override, or global switch when unset; `true` requires `canEnable` */
+export const effectiveGeminiPriorityOf = (
+    chatChoice: boolean | null,
+    globalOn: boolean,
+    canEnable: boolean
+): boolean => (chatChoice === null ? globalOn : chatChoice && canEnable);

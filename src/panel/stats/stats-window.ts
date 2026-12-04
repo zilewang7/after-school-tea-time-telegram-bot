@@ -3,12 +3,15 @@
  * the bucket size follows from it (hours for 24h, days for everything else).
  */
 import { match } from 'ts-pattern';
+import {
+    DEFAULT_STATS_RANGE,
+    STATS_RANGE_KEYS,
+    parseStatsRangeKey,
+    type StatsBucket,
+    type StatsRangeKey,
+} from '../../shared/contracts/common.js';
 
-export type StatsRangeKey = '24h' | '7d' | '30d' | '90d' | 'all';
-export type StatsBucket = 'hour' | 'day';
-
-export const STATS_RANGE_KEYS: readonly StatsRangeKey[] = ['24h', '7d', '30d', '90d', 'all'];
-export const DEFAULT_STATS_RANGE: StatsRangeKey = '7d';
+export { DEFAULT_STATS_RANGE, STATS_RANGE_KEYS, type StatsBucket, type StatsRangeKey };
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -24,10 +27,7 @@ export interface StatsWindow {
 }
 
 /** The range parameter; absent or empty means the default, anything unknown is null */
-export const parseStatsRange = (raw: string | undefined): StatsRangeKey | null => {
-    if (raw === undefined || raw === '') return DEFAULT_STATS_RANGE;
-    return STATS_RANGE_KEYS.find((key) => key === raw) ?? null;
-};
+export const parseStatsRange = (raw: string | undefined): StatsRangeKey | null => parseStatsRangeKey(raw);
 
 const lookbackMs = (range: Exclude<StatsRangeKey, 'all'>): number =>
     match(range)

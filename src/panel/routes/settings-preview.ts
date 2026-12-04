@@ -17,6 +17,7 @@ import { normalizePromptAddendum } from '../../services/chat-settings-service.js
 import { normalizeTemplateIdList } from '../../services/prompt-template-ids.js';
 import { resolveReplyAddendum } from '../../services/prompt-templates-service.js';
 import { countCodePoints } from '../../shared/code-points.js';
+import { estimateAddendumTokensOfText } from '../../shared/contracts/addendum.js';
 import { requireChatAccess } from '../access/require-access.js';
 import { requireAuth, type PanelEnv } from '../context.js';
 import { checkBodyKeys, invalid, parseChatId, readJsonObject } from '../request.js';
@@ -28,7 +29,6 @@ const PROMPT_TEMPLATE_IDS_KEY = 'promptTemplateIds';
 const PROMPT_TEMPLATES_AUTO_KEY = 'promptTemplatesAuto';
 const DRAFT_KEYS: readonly string[] = [PROMPT_ADDENDUM_KEY, PROMPT_TEMPLATE_IDS_KEY, PROMPT_TEMPLATES_AUTO_KEY];
 const ALLOWED_KEYS: ReadonlySet<string> = new Set(DRAFT_KEYS);
-const TOKENS_PER_CHARACTER_UPPER_BOUND = 1.3;
 
 const sampleRoster = (user: PanelUser): ContextUser[] => [
     {
@@ -40,8 +40,7 @@ const sampleRoster = (user: PanelUser): ContextUser[] => [
     },
 ];
 
-export const estimateAddendumTokens = (addendum: string | null): number =>
-    addendum === null ? 0 : Math.ceil(countCodePoints(addendum) * TOKENS_PER_CHARACTER_UPPER_BOUND);
+export const estimateAddendumTokens = (addendum: string | null): number => estimateAddendumTokensOfText(addendum);
 
 export const registerSettingsPreviewRoute = (app: Hono<PanelEnv>): void => {
     app.post('/api/chats/:chatId/settings/preview', async (context) => {

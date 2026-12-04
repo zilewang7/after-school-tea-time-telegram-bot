@@ -1,30 +1,30 @@
-// Prompt addendum rules shared by the editor and the save logic (mirrors the server's normalization).
+// Prompt addendum rules shared by the editor and the save logic (from src/shared/contracts/addendum.ts).
 
+import {
+    CHAT_PROMPT_ADDENDUM_MAX_CODE_POINTS,
+    PROMPT_ADDENDUM_MAX_CODE_POINTS,
+    estimateAddendumTokens,
+    normalizePromptAddendumText,
+    promptAddendumValueOf,
+} from '../../src/shared/contracts/addendum.js';
+import { countCodePoints } from '../../src/shared/contracts/text.js';
 import { readStorage, removeStorage, writeStorage } from './storage';
 
-export const ADDENDUM_MAX_CODE_POINTS = 2000;
+export const ADDENDUM_MAX_CODE_POINTS = PROMPT_ADDENDUM_MAX_CODE_POINTS;
 
 /**
  * The save limit of the composed addendum: the contents of the manually enabled
  * templates plus the custom text (prompt-template design D8). The server checks it too.
  */
-export const CHAT_ADDENDUM_MAX_CODE_POINTS = 8000;
-
-// Upper-bound estimate used by the server as well: 1.3 tokens per character
-const TOKENS_PER_CODE_POINT = 1.3;
+export const CHAT_ADDENDUM_MAX_CODE_POINTS = CHAT_PROMPT_ADDENDUM_MAX_CODE_POINTS;
 
 /** CRLF -> LF and trim; the server stores an empty result as NULL */
-export const normalizeAddendum = (text: string): string => text.replaceAll('\r\n', '\n').trim();
+export const normalizeAddendum = normalizePromptAddendumText;
 
 /** The value to store: normalized text, or null when empty */
-export const addendumValueOf = (text: string): string | null => {
-    const normalized = normalizeAddendum(text);
-    return normalized === '' ? null : normalized;
-};
+export const addendumValueOf = promptAddendumValueOf;
 
-export const countCodePoints = (text: string): number => Array.from(text).length;
-
-export const estimateAddendumTokens = (codePoints: number): number => Math.ceil(codePoints * TOKENS_PER_CODE_POINT);
+export { countCodePoints, estimateAddendumTokens };
 
 const draftKeyOf = (chatId: number): string => `draft:addendum:${chatId}`;
 

@@ -1,11 +1,21 @@
-// Issue vocabulary: the known values and how the panel names them.
+// Issue vocabulary: canonical enum lists and parsers from `src/shared/contracts/issues.ts`.
 
+import {
+    HARNESS_ISSUE_KINDS,
+    HARNESS_ISSUE_SEVERITIES,
+    HARNESS_ISSUE_SOURCES,
+    HARNESS_ISSUE_STATUSES,
+    parseHarnessIssueKind,
+    parseHarnessIssueSeverity,
+    parseHarnessIssueSource,
+    parseHarnessIssueStatus,
+} from '../../../src/shared/contracts/issues.js';
 import type { IssueKind, IssueSeverity, IssueSource, IssueStatus, IssueSummary } from '../api';
 
-export const ISSUE_KINDS: readonly IssueKind[] = ['bug', 'improvement', 'feature'];
-export const ISSUE_SEVERITIES: readonly IssueSeverity[] = ['low', 'medium', 'high'];
-export const ISSUE_STATUSES: readonly IssueStatus[] = ['open', 'triaged', 'fixed', 'wontfix', 'duplicate'];
-export const ISSUE_SOURCES: readonly IssueSource[] = ['model', 'user'];
+export const ISSUE_KINDS: readonly IssueKind[] = HARNESS_ISSUE_KINDS;
+export const ISSUE_SEVERITIES: readonly IssueSeverity[] = HARNESS_ISSUE_SEVERITIES;
+export const ISSUE_STATUSES: readonly IssueStatus[] = HARNESS_ISSUE_STATUSES;
+export const ISSUE_SOURCES: readonly IssueSource[] = HARNESS_ISSUE_SOURCES;
 
 const KIND_LABELS: Record<IssueKind, string> = { bug: 'bug', improvement: '改进', feature: '新功能' };
 const SEVERITY_LABELS: Record<IssueSeverity, string> = { low: '低', medium: '中', high: '高' };
@@ -18,16 +28,10 @@ const STATUS_LABELS: Record<IssueStatus, string> = {
 };
 const SOURCE_LABELS: Record<IssueSource, string> = { model: '模型提交', user: '用户提交' };
 
-export const parseIssueKind = (raw: string): IssueKind | null => ISSUE_KINDS.find((kind) => kind === raw) ?? null;
-
-export const parseIssueSeverity = (raw: string): IssueSeverity | null =>
-    ISSUE_SEVERITIES.find((severity) => severity === raw) ?? null;
-
-export const parseIssueStatus = (raw: string): IssueStatus | null =>
-    ISSUE_STATUSES.find((status) => status === raw) ?? null;
-
-export const parseIssueSource = (raw: string): IssueSource | null =>
-    ISSUE_SOURCES.find((source) => source === raw) ?? null;
+export const parseIssueKind = parseHarnessIssueKind;
+export const parseIssueSeverity = parseHarnessIssueSeverity;
+export const parseIssueStatus = parseHarnessIssueStatus;
+export const parseIssueSource = parseHarnessIssueSource;
 
 // A value this build does not know (a newer server) is shown as it is
 

@@ -37,6 +37,7 @@ import {
 import { getContextMessage } from '../../db/queries/context-queries.js';
 import { isSubImage } from '../../reply/context-assembly.js';
 import { reportExclusionReceipt } from '../../services/conversation-keyboard-service.js';
+import { EXCLUSION_BATCH_MAX } from '../../shared/contracts/common.js';
 import { requireChatAccess } from '../access/require-access.js';
 import { requireAuth, type PanelContext, type PanelEnv } from '../context.js';
 import { PanelError } from '../errors.js';
@@ -82,7 +83,7 @@ const MESSAGE_IDS_KEY = 'messageIds';
 const ROOT_ID_KEY = 'rootId';
 const ALLOWED_BATCH_KEYS: ReadonlySet<string> = new Set([ACTION_KEY, MESSAGE_IDS_KEY, ROOT_ID_KEY]);
 /** One batch write, matching the webapp's selection limit */
-const MAX_BATCH_MESSAGE_IDS = 100;
+const MAX_BATCH_MESSAGE_IDS = EXCLUSION_BATCH_MAX;
 
 /** The optional operated-conversation id of a batch body */
 const parseOptionalRootId = (raw: unknown): number | undefined => {

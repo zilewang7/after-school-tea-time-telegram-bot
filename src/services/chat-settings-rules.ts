@@ -12,24 +12,35 @@ import {
 import { normalizeThinkingEffort, type ThinkingEffortValue } from './thinking-effort-values.js';
 import { isImageOutputModel } from '../ai/model-kinds.js';
 import { countCodePoints } from '../shared/code-points.js';
-import { CHAT_SETTING_KEYS, type ChatSettingKey } from '../shared/contracts/chat-settings.js';
+import {
+    CHAT_PROMPT_ADDENDUM_MAX_CODE_POINTS,
+    PROMPT_ADDENDUM_MAX_CODE_POINTS,
+    normalizePromptAddendum,
+} from '../shared/contracts/addendum.js';
+import {
+    CHAT_SETTING_KEYS,
+    GEMINI_PRIORITY_NOT_ALLOWED_MESSAGE,
+    IMAGE_MODEL_NOT_CHAT_MESSAGE,
+    MODEL_ID_MAX_LENGTH,
+    type ChatSettingKey,
+} from '../shared/contracts/chat-settings.js';
 import {
     canonicalTemplateIdListJson,
     normalizeTemplateIdList,
     templateIdListEqual,
 } from './prompt-template-ids.js';
 
-export { CHAT_SETTING_KEYS, countCodePoints, type ChatSettingKey };
-
-export const MODEL_ID_MAX_LENGTH = 64;
-/** A chat's own addendum text, stored in `promptAddendum` */
-export const PROMPT_ADDENDUM_MAX_CODE_POINTS = 2000;
-/**
- * What a chat may store as "what this reply loads": its manually enabled
- * templates' content plus its own addendum text (design D3). Auto-loaded
- * templates are the template author's limit, not the chat's.
- */
-export const CHAT_PROMPT_ADDENDUM_MAX_CODE_POINTS = 8000;
+export {
+    CHAT_PROMPT_ADDENDUM_MAX_CODE_POINTS,
+    CHAT_SETTING_KEYS,
+    GEMINI_PRIORITY_NOT_ALLOWED_MESSAGE,
+    IMAGE_MODEL_NOT_CHAT_MESSAGE,
+    MODEL_ID_MAX_LENGTH,
+    PROMPT_ADDENDUM_MAX_CODE_POINTS,
+    countCodePoints,
+    normalizePromptAddendum,
+    type ChatSettingKey,
+};
 
 export interface ChatSettingsPatch {
     /** null = follow the global default */
@@ -97,9 +108,6 @@ export interface PatchContext {
     geminiPriorityCanEnable: boolean;
 }
 
-/** The panel shows it next to the disabled "on" choice as well */
-export const GEMINI_PRIORITY_NOT_ALLOWED_MESSAGE = '全局关闭时，只有工具白名单里的会话可以单独开启';
-
 export interface ChatSettingChange {
     key: ChatSettingKey;
     /** Audit format: model id / full text / 'true' | 'false' / canonical overrides JSON; null = unset */
@@ -112,9 +120,6 @@ export type PatchResolution =
     | { kind: 'resolved'; next: ChatSettingValues; changes: readonly ChatSettingChange[] };
 
 type Normalized<T> = { ok: true; value: T } | { ok: false; message: string };
-
-/** Never echoes the id: the `/model` refusal reuses it as a callback toast */
-export const IMAGE_MODEL_NOT_CHAT_MESSAGE = '生图模型不能设为对话模型。要画图直接让 bot 画，或用 /pic。';
 
 /**
  * A model id: any trimmed non-empty string up to 64 characters that is no
@@ -132,25 +137,6 @@ export const normalizeModelId = (raw: unknown): Normalized<string | null> => {
     }
     if (isImageOutputModel(trimmed)) return { ok: false, message: IMAGE_MODEL_NOT_CHAT_MESSAGE };
     return { ok: true, value: trimmed };
-};
-
-/**
- * CRLF becomes LF, surrounding whitespace goes, blank means none. Too long is
- * an error, never a silent cut.
- */
-export const normalizePromptAddendum = (raw: unknown): Normalized<string | null> => {
-    if (raw === null) return { ok: true, value: null };
-    if (typeof raw !== 'string') return { ok: false, message: '附加提示词必须是字符串或 null' };
-    const normalized = raw.replace(/\r\n/g, '\n').trim();
-    if (normalized.length === 0) return { ok: true, value: null };
-    const length = countCodePoints(normalized);
-    if (length > PROMPT_ADDENDUM_MAX_CODE_POINTS) {
-        return {
-            ok: false,
-            message: `附加提示词不能超过 ${PROMPT_ADDENDUM_MAX_CODE_POINTS} 字（当前 ${length} 字）`,
-        };
-    }
-    return { ok: true, value: normalized };
 };
 
 const normalizeFlag = (raw: unknown, key: ChatSettingKey): Normalized<boolean> =>

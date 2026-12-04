@@ -289,4 +289,65 @@ results.push(
     })
 );
 
+results.push(
+    await runCase('src/shared/contracts/** stays pure zero-dependency (only intra-dir .js imports)', async () => {
+        const { readdirSync, readFileSync } = await import('node:fs');
+        const { join } = await import('node:path');
+        const contractsDir = join(process.cwd(), 'src/shared/contracts');
+        const files = readdirSync(contractsDir).filter((name) => name.endsWith('.ts'));
+        expect(files.length >= 10, `expected contract files (got ${files.length})`);
+
+        const importPattern = /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?[\s\S]*?\s+from\s+['"]([^'"]+)['"]/g;
+        const violations: string[] = [];
+        for (const file of files) {
+            const source = readFileSync(join(contractsDir, file), 'utf8');
+            const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+            for (const match of withoutComments.matchAll(importPattern)) {
+                const specifier = match[1] ?? '';
+                if (!/^\.\/[a-z0-9-]+\.js$/.test(specifier)) {
+                    violations.push(`${file} -> ${specifier}`);
+                }
+            }
+            if (/\bprocess\.env\b|\b(?:window|document)\s*\.|\bnode:/.test(withoutComments)) {
+                violations.push(`${file} references runtime global or node: API`);
+            }
+        }
+        expect(violations.length === 0, `contracts purity violations: ${violations.join('; ')}`);
+    })
+);
+
+results.push(
+    await runCase('shared contracts enforce error codes, addendum, prompt templates (fixing 2 bugs), and issues', async () => {
+        const errors = await import('../../src/shared/contracts/errors.js');
+        const addendum = await import('../../src/shared/contracts/addendum.js');
+        const templates = await import('../../src/shared/contracts/prompt-templates.js');
+        const issues = await import('../../src/shared/contracts/issues.js');
+
+        // Error codes
+        expect(errors.PANEL_ERROR_CODES.length === 10, '10 panel error codes');
+        expect(errors.parsePanelErrorCode('locked') === 'locked', 'parses known code');
+        expect(errors.parsePanelErrorCode('unknown') === null, 'rejects unknown code');
+
+        // Addendum
+        expect(addendum.estimateAddendumTokensOfText(null) === 0, 'null addendum -> 0 tokens');
+        expect(addendum.estimateAddendumTokens(10) === 13, '10 code points -> 13 tokens');
+        expect(addendum.promptAddendumValueOf('  a\r\nb  ') === 'a\nb', 'normalizes CRLF and trims');
+
+        // Prompt templates: newline/control char in name & astral emoji code points in pattern
+        expect(!templates.normalizeTemplateName('行一\n行二').ok, 'rejects newline in template name');
+        expect(!templates.normalizeTemplateName('a\u0007b').ok, 'rejects C0 control in template name');
+
+        // 64 astral emoji = 64 code points (128 UTF-16 code units): valid under countCodePoints!
+        const emoji64 = '😀'.repeat(templates.MODEL_PATTERN_MAX_LENGTH);
+        const emoji65 = '😀'.repeat(templates.MODEL_PATTERN_MAX_LENGTH + 1);
+        expect(templates.normalizeModelPatterns([emoji64]).ok, '64 emoji code points accepted');
+        expect(!templates.normalizeModelPatterns([emoji65]).ok, '65 emoji code points rejected');
+
+        // Issues
+        expect(issues.parseHarnessIssueKind('bug') === 'bug', 'parses issue kind');
+        expect(issues.parseHarnessIssueKind('other') === null, 'rejects unknown issue kind');
+        expect(issues.normalizeIssueNoteText('  hi\r\nthere  ') === 'hi\nthere', 'normalizes issue note');
+    })
+);
+
 reportResults(results);

@@ -12,33 +12,44 @@ import { withBusyRetry } from '../db/busy-retry.js';
 import { HarnessIssue } from '../db/harnessIssueDTO.js';
 import { listFilteredHarnessIssues, listHarnessIssueStatuses } from '../db/queries/harness-issues.js';
 import { writeSettingsAudit } from '../db/queries/settings-audit.js';
+import { ISSUE_PAGE_LIMIT_DEFAULT, ISSUE_PAGE_LIMIT_MAX } from '../shared/contracts/common.js';
+import {
+    HARNESS_ISSUE_BODY_MAX,
+    HARNESS_ISSUE_KINDS,
+    HARNESS_ISSUE_NOTE_MAX,
+    HARNESS_ISSUE_SEVERITIES,
+    HARNESS_ISSUE_SOURCES,
+    HARNESS_ISSUE_STATUS_FILTERS,
+    HARNESS_ISSUE_STATUSES,
+    HARNESS_ISSUE_TITLE_MAX,
+    type HarnessIssueKind,
+    type HarnessIssueSeverity,
+    type HarnessIssueSource,
+    type HarnessIssueStatus,
+    type HarnessIssueStatusFilter,
+} from '../shared/contracts/issues.js';
 
-export const HARNESS_ISSUE_KINDS = ['bug', 'improvement', 'feature'] as const;
-export type HarnessIssueKind = (typeof HARNESS_ISSUE_KINDS)[number];
-
-export const HARNESS_ISSUE_SEVERITIES = ['low', 'medium', 'high'] as const;
-export type HarnessIssueSeverity = (typeof HARNESS_ISSUE_SEVERITIES)[number];
-
-/** What a person triaging the list can set */
-export const HARNESS_ISSUE_STATUSES = ['open', 'triaged', 'fixed', 'wontfix', 'duplicate'] as const;
-export type HarnessIssueStatus = (typeof HARNESS_ISSUE_STATUSES)[number];
-
-/** Who filed an issue: the model's tool, or a person from the panel */
-export const HARNESS_ISSUE_SOURCES = ['model', 'user'] as const;
-export type HarnessIssueSource = (typeof HARNESS_ISSUE_SOURCES)[number];
-
-/** The model-facing filter: `closed` covers everything that is not open */
-export const HARNESS_ISSUE_STATUS_FILTERS = ['open', 'closed', 'all'] as const;
-export type HarnessIssueStatusFilter = (typeof HARNESS_ISSUE_STATUS_FILTERS)[number];
+export {
+    HARNESS_ISSUE_BODY_MAX,
+    HARNESS_ISSUE_KINDS,
+    HARNESS_ISSUE_NOTE_MAX,
+    HARNESS_ISSUE_SEVERITIES,
+    HARNESS_ISSUE_SOURCES,
+    HARNESS_ISSUE_STATUS_FILTERS,
+    HARNESS_ISSUE_STATUSES,
+    HARNESS_ISSUE_TITLE_MAX,
+    type HarnessIssueKind,
+    type HarnessIssueSeverity,
+    type HarnessIssueSource,
+    type HarnessIssueStatus,
+    type HarnessIssueStatusFilter,
+};
 
 const OPEN_STATUSES: readonly string[] = ['open'];
 const CLOSED_STATUSES: readonly string[] = ['triaged', 'fixed', 'wontfix', 'duplicate'];
 
-export const HARNESS_ISSUE_TITLE_MAX = 200;
-export const HARNESS_ISSUE_BODY_MAX = 4000;
-export const HARNESS_ISSUE_NOTE_MAX = 4000;
-export const HARNESS_ISSUE_LIST_LIMIT_DEFAULT = 20;
-export const HARNESS_ISSUE_LIST_LIMIT_MAX = 50;
+export const HARNESS_ISSUE_LIST_LIMIT_DEFAULT = ISSUE_PAGE_LIMIT_DEFAULT;
+export const HARNESS_ISSUE_LIST_LIMIT_MAX = ISSUE_PAGE_LIMIT_MAX;
 
 export interface HarnessIssueRecord {
     readonly id: number;

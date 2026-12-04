@@ -4,10 +4,11 @@
  * restored", the one-line summary of a row and the batch-size limit. Kept free
  * of React so the offline cases can drive it directly.
  */
+import { EXCLUSION_BATCH_MAX } from '../../../../../src/shared/contracts/common.js';
 import type { TreeNode } from '../../../api/types';
 
 /** The server takes 1–100 ids per batch write */
-export const MAX_BATCH_MESSAGES = 100;
+export const MAX_BATCH_MESSAGES = EXCLUSION_BATCH_MAX;
 
 /** How much of a message the compact selection list shows */
 export const SUMMARY_CHARS = 80;

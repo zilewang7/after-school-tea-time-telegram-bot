@@ -3,4 +3,4 @@
  * character outside the basic plane (an emoji, a rare CJK glyph) counts as one
  * wherever a user would say "one character".
  */
-export const countCodePoints = (text: string): number => Array.from(text).length;
+export { countCodePoints } from './contracts/text.js';

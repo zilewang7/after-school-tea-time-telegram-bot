@@ -18,6 +18,7 @@ import type { ChatRow } from '../../db/queries/panel-registry.js';
 import { attachLinkedConversations, describeLinkProblems } from '../../reply/commands/chat-command-link.js';
 import { parseTelegramMessageLink, type TelegramMessageLink } from '../../reply/commands/telegram-message-link.js';
 import { reportSpliceReceipt } from '../../services/conversation-keyboard-service.js';
+import { CONVERSATION_LINK_SPLICE_MAX } from '../../shared/contracts/common.js';
 import { requireChatAccess } from '../access/require-access.js';
 import type { ChatNameInfo, ChatNameLookup } from '../chat-names.js';
 import { requireAuth, type PanelEnv } from '../context.js';
@@ -28,7 +29,7 @@ import { parseMessageIdParam, requireConversationRoot, requireMember } from './c
 
 const LINKS_KEY = 'links';
 const ALLOWED_KEYS: ReadonlySet<string> = new Set([LINKS_KEY]);
-const MAX_LINKS = 20;
+const MAX_LINKS = CONVERSATION_LINK_SPLICE_MAX;
 /** Longer than any real message link; never parsed */
 const MAX_LINK_LENGTH = 512;
 /** How much of an unparseable entry is echoed back in `invalid` */

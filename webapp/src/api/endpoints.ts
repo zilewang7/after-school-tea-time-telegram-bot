@@ -1,3 +1,8 @@
+import {
+    AUDIT_PANEL_PAGE_SIZE,
+    CONVERSATION_PAGE_LIMIT_DEFAULT,
+    ISSUE_PAGE_LIMIT_DEFAULT,
+} from '../../../src/shared/contracts/common.js';
 import { createPublicRequester, createRequester, createTextRequester } from './client';
 import type {
     AddendumPreviewRequest,
@@ -46,10 +51,10 @@ import type {
     WebLoginResponse,
 } from './types';
 
-export const AUDIT_PAGE_SIZE = 50;
-const ISSUE_PAGE_SIZE = 20;
+export const AUDIT_PAGE_SIZE = AUDIT_PANEL_PAGE_SIZE;
+const ISSUE_PAGE_SIZE = ISSUE_PAGE_LIMIT_DEFAULT;
 /** Conversations per page, like the server's default */
-export const CONVERSATION_PAGE_SIZE = 20;
+export const CONVERSATION_PAGE_SIZE = CONVERSATION_PAGE_LIMIT_DEFAULT;
 
 export interface AuditQuery {
     // null = global view (owner only)

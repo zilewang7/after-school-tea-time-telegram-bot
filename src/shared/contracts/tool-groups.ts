@@ -80,3 +80,62 @@ export const toolGroupHintOf = (key: ToolGroupKey): string | null => {
     const hint = TOOL_GROUP_HINTS[key];
     return hint === '' ? null : hint;
 };
+
+export type ToolOverridesNormalization =
+    | { readonly ok: true; readonly value: ToolOverrides | null }
+    | { readonly ok: false; readonly message: string };
+
+/** Fixed key order, so stored JSON and audit text are canonical */
+export const orderToolOverrides = (overrides: ToolOverrides): ToolOverrides => {
+    const ordered: ToolOverrides = {};
+    for (const key of TOOL_GROUP_KEYS) {
+        const value = overrides[key];
+        if (value !== undefined) ordered[key] = value;
+    }
+    return ordered;
+};
+
+/** null or an empty object means "follow the env"; bad shapes are rejected, never dropped */
+export const normalizeToolOverrides = (raw: unknown): ToolOverridesNormalization => {
+    if (raw === null) return { ok: true, value: null };
+    if (typeof raw !== 'object' || Array.isArray(raw)) {
+        return { ok: false, message: '工具开关必须是对象或 null' };
+    }
+    const overrides: ToolOverrides = {};
+    let hasAnyKey = false;
+    for (const [key, value] of Object.entries(raw)) {
+        if (!isToolGroupKey(key)) return { ok: false, message: `未知的工具组：${key}` };
+        if (typeof value !== 'boolean') return { ok: false, message: `工具开关 ${key} 必须是布尔值` };
+        overrides[key] = value;
+        hasAnyKey = true;
+    }
+    return { ok: true, value: hasAnyKey ? orderToolOverrides(overrides) : null };
+};
+
+/** The stored form: canonical JSON, or null when nothing is overridden */
+export const canonicalToolOverridesJson = (overrides: ToolOverrides | null): string | null =>
+    overrides === null ? null : JSON.stringify(orderToolOverrides(overrides));
+
+export const toolOverridesEqual = (left: ToolOverrides | null, right: ToolOverrides | null): boolean =>
+    canonicalToolOverridesJson(left) === canonicalToolOverridesJson(right);
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** Parse canonical audit JSON leniently (drops unknown keys); null when absent or unreadable */
+export const parseToolOverridesJson = (text: string | null): ToolOverrides | null => {
+    if (text === null) return null;
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(text);
+    } catch {
+        return null;
+    }
+    if (!isPlainRecord(parsed)) return null;
+    const overrides: ToolOverrides = {};
+    for (const key of TOOL_GROUP_ORDER) {
+        const value = parsed[key];
+        if (typeof value === 'boolean') overrides[key] = value;
+    }
+    return overrides;
+};

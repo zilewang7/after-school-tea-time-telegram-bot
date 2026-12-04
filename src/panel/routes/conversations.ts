@@ -7,6 +7,7 @@
  * server decides, design §6.2). Read-only: no backfill, no media bytes.
  */
 import type { Hono } from 'hono';
+import { CONVERSATION_PAGE_LIMIT_DEFAULT, CONVERSATION_PAGE_LIMIT_MAX } from '../../shared/contracts/common.js';
 import { requireChatAccess } from '../access/require-access.js';
 import { requireAuth, type PanelEnv } from '../context.js';
 import { invalid, parseChatId, parseOptionalPositiveInteger } from '../request.js';
@@ -16,8 +17,8 @@ import { buildConversationTreeView } from '../views/conversation-tree.js';
 import type { ConversationRouteDeps } from './conversation-deps.js';
 import { parseMessageIdParam, requireConversationRoot } from './conversation-params.js';
 
-const DEFAULT_LIMIT = 20;
-const MAX_LIMIT = 50;
+const DEFAULT_LIMIT = CONVERSATION_PAGE_LIMIT_DEFAULT;
+const MAX_LIMIT = CONVERSATION_PAGE_LIMIT_MAX;
 
 const parseBefore = (raw: string | undefined) => {
     if (raw === undefined || raw === '') return null;

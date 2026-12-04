@@ -1,26 +1,29 @@
 // Prompt template rules and labels shared by the 模板 page and the chat settings field
-// (prompt-template design D8/D10). The server enforces the same limits.
+// (from src/shared/contracts/prompt-templates.ts).
 
+import {
+    MAX_TEMPLATE_SELECTIONS,
+    MODEL_PATTERN_MAX_COUNT,
+    MODEL_PATTERN_MAX_LENGTH,
+    PROMPT_TEMPLATE_VISIBILITY_LABELS,
+    TEMPLATE_CONTENT_MAX_CODE_POINTS,
+    TEMPLATE_NAME_MAX_CODE_POINTS,
+    TEMPLATE_SORT_ORDER_MAX,
+} from '../../src/shared/contracts/prompt-templates.js';
 import type { ChatPromptTemplateSummary, PromptTemplateSummary, PromptTemplateVisibility } from './api';
 
-export const PROMPT_TEMPLATE_NAME_MAX = 40;
-export const PROMPT_TEMPLATE_CONTENT_MAX = 4000;
+export const PROMPT_TEMPLATE_NAME_MAX = TEMPLATE_NAME_MAX_CODE_POINTS;
+export const PROMPT_TEMPLATE_CONTENT_MAX = TEMPLATE_CONTENT_MAX_CODE_POINTS;
 // One model id glob per line
-export const PROMPT_TEMPLATE_PATTERN_MAX = 64;
-export const PROMPT_TEMPLATE_PATTERNS_MAX = 20;
-export const PROMPT_TEMPLATE_SORT_ORDER_MAX = 100000;
+export const PROMPT_TEMPLATE_PATTERN_MAX = MODEL_PATTERN_MAX_LENGTH;
+export const PROMPT_TEMPLATE_PATTERNS_MAX = MODEL_PATTERN_MAX_COUNT;
+export const PROMPT_TEMPLATE_SORT_ORDER_MAX = TEMPLATE_SORT_ORDER_MAX;
 // Templates a chat may enable manually
-export const PROMPT_TEMPLATE_SELECTION_MAX = 10;
-
-const VISIBILITY_LABELS: Record<PromptTemplateVisibility, string> = {
-    global: '全局可见',
-    group: '同群可见',
-    private: '完全隐藏',
-};
+export const PROMPT_TEMPLATE_SELECTION_MAX = MAX_TEMPLATE_SELECTIONS;
 
 /** The list's short label; the page's chips spell the group case out */
 export const promptTemplateVisibilityLabel = (visibility: PromptTemplateVisibility): string =>
-    VISIBILITY_LABELS[visibility];
+    PROMPT_TEMPLATE_VISIBILITY_LABELS[visibility];
 
 /** The rule as one line; a template without one is never auto-loaded (manual enable still works) */
 export const promptTemplatePatternsLabel = (patterns: readonly string[]): string =>
