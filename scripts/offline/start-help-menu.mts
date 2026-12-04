@@ -8,8 +8,9 @@
  *
  * Run: npx tsx scripts/offline/start-help-menu.mts
  */
+import type { Update } from 'grammy/types';
 import { expect, reportResults, runCase, setupOfflineDb, takeMessageId, type CaseResult } from './harness.mts';
-import { createFakeBot, messageUpdate, type FakeTelegram } from './fake-telegram.mts';
+import { createFakeBot, groupChat, messageUpdate, userOf, type FakeTelegram } from './fake-telegram.mts';
 
 // Set baseline env before importing src modules; harness already set DB_PATH.
 process.env.BOT_USER_NAME = 'AfterSchoolTeatimeBot';
@@ -21,10 +22,11 @@ delete process.env.SHARE_COMMAND;
 delete process.env.SHARE_ENABLED;
 delete process.env.WEBAPP_PUBLIC_URL;
 
-await setupOfflineDb();
+const { saveMessage } = await setupOfflineDb();
 const { cmdLoad } = await import('../../src/cmd/loader.js');
 const { registerStartCommand } = await import('../../src/cmd/commands/start.js');
 const { registerHelpCommand } = await import('../../src/cmd/commands/help.js');
+const { registerContextCommand } = await import('../../src/cmd/commands/context.js');
 const { imageChatModelRefusalText } = await import('../../src/reply/image-model-refusal.js');
 const { IMAGE_MODEL_NOT_CHAT_MESSAGE } = await import('../../src/services/chat-settings-rules.js');
 
@@ -318,6 +320,211 @@ results.push(
         expect(
             !IMAGE_MODEL_NOT_CHAT_MESSAGE.includes('/picbanana') && !IMAGE_MODEL_NOT_CHAT_MESSAGE.includes('/picgpt'),
             `IMAGE_MODEL_NOT_CHAT_MESSAGE omits hidden commands (got ${JSON.stringify(IMAGE_MODEL_NOT_CHAT_MESSAGE)})`
+        );
+    })
+);
+
+let contextUpdateCounter = 500;
+
+const contextReplyUpdate = (input: {
+    chatId: number;
+    chatType: 'supergroup' | 'private';
+    replyToMessageId: number;
+}): Update => ({
+    update_id: (contextUpdateCounter += 1),
+    message: {
+        message_id: takeMessageId(),
+        date: Math.floor(Date.now() / 1000),
+        chat:
+            input.chatType === 'supergroup'
+                ? groupChat(input.chatId)
+                : { id: input.chatId, type: 'private', first_name: 'PrivateUser' },
+        from: userOf(USER_ID),
+        text: '/context',
+        entities: [{ type: 'bot_command', offset: 0, length: 8 }],
+        reply_to_message: {
+            message_id: input.replyToMessageId,
+            date: Math.floor(Date.now() / 1000) - 10,
+            chat:
+                input.chatType === 'supergroup'
+                    ? groupChat(input.chatId)
+                    : { id: input.chatId, type: 'private', first_name: 'PrivateUser' },
+            text: 'target',
+            reply_to_message: undefined,
+        },
+    },
+});
+
+results.push(
+    await runCase('/context renders supergroup links, escapes codeSpanSafe chars, truncates >12 chars and handles errors', async () => {
+        const supergroupChatId = -1001234567890;
+        const linkChatPart = String(supergroupChatId).slice(4);
+        const rootMsgId = takeMessageId();
+        const childMsgId = takeMessageId();
+        const now = new Date();
+
+        await saveMessage({
+            chatId: supergroupChatId,
+            messageId: rootMsgId,
+            userId: USER_ID,
+            userName: 'Al`ice\\1',
+            date: now,
+            message: 'use `/chat` & a\\b',
+        });
+        await saveMessage({
+            chatId: supergroupChatId,
+            messageId: childMsgId,
+            userId: USER_ID + 1,
+            userName: 'Bob',
+            date: new Date(now.getTime() + 1000),
+            message: '😀😁😂😃😄😅😆😉😊😋😎😍😘',
+            replyToId: rootMsgId,
+        });
+
+        const { bot, telegram } = createFakeBot();
+        registerContextCommand(bot);
+
+        // 1) Supergroup links + codeSpanSafe escaping + >12 char truncation (safe across surrogate pairs)
+        await bot.handleUpdate(
+            contextReplyUpdate({
+                chatId: supergroupChatId,
+                chatType: 'supergroup',
+                replyToMessageId: childMsgId,
+            })
+        );
+        const sentCall = telegram.callsOf('sendMessage').at(-1);
+        const text = lastSentText(telegram);
+        expect(sentCall?.payload.parse_mode === 'MarkdownV2', '/context sends MarkdownV2');
+        expect(
+            text.includes(`[初始消息](https://t.me/c/${linkChatPart}/${rootMsgId})`),
+            `supergroup header links to first message (got ${JSON.stringify(text)})`
+        );
+        expect(
+            text.includes(`[前往](https://t.me/c/${linkChatPart}/${rootMsgId})`) &&
+                text.includes(`[前往](https://t.me/c/${linkChatPart}/${childMsgId})`),
+            'each line in supergroup carries a 前往 link'
+        );
+        expect(
+            text.includes("`Al'ice/1:use '/chat...`"),
+            `codeSpanSafe escapes backticks and backslashes and truncates >12 chars (got ${JSON.stringify(text)})`
+        );
+        expect(
+            text.includes('`Bob:😀😁😂😃😄😅😆😉😊😋...`'),
+            `>12 char truncation slices by Unicode code points without splitting emojis (got ${JSON.stringify(text)})`
+        );
+        expect(text.endsWith('||'), 'expandable quote closes with ||');
+
+        // 2) Private chat omits https://t.me/c/... links
+        const privateChatId = 71_999;
+        const privMsgId = takeMessageId();
+        await saveMessage({
+            chatId: privateChatId,
+            messageId: privMsgId,
+            userId: USER_ID,
+            userName: 'Priv',
+            date: now,
+            message: 'a\\b `c`',
+        });
+        telegram.reset();
+        await bot.handleUpdate(
+            contextReplyUpdate({
+                chatId: privateChatId,
+                chatType: 'private',
+                replyToMessageId: privMsgId,
+            })
+        );
+        const privText = lastSentText(telegram);
+        expect(!privText.includes('https://t.me/c/'), 'private chat omits supergroup message links');
+        expect(privText.includes("`Priv:a/b 'c'`"), `short message kept verbatim with escaping (got ${JSON.stringify(privText)})`);
+
+        // 3) Missing context message -> 没有找到上下文
+        telegram.reset();
+        await bot.handleUpdate(
+            contextReplyUpdate({
+                chatId: supergroupChatId,
+                chatType: 'supergroup',
+                replyToMessageId: takeMessageId(),
+            })
+        );
+        expect(
+            lastSentText(telegram) === '没有找到上下文',
+            `unknown reply target says 没有找到上下文 (got ${JSON.stringify(lastSentText(telegram))})`
+        );
+
+        // 4) Error fallback when reply throws -> 获取上下文失败，请稍后重试
+        let refusedMarkdownV2 = false;
+        const failing = createFakeBot({
+            refuse: (call) => {
+                if (call.method === 'sendMessage' && call.payload.parse_mode === 'MarkdownV2' && !refusedMarkdownV2) {
+                    refusedMarkdownV2 = true;
+                    return { error_code: 400, description: 'Bad Request: can not parse entities' };
+                }
+                return null;
+            },
+        });
+        registerContextCommand(failing.bot);
+        const originalError = console.error;
+        console.error = () => {};
+        try {
+            await failing.bot.handleUpdate(
+                contextReplyUpdate({
+                    chatId: supergroupChatId,
+                    chatType: 'supergroup',
+                    replyToMessageId: childMsgId,
+                })
+            );
+            expect(
+                lastSentText(failing.telegram) === '获取上下文失败，请稍后重试',
+                `context error falls back cleanly (got ${JSON.stringify(lastSentText(failing.telegram))})`
+            );
+        } finally {
+            console.error = originalError;
+        }
+    })
+);
+
+results.push(
+    await runCase('cmdLoad registers menu per allowed chat when TEST_INSTANCE=1', async () => {
+        await withEnv(
+            {
+                TEST_INSTANCE: '1',
+                ALLOWED_CHAT_IDS: '-100111,-100222',
+                WEBAPP_PUBLIC_URL: '',
+                SHARE_COMMAND: undefined,
+                SHARE_ENABLED: undefined,
+            },
+            async () => {
+                const { bot, telegram } = createFakeBot();
+                await cmdLoad(bot);
+
+                const calls = telegram.callsOf('setMyCommands');
+                expect(calls.length === 2, `TEST_INSTANCE=1 registers per-chat menu twice (got ${calls.length})`);
+                const scopes = calls.map((call) => call.payload.scope);
+                expect(
+                    JSON.stringify(scopes) ===
+                        JSON.stringify([
+                            { type: 'chat', chat_id: -100111 },
+                            { type: 'chat', chat_id: -100222 },
+                        ]),
+                    `setMyCommands scoped per allowed chat (got ${JSON.stringify(scopes)})`
+                );
+            }
+        );
+
+        await withEnv(
+            {
+                TEST_INSTANCE: '1',
+                ALLOWED_CHAT_IDS: '',
+                WEBAPP_PUBLIC_URL: '',
+            },
+            async () => {
+                const { bot, telegram } = createFakeBot();
+                await cmdLoad(bot);
+                expect(
+                    telegram.callsOf('setMyCommands').length === 0,
+                    'TEST_INSTANCE=1 with empty ALLOWED_CHAT_IDS skips setMyCommands'
+                );
+            }
         );
     })
 );

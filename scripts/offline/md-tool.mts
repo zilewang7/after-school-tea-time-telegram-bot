@@ -18,6 +18,7 @@ import {
     renderedToPreviewHtml,
 } from '../../webapp/src/tools/entity-convert.ts';
 import { entitiesToClipboardHtml } from '../../webapp/src/tools/clipboard-html.ts';
+import { parseClipboardHtml } from '../../webapp/src/tools/clipboard-parse.ts';
 import { renderedToIosMarkdown, renderedToTelegramMarkdown } from '../../webapp/src/tools/telegram-markdown.ts';
 import {
     channelPlanOf,
@@ -310,6 +311,67 @@ const cases = [
             expect(preview.includes('<style>'), 'styles are inlined');
             expect(preview.includes('tg-message'), 'telegram bubble class');
             expect(preview.includes('<b>bold</b>') || preview.includes('<strong>bold</strong>'), 'bold rendered');
+        },
+    },
+    {
+        name: 'clipboard-parse handles nested blockquote/expandable variants and deduplicates dual Android spoilers',
+        body: async () => {
+            const nested = parseClipboardHtml(
+                '<blockquote>outer<blockquote expandable>inner</blockquote>tail</blockquote>' +
+                    '<details>collapsed details</details>' +
+                    '<blockquote data-collapsed="0">plain quote</blockquote>' +
+                    '<blockquote class="telegram-collapsed-quote">class collapsed</blockquote>'
+            );
+            expect(nested.source === 'html', 'parsed via HTML path');
+            expect(
+                nested.text === 'outer\ninner\ntail\ncollapsed details\nplain quote\nclass collapsed',
+                `nested quote text matches (got ${JSON.stringify(nested.text)})`
+            );
+            const expandableEntities = nested.entities.filter((entity) => entity.type === 'expandable_blockquote');
+            const plainQuoteEntities = nested.entities.filter((entity) => entity.type === 'blockquote');
+            expect(expandableEntities.length === 3, `three expandable_blockquote entities (got ${expandableEntities.length})`);
+            expect(plainQuoteEntities.length >= 2, `outer and data-collapsed=0 stay blockquote (got ${plainQuoteEntities.length})`);
+
+            const androidSpoiler = parseClipboardHtml('<tg-spoiler><spoiler>secret</spoiler></tg-spoiler>');
+            expect(androidSpoiler.text === 'secret', 'dual spoiler keeps text exact');
+            expect(
+                androidSpoiler.entities.length === 1 &&
+                    androidSpoiler.entities[0]?.type === 'spoiler' &&
+                    androidSpoiler.entities[0]?.offset === 0 &&
+                    androidSpoiler.entities[0]?.length === 6,
+                `dual Android spoiler tags deduplicate into one entity (got ${JSON.stringify(androidSpoiler.entities)})`
+            );
+            expect(clipboardHtmlToMarkdown('<tg-spoiler><spoiler>secret</spoiler></tg-spoiler>').markdown === '||secret||', 'markdown emits single spoiler');
+        },
+    },
+    {
+        name: 'clipboard-parse preserves UTF-16 emoji offsets and pre blocks with <br> plus HTML entities',
+        body: async () => {
+            // Each surrogate-pair emoji occupies 2 UTF-16 code units
+            const emojiHtml = '😀<b>bold</b> 🚀<i>it</i>';
+            const parsedEmoji = parseClipboardHtml(emojiHtml);
+            expect(parsedEmoji.text === '😀bold 🚀it', `emoji text matches (got ${JSON.stringify(parsedEmoji.text)})`);
+            const bold = parsedEmoji.entities.find((entity) => entity.type === 'bold');
+            const italic = parsedEmoji.entities.find((entity) => entity.type === 'italic');
+            expect(bold?.offset === 2 && bold?.length === 4, `bold UTF-16 offset=2 length=4 (got ${JSON.stringify(bold)})`);
+            expect(italic?.offset === 9 && italic?.length === 2, `italic UTF-16 offset=9 length=2 (got ${JSON.stringify(italic)})`);
+
+            // <pre> with <br>, HTML entities (named + numeric hex/dec), preserved indentation, and stripped inner formatting
+            const preHtml =
+                '<pre lang="ts">a &lt; b &amp;&amp; c &gt; 0<br>  <b>const</b> s = &quot;hi&quot; &amp; &#x27;x&#39;;</pre>';
+            const parsedPre = parseClipboardHtml(preHtml);
+            const expectedCode = `a < b && c > 0\n  const s = "hi" & 'x';`;
+            expect(parsedPre.text === expectedCode, `pre decodes entities and preserves indentation (got ${JSON.stringify(parsedPre.text)})`);
+            expect(
+                parsedPre.entities.length === 1 &&
+                    parsedPre.entities[0]?.type === 'pre' &&
+                    parsedPre.entities[0]?.language === 'ts' &&
+                    parsedPre.entities[0]?.offset === 0 &&
+                    parsedPre.entities[0]?.length === expectedCode.length,
+                `pre emits single pre entity with language=ts and strips inner <b> (got ${JSON.stringify(parsedPre.entities)})`
+            );
+            const preMd = clipboardHtmlToMarkdown(preHtml);
+            expect(preMd.markdown === `\`\`\`ts\n${expectedCode}\n\`\`\``, `fenced code markdown matches (got ${JSON.stringify(preMd.markdown)})`);
         },
     },
 ];

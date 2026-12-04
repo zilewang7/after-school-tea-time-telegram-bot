@@ -128,14 +128,13 @@ export const createRequester = (initData: string): Requester => {
  */
 export const createPublicRequester = (): Requester => createRequester('');
 
-const FILE_NAME_PATTERN = /filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i;
+const UTF8_FILE_NAME_PATTERN = /filename\*=UTF-8''([^;]+)/i;
+const PLAIN_FILE_NAME_PATTERN = /filename="?([^";]+)"?/i;
 
 /** The name of a downloaded file: `filename*=UTF-8''…` first, then the plain `filename` */
 const fileNameOf = (header: string | null): string | null => {
     if (header === null) return null;
-    const matched = FILE_NAME_PATTERN.exec(header);
-    const encoded = matched?.[1];
-    const plain = matched?.[2];
+    const encoded = UTF8_FILE_NAME_PATTERN.exec(header)?.[1];
     if (encoded !== undefined) {
         try {
             return decodeURIComponent(encoded);
@@ -143,7 +142,7 @@ const fileNameOf = (header: string | null): string | null => {
             return encoded;
         }
     }
-    return plain ?? null;
+    return PLAIN_FILE_NAME_PATTERN.exec(header)?.[1] ?? null;
 };
 
 /**

@@ -127,7 +127,8 @@ every file has a process of its own from the start.
 | Path | What lives there |
 |---|---|
 | `src/index.ts` | Entry: bot, panel server, startup repair |
-| `src/db/` | Sequelize models and queries; `autoSave.ts` stores incoming messages |
+| `src/db/` | Sequelize models and queries |
+| `src/ingest/` | Message ingest pipeline; `src/ingest/auto-save.ts` stores incoming messages, media and edits |
 | `src/reply/` | From a trigger to a delivered reply: context building, streaming, retries, `/pic` and `/vid` runners, reply tools |
 | `src/ai/` | Model platforms (`platforms/`), routing, system prompt, tool declarations, usage, widgets |
 | `src/telegram/` | Telegram delivery: edit coordinator (rate pacing), entities, link previews, widget API |
