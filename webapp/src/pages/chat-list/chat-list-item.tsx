@@ -33,9 +33,7 @@ export const ChatListItem = ({ chat, globalDefaultModel }: ChatListItemProps) =>
                     {chat.openIssues > 0 && <span className="badge warning">{chat.openIssues} 个未关闭 issue</span>}
                 </span>
                 <span className="hint truncate">{modelText}</span>
-                {chat.lastActivityAt !== null && (
-                    <span className="hint">最近活动 {formatDateTime(chat.lastActivityAt)}</span>
-                )}
+                <span className="hint">最近活动 {formatDateTime(chat.lastActivityAt)}</span>
             </Link>
         </li>
     );

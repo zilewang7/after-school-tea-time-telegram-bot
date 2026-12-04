@@ -68,6 +68,23 @@ export interface ThinkingEffortOption {
     readonly label: string;
 }
 
+/** GET /api/chats/:chatId: the chat's thinking level and what its current model allows */
+export interface ThinkingEffortView {
+    /** The chat's own value: null = model default, 'off' = thinking off, else a graded effort */
+    value: ThinkingEffort | null;
+    source: 'chat' | 'model-default';
+    /** Vendor default effort when the chat has no choice; null = not known */
+    effectiveDefault: string | null;
+    /** Toggle models only: vendor default on/off; null = not known */
+    enabledDefault: boolean | null;
+    /** Whether the model supports switching thinking off/on */
+    toggle: boolean;
+    /** Graded efforts the current model accepts, lowest first */
+    options: readonly ThinkingEffortOption[];
+    /** false = the current model has no graded efforts */
+    supported: boolean;
+}
+
 export type ThinkingEffortNormalization =
     | { readonly ok: true; readonly value: ThinkingEffort | null }
     | { readonly ok: false; readonly message: string };

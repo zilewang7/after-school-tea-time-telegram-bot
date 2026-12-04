@@ -4,6 +4,7 @@
  *
  * Pure TypeScript with zero Node/DOM/external dependencies.
  */
+import type { ChatType, StartTargetAccess } from './common.js';
 import { normalizeLineEndings } from './text.js';
 
 export const HARNESS_ISSUE_KINDS = ['bug', 'improvement', 'feature'] as const;
@@ -131,3 +132,73 @@ export const normalizeHarnessIssueNote = (raw: unknown): NormalizedHarnessIssueN
     }
     return { ok: true, value: normalized };
 };
+
+// ---- Issue API DTOs -------------------------------------------------------
+
+export type IssueKind = HarnessIssueKind;
+export type IssueSeverity = HarnessIssueSeverity;
+export type IssueStatus = HarnessIssueStatus;
+export type IssueSource = HarnessIssueSource;
+export type IssueChatAccess = StartTargetAccess;
+
+export interface IssueChat {
+    chatId: number;
+    type: ChatType | null;
+    title: string | null;
+    username: string | null;
+}
+
+export interface IssueCreator {
+    userId: number;
+    name: string;
+}
+
+export interface IssueSummary {
+    id: number;
+    status: string;
+    kind: string;
+    severity: string | null;
+    title: string;
+    source: IssueSource;
+    toolName: string | null;
+    chat: IssueChat | null;
+    createdBy: IssueCreator | null;
+    hasNote: boolean;
+    createdAt: string;
+    updatedAt: string;
+}
+
+export interface IssueDetail extends IssueSummary {
+    body: string;
+    note: string | null;
+    chatAccess: IssueChatAccess | null;
+}
+
+export interface IssueStats {
+    total: number;
+    byStatus: Record<IssueStatus, number>;
+}
+
+export interface IssueListResponse {
+    issues: IssueSummary[];
+    matched: number;
+    nextOffset: number | null;
+    stats: IssueStats;
+}
+
+export interface IssueResponse {
+    issue: IssueDetail;
+}
+
+export interface IssueCreateRequest {
+    chatId: number;
+    kind: IssueKind;
+    severity?: IssueSeverity;
+    title: string;
+    body: string;
+}
+
+export interface IssuePatch {
+    status?: IssueStatus;
+    note?: string | null;
+}

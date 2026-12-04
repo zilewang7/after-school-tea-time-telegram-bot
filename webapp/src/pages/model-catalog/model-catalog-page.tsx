@@ -76,7 +76,7 @@ interface CatalogContentProps {
 const CatalogContent = ({ data, refreshing, feedback, onRefresh }: CatalogContentProps) => {
     const reconciliationByModel = useMemo(() => {
         const map = new Map<string, ModelTraitReconciliationRow>();
-        for (const row of data.reconciliation?.rows ?? []) {
+        for (const row of data.reconciliation.rows) {
             map.set(row.model.toLowerCase(), row);
         }
         return map;
@@ -99,9 +99,7 @@ const CatalogContent = ({ data, refreshing, feedback, onRefresh }: CatalogConten
                 </button>
             </div>
             <RefreshFeedbackView feedback={feedback} />
-            {data.reconciliation !== undefined && (
-                <ModelReconciliationCard reconciliation={data.reconciliation} />
-            )}
+            <ModelReconciliationCard reconciliation={data.reconciliation} />
             <h2 className="section-title">菜单模型（{menuModels.length}）</h2>
             <ul className="list">
                 {menuModels.map((entry) => (

@@ -171,7 +171,7 @@ results.push(
             geminiPriority: saved,
             thinkingEffort: null,
             richReplies: false,
-            updatedAt: null,
+            updatedAt: '1970-01-01T00:00:00.000Z',
             updatedBy: null,
         };
         const patch = changedSettingsOf(settings, {
@@ -211,7 +211,7 @@ results.push(
             geminiPriority: true,
             thinkingEffort: null,
             richReplies: false,
-            updatedAt: null,
+            updatedAt: '1970-01-01T00:00:00.000Z',
             updatedBy: null,
         };
         const draftWith = (geminiPriority: boolean | null) => ({

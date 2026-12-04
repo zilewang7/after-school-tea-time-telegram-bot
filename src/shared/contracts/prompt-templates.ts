@@ -170,3 +170,67 @@ export const templateIdListEqual = (
     left: readonly number[] | null,
     right: readonly number[] | null
 ): boolean => canonicalTemplateIdListJson(left) === canonicalTemplateIdListJson(right);
+
+// ---- Prompt template API DTOs ---------------------------------------------
+
+/** One entry of GET /api/prompt-templates: no full content, only its size and start */
+export interface PromptTemplateSummary {
+    id: number;
+    name: string;
+    contentLength: number;
+    contentPreview: string;
+    modelPatterns: string[];
+    sortOrder: number;
+    visibility: PromptTemplateVisibility;
+    enabled: boolean;
+    createdBy: number;
+    createdByName: string;
+    chatCount: number;
+    updatedAt: string;
+}
+
+/** GET /api/prompt-templates/:id: the editor needs the whole content */
+export interface PromptTemplateDetail extends PromptTemplateSummary {
+    content: string;
+    createdAt: string;
+}
+
+export interface PromptTemplateListResponse {
+    templates: PromptTemplateSummary[];
+}
+
+export interface PromptTemplateDetailResponse {
+    template: PromptTemplateDetail;
+}
+
+export interface PromptTemplateCreateRequest {
+    name: string;
+    content: string;
+    modelPatterns: string[];
+    visibility: PromptTemplateVisibility;
+    sortOrder?: number;
+    enabled?: boolean;
+}
+
+export type PromptTemplatePatch = Partial<PromptTemplateCreateRequest>;
+
+export interface PromptTemplateDeleteResponse {
+    ok: boolean;
+}
+
+/** One entry of GET /api/chats/:chatId/prompt-templates */
+export interface ChatPromptTemplateSummary extends PromptTemplateSummary {
+    content: string;
+    enabledInChat: boolean;
+    autoMatchesViewerModel: boolean;
+}
+
+export interface ChatPromptTemplateListResponse {
+    templates: ChatPromptTemplateSummary[];
+}
+
+/** A template the server composed into the runtime block, in composition order */
+export interface AppliedPromptTemplate {
+    id: number;
+    name: string;
+}

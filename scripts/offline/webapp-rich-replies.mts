@@ -32,7 +32,7 @@ const settingsWith = (richReplies: boolean): ChatSettings => ({
     geminiPriority: null,
     thinkingEffort: null,
     richReplies,
-    updatedAt: null,
+    updatedAt: '1970-01-01T00:00:00.000Z',
     updatedBy: null,
 });
 

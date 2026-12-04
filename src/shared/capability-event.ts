@@ -7,46 +7,14 @@
  * one discriminated union without upward imports or type casts.
  */
 import { match } from 'ts-pattern';
+import {
+    CAPABILITY_EVENT_KINDS,
+    type CapabilityEvent,
+    type CapabilityEventKind,
+} from './contracts/replies.js';
 import { isJsonObject } from './json-object.js';
 
-export const CAPABILITY_EVENT_KINDS = [
-    'effort_rejected',
-    'thinking_budget_fallback',
-    'tools_rejected',
-    'media_rejected',
-    'max_tokens_downgraded',
-    'output_truncated',
-] as const;
-
-export type CapabilityEventKind = (typeof CAPABILITY_EVENT_KINDS)[number];
-
-export type CapabilityEvent =
-    | {
-          readonly kind: 'effort_rejected';
-          readonly effort: string;
-          readonly fallback?: string | null;
-      }
-    | {
-          readonly kind: 'thinking_budget_fallback';
-          readonly from?: string | null;
-      }
-    | {
-          readonly kind: 'tools_rejected';
-      }
-    | {
-          readonly kind: 'media_rejected';
-          readonly modality?: string | null;
-      }
-    | {
-          readonly kind: 'max_tokens_downgraded';
-          readonly from: number;
-          readonly to: number;
-      }
-    | {
-          readonly kind: 'output_truncated';
-          readonly reason?: string | null;
-          readonly limit?: number | null;
-      };
+export { CAPABILITY_EVENT_KINDS, type CapabilityEvent, type CapabilityEventKind };
 
 /** Cap stored events per attempt so a pathological loop never bloats the row */
 export const MAX_CAPABILITY_EVENTS_PER_ATTEMPT = 50;

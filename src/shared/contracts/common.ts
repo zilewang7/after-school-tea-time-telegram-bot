@@ -19,6 +19,71 @@ export type ChatAccessLevel = (typeof CHAT_ACCESS_LEVELS)[number];
 /** `unavailable`: Telegram rate-limited the membership lookup; the chat page retries */
 export type StartTargetAccess = ChatAccessLevel | 'unavailable';
 
+/** Model platform identifiers resolved from model id prefix */
+export type PlatformType = 'openai' | 'gemini' | 'deepseek' | 'grok' | 'anthropic';
+
+/** Coarse error categories recorded in reply_metrics and status feeds */
+export type ErrorKind =
+    | 'rate_limit'
+    | 'timeout'
+    | 'network'
+    | 'upstream'
+    | 'content_filter'
+    | 'pre_request'
+    | 'other';
+
+export type MediaKind = 'image' | 'video' | 'audio' | 'sticker' | 'file';
+
+/** One attachment the panel renders; `url` is a short-lived signed `/m/…` path */
+export interface MediaAttachment {
+    kind: MediaKind;
+    mimeType: string;
+    sizeBytes: number | null;
+    fileName: string | null;
+    url: string;
+    caption?: string | null;
+    placement?: 'inline' | 'attachment';
+    id?: string | null;
+}
+
+/** How a cost estimate treated one row or group */
+export type PricingFlag = 'priced' | 'subscription' | 'unpriced' | 'no_usage';
+/** A model across its routes: `partial` when some routes have a cost and others none */
+export type ModelPricingFlag = PricingFlag | 'partial';
+
+/** Wire representation of a Telegram user in `/api/me` and `/api/auth/code` (without `isOwner`) */
+export interface PanelUser {
+    id: number;
+    firstName: string;
+    lastName: string | null;
+    username: string | null;
+}
+
+/** GET /api/health */
+export interface HealthResponse {
+    ok: boolean;
+    startedAt: string;
+    version: string | null;
+    priceTableVersion: string;
+    catalogVersion: string;
+    settingsLoaded: boolean;
+    resumableReplies: number;
+}
+
+/** GET /api/public/web-config */
+export interface WebConfigResponse {
+    webLoginEnabled: boolean;
+    botUsername: string | null;
+    miniAppUrl: string | null;
+}
+
+/** POST /api/auth/code */
+export interface WebLoginResponse {
+    user: PanelUser;
+    isOwner: boolean;
+    expiresAt: string;
+}
+
 // ---- Pagination & batch limits --------------------------------------------
 
 export const AUDIT_PAGE_LIMIT_DEFAULT = 20;

@@ -42,10 +42,7 @@ export const ChatToolsPage = () => {
             const { chat, settings } = detail.state.data;
             setSaveStatus({ kind: 'saving', key });
             // Lets the server reject the save with 409 when someone else changed the settings meanwhile
-            const patch =
-                settings.updatedAt === null
-                    ? { toolOverrides: next }
-                    : { toolOverrides: next, expectedUpdatedAt: settings.updatedAt };
+            const patch = { toolOverrides: next, expectedUpdatedAt: settings.updatedAt };
             void api.patchChatSettings(chat.chatId, patch).then((result) => {
                 if (!result.ok) {
                     setSaveStatus({ kind: 'failed', view: describeWriteFailure(result.failure) });

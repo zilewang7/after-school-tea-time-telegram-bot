@@ -14,47 +14,24 @@ import type { Hono } from 'hono';
 import {
     reconcileCatalogTraits,
     resolveRuntimeTraits,
-    type CatalogTraitsReconciliation,
 } from '../../ai/model-traits.js';
-import { modelCatalogVersion, type ModelCatalogCapabilities } from '../../config/model-catalog.js';
+import { modelCatalogVersion } from '../../config/model-catalog.js';
 import {
     refreshCatalogAndPrices,
-    type CatalogRefreshResult,
 } from '../../services/catalog-refresh-service.js';
 import { listCatalogRows } from '../../services/model-catalog-service.js';
+import type {
+    ModelCatalogEntryView,
+    ModelCatalogRefreshResponse,
+    ModelCatalogResponse,
+    ModelTraitsOrigin,
+} from '../../shared/contracts/model-catalog.js';
 import { requireAuth, requireOwner, type PanelContext, type PanelEnv } from '../context.js';
 import { PANEL_MESSAGES, PanelError } from '../errors.js';
 import { isJsonRecord, parseJson } from '../json.js';
 import { checkBodyKeys, invalid } from '../request.js';
 
-/** Where the runtime resolves a model's traits from right now */
-export type ModelTraitsOrigin = 'catalog' | 'seed' | 'code';
-
-export interface ModelCatalogEntryView {
-    readonly id: string;
-    readonly label: string;
-    /** The prefix routing's platform; null when the catalog row has none */
-    readonly platform: string | null;
-    readonly enabled: boolean;
-    readonly source: string;
-    /** YYYY-MM-DD the row was last checked */
-    readonly checkedOn: string;
-    readonly confidence: string;
-    /** catalog = the row's capabilities drive the runtime; seed/code = fallback */
-    readonly traitsOrigin: ModelTraitsOrigin;
-    /** Normalized capabilities; the same object shape the runtime reads */
-    readonly capabilities: ModelCatalogCapabilities;
-}
-
-export interface ModelCatalogResponse {
-    /** The in-memory catalog content hash (same value /api/health reports) */
-    readonly catalogVersion: string;
-    /** Deterministic code-vs-data reconciliation table across catalog and seed models */
-    readonly reconciliation: CatalogTraitsReconciliation;
-    readonly models: readonly ModelCatalogEntryView[];
-}
-
-export type ModelCatalogRefreshResponse = CatalogRefreshResult;
+export type { ModelCatalogEntryView, ModelCatalogRefreshResponse, ModelCatalogResponse, ModelTraitsOrigin };
 
 const REFRESH_BODY_KEYS: ReadonlySet<string> = new Set(['dryRun']);
 

@@ -1,4 +1,4 @@
-import type { ChatSettingKey, ChatSettings, ChatSettingsPatch } from '../../api';
+import type { ChatSettingKey, ChatSettings, ChatSettingsPatch, ThinkingEffort } from '../../api';
 import type { ResolvedModel } from '../../model-draft';
 
 /** The chat settings form's values, ready to compare with the saved settings */
@@ -13,7 +13,7 @@ export interface ChatSettingsDraft {
     settingsLocked: boolean;
     geminiPriority: boolean | null;
     // null = model default, 'off' = thinking off, else a graded effort
-    thinkingEffort: string | null;
+    thinkingEffort: ThinkingEffort | null;
     richReplies: boolean;
 }
 

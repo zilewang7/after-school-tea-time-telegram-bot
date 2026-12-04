@@ -10,7 +10,7 @@ import {
 } from '../../addendum';
 import type { AddendumStart } from '../../addendum';
 import { describeWriteFailure } from '../../api';
-import type { ChatPromptTemplateSummary, ChatSettings, ChatSettingsPatch } from '../../api';
+import type { ChatPromptTemplateSummary, ChatSettings, ChatSettingsPatch, ThinkingEffort } from '../../api';
 import type { SaveStatus } from '../../components/save-bar';
 import { useApi } from '../../context/panel-context';
 import { modelDraftOf, resolveModelDraft } from '../../model-draft';
@@ -52,7 +52,7 @@ export const useChatSettingsForm = ({
     const [paused, setPaused] = useState(settings.paused);
     const [settingsLocked, setSettingsLocked] = useState(settings.settingsLocked);
     const [geminiPriority, setGeminiPriority] = useState<boolean | null>(settings.geminiPriority);
-    const [thinkingEffort, setThinkingEffort] = useState<string | null>(settings.thinkingEffort);
+    const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort | null>(settings.thinkingEffort);
     const [richReplies, setRichReplies] = useState(settings.richReplies);
     const [templateIds, setTemplateIds] = useState<readonly number[]>(() => settings.promptTemplateIds ?? []);
     const [promptTemplatesAuto, setPromptTemplatesAuto] = useState(settings.promptTemplatesAuto);
@@ -124,8 +124,7 @@ export const useChatSettingsForm = ({
     const save = useCallback(() => {
         if (!writable || !dirty || !valid || saving) return;
         // Lets the server reject the save with 409 when someone else changed the settings meanwhile
-        const patch: ChatSettingsPatch =
-            settings.updatedAt === null ? changes : { ...changes, expectedUpdatedAt: settings.updatedAt };
+        const patch: ChatSettingsPatch = { ...changes, expectedUpdatedAt: settings.updatedAt };
         setSaveStatus({ kind: 'saving' });
         void api.patchChatSettings(chatId, patch).then((result) => {
             if (!result.ok) {

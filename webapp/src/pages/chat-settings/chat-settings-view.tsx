@@ -52,7 +52,7 @@ export const ChatSettingsView = ({
         <>
             <ChatSettingsForm
                 // Re-created from server state after every save or refresh, so the draft never drifts from it
-                key={settings.updatedAt ?? 'never-saved'}
+                key={settings.updatedAt}
                 chatId={chat.chatId}
                 settings={settings}
                 effectiveModel={detail.effectiveModel}

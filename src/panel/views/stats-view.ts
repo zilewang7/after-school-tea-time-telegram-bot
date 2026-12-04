@@ -11,6 +11,7 @@
 import type { PriceSource, PriceTier } from '../../config/model-pricing.js';
 import type { ReplyOutcome } from '../../db/queries/reply-metrics.js';
 import type { ModelPricingFlag, PricingFlag } from '../../services/usage-cost.js';
+import type { ChatType } from '../../shared/contracts/common.js';
 import type { ErrorKind } from '../../shared/error-kind.js';
 import type { ImageCostGroupView } from '../stats/image-cost.js';
 import type { StatsBucket, StatsRangeKey } from '../stats/stats-window.js';
@@ -159,7 +160,7 @@ export interface ErrorKindCount {
 /** All-chats view only */
 export interface ChatStatsRow {
     readonly chatId: number;
-    readonly type: string | null;
+    readonly type: ChatType | null;
     readonly title: string | null;
     readonly username: string | null;
     readonly replies: number;

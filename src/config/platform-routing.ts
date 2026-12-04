@@ -6,8 +6,9 @@
  * rule without upward imports or duplicates.
  */
 import { match } from 'ts-pattern';
+import type { PlatformType } from '../shared/contracts/common.js';
 
-export type PlatformType = 'openai' | 'gemini' | 'deepseek' | 'grok' | 'anthropic';
+export type { PlatformType };
 
 export const platformTypeOf = (model: string): PlatformType =>
     match(model.toLowerCase())

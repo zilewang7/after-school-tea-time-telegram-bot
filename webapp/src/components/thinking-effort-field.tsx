@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { ThinkingEffortView } from '../api';
+import type { ThinkingEffort, ThinkingEffortView } from '../api';
 import {
     THINKING_EFFORT_LABEL,
     THINKING_EFFORT_TRADEOFF_HINT,
@@ -15,10 +15,10 @@ interface ThinkingEffortFieldProps {
     // The server's view of the chat's level and the effective model's efforts
     view: ThinkingEffortView;
     // The draft: null = model default, 'off' = thinking off, else a graded effort
-    choice: string | null;
+    choice: ThinkingEffort | null;
     // The form is read-only or saving
     disabled: boolean;
-    onChange: (choice: string | null) => void;
+    onChange: (choice: ThinkingEffort | null) => void;
 }
 
 /** The chat's thinking level (design §5); the graded options are the current model's own */

@@ -4,6 +4,7 @@
  *
  * Pure TypeScript with zero Node/DOM/external dependencies.
  */
+import type { AppliedPromptTemplate } from './prompt-templates.js';
 import { countCodePoints, normalizeLineEndings } from './text.js';
 
 /** A chat's own addendum text, stored in `promptAddendum` */
@@ -57,3 +58,20 @@ export const estimateAddendumTokens = (codePoints: number): number =>
 /** Upper-bound token estimate from normalized addendum text (null -> 0) */
 export const estimateAddendumTokensOfText = (text: string | null): number =>
     text === null ? 0 : estimateAddendumTokens(countCodePoints(text));
+
+// ---- Preview API DTOs -----------------------------------------------------
+
+/** POST /api/chats/:chatId/settings/preview: every key optional, absent = the chat's current value */
+export interface AddendumPreviewRequest {
+    promptAddendum?: string | null;
+    promptTemplateIds?: number[] | null;
+    promptTemplatesAuto?: boolean;
+}
+
+export interface AddendumPreviewResponse {
+    runtimeBlock: string;
+    appliedTemplates: AppliedPromptTemplate[];
+    composedCodePoints: number;
+    estimatedTokens: number;
+    injected: boolean;
+}

@@ -8,7 +8,13 @@
  * Run: npx tsx scripts/offline/webapp-thinking-effort.mts
  */
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
-import type { ChatSettings, ThinkingEffortView } from '../../webapp/src/api/types.ts';
+import type {
+    ChatSettings,
+    GradedThinkingEffort,
+    ThinkingEffort,
+    ThinkingEffortOption,
+    ThinkingEffortView,
+} from '../../webapp/src/api/types.ts';
 import { auditKeyLabel, formatAuditValue } from '../../webapp/src/format.ts';
 import { changedSettingsOf } from '../../webapp/src/pages/chat-settings/chat-settings-patch.ts';
 import {
@@ -42,11 +48,11 @@ const viewOf = (fields: Partial<ThinkingEffortView>): ThinkingEffortView => ({
 });
 
 /** The graded options a model accepts, with the labels the server sends */
-const optionsOf = (...values: string[]): { value: string; label: string }[] =>
+const optionsOf = (...values: GradedThinkingEffort[]): ThinkingEffortOption[] =>
     values.map((value) => ({ value, label: value.toUpperCase() }));
 
 /** The same settings a chat without its own thinking level has */
-const settingsWith = (thinkingEffort: string | null): ChatSettings => ({
+const settingsWith = (thinkingEffort: ThinkingEffort | null): ChatSettings => ({
     model: null,
     promptAddendum: null,
     promptTemplateIds: null,
@@ -57,12 +63,12 @@ const settingsWith = (thinkingEffort: string | null): ChatSettings => ({
     geminiPriority: null,
     thinkingEffort,
     richReplies: false,
-    updatedAt: null,
+    updatedAt: '1970-01-01T00:00:00.000Z',
     updatedBy: null,
 });
 
 /** The form's draft with every untouched choice, overridden where a case says so */
-const draftWith = (thinkingEffort: string | null) => ({
+const draftWith = (thinkingEffort: ThinkingEffort | null) => ({
     model: { ok: true as const, value: null },
     addendumValue: null,
     templateIds: null,

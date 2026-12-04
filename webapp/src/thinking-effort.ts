@@ -85,7 +85,7 @@ export const thinkingEffortSummaryOf = (view: ThinkingEffortView): string =>
 
 /** One chip of the field; a null value is the model default */
 export interface ThinkingEffortChip {
-    value: string | null;
+    value: ThinkingEffort | null;
     label: string;
     disabled: boolean;
 }

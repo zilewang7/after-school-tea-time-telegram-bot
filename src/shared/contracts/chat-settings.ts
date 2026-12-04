@@ -1,9 +1,13 @@
 /**
- * Canonical per-chat setting keys shared by settings rules, PATCH body parsing,
- * audit formatting, and the Mini App settings form.
+ * Canonical per-chat setting keys, limits, Priority PayGo texts, and Me /
+ * ChatSettings / Global / Audit API DTOs shared between backend and Mini App.
  *
  * Pure TypeScript with zero Node/DOM/external dependencies.
  */
+import type { ChatType, PanelUser, StartTargetAccess, VisibleChatAccess } from './common.js';
+import type { ChatSummaryView } from './stats.js';
+import type { ThinkingEffort, ThinkingEffortView } from './thinking-effort.js';
+import type { ToolGroupKey, ToolOverrides } from './tool-groups.js';
 
 /** Fixed order of per-chat setting keys in PATCH validation, diffs, and audit rows */
 export const CHAT_SETTING_KEYS = [
@@ -68,3 +72,129 @@ export const effectiveGeminiPriorityOf = (
     globalOn: boolean,
     canEnable: boolean
 ): boolean => (chatChoice === null ? globalOn : chatChoice && canEnable);
+
+// ---- Me / Chat / Settings / Global / Audit API DTOs -----------------------
+
+export interface ChatSummary {
+    chatId: number;
+    type: ChatType;
+    title: string | null;
+    username: string | null;
+    access: VisibleChatAccess;
+    model: string | null;
+    modelSource: 'chat' | 'global';
+    paused: boolean;
+    settingsLocked: boolean;
+    openIssues: number;
+    lastActivityAt: string;
+}
+
+export type StartTarget =
+    | { kind: 'chat'; chatId: number; access: StartTargetAccess }
+    | { kind: 'issue'; issueId: number; chatId: number | null; access: StartTargetAccess }
+    | { kind: 'reply'; chatId: number; firstMessageId: number; access: StartTargetAccess; focusWidget?: boolean }
+    | { kind: 'conversation'; chatId: number; rootId: number; access: StartTargetAccess }
+    | { kind: 'share'; token: string }
+    | { kind: 'thinking'; token: string };
+
+export interface MeResponse {
+    user: PanelUser;
+    isOwner: boolean;
+    authenticatedBy: 'telegram' | 'web';
+    globalDefaultModel: string;
+    models: string[];
+    chats: ChatSummary[];
+    startTarget: StartTarget | null;
+}
+
+export interface ChatSettings {
+    model: string | null;
+    promptAddendum: string | null;
+    promptTemplateIds: number[] | null;
+    promptTemplatesAuto: boolean;
+    paused: boolean;
+    settingsLocked: boolean;
+    toolOverrides: ToolOverrides | null;
+    geminiPriority: boolean | null;
+    thinkingEffort: ThinkingEffort | null;
+    richReplies: boolean;
+    updatedAt: string;
+    updatedBy: number | null;
+}
+
+export interface ToolGroupEntry {
+    key: ToolGroupKey;
+    tools: string[];
+    enabled: boolean;
+    defaultEnabled: boolean;
+    override: boolean | null;
+    reason: string | null;
+    blocked: boolean;
+}
+
+export interface ChatAuditEntry {
+    id: number;
+    actorId: number;
+    actorName: string;
+    key: string;
+    oldValue: string | null;
+    newValue: string | null;
+    createdAt: string;
+}
+
+export interface ChatDetailResponse {
+    chat: {
+        chatId: number;
+        type: ChatType;
+        title: string | null;
+        username: string | null;
+        access: VisibleChatAccess;
+    };
+    settings: ChatSettings;
+    effectiveModel: string;
+    globalDefaultModel: string;
+    effectiveGeminiPriority: boolean;
+    globalGeminiPriority: boolean;
+    geminiPriorityCanEnable: boolean;
+    thinkingEffortView: ThinkingEffortView;
+    tools: ToolGroupEntry[];
+    summary: ChatSummaryView | null;
+    recentAudit: ChatAuditEntry[];
+}
+
+export interface ChatSettingsPatch {
+    model?: string | null;
+    promptAddendum?: string | null;
+    promptTemplateIds?: number[] | null;
+    promptTemplatesAuto?: boolean;
+    paused?: boolean;
+    settingsLocked?: boolean;
+    toolOverrides?: ToolOverrides | null;
+    geminiPriority?: boolean | null;
+    thinkingEffort?: ThinkingEffort | null;
+    richReplies?: boolean;
+    expectedUpdatedAt?: string;
+}
+
+export interface ChatSettingsResponse {
+    settings: ChatSettings;
+}
+
+export interface GlobalSettingsResponse {
+    defaultModel: string;
+    source: 'panel' | 'env';
+    defaultGeminiPriority: boolean;
+}
+
+export interface GlobalSettingsPatch {
+    defaultModel?: string | null;
+    defaultGeminiPriority?: boolean;
+}
+
+export interface AuditEntry extends ChatAuditEntry {
+    scope: string;
+}
+
+export interface AuditResponse {
+    entries: AuditEntry[];
+}

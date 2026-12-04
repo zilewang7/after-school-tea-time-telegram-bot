@@ -9,6 +9,7 @@
 import { listMcpServers } from '../../ai/mcp/client.js';
 import { isTestInstance } from '../../config/instance.js';
 import type { ChatRow } from '../../db/queries/panel-registry.js';
+import type { ChatType } from '../../shared/contracts/common.js';
 import { getGlobalDefaultModel, getGlobalDefaultModelSource } from '../../services/chat-settings-service.js';
 import { getLastCleanupRun } from '../../services/cleanup-status.js';
 import type { BotMessageSession } from '../../services/bot-message-service.js';
@@ -35,7 +36,7 @@ export interface ProcessStatusView {
 
 export interface StatusChatView {
     readonly chatId: number;
-    readonly type: string | null;
+    readonly type: ChatType | null;
     /** Group title or private chat user's name; null until known */
     readonly title: string | null;
     readonly username: string | null;
