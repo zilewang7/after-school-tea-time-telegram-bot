@@ -12,6 +12,7 @@
  * followed by the context numbers that do carry images, so the model can fix
  * its call without guessing.
  */
+import type { ImageModelChoice, ImageReference } from '../../ai/image-generation/generate-image.js';
 import { sniffImageMime, type SniffedImageMime } from '../../ai/image-generation/image-mime.js';
 import { inlineImageBytes } from '../context-images.js';
 import type { ContextIndex, ContextIndexEntry } from '../context-index.js';
@@ -23,11 +24,121 @@ import type { AnimationFrameLoader } from './animation-frame.js';
 export const MAX_REFERENCE_IMAGES = 6;
 /** Inline request data limit per image */
 export const MAX_REFERENCE_IMAGE_BYTES = 7 * 1024 * 1024;
+/** Combined reference image byte budget for Gemini */
+export const MAX_TOTAL_REFERENCE_BYTES = 16 * 1024 * 1024;
+/** Conservative combined reference byte budget for GPT multipart uploads */
+export const GPT_MAX_TOTAL_REFERENCE_BYTES = 12 * 1024 * 1024;
+/** GPT references larger than 1.5 MiB are downscaled via tgs-converter when available */
+export const GPT_REFERENCE_AUTO_RESIZE_THRESHOLD_BYTES = Math.round(1.5 * 1024 * 1024);
+
+export const maxTotalReferenceBytesOf = (model: ImageModelChoice): number =>
+    model === 'gpt' ? GPT_MAX_TOTAL_REFERENCE_BYTES : MAX_TOTAL_REFERENCE_BYTES;
 
 export interface ReferenceImage {
     readonly data: Buffer;
     readonly mimeType: SniffedImageMime;
 }
+
+export type ImageReferenceResizer = (
+    data: Buffer,
+    signal?: AbortSignal
+) => Promise<{ readonly data: Buffer; readonly mimeType: SniffedImageMime } | null>;
+
+export type ValidatedReferenceImage =
+    | { readonly ok: true; readonly image: ReferenceImage }
+    | { readonly ok: false; readonly problem: string };
+
+/**
+ * Unified single-reference validator shared by context `references` and
+ * `web_references` (`image_id`, `search_id`, `sticker`): enforces valid
+ * PNG/JPEG/WebP magic bytes and the 7MB per-image ceiling.
+ */
+export const validateReferenceImageBytes = (
+    data: Buffer,
+    label: string,
+    options?: { readonly unsupportedMessage?: string }
+): ValidatedReferenceImage => {
+    const mimeType = sniffImageMime(data);
+    if (mimeType === null) {
+        return {
+            ok: false,
+            problem: options?.unsupportedMessage ?? `${label}格式不支持（只支持 PNG、JPEG、WebP）`,
+        };
+    }
+    if (data.length > MAX_REFERENCE_IMAGE_BYTES) {
+        return { ok: false, problem: `${label}超过 7MB` };
+    }
+    return { ok: true, image: { data, mimeType } };
+};
+
+export type TotalReferenceBudgetCheck =
+    | { readonly ok: true; readonly totalBytes: number }
+    | { readonly ok: false; readonly totalBytes: number; readonly limitBytes: number; readonly error: string };
+
+export const checkTotalReferenceBytes = (
+    references: readonly ImageReference[],
+    model: ImageModelChoice
+): TotalReferenceBudgetCheck => {
+    const totalBytes = references.reduce((sum, ref) => sum + ref.data.length, 0);
+    const limitBytes = maxTotalReferenceBytesOf(model);
+    if (totalBytes <= limitBytes) {
+        return { ok: true, totalBytes };
+    }
+    const totalMb = (totalBytes / (1024 * 1024)).toFixed(1);
+    const limitMb = Math.round(limitBytes / (1024 * 1024));
+    return {
+        ok: false,
+        totalBytes,
+        limitBytes,
+        error: `参考图总大小 ${totalMb}MB 超过了上限（${limitMb}MB）。请减少参考图数量后再试。`,
+    };
+};
+
+/**
+ * Downscale large (>1.5MB) reference images for GPT multipart uploads before
+ * total-budget check and upload. Always falls back gracefully to the original
+ * buffer if the sidecar is unconfigured, slow, unreachable, or returns a
+ * non-smaller / invalid image.
+ */
+export const optimizeReferencesForModel = async (
+    references: readonly ImageReference[],
+    model: ImageModelChoice,
+    resizeImage: ImageReferenceResizer,
+    signal: AbortSignal
+): Promise<readonly ImageReference[]> => {
+    if (model !== 'gpt' || references.length === 0) return references;
+    const optimized: ImageReference[] = [];
+    for (const [index, reference] of references.entries()) {
+        if (reference.data.length <= GPT_REFERENCE_AUTO_RESIZE_THRESHOLD_BYTES) {
+            optimized.push(reference);
+            continue;
+        }
+        const originalKB = Math.round(reference.data.length / 1024);
+        try {
+            const resized = await resizeImage(reference.data, signal);
+            const resizedMime =
+                resized !== null && resized.data.length > 0 ? sniffImageMime(resized.data) : null;
+            if (resized !== null && resizedMime !== null && resized.data.length < reference.data.length) {
+                const resizedKB = Math.round(resized.data.length / 1024);
+                console.log(
+                    `[generate_image] downscaled gpt ref[${index}]: ${originalKB}KB -> ${resizedKB}KB (${resizedMime})`
+                );
+                optimized.push({ data: resized.data, mimeType: resizedMime });
+                continue;
+            }
+            console.log(
+                `[generate_image] gpt ref[${index}] (${originalKB}KB) kept original (auto-resize skipped or unavailable)`
+            );
+        } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            console.warn(
+                `[generate_image] gpt ref[${index}] (${originalKB}KB) auto-resize error, falling back to original: ${detail}`
+            );
+        }
+        optimized.push(reference);
+    }
+    return optimized;
+};
 
 /** Images of one message as the context shows them (album members included) */
 export type MessageImageLoader = (chatId: number, messageId: number) => Promise<readonly MessageImage[]>;
@@ -99,12 +210,7 @@ const checkImage = (loaded: LoadedContextImage, label: string): CheckedImage => 
     if (loaded.kind === 'cloud') {
         return { ok: false, problem: `${label}存在云端（超过 20MB），没法当参考` };
     }
-
-    const { data } = loaded;
-    const mimeType = sniffImageMime(data);
-    if (mimeType === null) return { ok: false, problem: `${label}格式不支持（只支持 PNG、JPEG、WebP）` };
-    if (data.length > MAX_REFERENCE_IMAGE_BYTES) return { ok: false, problem: `${label}超过 7MB` };
-    return { ok: true, image: { data, mimeType } };
+    return validateReferenceImageBytes(loaded.data, label);
 };
 
 /** The images one reference points at, each checked */

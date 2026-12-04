@@ -4,7 +4,15 @@
 import type { Api } from 'grammy';
 import type { Chat } from 'grammy/types';
 import type { RoundUsage } from '../../ai/usage/usage-types.js';
+import type { ImageGenerationRecordOutcome } from '../../services/reply-metrics-draft.js';
+import type { CapabilityEvent } from '../../shared/capability-event.js';
 import type { ContextIndex } from '../context-index.js';
+
+export type RecordImageGeneration = (
+    model: string,
+    usage: RoundUsage | null,
+    outcome?: ImageGenerationRecordOutcome
+) => void;
 
 export interface ToolRequester {
     /** Null on rows stored before author ids were recorded */
@@ -33,11 +41,13 @@ export interface ReplyToolContext {
     /** Bot API client; sticker tools resolve the pack through it */
     readonly api: Api;
     /**
-     * One successful generate_image call: the image model id and its round
-     * usage (null for call-billed models, which report none). The reply's
-     * metrics draft collects these; absent = nothing prices the generation.
+     * One generate_image call outcome: the image model id and its round usage
+     * (null for call-billed models or failures), plus optional failure outcome.
+     * The reply's metrics draft collects these; absent = nothing prices/tracks.
      */
-    readonly recordImageGeneration?: (model: string, usage: RoundUsage | null) => void;
+    readonly recordImageGeneration?: RecordImageGeneration;
+    /** Forwards capability fallback events observed inside tool sub-requests */
+    readonly onCapabilityEvent?: (event: CapabilityEvent) => void;
 }
 
 /** The stored row of the trigger message, as far as tools care */
@@ -55,7 +65,8 @@ export const buildReplyToolContext = (input: {
     readonly conversationRootIds?: readonly number[];
     readonly signal: AbortSignal;
     readonly api: Api;
-    readonly recordImageGeneration?: (model: string, usage: RoundUsage | null) => void;
+    readonly recordImageGeneration?: RecordImageGeneration;
+    readonly onCapabilityEvent?: (event: CapabilityEvent) => void;
 }): ReplyToolContext => ({
     chatId: input.chat.id,
     chatTitle: input.chat.type === 'private' ? undefined : input.chat.title,
@@ -71,4 +82,7 @@ export const buildReplyToolContext = (input: {
     ...(input.recordImageGeneration === undefined
         ? {}
         : { recordImageGeneration: input.recordImageGeneration }),
+    ...(input.onCapabilityEvent === undefined
+        ? {}
+        : { onCapabilityEvent: input.onCapabilityEvent }),
 });

@@ -6,7 +6,11 @@
  * the one it picks with send_image. See docs/2026-1104-1820.
  */
 import { match } from 'ts-pattern';
-import { IMAGE_GENERATION_TIMEOUT_MS } from '../../ai/image-generation/generate-image.js';
+import {
+    DEFAULT_IMAGE_MODEL_CHOICE,
+    imageGenerationTimeoutOf,
+    type ImageModelChoice,
+} from '../../ai/image-generation/generate-image.js';
 import type { ImageGenerationFailure } from '../../ai/image-generation/image-generation-failure.js';
 import type { ToolCallTrace, ToolResult } from '../../ai/tools/tool-types.js';
 import type { GroundingCitation, GroundingData } from '../../ai/types.js';
@@ -34,16 +38,22 @@ const excerpt = (text: string, maxChars: number): string => Array.from(text).sli
 const withModelText = (summary: string, text: string): string =>
     text ? `${summary}模型回复：${excerpt(text, MODEL_TEXT_MAX_CHARS)}` : summary;
 
-export const describeImageGenerationFailure = (failure: ImageGenerationFailure): string =>
-    match(failure)
+export const describeImageGenerationFailure = (
+    failure: ImageGenerationFailure,
+    model: ImageModelChoice = DEFAULT_IMAGE_MODEL_CHOICE,
+    timeoutMs?: number
+): string => {
+    const timeoutSeconds = Math.round((timeoutMs ?? imageGenerationTimeoutOf(model)) / 1000);
+    const providerLabel = model === 'gpt' ? 'GPT' : 'Gemini';
+    return match(failure)
         .with({ kind: 'busy' }, () => '生图服务繁忙（429），可以稍后重试或换个说法。')
         .with(
             { kind: 'timeout' },
-            () => `生图超时（超过 ${Math.round(IMAGE_GENERATION_TIMEOUT_MS / 1000)} 秒没有出图），可以稍后重试。`
+            () => `生图超时（超过 ${timeoutSeconds} 秒没有出图），可以稍后重试。`
         )
         .with({ kind: 'stopped' }, () => '这条回复已被停止，图片没有生成。')
         .with({ kind: 'blocked' }, ({ reason, text }) =>
-            withModelText(`生图请求被 Gemini 的安全过滤拦下了（${reason}），没有出图。`, text)
+            withModelText(`生图请求被 ${providerLabel} 的安全过滤拦下了（${reason}），没有出图。`, text)
         )
         .with({ kind: 'no-image' }, ({ reason, text }) =>
             withModelText(`生图模型没有出图（${reason ?? '返回为空'}）。`, text)
@@ -51,8 +61,10 @@ export const describeImageGenerationFailure = (failure: ImageGenerationFailure):
         .with({ kind: 'text-only' }, ({ text }) =>
             `生图模型只回了文字、没有出图，它的原话：${excerpt(text, MODEL_TEXT_MAX_CHARS)}`
         )
+        .with({ kind: 'transient' }, ({ message }) => `生图失败：${message}`)
         .with({ kind: 'error' }, ({ message }) => `生图失败：${message}`)
         .exhaustive();
+};
 
 export const imageToolError = (content: string, trace?: ToolCallTrace): ToolResult => ({
     content,
@@ -87,6 +99,7 @@ export const describeImageGenerationFailureTrace = (failure: ImageGenerationFail
         .with({ kind: 'blocked' }, () => '被安全过滤拦下')
         .with({ kind: 'no-image' }, () => '没有出图')
         .with({ kind: 'text-only' }, () => '只回文字没出图')
+        .with({ kind: 'transient' }, () => '上游异常')
         .with({ kind: 'error' }, () => '生图出错')
         .exhaustive();
 

@@ -23,6 +23,7 @@ import { getMessage } from '../../db/index.js';
 import type { BotMessageSession } from '../../services/bot-message-service.js';
 import { startRetry } from '../../services/index.js';
 import {
+    addCapabilityEvent,
     recordContextSize,
     recordImageGeneration,
     recordResumedRounds,
@@ -110,9 +111,10 @@ const continueFromCheckpoint = async (
             conversationRootIds: entry.context.conversationRootIds,
             signal,
             api: ctx.api,
-            // A picture drawn after the resume is billed to this new attempt
-            recordImageGeneration: (imageModel, usage) =>
-                recordImageGeneration(session.metrics, imageModel, usage),
+            // A picture drawn (or failed) after the resume is tracked on this new attempt
+            recordImageGeneration: (imageModel, usage, outcome) =>
+                recordImageGeneration(session.metrics, imageModel, usage, outcome),
+            onCapabilityEvent: (event) => addCapabilityEvent(session.metrics, event),
         }),
         plan.settings.toolOverrides,
         entry.toolState,

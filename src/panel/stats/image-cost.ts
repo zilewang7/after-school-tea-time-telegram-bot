@@ -62,6 +62,7 @@ export const buildImageCostGroups = (rows: readonly ReplyMetricRecord[]): ImageC
     let imageGenerations = 0;
     for (const row of rows) {
         for (const usage of row.imageGenerationUsage) {
+            if (usage.generations <= 0) continue;
             const entry = imageGenerationEntryCost(row, usage);
             imageGenerations += entry.generations;
             if (entry.costUsd !== null) costs.push(entry.costUsd);

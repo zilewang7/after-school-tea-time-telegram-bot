@@ -3,6 +3,7 @@
  * Converts Telegram .tgs animated stickers to .webm so multimodal models can
  * process them. Returns null on any failure (caller falls back to thumbnail).
  */
+import { sniffImageMime } from '../ai/image-generation/image-mime.js';
 
 const TGS_CONVERTER_URL = process.env.TGS_CONVERTER_URL;
 const CONVERT_TIMEOUT_MS = 30000;
@@ -788,6 +789,93 @@ export const extractVideoFrames = async (
     } catch (error) {
         console.error('[tgs-client] frames request error:', error instanceof Error ? error.message : error);
         return { ok: false, reason: 'failed' };
+    } finally {
+        request.dispose();
+    }
+};
+
+// ---------------------------------------------------------------------------
+// Reference image auto-resize for large GPT uploads (stage 1.4 decision 3B)
+// ---------------------------------------------------------------------------
+
+export const RESIZE_IMAGE_TIMEOUT_MS = 10_000;
+export const RESIZE_IMAGE_DEFAULT_MAX_SIDE = 1536;
+export const RESIZE_IMAGE_DEFAULT_QUALITY = 88;
+const RESIZE_IMAGE_MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+export interface ResizeImageForUploadOptions {
+    readonly maxSide?: number;
+    readonly quality?: number;
+    readonly timeoutMs?: number;
+    readonly signal?: AbortSignal;
+    /** Test override; defaults to process.env.TGS_CONVERTER_URL snapshotted at import */
+    readonly converterUrl?: string | null;
+}
+
+export interface ResizedImageForUpload {
+    readonly data: Buffer;
+    readonly mimeType: 'image/jpeg';
+}
+
+/**
+ * Downscale and re-encode a large image via tgs-converter `POST /resize-image`.
+ * Strictly validates JPEG magic bytes and ensures the result is smaller than
+ * the input; returns null on unconfigured sidecar, timeout, non-2xx, or any
+ * failure so the caller falls back cleanly to the original image.
+ */
+export const resizeImageForUpload = async (
+    data: Buffer,
+    options: ResizeImageForUploadOptions = {}
+): Promise<ResizedImageForUpload | null> => {
+    const baseUrl = options.converterUrl === undefined ? TGS_CONVERTER_URL : options.converterUrl;
+    if (!baseUrl || data.length === 0) return null;
+
+    const maxSide = options.maxSide ?? RESIZE_IMAGE_DEFAULT_MAX_SIDE;
+    const quality = options.quality ?? RESIZE_IMAGE_DEFAULT_QUALITY;
+    const timeoutMs = options.timeoutMs ?? RESIZE_IMAGE_TIMEOUT_MS;
+    const query = new URLSearchParams({
+        maxSide: String(maxSide),
+        quality: String(quality),
+    });
+
+    const request = createTimedController(timeoutMs, options.signal);
+    try {
+        const res = await fetch(`${baseUrl}/resize-image?${query.toString()}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: data,
+            signal: request.signal,
+        });
+        if (!res.ok) {
+            console.warn(`[tgs-client] resize-image failed: HTTP ${res.status}`);
+            return null;
+        }
+        const contentLength = Number(res.headers.get('content-length'));
+        if (Number.isFinite(contentLength) && contentLength > RESIZE_IMAGE_MAX_RESPONSE_BYTES) {
+            console.warn(`[tgs-client] resize-image response exceeds ${RESIZE_IMAGE_MAX_RESPONSE_BYTES} bytes`);
+            return null;
+        }
+        const arrayBuffer = await res.arrayBuffer();
+        if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > RESIZE_IMAGE_MAX_RESPONSE_BYTES) {
+            console.warn('[tgs-client] resize-image returned an empty or oversized body');
+            return null;
+        }
+        const resized = Buffer.from(arrayBuffer);
+        if (sniffImageMime(resized) !== 'image/jpeg') {
+            console.warn('[tgs-client] resize-image returned non-JPEG magic bytes');
+            return null;
+        }
+        if (resized.length >= data.length) {
+            console.log(
+                `[tgs-client] resize-image output (${resized.length}B) not smaller than input (${data.length}B), keeping original`
+            );
+            return null;
+        }
+        return { data: resized, mimeType: 'image/jpeg' };
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(`[tgs-client] resize-image request error: ${message}`);
+        return null;
     } finally {
         request.dispose();
     }

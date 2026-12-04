@@ -123,19 +123,49 @@ const addReported = (total: number | null, next: number | null): number | null =
     return (total ?? 0) + next;
 };
 
+export interface ImageGenerationRecordOutcome {
+    /** Present on failed upstream attempts; recorded without incrementing generations */
+    readonly failureKind?: string;
+}
+
 /**
- * One successful generate_image call. A reply may draw with more than one model
- * (banana and gpt), so the attempt keeps one entry per model; token usage is
- * added only for the generations that reported it. `usage` is null for a
- * call-billed model — the relay bills the call, so the count alone is priced.
+ * One generate_image call outcome. Successful calls increment `generations` and
+ * add token usage; failed calls (with `outcome.failureKind`) increment
+ * `failures` and `failureKinds[kind]` without counting as successful
+ * generations or affecting billing.
  */
 export const recordImageGeneration = (
     draft: ReplyMetricsDraft,
     model: string,
-    usage: RoundUsage | null
+    usage: RoundUsage | null,
+    outcome?: ImageGenerationRecordOutcome
 ): void => {
     const index = draft.imageGenerations.findIndex((entry) => entry.model === model);
     const existing = index === -1 ? undefined : draft.imageGenerations[index];
+    const failureKind = outcome?.failureKind;
+    if (failureKind !== undefined) {
+        const nextFailureKinds: Record<string, number> = {
+            ...existing?.failureKinds,
+            [failureKind]: (existing?.failureKinds?.[failureKind] ?? 0) + 1,
+        };
+        const next: ImageGenerationUsage = {
+            model,
+            generations: existing?.generations ?? 0,
+            generationsWithUsage: existing?.generationsWithUsage ?? 0,
+            promptTokens: existing?.promptTokens ?? null,
+            cachedTokens: existing?.cachedTokens ?? null,
+            cacheWriteTokens: existing?.cacheWriteTokens ?? null,
+            outputTokens: existing?.outputTokens ?? null,
+            thoughtsTokens: existing?.thoughtsTokens ?? null,
+            imageOutputTokens: existing?.imageOutputTokens ?? null,
+            failures: (existing?.failures ?? 0) + 1,
+            failureKinds: nextFailureKinds,
+        };
+        if (index === -1) draft.imageGenerations.push(next);
+        else draft.imageGenerations.splice(index, 1, next);
+        return;
+    }
+
     const next: ImageGenerationUsage = {
         model,
         generations: (existing?.generations ?? 0) + 1,
@@ -146,6 +176,8 @@ export const recordImageGeneration = (
         outputTokens: addReported(existing?.outputTokens ?? null, usage?.outputTokens ?? null),
         thoughtsTokens: addReported(existing?.thoughtsTokens ?? null, usage?.thoughtsTokens ?? null),
         imageOutputTokens: addReported(existing?.imageOutputTokens ?? null, usage?.imageOutputTokens ?? null),
+        ...(existing?.failures !== undefined ? { failures: existing.failures } : {}),
+        ...(existing?.failureKinds !== undefined ? { failureKinds: existing.failureKinds } : {}),
     };
     if (index === -1) draft.imageGenerations.push(next);
     else draft.imageGenerations.splice(index, 1, next);

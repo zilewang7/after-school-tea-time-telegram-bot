@@ -281,6 +281,7 @@ const toolFor = (
                 fetchImage: noNetworkFetch,
             },
             ...(options.sticker ? { sticker: options.sticker } : {}),
+            generationOptions: { retryDelayMs: 0 },
         }
     );
 
@@ -1121,7 +1122,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             let attempts = 0;
             const flaky = stubImageModel(() => {
                 attempts += 1;
-                return attempts === 1 ? Object.assign(new Error('got status: 429 Too Many Requests'), { status: 429 }) : imageAnswer(PNG_BYTES);
+                // Fail both attempt 1 and the single automatic retry of call 1, then succeed on call 2
+                return attempts <= 2 ? Object.assign(new Error('got status: 429 Too Many Requests'), { status: 429 }) : imageAnswer(PNG_BYTES);
             });
             const tool = toolFor(NO_CONTEXT, flaky);
             const busy = await runTool(tool, { prompt: '猫' });

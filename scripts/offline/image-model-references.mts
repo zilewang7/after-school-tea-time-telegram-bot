@@ -31,6 +31,13 @@ interface StubRequest {
 }
 
 const stubRequests: StubRequest[] = [];
+let nextResponses: Array<{
+    readonly status: number;
+    readonly contentType: string;
+    readonly body: Buffer | string;
+    readonly delayMs?: number;
+}> = [];
+
 const stub = await startStubServer();
 stub.handle((request, response) => {
     const parts: Buffer[] = [];
@@ -42,6 +49,21 @@ stub.handle((request, response) => {
             contentType: request.headers['content-type'] ?? '',
             body: Buffer.concat(parts),
         });
+        const scripted = nextResponses.shift();
+        if (scripted !== undefined) {
+            const reply = (): void => {
+                if (response.destroyed || response.writableEnded) return;
+                response.writeHead(scripted.status, { 'Content-Type': scripted.contentType });
+                response.end(scripted.body);
+            };
+            if (scripted.delayMs !== undefined && scripted.delayMs > 0) {
+                const timer = setTimeout(reply, scripted.delayMs);
+                request.once('close', () => clearTimeout(timer));
+            } else {
+                reply();
+            }
+            return;
+        }
         // Both images paths answer the same: an image model's reply is its picture
         if (path === '/v1/images/generations' || path === '/v1/images/edits') {
             response.writeHead(200, { 'Content-Type': 'application/json' });
@@ -223,6 +245,74 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 wronglyFiltered[0]?.content.every((part) => part.type === 'text') === true,
                 'on the image model that filter would strip every reference — which is why sendMessage skips it there'
             );
+        },
+    },
+    {
+        name: 'OpenAIPlatform passes maxRetries and timeout through to generateOpenAIImage',
+        body: async () => {
+            stubRequests.length = 0;
+            nextResponses = [
+                {
+                    status: 500,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ error: { message: 'upstream boom' } }),
+                },
+            ];
+            let failedWith: unknown = null;
+            await capture(async () => {
+                try {
+                    const stream = await sendMessage(
+                        [{ role: 'user', content: [{ type: 'text', text: '画一只猫' }] }],
+                        {
+                            model: OPENAI_IMAGE_MODEL,
+                            maxRetries: 1,
+                            timeout: 180_000,
+                            signal: AbortSignal.timeout(10_000),
+                        }
+                    );
+                    for await (const chunk of stream) void chunk;
+                } catch (error) {
+                    failedWith = error;
+                }
+            });
+            expect(failedWith !== null, '500 error propagates when maxRetries=1');
+            expect(
+                stubRequests.length === 1,
+                `maxRetries=1 passed through so platform did not retry internally (got ${stubRequests.length} requests)`
+            );
+
+            // Short timeout passes through and aborts hanging image request
+            stubRequests.length = 0;
+            nextResponses = [
+                {
+                    status: 200,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ created: 0, data: [{ b64_json: PNG_BASE64 }] }),
+                    delayMs: 2_000,
+                },
+            ];
+            let timedOutError: unknown = null;
+            await capture(async () => {
+                try {
+                    const stream = await sendMessage(
+                        [{ role: 'user', content: [{ type: 'text', text: '画一只猫' }] }],
+                        {
+                            model: OPENAI_IMAGE_MODEL,
+                            maxRetries: 1,
+                            timeout: 80,
+                            signal: AbortSignal.timeout(10_000),
+                        }
+                    );
+                    for await (const chunk of stream) void chunk;
+                } catch (error) {
+                    timedOutError = error;
+                }
+            });
+            expect(
+                timedOutError instanceof Error && timedOutError.message === 'Timeout',
+                `timeout config passes through to sendWithRetry (got ${timedOutError instanceof Error ? timedOutError.message : String(timedOutError)})`
+            );
+            nextResponses = [];
         },
     },
 ];

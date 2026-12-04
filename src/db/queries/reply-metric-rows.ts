@@ -45,6 +45,10 @@ export interface ImageGenerationUsage {
     readonly outputTokens: number | null;
     readonly thoughtsTokens: number | null;
     readonly imageOutputTokens: number | null;
+    /** Failed generate_image calls for this model (not counted in generations) */
+    readonly failures?: number;
+    /** Counts of failed calls keyed by normalized failure kind */
+    readonly failureKinds?: Readonly<Record<string, number>>;
 }
 
 /** Everything one row stores; `toolUsage` is empty when no tool ran */
@@ -146,10 +150,29 @@ const errorKindOf = (value: unknown): ErrorKind | null => ERROR_KINDS.find((kind
 const requestedTierOf = (value: unknown): RequestedTier | null =>
     REQUESTED_TIERS.find((tier) => tier === value) ?? null;
 
+const parseFailureKinds = (value: unknown): Readonly<Record<string, number>> | undefined => {
+    if (!isJsonObject(value)) return undefined;
+    const result: Record<string, number> = {};
+    let hasEntry = false;
+    for (const [kind, rawCount] of Object.entries(value)) {
+        if (kind.length === 0) continue;
+        const count = integerOrNull(rawCount);
+        if (count !== null && count > 0) {
+            result[kind] = count;
+            hasEntry = true;
+        }
+    }
+    return hasEntry ? result : undefined;
+};
+
 const imageGenerationEntryOf = (value: unknown): ImageGenerationUsage | null => {
     if (!isJsonObject(value) || typeof value.model !== 'string') return null;
     const generations = integerOrNull(value.generations);
-    if (generations === null || generations <= 0) return null;
+    const failures = integerOrNull(value.failures);
+    if (generations === null || generations < 0) return null;
+    if (failures !== null && failures < 0) return null;
+    if (generations === 0 && (failures === null || failures <= 0)) return null;
+    const failureKinds = parseFailureKinds(value.failureKinds);
     return {
         model: value.model,
         generations,
@@ -160,6 +183,8 @@ const imageGenerationEntryOf = (value: unknown): ImageGenerationUsage | null => 
         outputTokens: integerOrNull(value.outputTokens),
         thoughtsTokens: integerOrNull(value.thoughtsTokens),
         imageOutputTokens: integerOrNull(value.imageOutputTokens),
+        ...(failures !== null && failures > 0 ? { failures } : {}),
+        ...(failureKinds !== undefined ? { failureKinds } : {}),
     };
 };
 

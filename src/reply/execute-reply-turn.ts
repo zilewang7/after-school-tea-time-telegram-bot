@@ -37,6 +37,7 @@ import {
 } from '../services/jailbreak-session-service.js';
 import { resolveReplyAddendum } from '../services/prompt-templates-service.js';
 import {
+    addCapabilityEvent,
     markRequestStarted,
     recordContextSize,
     recordImageGeneration,
@@ -223,9 +224,10 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
             conversationRootIds: built.conversationRootIds,
             signal,
             api: ctx.api,
-            // A picture drawn inside this reply is billed to this attempt
-            recordImageGeneration: (imageModel, usage) =>
-                recordImageGeneration(chatContext.session.metrics, imageModel, usage),
+            // A picture drawn (or failed) inside this reply is tracked on this attempt
+            recordImageGeneration: (imageModel, usage, outcome) =>
+                recordImageGeneration(chatContext.session.metrics, imageModel, usage, outcome),
+            onCapabilityEvent: (event) => addCapabilityEvent(chatContext.session.metrics, event),
         }),
         settings.toolOverrides,
         undefined,

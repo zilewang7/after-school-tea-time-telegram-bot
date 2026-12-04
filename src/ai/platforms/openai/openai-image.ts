@@ -25,6 +25,12 @@ interface ReferenceUpload {
     readonly type: SniffedImageMime;
 }
 
+/** Defaults kept for /picgpt when caller does not specify timeout or maxRetries */
+export const DEFAULT_OPENAI_IMAGE_TIMEOUT_MS = 120_000;
+export const DEFAULT_OPENAI_IMAGE_MAX_RETRIES = 10;
+export const OPENAI_IMAGE_DOWNLOAD_TIMEOUT_MS = 30_000;
+export const OPENAI_MAX_RESULT_IMAGE_BYTES = 20 * 1024 * 1024;
+
 const REFERENCE_MIME_TYPES: readonly SniffedImageMime[] = ['image/png', 'image/jpeg', 'image/webp'];
 
 const REFERENCE_UPLOADS: Readonly<Record<SniffedImageMime, ReferenceUpload>> = {
@@ -44,25 +50,102 @@ const referenceUploadOf = (reference: ReferenceImage): ReferenceUpload => {
     return REFERENCE_UPLOADS[mimeType];
 };
 
+const readBoundedResponseBuffer = async (resp: Response, maxBytes: number): Promise<Buffer> => {
+    const declared = Number(resp.headers.get('content-length') ?? '0');
+    if (Number.isFinite(declared) && declared > maxBytes) {
+        throw new Error(`Image download exceeds ${maxBytes} bytes limit`);
+    }
+    if (resp.body === null) {
+        const buf = Buffer.from(await resp.arrayBuffer());
+        if (buf.length > maxBytes) {
+            throw new Error(`Image download exceeds ${maxBytes} bytes limit`);
+        }
+        return buf;
+    }
+    const reader = resp.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            total += value.byteLength;
+            if (total > maxBytes) {
+                await reader.cancel().catch(() => undefined);
+                throw new Error(`Image download exceeds ${maxBytes} bytes limit`);
+            }
+            chunks.push(value);
+        }
+    } finally {
+        reader.releaseLock();
+    }
+    return Buffer.concat(chunks, total);
+};
+
+interface ExtractedImage {
+    readonly data: Buffer;
+    readonly mimeType: SniffedImageMime;
+}
+
 const extractImageBuffer = async (
-    response: { data?: Array<{ url?: string | null; b64_json?: string | null }> }
-): Promise<Buffer> => {
+    response: { data?: Array<{ url?: string | null; b64_json?: string | null }> },
+    signal: AbortSignal,
+    downloadTimeoutMs: number
+): Promise<ExtractedImage> => {
     const item = response.data?.[0];
     if (!item) throw new Error('No image generated');
 
     if (item.url) {
         console.log('[openai] Downloading image from URL');
-        const resp = await fetch(item.url);
-        if (!resp.ok) throw new Error(`Failed to download image: ${resp.status}`);
-        const buf = Buffer.from(await resp.arrayBuffer());
-        console.log('[openai] Image buffer:', { size: buf.length, magicHex: buf.subarray(0, 8).toString('hex') });
-        return buf;
+        const downloadController = new AbortController();
+        const downloadTimer = setTimeout(() => {
+            downloadController.abort(new Error('Image download timed out'));
+        }, downloadTimeoutMs);
+        const downloadDeadline = downloadController.signal;
+        const downloadSignal = AbortSignal.any([signal, downloadDeadline]);
+        let resp: Response;
+        let buf: Buffer;
+        try {
+            resp = await fetch(item.url, { signal: downloadSignal });
+            if (!resp.ok) {
+                throw Object.assign(new Error(`Failed to download image: HTTP ${resp.status}`), {
+                    status: resp.status,
+                });
+            }
+            buf = await readBoundedResponseBuffer(resp, OPENAI_MAX_RESULT_IMAGE_BYTES);
+        } catch (error) {
+            if (downloadDeadline.aborted && !signal.aborted) {
+                throw Object.assign(new Error('Image download timed out'), { name: 'TimeoutError' });
+            }
+            throw error;
+        } finally {
+            clearTimeout(downloadTimer);
+        }
+        if (buf.length === 0) throw new Error('Downloaded image is empty');
+        const mimeType = sniffImageMime(buf);
+        if (mimeType === null) throw new Error('Downloaded image is not a valid PNG/JPEG/WebP');
+        console.log('[openai] Image buffer:', {
+            size: buf.length,
+            mimeType,
+            magicHex: buf.subarray(0, 8).toString('hex'),
+        });
+        return { data: buf, mimeType };
     }
 
     if (item.b64_json) {
         const buf = Buffer.from(item.b64_json, 'base64');
-        console.log('[openai] Image buffer (b64):', { size: buf.length, magicHex: buf.subarray(0, 8).toString('hex') });
-        return buf;
+        if (buf.length === 0) throw new Error('Decoded image is empty');
+        if (buf.length > OPENAI_MAX_RESULT_IMAGE_BYTES) {
+            throw new Error(`Decoded image exceeds ${OPENAI_MAX_RESULT_IMAGE_BYTES} bytes limit`);
+        }
+        const mimeType = sniffImageMime(buf);
+        if (mimeType === null) throw new Error('Decoded image is not a valid PNG/JPEG/WebP');
+        console.log('[openai] Image buffer (b64):', {
+            size: buf.length,
+            mimeType,
+            magicHex: buf.subarray(0, 8).toString('hex'),
+        });
+        return { data: buf, mimeType };
     }
 
     throw new Error('No image URL or data in response');
@@ -73,6 +156,12 @@ export interface OpenAIImageGenerateOptions {
     readonly model: string;
     readonly messages: readonly UnifiedMessage[];
     readonly signal?: AbortSignal;
+    /** Defaults to DEFAULT_OPENAI_IMAGE_TIMEOUT_MS (120s) for /picgpt compatibility */
+    readonly timeout?: number;
+    /** Defaults to DEFAULT_OPENAI_IMAGE_MAX_RETRIES (10) for /picgpt compatibility */
+    readonly maxRetries?: number;
+    /** Override for result URL download timeout (defaults to 30s) */
+    readonly downloadTimeoutMs?: number;
     readonly usageSink?: UsageSink;
     readonly sendWithRetry: <T>(operation: (signal: AbortSignal) => Promise<T>, options: SendOptions) => Promise<T>;
 }
@@ -80,7 +169,17 @@ export interface OpenAIImageGenerateOptions {
 export async function* generateOpenAIImage(
     options: OpenAIImageGenerateOptions
 ): AsyncGenerator<StreamChunk, void, undefined> {
-    const { client, model, messages, signal, usageSink, sendWithRetry } = options;
+    const {
+        client,
+        model,
+        messages,
+        signal,
+        timeout = DEFAULT_OPENAI_IMAGE_TIMEOUT_MS,
+        maxRetries = DEFAULT_OPENAI_IMAGE_MAX_RETRIES,
+        downloadTimeoutMs = OPENAI_IMAGE_DOWNLOAD_TIMEOUT_MS,
+        usageSink,
+        sendWithRetry,
+    } = options;
 
     console.log('[openai] Generating image with model:', model);
 
@@ -115,43 +214,48 @@ export async function* generateOpenAIImage(
     const imageFiles = uploads.map((upload) => upload.file);
 
     const generateFn = async (attemptSignal: AbortSignal) => {
-        if (uploads.length > 0) {
-            console.log(
-                `[openai] Tool: images.edit with ${uploads.length} reference image(s):`,
-                uploads.map((upload, index) => `[${index}] ${upload.file.name} ${upload.type} ${Math.round(upload.file.size / 1024)}KB`)
-            );
-            return client.images.edit(
-                {
-                    model,
-                    image: imageFiles,
-                    prompt,
-                    n: 1,
-                    size: 'auto',
-                },
-                attemptRequestOptions(attemptSignal)
-            );
-        }
-        console.log('[openai] Tool: images.generate');
-        return client.images.generate(
-            {
-                model,
-                prompt,
-                n: 1,
-                size: 'auto',
-            },
-            attemptRequestOptions(attemptSignal)
-        );
+        const response = uploads.length > 0
+            ? (
+                  console.log(
+                      `[openai] Tool: images.edit with ${uploads.length} reference image(s):`,
+                      uploads.map((upload, index) => `[${index}] ${upload.file.name} ${upload.type} ${Math.round(upload.file.size / 1024)}KB`)
+                  ),
+                  await client.images.edit(
+                      {
+                          model,
+                          image: imageFiles,
+                          prompt,
+                          n: 1,
+                          size: 'auto',
+                      },
+                      attemptRequestOptions(attemptSignal)
+                  )
+              )
+            : (
+                  console.log('[openai] Tool: images.generate'),
+                  await client.images.generate(
+                      {
+                          model,
+                          prompt,
+                          n: 1,
+                          size: 'auto',
+                      },
+                      attemptRequestOptions(attemptSignal)
+                  )
+              );
+        // Keep URL download and byte/magic validation inside the single-attempt boundary
+        const extracted = await extractImageBuffer(response, attemptSignal, downloadTimeoutMs);
+        return { response, extracted };
     };
 
-    const response = await sendWithRetry(generateFn, {
-        timeout: 120000,
-        maxRetries: 10,
+    const { response, extracted } = await sendWithRetry(generateFn, {
+        timeout,
+        maxRetries,
         signal,
     });
     const responseRecord: unknown = response;
     usageSink?.addRound(normalizeImagesUsage(isJsonObject(responseRecord) ? responseRecord.usage : undefined));
 
-    const imgBuffer = await extractImageBuffer(response);
-    yield { type: 'image', imageData: imgBuffer };
+    yield { type: 'image', imageData: extracted.data, imageMimeType: extracted.mimeType };
     yield { type: 'done' };
 }

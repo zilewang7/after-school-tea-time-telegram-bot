@@ -123,10 +123,13 @@ export const createReplyTools = (
                       ...(availability.sticker
                           ? { sticker: { setName: config.stickerSetName, api: context.api } }
                           : {}),
-                      // Drawn pictures are priced into this attempt's metrics row
+                      // Drawn pictures and failures are recorded on this attempt's metrics row
                       ...(context.recordImageGeneration === undefined
                           ? {}
                           : { recordImageGeneration: context.recordImageGeneration }),
+                      ...(context.onCapabilityEvent === undefined
+                          ? {}
+                          : { onCapabilityEvent: context.onCapabilityEvent }),
                   }),
               ]
             : []),

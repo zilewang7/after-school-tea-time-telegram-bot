@@ -31,13 +31,24 @@ import { drainImageStream, type GeneratedImage } from './drain-image-stream.js';
 import {
     classifyGenerationError,
     classifyMissingImage,
+    isRetryableImageFailure,
     type AbortCauses,
     type ImageGenerationFailure,
 } from './image-generation-failure.js';
-import { sniffImageMime } from './image-mime.js';
+import { sniffImageMime, type SniffedImageMime } from './image-mime.js';
 
-/** Wall-clock budget of one image request, stream included */
+/** Wall-clock budget of one nano-banana image request, stream included */
 export const IMAGE_GENERATION_TIMEOUT_MS = 120_000;
+/** Wall-clock budget of one GPT image request (edit + ref upload p90 ~82s) */
+export const GPT_IMAGE_GENERATION_TIMEOUT_MS = 180_000;
+
+/** Minimum remaining deadline budget needed before spending a single self-healing retry */
+export const BANANA_MIN_RETRY_BUDGET_MS = 35_000;
+export const GPT_MIN_RETRY_BUDGET_MS = 75_000;
+
+const RETRY_BACKOFF_MIN_MS = 1_500;
+const RETRY_BACKOFF_MAX_MS = 3_000;
+const MAX_GENERATION_ATTEMPTS = 2;
 
 /** Stands in for the image model's default system instruction on these requests */
 const IMAGE_INSTRUCTION = 'Generate the image the user describes. Always respond with an image.';
@@ -57,6 +68,12 @@ export type ImageModelChoice = (typeof IMAGE_MODEL_CHOICES)[number];
 
 /** Nano-banana draws unless the call says otherwise */
 export const DEFAULT_IMAGE_MODEL_CHOICE: ImageModelChoice = 'banana';
+
+export const imageGenerationTimeoutOf = (choice: ImageModelChoice): number =>
+    choice === 'gpt' ? GPT_IMAGE_GENERATION_TIMEOUT_MS : IMAGE_GENERATION_TIMEOUT_MS;
+
+export const minRetryBudgetOf = (choice: ImageModelChoice): number =>
+    choice === 'gpt' ? GPT_MIN_RETRY_BUDGET_MS : BANANA_MIN_RETRY_BUDGET_MS;
 
 export interface ImageGenerationRequest {
     readonly prompt: string;
@@ -78,23 +95,42 @@ export interface ImageGenerationOptions {
     readonly sendMessage: SendImageRequest;
     /** Aborts when the reply is stopped */
     readonly signal: AbortSignal;
-    /** Defaults to IMAGE_GENERATION_TIMEOUT_MS */
+    /** Defaults to imageGenerationTimeoutOf(choice) */
     readonly timeoutMs?: number;
     /**
      * Rides the platform config so the image model's round usage reaches the
      * reply metrics; absent = nobody prices this generation.
      */
     readonly usageSink?: UsageSink;
+    /** Test override for retry backoff delay in ms (defaults to 1.5s-3s + jitter) */
+    readonly retryDelayMs?: number;
+    /** Test override for minimum remaining budget required to retry */
+    readonly minRetryBudgetMs?: number;
+    /** Test override for wall-clock ms */
+    readonly now?: () => number;
+    /** Test override for jitter RNG in [0, 1) */
+    readonly random?: () => number;
+}
+
+export interface ValidatedGeneratedImage extends GeneratedImage {
+    readonly mimeType: SniffedImageMime;
 }
 
 export type ImageGenerationOutcome =
     | {
           readonly ok: true;
-          readonly image: GeneratedImage;
+          readonly image: ValidatedGeneratedImage;
           /** Image-search grounding of this generation, when the model reported it */
           readonly grounding: GroundingData | null;
+          readonly attempt: number;
+          readonly timeoutMs: number;
       }
-    | { readonly ok: false; readonly failure: ImageGenerationFailure };
+    | {
+          readonly ok: false;
+          readonly failure: ImageGenerationFailure;
+          readonly attempt: number;
+          readonly timeoutMs: number;
+      };
 
 const buildRequestMessages = (request: ImageGenerationRequest): UnifiedMessage[] => {
     const referenceParts = request.references.map(
@@ -121,7 +157,8 @@ const imageOutputFor = (request: ImageGenerationRequest): ImageOutputOptions => 
 /**
  * The platform config of the chosen model. Only Gemini reads the output knobs;
  * the OpenAI platform answers an image model through images.generate/edit and
- * keeps the ratio and grounding to itself.
+ * keeps the ratio and grounding to itself. Both take maxRetries: 1 so this
+ * orchestrator owns the single bounded retry.
  */
 const requestConfig = (
     choice: ImageModelChoice,
@@ -134,7 +171,6 @@ const requestConfig = (
         ? {
               model: OPENAI_IMAGE_MODEL,
               signal,
-              // Its image path retries inside the platform; nothing to add here
               maxRetries: 1,
               timeout: timeoutMs,
               ...(usageSink === undefined ? {} : { usageSink }),
@@ -149,36 +185,127 @@ const requestConfig = (
               ...(usageSink === undefined ? {} : { usageSink }),
           };
 
+const sleepAbortable = (ms: number, signal: AbortSignal): Promise<boolean> =>
+    new Promise((resolve) => {
+        if (signal.aborted) {
+            resolve(false);
+            return;
+        }
+        if (ms <= 0) {
+            resolve(true);
+            return;
+        }
+        const onAbort = (): void => {
+            clearTimeout(timer);
+            resolve(false);
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort);
+            resolve(true);
+        }, ms);
+        signal.addEventListener('abort', onAbort, { once: true });
+    });
+
+const retryBackoffMsOf = (options: ImageGenerationOptions): number => {
+    if (options.retryDelayMs !== undefined) return Math.max(0, options.retryDelayMs);
+    const random = options.random ?? Math.random;
+    return Math.round(RETRY_BACKOFF_MIN_MS + random() * (RETRY_BACKOFF_MAX_MS - RETRY_BACKOFF_MIN_MS));
+};
+
 export const generateImage = async (
     request: ImageGenerationRequest,
     options: ImageGenerationOptions
 ): Promise<ImageGenerationOutcome> => {
-    const timeoutMs = options.timeoutMs ?? IMAGE_GENERATION_TIMEOUT_MS;
-    const deadline = AbortSignal.timeout(timeoutMs);
-    const abortCauses = (): AbortCauses => ({ stopped: options.signal.aborted, timedOut: deadline.aborted });
     const choice = request.model ?? DEFAULT_IMAGE_MODEL_CHOICE;
+    const timeoutMs = options.timeoutMs ?? imageGenerationTimeoutOf(choice);
+    const minRetryBudget = options.minRetryBudgetMs ?? minRetryBudgetOf(choice);
+    const now = options.now ?? Date.now;
+    const startedAt = now();
+    const deadlineAt = startedAt + timeoutMs;
+    const deadlineController = new AbortController();
+    const deadlineTimer = setTimeout(() => {
+        deadlineController.abort(new Error('Image generation timed out'));
+    }, timeoutMs);
+    const deadline = deadlineController.signal;
+    const abortCauses = (): AbortCauses => ({ stopped: options.signal.aborted, timedOut: deadline.aborted });
+    const messages = buildRequestMessages(request);
 
     try {
-        const stream = await options.sendMessage(
-            buildRequestMessages(request),
-            requestConfig(choice, request, AbortSignal.any([options.signal, deadline]), timeoutMs, options.usageSink)
-        );
-        const drained = await drainImageStream(stream);
+        for (let attempt = 1; attempt <= MAX_GENERATION_ATTEMPTS; attempt += 1) {
+            const attemptStartedAt = now();
+            const attemptTimeoutMs = attempt === 1 ? timeoutMs : Math.max(1, deadlineAt - attemptStartedAt);
+            const combinedSignal = AbortSignal.any([options.signal, deadline]);
+            let failure: ImageGenerationFailure;
 
-        // A stream cut short by an abort can end quietly, without an image
-        const { stopped, timedOut } = abortCauses();
-        if (stopped) return { ok: false, failure: { kind: 'stopped' } };
-        if (!drained.image) {
-            return { ok: false, failure: timedOut ? { kind: 'timeout' } : classifyMissingImage(drained) };
+            try {
+                const stream = await options.sendMessage(
+                    messages,
+                    requestConfig(choice, request, combinedSignal, attemptTimeoutMs, options.usageSink)
+                );
+                const drained = await drainImageStream(stream);
+
+                // A stream cut short by an abort can end quietly, without an image
+                const { stopped, timedOut } = abortCauses();
+                if (stopped) return { ok: false, failure: { kind: 'stopped' }, attempt, timeoutMs };
+                if (!drained.image) {
+                    failure = timedOut ? { kind: 'timeout' } : classifyMissingImage(drained);
+                } else {
+                    const { data } = drained.image;
+                    const mimeType = data.length > 0 ? sniffImageMime(data) : null;
+                    if (mimeType !== null) {
+                        return {
+                            ok: true,
+                            image: { data, mimeType },
+                            grounding: drained.grounding,
+                            attempt,
+                            timeoutMs,
+                        };
+                    }
+                    // Reject empty or non-PNG/JPEG/WebP output bytes rather than silently labeling as PNG
+                    failure = {
+                        kind: 'transient',
+                        reason: 'invalid-image',
+                        message:
+                            data.length === 0
+                                ? 'Empty or invalid image bytes returned'
+                                : 'Empty or invalid image bytes returned (not PNG/JPEG/WebP)',
+                    };
+                }
+            } catch (error) {
+                failure = classifyGenerationError(error, abortCauses(), {
+                    elapsedMs: Math.max(0, now() - attemptStartedAt),
+                });
+            }
+
+            const remainingMs = deadlineAt - now();
+            const canRetry =
+                attempt < MAX_GENERATION_ATTEMPTS &&
+                !options.signal.aborted &&
+                !deadline.aborted &&
+                remainingMs >= minRetryBudget &&
+                isRetryableImageFailure(failure);
+            if (!canRetry) {
+                return { ok: false, failure, attempt, timeoutMs };
+            }
+
+            const backoffMs = retryBackoffMsOf(options);
+            if (remainingMs - backoffMs < minRetryBudget) {
+                return { ok: false, failure, attempt, timeoutMs };
+            }
+            const waited = await sleepAbortable(backoffMs, combinedSignal);
+            if (!waited) {
+                const { stopped } = abortCauses();
+                return {
+                    ok: false,
+                    failure: stopped ? { kind: 'stopped' } : { kind: 'timeout' },
+                    attempt,
+                    timeoutMs,
+                };
+            }
         }
 
-        const { data, mimeType } = drained.image;
-        return {
-            ok: true,
-            image: { data, mimeType: sniffImageMime(data) ?? mimeType },
-            grounding: drained.grounding,
-        };
-    } catch (error) {
-        return { ok: false, failure: classifyGenerationError(error, abortCauses()) };
+        return { ok: false, failure: { kind: 'error', message: 'Image generation attempts exhausted' }, attempt: MAX_GENERATION_ATTEMPTS, timeoutMs };
+    } finally {
+        clearTimeout(deadlineTimer);
     }
 };

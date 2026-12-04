@@ -31,7 +31,7 @@ import type { ImageFetch } from '../../src/reply/tools/image-source-download.js'
 import type { MessageImageLoader } from '../../src/reply/tools/image-references.js';
 import type { ReplyMediaState } from '../../src/reply/tools/reply-media-state.js';
 import type { ReplyMetricRecord } from '../../src/db/queries/reply-metrics.js';
-import type { ReplyMetricsDraft } from '../../src/services/reply-metrics-draft.js';
+import type { ImageGenerationRecordOutcome, ReplyMetricsDraft } from '../../src/services/reply-metrics-draft.js';
 
 await setupOfflineDb();
 
@@ -44,6 +44,8 @@ const { recordReplyMetric } = await import('../../src/services/reply-metric-reco
 const { findReplyMetricsByReply } = await import('../../src/db/queries/reply-metrics.js');
 const { ReplyMetric } = await import('../../src/db/replyMetricDTO.js');
 const { GEMINI_IMAGE_MODEL, OPENAI_IMAGE_MODEL } = await import('../../src/config/models.js');
+const { imageGenerationCostUsd } = await import('../../src/services/usage-cost.js');
+const { buildImageCostGroups } = await import('../../src/panel/stats/image-cost.js');
 
 const USER_ID = 5150;
 const json = (value: unknown): string => JSON.stringify(value);
@@ -160,9 +162,13 @@ const toolFor = (
             ...(draft === null
                 ? {}
                 : {
-                      recordImageGeneration: (imageModel: string, usage: RoundUsage | null): void =>
-                          recordImageGeneration(draft, imageModel, usage),
+                      recordImageGeneration: (
+                          imageModel: string,
+                          usage: RoundUsage | null,
+                          outcome?: ImageGenerationRecordOutcome
+                      ): void => recordImageGeneration(draft, imageModel, usage, outcome),
                   }),
+            generationOptions: { retryDelayMs: 0 },
         }
     );
 
@@ -305,7 +311,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'a failed generation is not recorded',
+        name: 'a failed generation records per-model failure counts without counting as a successful generation or billing',
         body: async () => {
             const draft = draftFor();
             const model = stubImageModel({ failWith: new Error('生图服务繁忙（429），可以稍后重试') });
@@ -313,10 +319,91 @@ const cases: { name: string; body: () => Promise<void> }[] = [
 
             expect(result.isError, 'the tool reports the failure back to the model');
             expect(
-                model.requests.length === 1 && model.requests[0]?.config.usageSink !== undefined,
-                'a sink rode the failed request'
+                model.requests.length === 2 && model.requests[0]?.config.usageSink !== undefined,
+                `transient 429 retries once and carries a usage sink (got ${model.requests.length} requests)`
             );
-            expect(entriesOf(draft) === '[]', `nothing was recorded (got ${entriesOf(draft)})`);
+            expect(
+                entriesOf(draft) ===
+                    json([
+                        {
+                            ...entryOf({
+                                model: GEMINI_IMAGE_MODEL,
+                                generations: 0,
+                                generationsWithUsage: 0,
+                                promptTokens: null,
+                                cachedTokens: null,
+                                cacheWriteTokens: null,
+                                outputTokens: null,
+                                thoughtsTokens: null,
+                                imageOutputTokens: null,
+                            }),
+                            failures: 1,
+                            failureKinds: { busy: 1 },
+                        },
+                    ]),
+                `failure is tracked per model without incrementing generations (got ${entriesOf(draft)})`
+            );
+
+            // Round-trip through SQLite and verify cost/stats ignore failure-only entries
+            const stored = await recordRow(draft);
+            expect(
+                stored.row !== undefined && json(stored.row.imageGenerationUsage) === entriesOf(draft),
+                `failure-only entry persists and parses back intact (got ${json(stored.row?.imageGenerationUsage)})`
+            );
+            if (stored.row !== undefined) {
+                const cost = imageGenerationCostUsd(stored.row);
+                expect(
+                    cost.generations === 0 && cost.costUsd === null && cost.pricedGenerations === 0,
+                    `failure-only entry is never billed (got ${json(cost)})`
+                );
+                const groups = buildImageCostGroups([stored.row]);
+                expect(
+                    groups.imageGenerations === 0 && groups.groups.length === 0,
+                    `failure-only entry does not pollute cost groups (got ${json(groups)})`
+                );
+            }
+        },
+    },
+    {
+        name: 'mixed failures and successes on the same model preserve both generations and failureKinds',
+        body: async () => {
+            const draft = draftFor();
+            const failModel = stubImageModel({
+                failWith: Object.assign(new Error('400 moderation_blocked'), { status: 400 }),
+            });
+            const okModel = stubImageModel({ reports: [generation(40, 500, 1000)] });
+            const state = createReplyMediaState();
+            const failed = await runTool(toolFor(draft, failModel, state), { prompt: '猫', model: 'gpt' });
+            const succeeded = await runTool(toolFor(draft, okModel, state), { prompt: '狗', model: 'gpt' });
+
+            expect(failed.isError && !succeeded.isError, 'first gpt call failed, second succeeded');
+            expect(failModel.requests.length === 1, 'blocked error was not retried');
+            expect(
+                entriesOf(draft) ===
+                    json([
+                        {
+                            ...entryOf({
+                                model: OPENAI_IMAGE_MODEL,
+                                generations: 1,
+                                generationsWithUsage: 0,
+                                promptTokens: null,
+                                cachedTokens: null,
+                                cacheWriteTokens: null,
+                                outputTokens: null,
+                                thoughtsTokens: null,
+                                imageOutputTokens: null,
+                            }),
+                            failures: 1,
+                            failureKinds: { blocked: 1 },
+                        },
+                    ]),
+                `combined entry keeps generations and failureKinds (got ${entriesOf(draft)})`
+            );
+            const stored = await recordRow(draft);
+            expect(
+                stored.row !== undefined && json(stored.row.imageGenerationUsage) === entriesOf(draft),
+                `mixed entry round-trips through reply_metrics (got ${json(stored.row?.imageGenerationUsage)})`
+            );
         },
     },
     {

@@ -23,6 +23,10 @@
  *                          Crop one region and hand it back magnified; the
  *                          source dimensions and the box actually used ride
  *                          the response headers.
+ *   POST /resize-image     body = raw image bytes           -> image/jpeg
+ *                          ?maxSide=<256-2048>&quality=<50-95>
+ *                          Downscale and re-encode a large reference image to
+ *                          high-quality JPEG (compositing alpha onto white).
  *   POST /frames           body = raw video bytes OR ?url=<signed https URL>
  *                          ?mime=&mode=times|uniform|first|last
  *                          ?times=<comma seconds> / ?count=&start=&end=
@@ -92,6 +96,17 @@ const CROP_DEFAULT_MAX_EDGE = 1536;
 const CROP_UPSCALE_LONG_EDGE = 1024;
 /** Guard against a decompression bomb, not against a normal 20MP photo */
 const CROP_MAX_PIXELS = 64 * 1024 * 1024;
+
+/** Downscale large reference images for GPT multipart upload */
+const RESIZE_MAX_INPUT_BYTES = positiveIntegerEnv('RESIZE_MAX_INPUT_BYTES', 20 * 1024 * 1024, 32 * 1024 * 1024);
+const RESIZE_TIMEOUT_MS = positiveIntegerEnv('RESIZE_TIMEOUT_MS', 10000, 30000);
+const RESIZE_MAX_OUTPUT_BYTES = positiveIntegerEnv('RESIZE_MAX_OUTPUT_BYTES', 4 * 1024 * 1024, 8 * 1024 * 1024);
+const RESIZE_MIN_SIDE = 256;
+const RESIZE_MAX_SIDE = 2048;
+const RESIZE_DEFAULT_MAX_SIDE = 1536;
+const RESIZE_MIN_QUALITY = 50;
+const RESIZE_MAX_QUALITY = 95;
+const RESIZE_DEFAULT_QUALITY = 88;
 
 /** Several stills of a clip; a signed URL lets ffmpeg read a large video remotely */
 const FRAMES_MAX_INPUT_BYTES = positiveIntegerEnv('FRAMES_MAX_INPUT_BYTES', 20 * 1024 * 1024, 32 * 1024 * 1024);
@@ -912,6 +927,155 @@ const cropStillImage = async (inputBuffer, options, signal) => {
                 outputWidth: parsed.outputWidth,
                 outputHeight: parsed.outputHeight,
                 flags: Array.isArray(parsed.flags) ? parsed.flags : [],
+            },
+        };
+    } finally {
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+};
+
+/**
+ * Downscale and re-encode a large reference image to JPEG with Pillow.
+ * Alpha channels are composited cleanly onto white; images already within
+ * maxSide are only re-encoded without upscaling.
+ */
+const RESIZE_PYTHON = String.raw`
+import json
+import os
+import sys
+import warnings
+from PIL import Image, ImageOps
+
+Image.MAX_IMAGE_PIXELS = 64 * 1024 * 1024
+warnings.simplefilter('error', Image.DecompressionBombWarning)
+
+in_path, out_path, max_side_text, quality_text, max_bytes_text = sys.argv[1:6]
+max_side = int(max_side_text)
+quality = int(quality_text)
+max_bytes = int(max_bytes_text)
+
+def answer(payload):
+    print(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
+    sys.exit(0)
+
+def fail(message):
+    answer({'ok': False, 'error': message})
+
+try:
+    with Image.open(in_path) as source:
+        raw_width, raw_height = source.size
+        if raw_width <= 0 or raw_height <= 0:
+            fail('image has no usable size')
+        if raw_width * raw_height > Image.MAX_IMAGE_PIXELS:
+            fail('image is too large to resize')
+        image = ImageOps.exif_transpose(source)
+        image.load()
+        if image.mode in ('RGBA', 'LA') or (image.mode == 'P' and 'transparency' in image.info):
+            rgba = image.convert('RGBA')
+            background = Image.new('RGB', rgba.size, 'white')
+            background.paste(rgba, mask=rgba.getchannel('A'))
+            image = background
+        else:
+            image = image.convert('RGB')
+        width, height = image.size
+        if width <= 0 or height <= 0:
+            fail('image has no usable size')
+        if width * height > Image.MAX_IMAGE_PIXELS:
+            fail('image is too large to resize')
+except Exception as error:
+    fail('cannot read the image: ' + str(error))
+    raise SystemExit(0)
+
+long_edge = max(width, height)
+if long_edge > max_side:
+    ratio = max_side / long_edge
+    resized = (max(1, int(round(width * ratio))), max(1, int(round(height * ratio))))
+    image = image.resize(resized, getattr(Image, 'Resampling', Image).LANCZOS)
+
+def save_jpeg(q):
+    image.save(out_path, 'JPEG', quality=q, subsampling=0, optimize=True)
+
+save_jpeg(quality)
+if os.path.getsize(out_path) > max_bytes:
+    for fallback_quality in (82, 74, 66):
+        if fallback_quality >= quality:
+            continue
+        save_jpeg(fallback_quality)
+        if os.path.getsize(out_path) <= max_bytes:
+            break
+if os.path.getsize(out_path) > max_bytes:
+    fail('resized output is too large')
+
+answer({
+    'ok': True,
+    'width': width,
+    'height': height,
+    'outputWidth': image.width,
+    'outputHeight': image.height,
+})
+`;
+
+const parseResizeQuery = (searchParams) => {
+    const maxSideRaw = searchParams.get('maxSide') ?? searchParams.get('max_side');
+    const maxSide =
+        maxSideRaw === null || maxSideRaw.trim() === '' ? RESIZE_DEFAULT_MAX_SIDE : Number(maxSideRaw);
+    if (!Number.isSafeInteger(maxSide) || maxSide < RESIZE_MIN_SIDE || maxSide > RESIZE_MAX_SIDE) {
+        throw new HttpError(400, `maxSide must be within ${RESIZE_MIN_SIDE}-${RESIZE_MAX_SIDE}`);
+    }
+    const qualityRaw = searchParams.get('quality');
+    const quality =
+        qualityRaw === null || qualityRaw.trim() === '' ? RESIZE_DEFAULT_QUALITY : Number(qualityRaw);
+    if (!Number.isSafeInteger(quality) || quality < RESIZE_MIN_QUALITY || quality > RESIZE_MAX_QUALITY) {
+        throw new HttpError(400, `quality must be within ${RESIZE_MIN_QUALITY}-${RESIZE_MAX_QUALITY}`);
+    }
+    return { maxSide, quality };
+};
+
+const resizeStillImage = async (inputBuffer, options, signal) => {
+    const inputFormat = sniffStillByteFormat(inputBuffer);
+    if (inputFormat === null) throw new HttpError(415, 'input is not PNG/JPEG/WebP');
+    const dir = await mkdtemp(join(tmpdir(), 'resize-'));
+    const inPath = join(dir, `input.${inputFormat === 'jpeg' ? 'jpg' : inputFormat}`);
+    const outPath = join(dir, 'out.jpg');
+    try {
+        await writeFile(inPath, inputBuffer);
+        const { stdout } = await runProcess(
+            process.env.PYTHON_BIN || 'python3',
+            [
+                '-c', RESIZE_PYTHON,
+                inPath,
+                outPath,
+                String(options.maxSide),
+                String(options.quality),
+                String(RESIZE_MAX_OUTPUT_BYTES),
+            ],
+            RESIZE_TIMEOUT_MS,
+            'resize timed out',
+            { jobDirectory: dir, maxFileBytes: RESIZE_MAX_OUTPUT_BYTES, signal }
+        );
+        let parsed;
+        try {
+            parsed = JSON.parse(stdout.trim());
+        } catch {
+            throw new HttpError(500, 'resize returned unreadable metadata');
+        }
+        if (parsed.ok !== true) {
+            throw new HttpError(422, parsed.error || 'resize failed');
+        }
+        const outputInfo = await stat(outPath);
+        if (outputInfo.size === 0) throw new HttpError(500, 'resize produced no data');
+        if (outputInfo.size > RESIZE_MAX_OUTPUT_BYTES) throw new HttpError(500, 'resize output exceeds the limit');
+        const data = await readFile(outPath);
+        if (!hasMagic(data, [0xff, 0xd8, 0xff])) {
+            throw new HttpError(500, 'resize output is not a JPEG');
+        }
+        return {
+            data,
+            meta: {
+                sourceWidth: parsed.width,
+                sourceHeight: parsed.height,
+                outputWidth: parsed.outputWidth,
+                outputHeight: parsed.outputHeight,
             },
         };
     } finally {
@@ -1787,6 +1951,50 @@ const server = http.createServer(async (req, res) => {
             }, cropped.data);
         } catch (error) {
             sendJsonAwareError(res, 'crop', error);
+        }
+        return;
+    }
+
+    if (req.method === 'POST' && req.url.split('?')[0] === '/resize-image') {
+        const controller = new AbortController();
+        const abort = () => controller.abort(new Error('client disconnected'));
+        req.once('aborted', abort);
+        res.once('close', abort);
+        try {
+            const parsed = new URL(req.url, 'http://localhost');
+            const options = parseResizeQuery(parsed.searchParams);
+            const body = await readBody(req, RESIZE_MAX_INPUT_BYTES, controller.signal);
+            if (body.length === 0) throw new HttpError(400, 'empty body');
+            const key = createHash('sha256')
+                .update('resize-image\0')
+                .update(JSON.stringify(options))
+                .update('\0')
+                .update(body)
+                .digest('hex');
+            let resized = cacheGet(key);
+            if (resized !== undefined && Buffer.isBuffer(resized) === false) {
+                console.log(`[tgs-converter] resize-image cache hit for ${key.slice(0, 12)}`);
+            } else {
+                resized = await resizeStillImage(body, options, controller.signal);
+                cacheSet(key, resized);
+                console.log(
+                    `[tgs-converter] resize-image ${body.length}B ${resized.meta.sourceWidth}x${resized.meta.sourceHeight} -> ` +
+                        `${resized.data.length}B ${resized.meta.outputWidth}x${resized.meta.outputHeight} jpeg (cache miss)`
+                );
+            }
+            sendBuffer(res, 200, {
+                'Content-Type': 'image/jpeg',
+                'Content-Length': resized.data.length,
+                'X-Source-Width': String(resized.meta.sourceWidth),
+                'X-Source-Height': String(resized.meta.sourceHeight),
+                'X-Output-Width': String(resized.meta.outputWidth),
+                'X-Output-Height': String(resized.meta.outputHeight),
+            }, resized.data);
+        } catch (error) {
+            sendError(res, 'resize-image', error);
+        } finally {
+            req.removeListener('aborted', abort);
+            res.removeListener('close', abort);
         }
         return;
     }

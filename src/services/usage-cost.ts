@@ -251,6 +251,8 @@ export const imageGenerationCostUsd = (row: ReplyMetricRecord): ImageGenerationC
     let generations = 0;
     let pricedGenerations = 0;
     for (const usage of row.imageGenerationUsage) {
+        // Failure-only entries track reliability, never billing
+        if (usage.generations <= 0) continue;
         const entry = imageGenerationEntryCost(row, usage);
         generations += entry.generations;
         pricedGenerations += entry.pricedGenerations;

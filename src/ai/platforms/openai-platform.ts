@@ -165,6 +165,8 @@ export class OpenAIPlatform extends BasePlatform {
                 model,
                 messages,
                 signal,
+                timeout: config.timeout,
+                maxRetries: config.maxRetries,
                 usageSink: config.usageSink,
                 sendWithRetry: (operation, options) => this.sendWithRetry(operation, options),
             });
