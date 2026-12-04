@@ -273,6 +273,8 @@ export interface SharePageInput {
     preview: SharePreviewInput | null;
     /** Mini App deep link, when BOT_USER_NAME is configured */
     miniAppLink: string | null;
+    /** True when the page was already opened from inside the Mini App (`?from=miniapp`), hiding the loop-back button */
+    hideMiniAppButton?: boolean;
     /** Defaults to `page` */
     mode?: SharePageMode;
 }
@@ -668,7 +670,7 @@ const footerOf = (input: SharePageInput, content: ShareContent): string => {
     const label = content.kind === 'reply' ? '这条回复' : '这段对话';
     const shareUrl = `${input.baseUrl}/s/${input.token}`;
     const miniApp =
-        input.miniAppLink === null
+        input.hideMiniAppButton === true || input.miniAppLink === null
             ? ''
             : `<a class="miniapp" href="${escapeHtml(input.miniAppLink)}" rel="noopener noreferrer">在 Telegram 打开 Mini App</a>`;
     return [

@@ -12,7 +12,13 @@
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
 import type { TelegramWebApp } from '../../webapp/src/telegram.js';
 import type { StartTarget, StartTargetAccess } from '../../webapp/src/api/index.js';
-import { conversationPath, NO_ACCESS_PATH } from '../../webapp/src/routing/paths.js';
+import {
+    conversationPath,
+    isSsrRedirectPath,
+    NO_ACCESS_PATH,
+    replyPath,
+    replyWidgetFocusPath,
+} from '../../webapp/src/routing/paths.js';
 
 const store = new Map<string, string>();
 
@@ -135,8 +141,33 @@ results.push(
             'a start_param decides on its own: the remembered route is no fallback'
         );
         expect(
-            launchRouteOf(launch, { kind: 'share', token: 'lytoken' }) === '/share/lytoken',
-            'a start_param target replaces it'
+            launchRouteOf(launch, { kind: 'share', token: 'lytoken' }) === '/s/lytoken?from=miniapp',
+            'a non-member share target redirects to the SSR snapshot with from=miniapp'
+        );
+        expect(isSsrRedirectPath('/s/lytoken?from=miniapp'), '/s/... is recognized as an SSR redirect');
+        expect(
+            launchRouteOf(launch, { kind: 'thinking', token: 'thinktok' }) === '/t/thinktok',
+            'a thinking target redirects to the SSR fast page'
+        );
+        expect(isSsrRedirectPath('/t/thinktok'), '/t/... is recognized as an SSR redirect');
+        expect(
+            launchRouteOf(launch, {
+                kind: 'reply',
+                chatId: CONVERSATION_CHAT_ID,
+                firstMessageId: 901,
+                access: 'member',
+                focusWidget: true,
+            }) === replyWidgetFocusPath(CONVERSATION_CHAT_ID, 901),
+            'a reply target with focusWidget lands on the widget-focused reply route'
+        );
+        expect(
+            launchRouteOf(launch, {
+                kind: 'reply',
+                chatId: CONVERSATION_CHAT_ID,
+                firstMessageId: 901,
+                access: 'member',
+            }) === replyPath(CONVERSATION_CHAT_ID, 901),
+            'a plain reply target lands on the reply route'
         );
     })
 );

@@ -174,9 +174,9 @@ results.push(
         expect(
             link !== undefined &&
                 link.entities.some(
-                    (entity) => entity.type === 'text_link' && entity.url === LINK_REF.miniAppUrl
+                    (entity) => entity.type === 'text_link' && entity.url === LINK_REF.fastPageUrl
                 ),
-            'the label links into the Mini App'
+            'the label links to the SSR fast page'
         );
         expect(
             link?.linkPreviewOptions !== undefined &&

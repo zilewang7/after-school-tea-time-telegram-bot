@@ -249,6 +249,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect(csp.includes("connect-src 'self'"), 'the CSP allows same-origin polling');
             expect(csp.includes("script-src 'unsafe-inline'"), 'the CSP allows the inline poll');
             expect(csp.includes("style-src 'unsafe-inline'"), 'the CSP allows the inline style');
+            expect(!csp.includes("frame-ancestors 'none'"), 'the CSP allows Telegram Web/desktop WebView framing');
 
             const html = await response.text();
             const head = headOf(html);
@@ -265,11 +266,22 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect(html.includes('data-done="0"'), 'the page marks itself generating');
             expect(html.includes('/api/public/thinking/'), 'the page polls the public API');
             expect(html.includes('700'), 'the poll interval');
+            expect(html.includes('response.status === 404 || response.status === 410'), 'poll stops on terminal 404/410');
             expect(html.includes('生成中'), 'the status line');
-            expect(
-                html.includes(`https://t.me/k_on_test_bot/panel?startapp=t${ref.token}`),
-                'the Telegram button opens the Mini App'
-            );
+            expect(!html.includes('在 Telegram 中打开'), 'no redundant Mini App loop-back button');
+
+            // Explicit ?theme=dark|light propagates to <html data-theme=...>
+            const darkHtml = await (await app.request(`/t/${ref.token}?theme=dark`)).text();
+            expect(darkHtml.includes('<html lang="zh-CN" data-theme="dark">'), 'theme=dark sets data-theme');
+            const lightHtml = await (await app.request(`/t/${ref.token}?theme=light`)).text();
+            expect(lightHtml.includes('<html lang="zh-CN" data-theme="light">'), 'theme=light sets data-theme');
+
+            // Legacy /think/:token redirects 302 to /t/:token
+            const legacy = await app.request(`/think/${ref.token}`);
+            expect(legacy.status === 302, `legacy /think redirects (got ${legacy.status})`);
+            expect(legacy.headers.get('Location') === `/t/${ref.token}`, 'legacy /think targets /t/:token');
+            const badLegacy = await app.request('/think/bad');
+            expect(badLegacy.status === 404, 'malformed legacy /think answers 404');
 
             // A later chunk shows up on the next page render, appended to the body
             service.appendLiveThinking(attempt.key, '，补充一句');

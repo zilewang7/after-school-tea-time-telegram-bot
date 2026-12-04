@@ -1,5 +1,6 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
+import { decodeStartParam } from '../../src/shared/contracts/start-param.js';
 import { App } from './app';
 import { createApi } from './api';
 import { createBrowserWebApp } from './browser-web-app';
@@ -7,7 +8,8 @@ import { captureLaunchState } from './launch';
 import { BootErrorPage } from './pages/web-login/boot-error-page';
 import { WebLoginPage } from './pages/web-login/web-login-page';
 import { createAppRouter } from './router';
-import { getTelegramWebApp, type TelegramWebApp } from './telegram';
+import { publicThinkingSsrPath } from './routing/paths';
+import { getTelegramWebApp, readStartParam, type TelegramWebApp } from './telegram';
 import { startThemeSync } from './theme';
 import './styles.css';
 
@@ -50,11 +52,6 @@ const renderBootError = (): void => {
  * initData, which is exactly the browser case.
  */
 const bootstrapBrowser = async (): Promise<void> => {
-    // A share or thinking link is public read-only content: no session, no login page
-    if (window.location.pathname.startsWith('/share/') || window.location.pathname.startsWith('/think/')) {
-        startPanel(createBrowserWebApp());
-        return;
-    }
     const result = await createApi('').getMe();
     if (result.ok) {
         startPanel(createBrowserWebApp());
@@ -69,7 +66,15 @@ const bootstrapBrowser = async (): Promise<void> => {
 
 const webApp = getTelegramWebApp();
 if (webApp !== null) {
-    startPanel(webApp);
+    // Legacy `startapp=t<token>` links jump straight to the SSR fast page before
+    // mounting React or hitting `/api/me`, passing along Telegram's colorScheme.
+    const startParam = readStartParam(webApp);
+    const startTarget = startParam === null ? null : decodeStartParam(startParam);
+    if (startTarget?.kind === 'thinking') {
+        window.location.replace(publicThinkingSsrPath(startTarget.token, webApp.colorScheme));
+    } else {
+        startPanel(webApp);
+    }
 } else {
     void bootstrapBrowser();
 }

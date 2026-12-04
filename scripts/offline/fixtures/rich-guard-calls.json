@@ -2075,7 +2075,7 @@
             "type": "text_link",
             "offset": 0,
             "length": 11,
-            "url": "https://t.me/AfterSchoolTeatimeBot/panel?startapp=t<token>"
+            "url": "https://miniapp.test/t/<token>"
           },
           {
             "type": "blockquote",
@@ -2129,7 +2129,7 @@
             "type": "text_link",
             "offset": 0,
             "length": 11,
-            "url": "https://t.me/AfterSchoolTeatimeBot/panel?startapp=t<token>"
+            "url": "https://miniapp.test/t/<token>"
           },
           {
             "type": "blockquote",
@@ -2183,7 +2183,7 @@
             "type": "text_link",
             "offset": 0,
             "length": 11,
-            "url": "https://t.me/AfterSchoolTeatimeBot/panel?startapp=t<token>"
+            "url": "https://miniapp.test/t/<token>"
           },
           {
             "type": "italic",
@@ -2696,7 +2696,7 @@
             "type": "text_link",
             "offset": 0,
             "length": 11,
-            "url": "https://t.me/AfterSchoolTeatimeBot/panel?startapp=t<token>"
+            "url": "https://miniapp.test/t/<token>"
           },
           {
             "type": "blockquote",
@@ -2750,7 +2750,7 @@
             "type": "text_link",
             "offset": 0,
             "length": 11,
-            "url": "https://t.me/AfterSchoolTeatimeBot/panel?startapp=t<token>"
+            "url": "https://miniapp.test/t/<token>"
           },
           {
             "type": "blockquote",
@@ -2804,7 +2804,7 @@
             "type": "text_link",
             "offset": 0,
             "length": 11,
-            "url": "https://t.me/AfterSchoolTeatimeBot/panel?startapp=t<token>"
+            "url": "https://miniapp.test/t/<token>"
           },
           {
             "type": "italic",
@@ -3262,7 +3262,7 @@
             "type": "text_link",
             "offset": 0,
             "length": 11,
-            "url": "https://t.me/AfterSchoolTeatimeBot/panel?startapp=t<token>"
+            "url": "https://miniapp.test/t/<token>"
           },
           {
             "type": "blockquote",
@@ -3316,7 +3316,7 @@
             "type": "text_link",
             "offset": 0,
             "length": 11,
-            "url": "https://t.me/AfterSchoolTeatimeBot/panel?startapp=t<token>"
+            "url": "https://miniapp.test/t/<token>"
           },
           {
             "type": "blockquote",
@@ -3370,7 +3370,7 @@
             "type": "text_link",
             "offset": 0,
             "length": 11,
-            "url": "https://t.me/AfterSchoolTeatimeBot/panel?startapp=t<token>"
+            "url": "https://miniapp.test/t/<token>"
           },
           {
             "type": "italic",
@@ -3942,7 +3942,7 @@
             "type": "text_link",
             "offset": 0,
             "length": 11,
-            "url": "https://t.me/AfterSchoolTeatimeBot/panel?startapp=t<token>"
+            "url": "https://miniapp.test/t/<token>"
           },
           {
             "type": "italic",

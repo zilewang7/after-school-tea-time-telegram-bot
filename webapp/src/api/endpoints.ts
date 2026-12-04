@@ -33,8 +33,6 @@ import type {
     PromptTemplateDetailResponse,
     PromptTemplateListResponse,
     PromptTemplatePatch,
-    PublicShareResponse,
-    PublicThinkingResponse,
     ReplyDetail,
     ShareCreateRequest,
     ShareKind,
@@ -170,19 +168,10 @@ const shareQueryPath = ({ kind, chatId, firstMessageId, rootId, versionId }: Sha
 
 const shareRevokePath = (token: string): string => `/api/shares/${encodeURIComponent(token)}/revoke`;
 
-/** The public JSON of one share; the token is the whole permission */
-const publicSharePath = (token: string): string => `/api/public/shares/${encodeURIComponent(token)}`;
-
-/** The public JSON of one thinking link; `after` asks for the tail past that offset only */
-const publicThinkingPath = (token: string, after: number | null): string => {
-    const path = `/api/public/thinking/${encodeURIComponent(token)}`;
-    return after === null ? path : `${path}?after=${String(after)}`;
-};
-
 export const createApi = (initData: string) => {
     const request = createRequester(initData);
     const requestText = createTextRequester(initData);
-    // No initData: the public share API must answer anyone holding the link
+    // No initData: `/api/public/web-config` answers before the browser logs in
     const requestPublic = createPublicRequester();
     return {
         getHealth: (signal?: AbortSignal) => request<HealthResponse>({ method: 'GET', path: '/api/health', signal }),
@@ -328,17 +317,6 @@ export const createApi = (initData: string) => {
         // The creator or the owner only
         revokeShare: (token: string) =>
             request<ShareRevokeResponse>({ method: 'POST', path: shareRevokePath(token) }),
-
-        // Public shares (phase 5 increment): the read-only Mini App page's content
-        getPublicShare: (token: string, signal?: AbortSignal) =>
-            requestPublic<PublicShareResponse>({ method: 'GET', path: publicSharePath(token), signal }),
-        // A public long-CoT view; `after` is the offset of the last received character
-        getPublicThinking: (token: string, after: number | null, signal?: AbortSignal) =>
-            requestPublic<PublicThinkingResponse>({
-                method: 'GET',
-                path: publicThinkingPath(token, after),
-                signal,
-            }),
     };
 };
 

@@ -8,8 +8,13 @@
  * panel untouched (design §7.4).
  */
 import type { Context, Hono } from 'hono';
+import { getCookie } from 'hono/cookie';
+import { createChatAccessResolver, MembershipUnavailableError } from '../access/chat-access.js';
+import type { MembershipChecker } from '../access/membership.js';
+import { WEB_SESSION_COOKIE, type WebSessionStore } from '../auth/web-session.js';
+import { panelUserOfWebSession } from '../auth/web-user.js';
 import type { PanelEnv } from '../context.js';
-import { ensurePreviewImage, loadPublicShare, recordSharePageView } from './share-link-service.js';
+import { ensurePreviewImage, loadPublicShare, recordSharePageView, type PublicShare } from './share-link-service.js';
 import { loadShareMedia } from './share-media.js';
 import { serveMedia } from '../media/media-content.js';
 import { renderShareNotFoundPage, renderSharePage } from './share-page.js';
@@ -19,8 +24,7 @@ import { baseUrlOfRequest, miniAppShareLink } from './share-urls.js';
 import { widgetDocumentOf } from './signed-widget.js';
 import type { WidgetTheme } from '../../widget-image/index.js';
 
-/** The share page allows our own inline style/script and same-origin iframes only */
-export const SHARE_PAGE_CSP = [
+const SHARE_PAGE_CSP_DIRECTIVES = [
     "default-src 'none'",
     "style-src 'unsafe-inline'",
     "img-src 'self' data:",
@@ -29,8 +33,14 @@ export const SHARE_PAGE_CSP = [
     "script-src 'unsafe-inline'",
     "base-uri 'none'",
     "form-action 'none'",
-    "frame-ancestors 'none'",
-].join('; ');
+] as const;
+
+/**
+ * The share page allows our own inline style/script and same-origin iframes only.
+ * `frame-ancestors` is intentionally omitted so Telegram Web / desktop Mini App
+ * WebView iframes can load `/s/:token` directly without being blocked.
+ */
+export const SHARE_PAGE_CSP = SHARE_PAGE_CSP_DIRECTIVES.join('; ');
 
 const NOINDEX = 'noindex, nofollow';
 
@@ -116,7 +126,7 @@ const pngResponse = (data: Buffer, cacheControl: string): Response =>
     });
 
 /** A widget document may only be framed by our own pages (the share page, the panel) */
-const WIDGET_DOCUMENT_CSP = SHARE_PAGE_CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'");
+const WIDGET_DOCUMENT_CSP = [...SHARE_PAGE_CSP_DIRECTIVES, "frame-ancestors 'self'"].join('; ');
 
 const widgetDocumentResponse = (document: string): Response =>
     new Response(document, {
@@ -147,7 +157,57 @@ export interface SharePublicRouteOptions {
     enabled: boolean;
     now?: () => number;
     rateLimit?: { limit: number; windowMs: number };
+    /** Browser sessions; when paired with `checker`, group members with `kob_web` redirect to the live panel view */
+    webSessions?: WebSessionStore | null;
+    /** Membership checker paired with `webSessions` */
+    checker?: MembershipChecker;
 }
+
+const memberPanelRedirectResponse = (location: string): Response =>
+    new Response(null, {
+        status: 302,
+        headers: {
+            Location: location,
+            'Cache-Control': 'no-store',
+            Vary: 'Cookie',
+            'X-Robots-Tag': NOINDEX,
+        },
+    });
+
+/**
+ * When a browser reader holds a valid `kob_web` session and can open the
+ * share's chat (`member` or `observer`), send them to the live internal panel
+ * page instead of the static snapshot. `?snapshot=1` opts out so a member can
+ * still inspect the frozen snapshot; Telegram 429 falls back silently to SSR.
+ */
+const resolveMemberPanelRedirect = async (
+    context: Context<PanelEnv>,
+    share: PublicShare,
+    webSessions: WebSessionStore | null | undefined,
+    checker: MembershipChecker | undefined
+): Promise<string | null> => {
+    if (context.req.query('snapshot') === '1') return null;
+    if (webSessions === null || webSessions === undefined || checker === undefined) return null;
+    const sessionToken = getCookie(context, WEB_SESSION_COOKIE);
+    if (sessionToken === undefined || sessionToken === '') return null;
+    const session = await webSessions.resolve(sessionToken);
+    if (session === null) return null;
+    const user = await panelUserOfWebSession(session.userId);
+    const resolver = createChatAccessResolver(user, checker);
+    let access: 'member' | 'observer' | 'none';
+    try {
+        access = await resolver.resolve(share.row.chatId);
+    } catch (error) {
+        if (error instanceof MembershipUnavailableError) return null;
+        throw error;
+    }
+    if (access !== 'member' && access !== 'observer') return null;
+    if (share.content.kind === 'reply') {
+        const focus = share.content.widget === null ? '' : '?focus=widget';
+        return `/c/${share.row.chatId}/replies/${share.content.firstMessageId}${focus}`;
+    }
+    return `/c/${share.row.chatId}/conv/${share.content.rootId}`;
+};
 
 export const registerSharePublicRoutes = (app: Hono<PanelEnv>, options: SharePublicRouteOptions): void => {
     const now = options.now ?? Date.now;
@@ -166,10 +226,13 @@ export const registerSharePublicRoutes = (app: Hono<PanelEnv>, options: SharePub
         if (blocked !== null) return blocked;
         const share = await loadPublicShare(context.req.param('token'));
         if (share === null) return notFoundResponse(context);
+        const redirectLocation = await resolveMemberPanelRedirect(context, share, options.webSessions, options.checker);
+        if (redirectLocation !== null) return memberPanelRedirectResponse(redirectLocation);
         recordSharePageView(share.row.token);
         const baseUrl = baseUrlOfRequest(context.req.url);
-        // The footer button opens the share itself in the Mini App; the webapp
-        // sends a member on to the reply/chat page and everyone else stays here
+        // The footer button opens the share itself in the Mini App; /api/me
+        // sends a member straight to the reply/chat page and everyone else
+        // lands back here with `?from=miniapp` (which hides the button).
         const miniAppLink = miniAppShareLink(share.row.token);
         // Only a stored widget render is an og:image; text shares preview as text
         const preview =
@@ -183,6 +246,7 @@ export const registerSharePublicRoutes = (app: Hono<PanelEnv>, options: SharePub
                 content: share.content,
                 preview,
                 miniAppLink,
+                hideMiniAppButton: context.req.query('from') === 'miniapp',
             }),
             jsonAlternateUrlOf(baseUrl, share.row.token)
         );
@@ -202,6 +266,8 @@ export const registerSharePublicRoutes = (app: Hono<PanelEnv>, options: SharePub
             if (share.row.previewImageBase64 === null) return context.text('Not Found', 404);
             return pngResponse(Buffer.from(share.row.previewImageBase64, 'base64'), 'no-store');
         }
+        const redirectLocation = await resolveMemberPanelRedirect(context, share, options.webSessions, options.checker);
+        if (redirectLocation !== null) return memberPanelRedirectResponse(redirectLocation);
         const baseUrl = baseUrlOfRequest(context.req.url);
         const preview =
             share.row.previewImageBase64 === null
@@ -214,6 +280,7 @@ export const registerSharePublicRoutes = (app: Hono<PanelEnv>, options: SharePub
                 content: share.content,
                 preview,
                 miniAppLink: miniAppShareLink(share.row.token),
+                hideMiniAppButton: context.req.query('from') === 'miniapp',
                 mode: 'preview',
             })
         );

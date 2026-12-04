@@ -252,4 +252,41 @@ results.push(
     })
 );
 
+results.push(
+    await runCase('shared/contracts/rich-answer-blocks parses blocks and maps media consistently', async () => {
+        const blocksContract = await import('../../src/shared/contracts/rich-answer-blocks.js');
+        const markdown = [
+            '## 标题',
+            '',
+            '第一段\\',
+            '第二行',
+            '',
+            '![](tg://photo?id=img2 "图二 &quot;说明&quot;")',
+            '',
+            '> ![](tg://photo?id=img1)',
+            '',
+            '```ts',
+            '![](tg://photo?id=ignored)',
+            '```',
+        ].join('\n');
+        const media = [
+            { id: 'img1', placement: 'inline' as const, caption: '第一张' },
+            { id: 'img2', placement: 'inline' as const, caption: null },
+            { id: null, placement: 'attachment' as const, caption: null },
+        ];
+        const ids = blocksContract.snapshotMediaIds(markdown);
+        expect(ids.join(',') === 'img2,img1', `extracts non-fenced ids in order (got ${ids.join(',')})`);
+        const parsed = blocksContract.parseRichAnswerBlocks(markdown, media);
+        const referenced = blocksContract.referencedRichMediaIndexes(parsed);
+        const unreferenced = blocksContract.unreferencedRichMediaIndexes(parsed, media.length);
+        expect(referenced.join(',') === '0,1', `referenced indexes ascending (got ${referenced.join(',')})`);
+        expect(unreferenced.join(',') === '2', `attachment stays unreferenced (got ${unreferenced.join(',')})`);
+        expect(
+            blocksContract.withoutDanglingHardBreak('abc\\') === 'abc'
+                && blocksContract.withoutDanglingHardBreak('abc\\\\') === 'abc\\\\',
+            'strips only odd trailing backslash'
+        );
+    })
+);
+
 reportResults(results);

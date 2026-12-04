@@ -5,6 +5,21 @@ export {
     type ChatSettingKey,
 } from './chat-settings.js';
 export {
+    createRichMediaMapping,
+    decodeRichMediaTitle,
+    parseRichAnswerBlocks,
+    referencedRichMediaIndexes,
+    snapshotMediaIds,
+    unreferencedRichMediaIndexes,
+    withoutDanglingHardBreak,
+    type ParsedRichAnswerBlock,
+    type ParsedRichAnswerListItem,
+    type ParsedRichAnswerPhotoBlock,
+    type RichAnswerBlockMedia,
+    type RichAnswerHeadingSize,
+    type RichMediaBlockNode,
+} from './rich-answer-blocks.js';
+export {
     START_PARAM_TOKEN_PATTERN,
     decodeStartParam,
     encodeStartParam,

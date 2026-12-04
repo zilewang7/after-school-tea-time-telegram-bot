@@ -5,9 +5,10 @@ import {
     conversationPath,
     issuePath,
     NO_ACCESS_PATH,
+    publicShareSsrPath,
+    publicThinkingSsrPath,
     replyPath,
-    sharePath,
-    thinkingPath,
+    replyWidgetFocusPath,
 } from './routing/paths';
 import { readStorage } from './storage';
 import { readStartParam } from './telegram';
@@ -56,16 +57,20 @@ const routeOfStartTarget = (startTarget: StartTarget | null): string | null =>
         )
         // `none`: the conversation stays hidden, so say so instead of opening a page that answers 403
         .with({ kind: 'conversation', access: 'none' }, () => NO_ACCESS_PATH)
-        // A reply link lands on the reply itself; `unavailable` opens it too, where the 503 retries
-        .with({ kind: 'reply', access: P.union('member', 'observer', 'unavailable') }, ({ chatId, firstMessageId }) =>
-            replyPath(chatId, firstMessageId)
+        // A reply link lands on the reply itself (or focuses its widget card when a share carries one)
+        .with(
+            { kind: 'reply', access: P.union('member', 'observer', 'unavailable') },
+            ({ chatId, firstMessageId, focusWidget }) =>
+                focusWidget === true
+                    ? replyWidgetFocusPath(chatId, firstMessageId)
+                    : replyPath(chatId, firstMessageId)
         )
         // `none`: the reply stays hidden, so say so instead of opening a page that answers 403
         .with({ kind: 'reply', access: 'none' }, () => NO_ACCESS_PATH)
-        // A share link: the page itself decides between the read-only view and the panel page
-        .with({ kind: 'share' }, ({ token }) => sharePath(token))
-        // A thinking link: the public CoT view, no membership involved
-        .with({ kind: 'thinking' }, ({ token }) => thinkingPath(token))
+        // A share link for a non-member (or revoked/missing target) falls back to the SSR snapshot
+        .with({ kind: 'share' }, ({ token }) => publicShareSsrPath(token, { fromMiniApp: true }))
+        // A legacy thinking start_param falls back to the SSR fast page
+        .with({ kind: 'thinking' }, ({ token }) => publicThinkingSsrPath(token))
         .otherwise(() => null);
 
 /**

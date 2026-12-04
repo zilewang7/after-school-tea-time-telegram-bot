@@ -13,6 +13,7 @@
 import { Api } from 'grammy';
 import { Hono, type Context } from 'hono';
 import { getToolConfig } from '../config/tool-config.js';
+import { isStartParamToken } from '../shared/contracts/start-param.js';
 import { searchLinkEnabled } from '../shared/search-page.js';
 import { toolLogLinkEnabled } from '../shared/tool-log-page.js';
 import { createMembershipChecker, type MembershipLookup } from './access/membership.js';
@@ -219,10 +220,27 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     // before the static catch-all so /w and /s never serve the SPA.
     registerSignedWidgetRoute(app, { signer: widgetSigner });
     registerSignedMediaRoute(app, { signer: mediaSigner });
-    registerSharePublicRoutes(app, { enabled: shareEnabled, now });
+    registerSharePublicRoutes(app, {
+        enabled: shareEnabled,
+        now,
+        webSessions: webAuth.enabled ? webAuth.sessions : null,
+        checker,
+    });
     // /t/<token> is SSR like /s/<token>: registered before the static catch-all so
     // it never serves the SPA
     registerThinkingPublicRoutes(app, { enabled: thinkingEnabled, now });
+    // Legacy public SPA paths (/share/:token and /think/:token) converge onto
+    // the single SSR pages (/s/:token and /t/:token) via 302 redirects.
+    app.get('/share/:token', (context) => {
+        const token = context.req.param('token');
+        if (!shareEnabled || !isStartParamToken(token)) return context.text('Not Found', 404);
+        return context.redirect(`/s/${encodeURIComponent(token)}`, 302);
+    });
+    app.get('/think/:token', (context) => {
+        const token = context.req.param('token');
+        if (!thinkingEnabled || !isStartParamToken(token)) return context.text('Not Found', 404);
+        return context.redirect(`/t/${encodeURIComponent(token)}`, 302);
+    });
     // /g/<token> is the GoogleSearch fast page: SSR like /t, registered before the
     // static catch-all so it never serves the SPA
     registerSearchPublicRoutes(app, { enabled: searchEnabled, now });

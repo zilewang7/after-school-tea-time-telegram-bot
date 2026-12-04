@@ -22,7 +22,11 @@ const BOT_NAME = 'k-on-bot';
 /** The fixed card title (design §6.1) */
 export const THINKING_PAGE_TITLE = '点击查看思考过程';
 
-/** The page allows our own inline style/script and same-origin polling only */
+/**
+ * The page allows our own inline style/script and same-origin polling only.
+ * `frame-ancestors` is intentionally omitted so Telegram Web / desktop Mini App
+ * WebView iframes can display `/t/:token` directly.
+ */
 export const THINKING_PAGE_CSP = [
     "default-src 'none'",
     "style-src 'unsafe-inline'",
@@ -30,7 +34,6 @@ export const THINKING_PAGE_CSP = [
     "connect-src 'self'",
     "base-uri 'none'",
     "form-action 'none'",
-    "frame-ancestors 'none'",
 ].join('; ');
 
 /** How often the generating page asks for the new tail (design §6.1) */
@@ -55,7 +58,7 @@ const STYLE = `
   --accent: #2f7bd9;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0f1216;
     --card: #1b2027;
     --text: #e9edf1;
@@ -63,6 +66,18 @@ const STYLE = `
     --line: #2c333d;
     --accent: #6aa9ef;
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --card: #1b2027;
+  --text: #e9edf1;
+  --muted: #96a0aa;
+  --line: #2c333d;
+  --accent: #6aa9ef;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -140,19 +155,22 @@ const statusLabelOf = (status: ThinkingStatus): string =>
 
 const statusClassOf = (status: ThinkingStatus): string => `status status-${status}`;
 
-const HEAD_START = [
-    '<!doctype html>',
-    '<html lang="zh-CN">',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
-].join('');
+export type ThinkingPageTheme = 'dark' | 'light';
+
+const htmlStartOf = (theme?: ThinkingPageTheme): string =>
+    [
+        '<!doctype html>',
+        theme === undefined ? '<html lang="zh-CN">' : `<html lang="zh-CN" data-theme="${theme}">`,
+        '<head>',
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+    ].join('');
 
 /** The fixed card: title, model name, never an excerpt of the thinking (design §6.1) */
-const headOf = (document: ThinkingDocument): string => {
+const headOf = (document: ThinkingDocument, theme?: ThinkingPageTheme): string => {
     const model = document.model ?? BOT_NAME;
     return [
-        HEAD_START,
+        htmlStartOf(theme),
         `<title>${THINKING_PAGE_TITLE}</title>`,
         '<meta name="robots" content="noindex,nofollow">',
         '<meta property="og:type" content="article">',
@@ -241,6 +259,10 @@ const pollingScript = (token: string): string =>
       const response = await fetch('/api/public/thinking/' + encodeURIComponent(token) + '?after=' + offset, {
         cache: 'no-store',
       });
+      if (response.status === 404 || response.status === 410) {
+        if (state !== null) state.textContent = '思考过程已失效或不存在，已停止刷新。';
+        return;
+      }
       if (!response.ok) throw new Error(String(response.status));
       const data = await response.json();
       if (data.reset === true) {
@@ -261,26 +283,20 @@ const pollingScript = (token: string): string =>
 </script>
 `.trim();
 
-const footerOf = (miniAppLink: string | null): string => {
-    const open =
-        miniAppLink === null
-            ? ''
-            : `<a class="miniapp" href="${escapeHtml(miniAppLink)}" rel="noopener noreferrer">在 Telegram 中打开</a>`;
-    return ['<footer class="footer">', `<span>${BOT_NAME}</span>`, open, '</footer>'].join('');
-};
+const footerOf = (): string => ['<footer class="footer">', `<span>${BOT_NAME}</span>`, '</footer>'].join('');
 
 export interface ThinkingPageInput {
     document: ThinkingDocument;
-    /** Mini App deep link of the footer button; null without BOT_USER_NAME */
-    miniAppLink: string | null;
+    /** Explicit theme override from `?theme=dark|light` (e.g. Mini App colorScheme) */
+    theme?: ThinkingPageTheme;
 }
 
 /** The complete fast page; `data-done` marks the rendered final state */
 export const renderThinkingPage = (input: ThinkingPageInput): string => {
-    const { document } = input;
+    const { document, theme } = input;
     const done = document.done;
     return [
-        headOf(document),
+        headOf(document, theme),
         `<body data-done="${done ? '1' : '0'}">`,
         '<div class="wrap">',
         '<header class="header"><span class="label">思考过程</span></header>',
@@ -289,7 +305,7 @@ export const renderThinkingPage = (input: ThinkingPageInput): string => {
         '<main>',
         bodyOf(document),
         '</main>',
-        footerOf(input.miniAppLink),
+        footerOf(),
         '</div>',
         done ? '' : pollingScript(document.row.token),
         '</body>',
@@ -298,9 +314,9 @@ export const renderThinkingPage = (input: ThinkingPageInput): string => {
 };
 
 /** The page an unknown (or otherwise unreadable) token shows; same style, no content */
-export const renderThinkingNotFoundPage = (): string =>
+export const renderThinkingNotFoundPage = (theme?: ThinkingPageTheme): string =>
     [
-        HEAD_START,
+        htmlStartOf(theme),
         '<title>思考过程不存在</title>',
         '<meta name="robots" content="noindex,nofollow">',
         `<style>${STYLE}</style>`,

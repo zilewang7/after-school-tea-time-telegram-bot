@@ -44,19 +44,18 @@ export const replyWidgetFocusPath = (chatId: number, firstMessageId: number): st
     `${replyPath(chatId, firstMessageId)}?${FOCUS_WIDGET_PARAM}=${FOCUS_WIDGET_VALUE}`;
 
 /**
- * A share's read-only page; the token is the permission, so it opens for
- * someone who is not in the chat (or not a member of the panel's chats at all).
+ * The public SSR share page (`/s/:token`), single source of truth for external
+ * visitors and non-members. `fromMiniApp` hides the loop-back Mini App button.
  */
-export const sharePath = (token: string): string => `/share/${encodeURIComponent(token)}`;
+export const publicShareSsrPath = (token: string, options?: { fromMiniApp?: boolean }): string =>
+    `/s/${encodeURIComponent(token)}${options?.fromMiniApp === true ? '?from=miniapp' : ''}`;
 
-/**
- * A thinking link's public Mini App page; same token-as-permission model as a
- * share, so it also opens outside the panel.
- */
-export const thinkingPath = (token: string): string => `/think/${encodeURIComponent(token)}`;
+/** The public SSR thinking fast page (`/t/:token`), optionally syncing Mini App colorScheme */
+export const publicThinkingSsrPath = (token: string, theme?: 'dark' | 'light'): string =>
+    `/t/${encodeURIComponent(token)}${theme === undefined ? '' : `?theme=${theme}`}`;
 
-/** The thinking link's fast SSR page (no Telegram needed), same origin as the panel */
-export const thinkingFastPagePath = (token: string): string => `/t/${encodeURIComponent(token)}`;
+/** Whether a launch target navigates out of the SPA onto a server-rendered public page */
+export const isSsrRedirectPath = (path: string): boolean => path.startsWith('/s/') || path.startsWith('/t/');
 
 /** An issue's detail page; it lives outside the chat layer because an issue may belong to no chat */
 export const issuePath = (issueId: number): string => `/issues/${issueId}`;

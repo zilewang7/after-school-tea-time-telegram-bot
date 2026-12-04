@@ -31,7 +31,7 @@ process.env.WIDGET_RENDER_URL = '';
 process.env.BOT_USER_ID = String(BOT_USER_ID);
 // The captured web preview reads only the cache, never the network
 process.env.LUOXU_PREVIEW_URL = 'http://luoxu.test';
-delete process.env.ALLOWED_CHAT_IDS;
+process.env.ALLOWED_CHAT_IDS = String(GROUP);
 
 const offlineDb = await setupOfflineDb();
 const registry = await import('../../src/db/queries/panel-registry.js');
@@ -43,6 +43,7 @@ const exclusions = await import('../../src/db/queries/context-exclusions.js');
 const shareUrls = await import('../../src/panel/share/share-urls.js');
 const reactionQueries = await import('../../src/db/queries/reaction-queries.js');
 const startParam = await import('../../src/panel/auth/start-param.js');
+const { createWebAuthRuntime } = await import('../../src/panel/auth/web-auth-runtime.js');
 const { createPanelApp } = await import('../../src/panel/app.js');
 const { signInitData } = await import('../lib/init-data.mts');
 
@@ -545,21 +546,125 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const hint = await startParam.resolveHintChatId({ kind: 'share', token: share.token }, async () => null);
             expect(hint === null, 'a share has no chat hint');
 
-            // /api/me: the Mini App learns to open the public share, member or not
+            // /api/me: a group member upgrades straight to the live reply in one step,
+            // while a stranger receives `{ kind: 'share', token }` to fall back to SSR
             const memberMe = await jsonOf(
                 await app.request('/api/me', { headers: { 'X-Init-Data': initDataFor(ALICE, `s${share.token}`) } })
             );
             expect(
-                JSON.stringify(memberMe.startTarget) === JSON.stringify({ kind: 'share', token: share.token }),
-                `a member's startTarget (got ${JSON.stringify(memberMe.startTarget)})`
+                JSON.stringify(memberMe.startTarget) ===
+                    JSON.stringify({ kind: 'reply', chatId: GROUP, firstMessageId: messageId, access: 'member' }),
+                `a member's startTarget upgrades to live reply (got ${JSON.stringify(memberMe.startTarget)})`
             );
             const strangerMe = await jsonOf(
                 await app.request('/api/me', { headers: { 'X-Init-Data': initDataFor(BOB, `s${share.token}`) } })
             );
             expect(
                 JSON.stringify(strangerMe.startTarget) === JSON.stringify({ kind: 'share', token: share.token }),
-                `a stranger's startTarget is the share too (got ${JSON.stringify(strangerMe.startTarget)})`
+                `a stranger's startTarget stays on the public share (got ${JSON.stringify(strangerMe.startTarget)})`
             );
+
+            // A widget reply share sets focusWidget: true when upgrading a member
+            const widgetMsgId = takeMessageId();
+            const widgetShare = await replyShare(GROUP, widgetMsgId, [
+                versionOf(1, {
+                    widget: {
+                        html: '<p>card</p>',
+                        caption: 'cap',
+                        mode: 'html',
+                        htmlBytes: 11,
+                        zlibBytes: 11,
+                    },
+                }),
+            ]);
+            const widgetMemberMe = await jsonOf(
+                await app.request('/api/me', {
+                    headers: { 'X-Init-Data': initDataFor(ALICE, `s${widgetShare.token}`) },
+                })
+            );
+            expect(
+                JSON.stringify(widgetMemberMe.startTarget) ===
+                    JSON.stringify({
+                        kind: 'reply',
+                        chatId: GROUP,
+                        firstMessageId: widgetMsgId,
+                        access: 'member',
+                        focusWidget: true,
+                    }),
+                `a widget share sets focusWidget for members (got ${JSON.stringify(widgetMemberMe.startTarget)})`
+            );
+
+            // A revoked share never upgrades even for a group member
+            await store.markShareRevoked(share.token, '2026-11-09T13:00:00.000Z');
+            const revokedMe = await jsonOf(
+                await app.request('/api/me', { headers: { 'X-Init-Data': initDataFor(ALICE, `s${share.token}`) } })
+            );
+            expect(
+                JSON.stringify(revokedMe.startTarget) === JSON.stringify({ kind: 'share', token: share.token }),
+                `a revoked share does not upgrade (got ${JSON.stringify(revokedMe.startTarget)})`
+            );
+        },
+    },
+    {
+        name: 'SSR /s/:token redirects web-logged-in group members, supports ?snapshot=1 & ?from=miniapp, and /share/:token 302s',
+        body: async () => {
+            const webAuth = createWebAuthRuntime(() => clockMs);
+            const webApp = createPanelApp({
+                botToken: BOT_TOKEN,
+                membershipLookup: fakeLookup,
+                staticRoot: STATIC_ROOT,
+                startedAt: new Date('2026-11-09T00:00:00.000Z'),
+                version: 'abc1234',
+                now: () => clockMs,
+                shareEnabled: true,
+                webAuth,
+            });
+
+            const messageId = takeMessageId();
+            const share = await replyShare(GROUP, messageId, [
+                versionOf(1, {
+                    widget: { html: '<p>w</p>', mode: 'html', htmlBytes: 8, zlibBytes: 8 },
+                }),
+            ]);
+            const aliceSession = await webAuth.sessions.create(ALICE.id);
+            const bobSession = await webAuth.sessions.create(BOB.id);
+
+            // Logged-in member gets 302 to live panel page with ?focus=widget
+            const memberRes = await webApp.request(`/s/${share.token}`, {
+                headers: { Cookie: `kob_web=${aliceSession.token}` },
+            });
+            expect(memberRes.status === 302, `member redirects 302 (got ${memberRes.status})`);
+            expect(
+                memberRes.headers.get('Location') === `/c/${GROUP}/replies/${messageId}?focus=widget`,
+                `member redirects to live reply with focus=widget (got ${memberRes.headers.get('Location')})`
+            );
+            expect(memberRes.headers.get('Vary') === 'Cookie', 'redirect varies on Cookie');
+
+            // ?snapshot=1 opts out of redirect and renders the SSR snapshot
+            const snapshotRes = await webApp.request(`/s/${share.token}?snapshot=1`, {
+                headers: { Cookie: `kob_web=${aliceSession.token}` },
+            });
+            expect(snapshotRes.status === 200, `snapshot=1 renders 200 (got ${snapshotRes.status})`);
+            expect(
+                !(snapshotRes.headers.get('Content-Security-Policy') ?? '').includes("frame-ancestors 'none'"),
+                'SHARE_PAGE_CSP omits frame-ancestors none'
+            );
+
+            // ?from=miniapp hides the loop-back Mini App button
+            const fromMiniAppHtml = await (await webApp.request(`/s/${share.token}?from=miniapp`)).text();
+            expect(!fromMiniAppHtml.includes('在 Telegram 打开 Mini App'), 'from=miniapp hides Mini App button');
+
+            // Logged-in non-member stays on SSR snapshot (200)
+            const strangerRes = await webApp.request(`/s/${share.token}`, {
+                headers: { Cookie: `kob_web=${bobSession.token}` },
+            });
+            expect(strangerRes.status === 200, `stranger stays on SSR 200 (got ${strangerRes.status})`);
+
+            // Legacy /share/:token 302s to /s/:token; malformed token gets 404
+            const legacyRes = await webApp.request(`/share/${share.token}`);
+            expect(legacyRes.status === 302, `legacy /share redirects 302 (got ${legacyRes.status})`);
+            expect(legacyRes.headers.get('Location') === `/s/${share.token}`, 'legacy /share points to /s/:token');
+            expect((await webApp.request('/share/bad')).status === 404, 'malformed /share answers 404');
         },
     },
     {

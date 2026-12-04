@@ -3,9 +3,8 @@
  *
  * A CoT that already fills a whole Telegram message used to be split into
  * several quote-stuffed messages. The reply now opens with one message whose
- * visible text is a single link (opens the Mini App thinking page), whose
- * link preview opens the faster plain SSR page — the same two-entry split as
- * the widget fallback (text_link → Mini App, link_preview_options → fast page).
+ * visible text is a single link to the SSR fast page (`/t/<token>`), matching
+ * its link preview card — a single SSR source of truth (no separate SPA).
  *
  * Once the thinking is done, one italic line under the link says how much CoT
  * the link hides: its word count and how many Telegram messages the pre-link
@@ -108,9 +107,9 @@ export const thinkingLinkPreviewOptions = (ref: ThinkingLinkRef): LinkPreviewOpt
 });
 
 /**
- * Terminal link message: the Mini App link, then (once the thinking is done)
- * the italic stats line. Without a summary the message is the bare link, which
- * is what an old or immeasurable thinking keeps.
+ * Terminal link message: the SSR fast page link, then (once the thinking is
+ * done) the italic stats line. Without a summary the message is the bare link,
+ * which is what an old or immeasurable thinking keeps.
  */
 export const renderThinkingLinkMessage = (
     ref: ThinkingLinkRef,
@@ -123,7 +122,7 @@ export const renderThinkingLinkMessage = (
                 type: 'text_link',
                 offset: 0,
                 length: THINKING_LINK_LABEL.length,
-                url: ref.miniAppUrl,
+                url: ref.fastPageUrl,
             },
         ],
     };

@@ -12,10 +12,14 @@ import type { Context, Hono } from 'hono';
 import type { PanelEnv } from '../context.js';
 import { errorBody } from '../errors.js';
 import { clientIpOf, createPublicRateLimiter, PUBLIC_RATE_LIMIT } from '../share/public-routes.js';
-import { renderThinkingNotFoundPage, renderThinkingPage, THINKING_PAGE_CSP } from './thinking-page.js';
+import {
+    renderThinkingNotFoundPage,
+    renderThinkingPage,
+    THINKING_PAGE_CSP,
+    type ThinkingPageTheme,
+} from './thinking-page.js';
 import type { PublicThinkingResponse } from './thinking-types.js';
 import { loadThinkingDocument, parseThinkingAfter, toPublicThinkingResponse } from './thinking-view.js';
-import { thinkingMiniAppDeepLink } from './thinking-urls.js';
 
 const NOINDEX = 'noindex, nofollow';
 const NO_STORE = 'no-store';
@@ -47,8 +51,13 @@ const rateLimitedJsonResponse = (context: Context<PanelEnv>): Response =>
 const jsonResponse = (context: Context<PanelEnv>, body: PublicThinkingResponse): Response =>
     context.json(body, 200, { 'Cache-Control': NO_STORE, 'X-Robots-Tag': NOINDEX });
 
-const notFoundPageResponse = (context: Context<PanelEnv>): Response =>
-    context.html(renderThinkingNotFoundPage(), 404, {
+const themeOf = (raw: string | undefined): ThinkingPageTheme | undefined => {
+    if (raw === 'dark' || raw === 'light') return raw;
+    return undefined;
+};
+
+const notFoundPageResponse = (context: Context<PanelEnv>, theme?: ThinkingPageTheme): Response =>
+    context.html(renderThinkingNotFoundPage(theme), 404, {
         'Cache-Control': NO_STORE,
         'Content-Security-Policy': THINKING_PAGE_CSP,
         'X-Robots-Tag': NOINDEX,
@@ -105,13 +114,9 @@ export const registerThinkingPublicRoutes = (app: Hono<PanelEnv>, options: Think
     app.get('/t/:token', async (context) => {
         if (!options.enabled) return context.text('Not Found', 404);
         if (!allow(clientIpOf(context))) return context.text('Too Many Requests', 429, { 'Retry-After': '60' });
+        const theme = themeOf(context.req.query('theme'));
         const document = await loadThinkingDocument(context.req.param('token'));
-        if (document === null) return notFoundPageResponse(context);
-        return pageResponse(
-            renderThinkingPage({
-                document,
-                miniAppLink: thinkingMiniAppDeepLink(document.row.token),
-            })
-        );
+        if (document === null) return notFoundPageResponse(context, theme);
+        return pageResponse(renderThinkingPage({ document, theme }));
     });
 };

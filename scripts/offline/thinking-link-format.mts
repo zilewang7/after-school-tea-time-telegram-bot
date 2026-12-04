@@ -98,7 +98,7 @@ results.push(
         const link = message.entities[0];
         expect(link?.type === 'text_link', 'the whole text is a text_link');
         expect(link?.offset === 0 && link.length === THINKING_LINK_LABEL.length, 'the link covers the entire visible text');
-        expect(link?.url === LINK_REF.miniAppUrl, 'the text link opens the Mini App page');
+        expect(link?.url === LINK_REF.fastPageUrl, 'the text link opens the SSR fast page');
 
         const chunk = toThinkingLinkChunk(LINK_REF);
         expect(chunk.text === THINKING_LINK_LABEL && chunk.entities.length === 1, 'the chunk carries the link message');
@@ -122,7 +122,7 @@ results.push(
         expect(withSummary.entities.length === 2, `the link and the stats line (got ${withSummary.entities.length})`);
         const labelLink = withSummary.entities.find((entity) => entity.type === 'text_link');
         expect(
-            labelLink?.url === LINK_REF.miniAppUrl && labelLink.length === THINKING_LINK_LABEL.length,
+            labelLink?.url === LINK_REF.fastPageUrl && labelLink.length === THINKING_LINK_LABEL.length,
             'the text link still covers only the label'
         );
         const statsLine = withSummary.entities.find((entity) => entity.type === 'italic');
@@ -185,7 +185,7 @@ results.push(
             `link, blank line, then the preview (got ${JSON.stringify(streaming.text.slice(0, 40))})`
         );
         const labelLink = streaming.entities.find((entity) => entity.type === 'text_link');
-        expect(labelLink?.url === LINK_REF.miniAppUrl, 'the visible label still opens the Mini App');
+        expect(labelLink?.url === LINK_REF.fastPageUrl, 'the visible label opens the SSR fast page');
         expect(
             labelLink !== undefined &&
                 labelLink.offset === 0 &&
@@ -503,7 +503,7 @@ results.push(
             `link then the error line (got ${JSON.stringify(linkOnly.text)})`
         );
         expect(linkOnly.entities[0]?.type === 'text_link', 'the link stays clickable');
-        expect(linkOnly.entities[0]?.url === LINK_REF.miniAppUrl, 'and points at the Mini App');
+        expect(linkOnly.entities[0]?.url === LINK_REF.fastPageUrl, 'and points at the SSR fast page');
         expect(
             linkOnly.entities.every(
                 (entity) => entity.type === 'text_link' || entity.type === 'italic'

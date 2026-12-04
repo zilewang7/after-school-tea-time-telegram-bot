@@ -265,9 +265,9 @@ results.push(
         const entityList = entitiesOf(streamingEdit?.payload ?? {});
         expect(
             entityList.some(
-                (entity) => entity.type === 'text_link' && entity.url === link?.miniAppUrl
+                (entity) => entity.type === 'text_link' && entity.url === link?.fastPageUrl
             ),
-            'the visible label is a text_link into the Mini App'
+            'the visible label is a text_link to the SSR fast page'
         );
         expect(
             entityList.some((entity) => entity.type === 'blockquote'),

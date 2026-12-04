@@ -22,10 +22,14 @@ export const parseStartParam = decodeStartParam;
 /** Where an issue lives: its chatId, null when the issue is missing or has no chat */
 export type IssueChatLookup = (issueId: number) => Promise<number | null>;
 
+/** Where an active share link lives: its chatId, null when missing or revoked */
+export type ShareChatLookup = (token: string) => Promise<number | null>;
+
 /** The chat a start target points into; null when there is none */
 export const resolveHintChatId = async (
     target: StartParamTarget | null,
-    lookupIssueChatId: IssueChatLookup
+    lookupIssueChatId: IssueChatLookup,
+    lookupShareChatId?: ShareChatLookup
 ): Promise<number | null> => {
     if (target === null) return null;
     return match(target)
@@ -33,8 +37,11 @@ export const resolveHintChatId = async (
         .with({ kind: 'conversation' }, (conversationTarget) => Promise.resolve(conversationTarget.chatId))
         .with({ kind: 'issue' }, (issueTarget) => lookupIssueChatId(issueTarget.issueId))
         .with({ kind: 'reply' }, (replyTarget) => Promise.resolve(replyTarget.chatId))
-        // A public share or thinking link carries no chat hint: its token is the permission
-        .with({ kind: 'share' }, () => Promise.resolve(null))
+        // When a share chat lookup is supplied, resolving its chatId lets a silent
+        // group member discover membership for that chat in the same /api/me call
+        .with({ kind: 'share' }, (shareTarget) =>
+            lookupShareChatId === undefined ? Promise.resolve(null) : lookupShareChatId(shareTarget.token)
+        )
         .with({ kind: 'thinking' }, () => Promise.resolve(null))
         .exhaustive();
 };

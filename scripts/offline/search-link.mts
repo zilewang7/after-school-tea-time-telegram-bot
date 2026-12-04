@@ -918,7 +918,7 @@ results.push(
             payloadText(firstEdit?.payload ?? {}).startsWith(`${SEARCH_LINK_LABEL}`) === false &&
                 entitiesOf(firstEdit?.payload ?? {}).some(
                     (entity) =>
-                        entity.type === 'text_link' && entity.url === sessionLink?.miniAppUrl
+                        entity.type === 'text_link' && entity.url === sessionLink?.fastPageUrl
                 ),
             'the first message stays the CoT link message'
         );
@@ -950,7 +950,7 @@ results.push(
         expect(
             entitiesOf(replayCoT?.payload ?? {}).some(
                 (entity) =>
-                    entity.type === 'text_link' && entity.url === sessionLink?.miniAppUrl
+                    entity.type === 'text_link' && entity.url === sessionLink?.fastPageUrl
             ),
             'the replayed first message keeps the CoT link'
         );
