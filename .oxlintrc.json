@@ -48,7 +48,6 @@
         ".claude/**",
         "tmp/**",
         "docs/**",
-        "tgs-converter/**",
         "tools/**"
     ]
 }

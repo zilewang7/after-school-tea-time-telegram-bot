@@ -7,6 +7,6 @@
     "sourceMap": false,
     "types": ["node"]
   },
-  "include": ["widget-render/**/*.mjs"],
+  "include": ["tgs-converter/**/*.mjs", "widget-render/**/*.mjs"],
   "exclude": ["node_modules", "dist", "docs"]
 }

@@ -5,7 +5,7 @@
 # so every animated-sticker conversion errored out. This rebuilds the pipeline
 # natively with python-lottie (a pure-Python Lottie renderer) + ffmpeg, both of
 # which are architecture-independent.
-FROM node:20-bookworm-slim
+FROM node:22-bookworm-slim
 
 # python-lottie rasterizes frames via cairo (cairosvg/pillow); ffmpeg encodes webm.
 RUN apt-get update \

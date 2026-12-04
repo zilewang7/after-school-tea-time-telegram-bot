@@ -47,12 +47,24 @@ import { join } from 'node:path';
 import { gunzip } from 'node:zlib';
 import { promisify } from 'node:util';
 
+/**
+ * @param {string} name
+ * @param {number} fallback
+ * @param {number} [maximum]
+ * @returns {number}
+ */
 const positiveIntegerEnv = (name, fallback, maximum) => {
     const parsed = Number(process.env[name]);
     if (!Number.isSafeInteger(parsed) || parsed <= 0) return fallback;
     return maximum === undefined ? parsed : Math.min(parsed, maximum);
 };
 
+/**
+ * @param {string} name
+ * @param {number} fallback
+ * @param {number} [maximum]
+ * @returns {number}
+ */
 const nonNegativeIntegerEnv = (name, fallback, maximum) => {
     const parsed = Number(process.env[name]);
     if (!Number.isSafeInteger(parsed) || parsed < 0) return fallback;
@@ -121,7 +133,6 @@ const FRAMES_MAX_REMOTE_INPUT_BYTES = positiveIntegerEnv('FRAMES_REMOTE_MAX_INPU
 const FRAMES_DEFAULT_SIZE = 960;
 const FRAMES_SIZES = new Set([512, 768, 960, 1280]);
 const FRAMES_REMOTE_HOSTS = new Set(['storage.googleapis.com']);
-const FRAMES_MAX_REDIRECTS = positiveIntegerEnv('FRAMES_MAX_REDIRECTS', 1, 4);
 
 const EMOJI_MAX_INPUT_BYTES = positiveIntegerEnv('EMOJI_MAX_INPUT_BYTES', 10 * 1024 * 1024, 12 * 1024 * 1024);
 const EMOJI_TIMEOUT_MS = positiveIntegerEnv('EMOJI_TIMEOUT_MS', 30000, 60000);
@@ -165,6 +176,11 @@ const MAX_EXPENSIVE_QUEUE = nonNegativeIntegerEnv('MAX_EXPENSIVE_QUEUE', 32, 128
 const gunzipAsync = promisify(gunzip);
 
 class HttpError extends Error {
+    /**
+     * @param {number} statusCode
+     * @param {string} message
+     * @param {Record<string, unknown>} [details]
+     */
     constructor(statusCode, message, details) {
         super(message);
         this.statusCode = statusCode;
@@ -172,33 +188,70 @@ class HttpError extends Error {
     }
 }
 
-/** @type {Map<string, { value: unknown, sizeBytes: number }>} */
+/**
+ * @typedef {{ data: Buffer, mimeType: string, normalized: boolean }} NormalizeVideoResult
+ * @typedef {{
+ *   sourceWidth: number,
+ *   sourceHeight: number,
+ *   x1: number,
+ *   y1: number,
+ *   x2: number,
+ *   y2: number,
+ *   outputWidth: number,
+ *   outputHeight: number,
+ *   flags: string[],
+ * }} CropMeta
+ * @typedef {{ data: Buffer, mime: 'image/png' | 'image/jpeg', meta: CropMeta }} CropStillResult
+ * @typedef {{
+ *   sourceWidth: number,
+ *   sourceHeight: number,
+ *   outputWidth: number,
+ *   outputHeight: number,
+ * }} ResizeMeta
+ * @typedef {{ data: Buffer, meta: ResizeMeta }} ResizeStillResult
+ * @typedef {{ kind: 'buffer', data: Buffer }} BufferCacheEntry
+ * @typedef {{ kind: 'normalize', value: NormalizeVideoResult }} NormalizeCacheEntry
+ * @typedef {{ kind: 'crop', value: CropStillResult }} CropCacheEntry
+ * @typedef {{ kind: 'resize', value: ResizeStillResult }} ResizeCacheEntry
+ * @typedef {BufferCacheEntry | NormalizeCacheEntry | CropCacheEntry | ResizeCacheEntry} CacheEntry
+ */
+
+/** @type {Map<string, { entry: CacheEntry, sizeBytes: number }>} */
 const cache = new Map();
 let cacheBytes = 0;
 
-const cacheValueSize = (value) => {
-    if (Buffer.isBuffer(value)) return value.length;
-    if (value && typeof value === 'object' && Buffer.isBuffer(value.data)) {
-        return value.data.length;
-    }
-    return 0;
+/**
+ * @param {CacheEntry} entry
+ * @returns {number}
+ */
+const cacheEntrySize = (entry) => {
+    if (entry.kind === 'buffer') return entry.data.length;
+    return entry.value.data.length;
 };
 
+/**
+ * @param {string} key
+ * @returns {CacheEntry | undefined}
+ */
 const cacheGet = (key) => {
-    const entry = cache.get(key);
-    if (entry === undefined) return undefined;
+    const record = cache.get(key);
+    if (record === undefined) return undefined;
     cache.delete(key);
-    cache.set(key, entry);
-    return entry.value;
+    cache.set(key, record);
+    return record.entry;
 };
 
-const cacheSet = (key, value) => {
-    const sizeBytes = cacheValueSize(value);
+/**
+ * @param {string} key
+ * @param {CacheEntry} entry
+ */
+const cacheSet = (key, entry) => {
+    const sizeBytes = cacheEntrySize(entry);
     const existing = cache.get(key);
     if (existing) cacheBytes -= existing.sizeBytes;
     cache.delete(key);
     if (sizeBytes > CACHE_MAX_BYTES) return;
-    cache.set(key, { value, sizeBytes });
+    cache.set(key, { entry, sizeBytes });
     cacheBytes += sizeBytes;
     while (cache.size > CACHE_MAX_ENTRIES || cacheBytes > CACHE_MAX_BYTES) {
         const oldest = cache.keys().next().value;
@@ -209,15 +262,36 @@ const cacheSet = (key, value) => {
     }
 };
 
-let activeExpensiveProcesses = 0;
-const expensiveProcessQueue = [];
+/**
+ * @typedef {object} PermitWaiter
+ * @property {() => void} resolve
+ * @property {(error: Error) => void} reject
+ * @property {AbortSignal} signal
+ * @property {ReturnType<typeof setTimeout> | undefined} timer
+ * @property {(() => void) | undefined} onAbort
+ */
 
+let shuttingDown = false;
+let activeExpensiveProcesses = 0;
+/** @type {PermitWaiter[]} */
+const expensiveProcessQueue = [];
+/** @type {Set<import('node:child_process').ChildProcess>} */
+const activeChildProcesses = new Set();
+
+/**
+ * @param {PermitWaiter} waiter
+ */
 const removeQueuedPermit = (waiter) => {
     const index = expensiveProcessQueue.indexOf(waiter);
     if (index >= 0) expensiveProcessQueue.splice(index, 1);
 };
 
+/**
+ * @param {AbortSignal} signal
+ * @returns {Promise<void>}
+ */
 const acquireExpensivePermit = (signal) => {
+    if (shuttingDown) throw new HttpError(503, 'server is shutting down');
     if (signal.aborted) throw new HttpError(499, 'client disconnected');
     if (activeExpensiveProcesses < MAX_EXPENSIVE_PROCESSES) {
         activeExpensiveProcesses += 1;
@@ -227,24 +301,26 @@ const acquireExpensivePermit = (signal) => {
         throw new HttpError(503, 'expensive process queue is full');
     }
     return new Promise((resolve, reject) => {
+        /** @type {PermitWaiter} */
         const waiter = { resolve, reject, signal, timer: undefined, onAbort: undefined };
         const cleanup = () => {
-            if (waiter.timer) clearTimeout(waiter.timer);
-            if (waiter.onAbort) signal.removeEventListener('abort', waiter.onAbort);
+            if (waiter.timer !== undefined) clearTimeout(waiter.timer);
+            if (waiter.onAbort !== undefined) signal.removeEventListener('abort', waiter.onAbort);
         };
-        waiter.onAbort = () => {
+        const onAbort = () => {
             removeQueuedPermit(waiter);
             cleanup();
             reject(new HttpError(499, 'client disconnected while queued'));
         };
+        waiter.onAbort = onAbort;
         waiter.timer = setTimeout(() => {
             removeQueuedPermit(waiter);
             cleanup();
             reject(new HttpError(503, 'expensive process queue wait timed out'));
         }, EXPENSIVE_QUEUE_TIMEOUT_MS);
         expensiveProcessQueue.push(waiter);
-        signal.addEventListener('abort', waiter.onAbort, { once: true });
-        if (signal.aborted) waiter.onAbort();
+        signal.addEventListener('abort', onAbort, { once: true });
+        if (signal.aborted) onAbort();
     });
 };
 
@@ -255,14 +331,20 @@ const releaseExpensivePermit = () => {
             activeExpensiveProcesses -= 1;
             return;
         }
-        if (next.timer) clearTimeout(next.timer);
-        if (next.onAbort) next.signal.removeEventListener('abort', next.onAbort);
+        if (next.timer !== undefined) clearTimeout(next.timer);
+        if (next.onAbort !== undefined) next.signal.removeEventListener('abort', next.onAbort);
         if (next.signal.aborted) continue;
         next.resolve();
         return;
     }
 };
 
+/**
+ * @template T
+ * @param {() => Promise<T>} operation
+ * @param {AbortSignal} signal
+ * @returns {Promise<T>}
+ */
 const withExpensivePermit = async (operation, signal) => {
     await acquireExpensivePermit(signal);
     try {
@@ -273,6 +355,13 @@ const withExpensivePermit = async (operation, signal) => {
     }
 };
 
+/**
+ * @template T
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {(signal: AbortSignal) => Promise<T>} operation
+ * @returns {Promise<T>}
+ */
 const withExpensiveRequest = async (req, res, operation) => {
     const controller = new AbortController();
     const abort = () => controller.abort(new Error('client disconnected'));
@@ -286,6 +375,12 @@ const withExpensiveRequest = async (req, res, operation) => {
     }
 };
 
+/**
+ * @param {http.IncomingMessage} req
+ * @param {number} [maxBytes]
+ * @param {AbortSignal} [signal]
+ * @returns {Promise<Buffer>}
+ */
 const readBody = (req, maxBytes = MAX_INPUT_BYTES, signal) =>
     new Promise((resolve, reject) => {
         const declaredLength = Number(req.headers['content-length']);
@@ -294,35 +389,44 @@ const readBody = (req, maxBytes = MAX_INPUT_BYTES, signal) =>
             reject(new HttpError(413, `input too large (> ${maxBytes} bytes)`));
             return;
         }
+        /** @type {Buffer[]} */
         const chunks = [];
         let size = 0;
         let settled = false;
+        /** @type {ReturnType<typeof setTimeout> | undefined} */
         let timer;
         const cleanup = () => {
-            if (timer) clearTimeout(timer);
+            if (timer !== undefined) clearTimeout(timer);
             req.removeListener('data', onData);
             req.removeListener('end', onEnd);
             req.removeListener('error', onError);
             req.removeListener('aborted', onAborted);
             signal?.removeEventListener('abort', onAborted);
         };
+        /**
+         * @param {unknown} error
+         * @param {Buffer} [body]
+         */
         const finish = (error, body) => {
             if (settled) return;
             settled = true;
             cleanup();
-            if (error) reject(error);
-            else resolve(body);
+            if (error !== undefined) reject(error);
+            else resolve(body ?? Buffer.alloc(0));
         };
+        /** @param {Buffer | string} chunk */
         const onData = (chunk) => {
-            size += chunk.length;
+            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            size += buffer.length;
             if (size > maxBytes) {
                 req.resume();
                 finish(new HttpError(413, `input too large (> ${maxBytes} bytes)`));
                 return;
             }
-            chunks.push(chunk);
+            chunks.push(buffer);
         };
         const onEnd = () => finish(undefined, Buffer.concat(chunks));
+        /** @param {Error} error */
         const onError = (error) => finish(error);
         const onAborted = () => finish(new HttpError(499, 'request body aborted'));
         req.on('data', onData);
@@ -337,6 +441,32 @@ const readBody = (req, maxBytes = MAX_INPUT_BYTES, signal) =>
         if (signal?.aborted) onAborted();
     });
 
+/**
+ * @param {unknown} error
+ * @returns {string | undefined}
+ */
+const errorCodeOf = (error) => {
+    if (error !== null && typeof error === 'object' && 'code' in error && typeof error.code === 'string') {
+        return error.code;
+    }
+    return undefined;
+};
+
+/**
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+const isRecord = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/**
+ * @param {string} text
+ * @returns {unknown}
+ */
+const parseJsonUnknown = (text) => JSON.parse(text);
+
+/**
+ * @param {import('node:child_process').ChildProcess} proc
+ */
 const killProcessGroup = (proc) => {
     try {
         if (proc.pid) process.kill(-proc.pid, 'SIGKILL');
@@ -347,6 +477,10 @@ const killProcessGroup = (proc) => {
     }
 };
 
+/**
+ * @param {string} directoryPath
+ * @returns {Promise<number>}
+ */
 const directorySizeBytes = async (directoryPath) => {
     let total = 0;
     const directory = await opendir(directoryPath);
@@ -359,6 +493,21 @@ const directorySizeBytes = async (directoryPath) => {
     return total;
 };
 
+/**
+ * @typedef {object} RunProcessOptions
+ * @property {string} [jobDirectory]
+ * @property {number} [maxFileBytes]
+ * @property {AbortSignal} [signal]
+ */
+
+/**
+ * @param {string} command
+ * @param {string[]} args
+ * @param {number} timeoutMs
+ * @param {string} timeoutMessage
+ * @param {RunProcessOptions} [options]
+ * @returns {Promise<{ stdout: string, stderr: string }>}
+ */
 const runProcess = (command, args, timeoutMs, timeoutMessage, options = {}) =>
     new Promise((resolve, reject) => {
         const maxFileBytes = Math.min(
@@ -366,6 +515,7 @@ const runProcess = (command, args, timeoutMs, timeoutMessage, options = {}) =>
             MAX_JOB_TEMP_BYTES
         );
         const fileSizeBlocks = Math.max(1, Math.ceil(maxFileBytes / 512));
+        const jobDirectory = options.jobDirectory;
         const proc = spawn('/bin/sh', [
             '-c',
             'limit="$1"; shift; ulimit -f "$limit"; exec "$@"',
@@ -376,66 +526,85 @@ const runProcess = (command, args, timeoutMs, timeoutMessage, options = {}) =>
         ], {
             stdio: ['ignore', 'pipe', 'pipe'],
             detached: true,
-            env: options.jobDirectory
-                ? { ...process.env, TMPDIR: options.jobDirectory }
+            env: jobDirectory !== undefined
+                ? { ...process.env, TMPDIR: jobDirectory }
                 : process.env,
         });
-        let stdout = '';
-        let stderr = '';
+        activeChildProcesses.add(proc);
+        /** @type {Buffer[]} */
+        const stdoutChunks = [];
+        /** @type {Buffer[]} */
+        const stderrChunks = [];
         let outputBytes = 0;
         let settled = false;
+        /** @type {unknown} */
         let terminatingError;
+        /** @type {ReturnType<typeof setTimeout> | undefined} */
         let timeoutTimer;
+        /** @type {ReturnType<typeof setTimeout> | undefined} */
         let reapTimer;
+        /** @type {ReturnType<typeof setInterval> | undefined} */
         let sizeTimer;
         let sizeCheckRunning = false;
         const signal = options.signal;
         const cleanup = () => {
-            if (timeoutTimer) clearTimeout(timeoutTimer);
-            if (reapTimer) clearTimeout(reapTimer);
-            if (sizeTimer) clearInterval(sizeTimer);
+            if (timeoutTimer !== undefined) clearTimeout(timeoutTimer);
+            if (reapTimer !== undefined) clearTimeout(reapTimer);
+            if (sizeTimer !== undefined) clearInterval(sizeTimer);
             signal?.removeEventListener('abort', onAbort);
         };
+        /** @param {unknown} [error] */
         const finish = (error) => {
             if (settled) return;
             settled = true;
             cleanup();
-            if (error) reject(error);
-            else resolve({ stdout, stderr });
+            if (error !== undefined) reject(error);
+            else {
+                resolve({
+                    stdout: Buffer.concat(stdoutChunks).toString('utf8'),
+                    stderr: Buffer.concat(stderrChunks).toString('utf8'),
+                });
+            }
         };
+        /** @param {unknown} error */
         const requestTermination = (error) => {
-            if (terminatingError || settled) return;
+            if (terminatingError !== undefined || settled) return;
             terminatingError = error;
             killProcessGroup(proc);
             reapTimer = setTimeout(() => finish(terminatingError), PROCESS_REAP_TIMEOUT_MS);
         };
         const onAbort = () => requestTermination(new HttpError(499, 'client disconnected'));
-        const appendOutput = (target, data) => {
-            outputBytes += data.length;
+        /**
+         * @param {Buffer[]} chunks
+         * @param {Buffer | string} data
+         */
+        const appendOutput = (chunks, data) => {
+            const chunk = Buffer.isBuffer(data) ? data : Buffer.from(data);
+            outputBytes += chunk.length;
             if (outputBytes > MAX_PROCESS_OUTPUT_BYTES) {
                 requestTermination(new Error(`${command} output exceeded ${MAX_PROCESS_OUTPUT_BYTES} bytes`));
-                return target;
+                return;
             }
-            return target + data.toString();
+            chunks.push(chunk);
         };
-        proc.stdout.on('data', (data) => { stdout = appendOutput(stdout, data); });
-        proc.stderr.on('data', (data) => { stderr = appendOutput(stderr, data); });
+        proc.stdout?.on('data', (data) => { appendOutput(stdoutChunks, data); });
+        proc.stderr?.on('data', (data) => { appendOutput(stderrChunks, data); });
         timeoutTimer = setTimeout(
             () => requestTermination(new Error(timeoutMessage)),
             timeoutMs
         );
-        if (options.jobDirectory) {
+        if (jobDirectory !== undefined) {
             sizeTimer = setInterval(() => {
-                if (sizeCheckRunning || terminatingError || settled) return;
+                if (sizeCheckRunning || terminatingError !== undefined || settled) return;
                 sizeCheckRunning = true;
-                void directorySizeBytes(options.jobDirectory)
+                void directorySizeBytes(jobDirectory)
                     .then((sizeBytes) => {
                         if (sizeBytes > MAX_JOB_TEMP_BYTES) {
                             requestTermination(new Error(`job temporary data exceeded ${MAX_JOB_TEMP_BYTES} bytes`));
                         }
                     })
                     .catch((error) => {
-                        if (!settled && !terminatingError && error?.code !== 'ENOENT') {
+                        if (!settled && terminatingError === undefined && errorCodeOf(error) !== 'ENOENT') {
                             requestTermination(error);
                         }
                     })
@@ -443,18 +612,30 @@ const runProcess = (command, args, timeoutMs, timeoutMessage, options = {}) =>
             }, JOB_SIZE_CHECK_INTERVAL_MS);
         }
         signal?.addEventListener('abort', onAbort, { once: true });
-        proc.on('error', finish);
+        proc.on('error', (error) => {
+            activeChildProcesses.delete(proc);
+            finish(error);
+        });
         proc.on('close', (code) => {
-            if (terminatingError) {
+            activeChildProcesses.delete(proc);
+            if (terminatingError !== undefined) {
                 finish(terminatingError);
                 return;
             }
             if (code === 0) finish();
-            else finish(new Error(`${command} exited ${code}: ${stderr.slice(0, 500)}`));
+            else {
+                const stderrText = Buffer.concat(stderrChunks).toString('utf8');
+                finish(new Error(`${command} exited ${code}: ${stderrText.slice(0, 500)}`));
+            }
         });
         if (signal?.aborted) onAbort();
     });
 
+/**
+ * @param {Buffer} tgsBuffer
+ * @param {AbortSignal} signal
+ * @returns {Promise<Buffer>}
+ */
 const convertTgsToWebm = async (tgsBuffer, signal) => {
     const dir = await mkdtemp(join(tmpdir(), 'tgs-'));
     const inPath = join(dir, 'in.tgs');
@@ -478,6 +659,15 @@ const convertTgsToWebm = async (tgsBuffer, signal) => {
     }
 };
 
+/**
+ * @typedef {{ ip: number, op: number }} TgsAnimationBounds
+ */
+
+/**
+ * @param {TgsAnimationBounds} animation
+ * @param {string | null} requested
+ * @returns {number}
+ */
 const stillFrameOf = (animation, requested) => {
     const firstFrame = Number(animation.ip);
     const lastFrame = Number(animation.op);
@@ -497,6 +687,10 @@ const stillFrameOf = (animation, requested) => {
 /**
  * One rendered frame of a .tgs as PNG. Used when the document is too heavy for
  * a full clip (or the clip render failed): a still beats "you cannot see it".
+ * @param {Buffer} tgsBuffer
+ * @param {number} frame
+ * @param {AbortSignal} signal
+ * @returns {Promise<Buffer>}
  */
 const renderTgsStill = async (tgsBuffer, frame, signal) => {
     const dir = await mkdtemp(join(tmpdir(), 'tgs-still-'));
@@ -528,6 +722,12 @@ const renderTgsStill = async (tgsBuffer, frame, signal) => {
     }
 };
 
+/**
+ * @param {string} filePath
+ * @param {string} jobDirectory
+ * @param {AbortSignal} signal
+ * @returns {Promise<number>}
+ */
 const probeVideoDuration = async (filePath, jobDirectory, signal) => {
     const { stdout } = await runProcess('ffprobe', [
         '-v', 'error',
@@ -545,10 +745,14 @@ const probeVideoDuration = async (filePath, jobDirectory, signal) => {
 };
 
 /**
+ * @param {Buffer} videoBuffer
+ * @param {string} inputMime
+ * @param {AbortSignal} signal
  * @param {object} [options]
  * @param {boolean} [options.forceMp4] caller needs H.264/MP4 even when the clip
  *   already lasts >= MIN_VIDEO_SECONDS (a model that rejects webm/mkv), so the
  *   pass-through shortcut is skipped.
+ * @returns {Promise<NormalizeVideoResult>}
  */
 const normalizeShortVideo = async (videoBuffer, inputMime, signal, options = {}) => {
     if (!NORMALIZE_VIDEO_MIMES.has(inputMime)) {
@@ -608,6 +812,11 @@ const normalizeShortVideo = async (videoBuffer, inputMime, signal, options = {})
  * First frame of an animation as a still image. The bytes are local (media
  * cache), so this only decodes. A JPEG keeps a video frame small; webm
  * stickers may carry alpha, so they stay PNG.
+ * @param {Buffer} videoBuffer
+ * @param {string} inputMime
+ * @param {'jpeg' | 'png'} format
+ * @param {AbortSignal} signal
+ * @returns {Promise<Buffer>}
  */
 const extractFirstFrame = async (videoBuffer, inputMime, format, signal) => {
     if (!FRAME_VIDEO_MIMES.has(inputMime)) {
@@ -648,6 +857,8 @@ const extractFirstFrame = async (videoBuffer, inputMime, format, signal) => {
 /**
  * The still format the bytes actually are; the bot sends the same bytes the
  * model saw, so the MIME it carries is not trusted here.
+ * @param {Buffer} buffer
+ * @returns {'png' | 'jpeg' | 'webp' | null}
  */
 const sniffStillByteFormat = (buffer) => {
     if (hasMagic(buffer, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'png';
@@ -658,7 +869,11 @@ const sniffStillByteFormat = (buffer) => {
     return null;
 };
 
-/** Width/height of a JPEG or PNG we just encoded, without another decoder */
+/**
+ * Width/height of a JPEG or PNG we just encoded, without another decoder
+ * @param {Buffer} buffer
+ * @returns {{ width: number, height: number } | null}
+ */
 const stillImageSizeOf = (buffer) => {
     const png = hasMagic(buffer, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     if (png && buffer.length >= 24) {
@@ -671,7 +886,7 @@ const stillImageSizeOf = (buffer) => {
         while (offset + 9 < buffer.length) {
             if (buffer[offset] !== 0xff) { offset += 1; continue; }
             const marker = buffer[offset + 1];
-            if (marker === 0xd8 || marker === 0x01 || marker === 0xda) break;
+            if (marker === undefined || marker === 0xd8 || marker === 0x01 || marker === 0xda) break;
             const length = buffer.readUInt16BE(offset + 2);
             if (length < 2) break;
             const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
@@ -687,8 +902,8 @@ const stillImageSizeOf = (buffer) => {
 };
 
 /**
- * Crop + magnify one region with Pillow. The picture comes from the model's
- * context, so this is local work: no queue slot, only the process timeout.
+ * Crop + magnify one region with Pillow. Routed through the expensive-process
+ * limiter so concurrent large crops cannot spike container memory.
  * The script answers JSON on stdout (ok/error + the box it actually used), and
  * Node turns a validation failure into a 422 the model can fix by itself.
  */
@@ -698,15 +913,19 @@ import sys
 import warnings
 from PIL import Image, ImageOps
 
-Image.MAX_IMAGE_PIXELS = 64 * 1024 * 1024
-warnings.simplefilter('error', Image.DecompressionBombWarning)
-
 (in_path, out_path, unit, x1_text, y1_text, x2_text, y2_text,
- requested_format, max_edge_text, scale_text, max_bytes_text) = sys.argv[1:12]
+ requested_format, max_edge_text, scale_text, max_bytes_text,
+ max_pixels_text, min_short_edge_text, upscale_long_edge_text, min_max_edge_text) = sys.argv[1:16]
 
 max_edge = int(max_edge_text)
 max_bytes = int(max_bytes_text)
+min_short_edge = int(min_short_edge_text)
+upscale_long_edge = int(upscale_long_edge_text)
+min_max_edge = int(min_max_edge_text)
 scale = None if scale_text == '' else float(scale_text)
+
+Image.MAX_IMAGE_PIXELS = int(max_pixels_text)
+warnings.simplefilter('error', Image.DecompressionBombWarning)
 
 def answer(payload):
     print(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
@@ -779,7 +998,7 @@ if (clamped_x1, clamped_y1, clamped_x2, clamped_y2) != (int(round(px1)), int(rou
 
 crop_width = clamped_x2 - clamped_x1
 crop_height = clamped_y2 - clamped_y1
-if crop_width < 48 or crop_height < 48:
+if crop_width < min_short_edge or crop_height < min_short_edge:
     fail('crop is too small', width, height)
 
 cropped = image.crop((clamped_x1, clamped_y1, clamped_x2, clamped_y2))
@@ -787,8 +1006,8 @@ long_edge = max(crop_width, crop_height)
 if scale is not None:
     desired = int(round(long_edge * scale))
 else:
-    desired = max(1024, long_edge)
-target_long_edge = min(max_edge, max(256, desired))
+    desired = max(upscale_long_edge, long_edge)
+target_long_edge = min(max_edge, max(min_max_edge, desired))
 if target_long_edge != long_edge:
     ratio = target_long_edge / long_edge
     resized = (max(1, int(round(crop_width * ratio))), max(1, int(round(crop_height * ratio))))
@@ -836,7 +1055,24 @@ answer({
 })
 `;
 
+/**
+ * @typedef {object} CropQueryOptions
+ * @property {'norm1000' | 'px'} unit
+ * @property {number} x1
+ * @property {number} y1
+ * @property {number} x2
+ * @property {number} y2
+ * @property {'auto' | 'jpeg' | 'png'} format
+ * @property {number} maxEdge
+ * @property {number} [scale]
+ */
+
+/**
+ * @param {URLSearchParams} searchParams
+ * @returns {CropQueryOptions}
+ */
 const parseCropQuery = (searchParams) => {
+    /** @param {string} name */
     const parseNumber = (name) => {
         const raw = searchParams.get(name);
         // Reject empty string explicitly because Number('') coerces to 0
@@ -856,6 +1092,7 @@ const parseCropQuery = (searchParams) => {
         throw new HttpError(400, `max_edge must be within ${CROP_MIN_MAX_EDGE}-${CROP_MAX_MAX_EDGE}`);
     }
     const scaleRaw = searchParams.get('scale');
+    /** @type {number | undefined} */
     let scale;
     if (scaleRaw !== null && scaleRaw !== '') {
         scale = Number(scaleRaw);
@@ -873,6 +1110,22 @@ const parseCropQuery = (searchParams) => {
     };
 };
 
+/**
+ * @param {Record<string, unknown>} record
+ * @param {string} key
+ * @returns {number | null}
+ */
+const finiteNumberField = (record, key) => {
+    const value = record[key];
+    return typeof value === 'number' && Number.isFinite(value) ? value : null;
+};
+
+/**
+ * @param {Buffer} inputBuffer
+ * @param {CropQueryOptions} options
+ * @param {AbortSignal} signal
+ * @returns {Promise<CropStillResult>}
+ */
 const cropStillImage = async (inputBuffer, options, signal) => {
     const inputFormat = sniffStillByteFormat(inputBuffer);
     if (inputFormat === null) throw new HttpError(415, 'input is not PNG/JPEG/WebP');
@@ -890,43 +1143,69 @@ const cropStillImage = async (inputBuffer, options, signal) => {
                 options.format, String(options.maxEdge),
                 options.scale === undefined ? '' : String(options.scale),
                 String(CROP_MAX_OUTPUT_BYTES),
+                String(CROP_MAX_PIXELS),
+                String(CROP_MIN_SHORT_EDGE),
+                String(CROP_UPSCALE_LONG_EDGE),
+                String(CROP_MIN_MAX_EDGE),
             ],
             CROP_TIMEOUT_MS,
             'crop timed out',
             { jobDirectory: dir, maxFileBytes: CROP_MAX_OUTPUT_BYTES, signal }
         );
+        /** @type {unknown} */
         let parsed;
         try {
-            parsed = JSON.parse(stdout.trim());
+            parsed = parseJsonUnknown(stdout.trim());
         } catch {
             throw new HttpError(500, 'crop returned unreadable metadata');
         }
+        if (!isRecord(parsed)) {
+            throw new HttpError(500, 'crop returned unreadable metadata');
+        }
         if (parsed.ok !== true) {
-            if (Number.isFinite(parsed.width) && Number.isFinite(parsed.height)) {
-                throw new HttpError(422, parsed.error || 'invalid crop box', {
-                    width: parsed.width,
-                    height: parsed.height,
-                });
+            const errorMessage = typeof parsed.error === 'string' && parsed.error.length > 0 ? parsed.error : undefined;
+            const width = finiteNumberField(parsed, 'width');
+            const height = finiteNumberField(parsed, 'height');
+            if (width !== null && height !== null) {
+                throw new HttpError(422, errorMessage ?? 'invalid crop box', { width, height });
             }
-            throw new HttpError(500, parsed.error || 'crop failed');
+            throw new HttpError(500, errorMessage ?? 'crop failed');
+        }
+        const sourceWidth = finiteNumberField(parsed, 'width');
+        const sourceHeight = finiteNumberField(parsed, 'height');
+        const x1 = finiteNumberField(parsed, 'x1');
+        const y1 = finiteNumberField(parsed, 'y1');
+        const x2 = finiteNumberField(parsed, 'x2');
+        const y2 = finiteNumberField(parsed, 'y2');
+        const outputWidth = finiteNumberField(parsed, 'outputWidth');
+        const outputHeight = finiteNumberField(parsed, 'outputHeight');
+        if (
+            sourceWidth === null || sourceHeight === null
+            || x1 === null || y1 === null || x2 === null || y2 === null
+            || outputWidth === null || outputHeight === null
+        ) {
+            throw new HttpError(500, 'crop returned incomplete metadata');
         }
         const outputInfo = await stat(outPath);
         if (outputInfo.size === 0) throw new HttpError(500, 'crop produced no data');
         if (outputInfo.size > CROP_MAX_OUTPUT_BYTES) throw new HttpError(500, 'crop output exceeds the limit');
         const data = await readFile(outPath);
+        const flags = Array.isArray(parsed.flags)
+            ? parsed.flags.filter((flag) => typeof flag === 'string')
+            : [];
         return {
             data,
             mime: parsed.format === 'png' ? 'image/png' : 'image/jpeg',
             meta: {
-                sourceWidth: parsed.width,
-                sourceHeight: parsed.height,
-                x1: parsed.x1,
-                y1: parsed.y1,
-                x2: parsed.x2,
-                y2: parsed.y2,
-                outputWidth: parsed.outputWidth,
-                outputHeight: parsed.outputHeight,
-                flags: Array.isArray(parsed.flags) ? parsed.flags : [],
+                sourceWidth,
+                sourceHeight,
+                x1,
+                y1,
+                x2,
+                y2,
+                outputWidth,
+                outputHeight,
+                flags,
             },
         };
     } finally {
@@ -946,13 +1225,13 @@ import sys
 import warnings
 from PIL import Image, ImageOps
 
-Image.MAX_IMAGE_PIXELS = 64 * 1024 * 1024
-warnings.simplefilter('error', Image.DecompressionBombWarning)
-
-in_path, out_path, max_side_text, quality_text, max_bytes_text = sys.argv[1:6]
+in_path, out_path, max_side_text, quality_text, max_bytes_text, max_pixels_text = sys.argv[1:7]
 max_side = int(max_side_text)
 quality = int(quality_text)
 max_bytes = int(max_bytes_text)
+
+Image.MAX_IMAGE_PIXELS = int(max_pixels_text)
+warnings.simplefilter('error', Image.DecompressionBombWarning)
 
 def answer(payload):
     print(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
@@ -1015,6 +1294,14 @@ answer({
 })
 `;
 
+/**
+ * @typedef {{ maxSide: number, quality: number }} ResizeQueryOptions
+ */
+
+/**
+ * @param {URLSearchParams} searchParams
+ * @returns {ResizeQueryOptions}
+ */
 const parseResizeQuery = (searchParams) => {
     const maxSideRaw = searchParams.get('maxSide') ?? searchParams.get('max_side');
     const maxSide =
@@ -1031,6 +1318,12 @@ const parseResizeQuery = (searchParams) => {
     return { maxSide, quality };
 };
 
+/**
+ * @param {Buffer} inputBuffer
+ * @param {ResizeQueryOptions} options
+ * @param {AbortSignal} signal
+ * @returns {Promise<ResizeStillResult>}
+ */
 const resizeStillImage = async (inputBuffer, options, signal) => {
     const inputFormat = sniffStillByteFormat(inputBuffer);
     if (inputFormat === null) throw new HttpError(415, 'input is not PNG/JPEG/WebP');
@@ -1048,19 +1341,32 @@ const resizeStillImage = async (inputBuffer, options, signal) => {
                 String(options.maxSide),
                 String(options.quality),
                 String(RESIZE_MAX_OUTPUT_BYTES),
+                String(CROP_MAX_PIXELS),
             ],
             RESIZE_TIMEOUT_MS,
             'resize timed out',
             { jobDirectory: dir, maxFileBytes: RESIZE_MAX_OUTPUT_BYTES, signal }
         );
+        /** @type {unknown} */
         let parsed;
         try {
-            parsed = JSON.parse(stdout.trim());
+            parsed = parseJsonUnknown(stdout.trim());
         } catch {
             throw new HttpError(500, 'resize returned unreadable metadata');
         }
+        if (!isRecord(parsed)) {
+            throw new HttpError(500, 'resize returned unreadable metadata');
+        }
         if (parsed.ok !== true) {
-            throw new HttpError(422, parsed.error || 'resize failed');
+            const errorMessage = typeof parsed.error === 'string' && parsed.error.length > 0 ? parsed.error : 'resize failed';
+            throw new HttpError(422, errorMessage);
+        }
+        const sourceWidth = finiteNumberField(parsed, 'width');
+        const sourceHeight = finiteNumberField(parsed, 'height');
+        const outputWidth = finiteNumberField(parsed, 'outputWidth');
+        const outputHeight = finiteNumberField(parsed, 'outputHeight');
+        if (sourceWidth === null || sourceHeight === null || outputWidth === null || outputHeight === null) {
+            throw new HttpError(500, 'resize returned incomplete metadata');
         }
         const outputInfo = await stat(outPath);
         if (outputInfo.size === 0) throw new HttpError(500, 'resize produced no data');
@@ -1072,10 +1378,10 @@ const resizeStillImage = async (inputBuffer, options, signal) => {
         return {
             data,
             meta: {
-                sourceWidth: parsed.width,
-                sourceHeight: parsed.height,
-                outputWidth: parsed.outputWidth,
-                outputHeight: parsed.outputHeight,
+                sourceWidth,
+                sourceHeight,
+                outputWidth,
+                outputHeight,
             },
         };
     } finally {
@@ -1083,10 +1389,15 @@ const resizeStillImage = async (inputBuffer, options, signal) => {
     }
 };
 
-/** Only a signed URL for the media bucket may be read remotely: no SSRF */
+/**
+ * Only a signed URL for the media bucket may be read remotely: no SSRF
+ * @param {URLSearchParams} searchParams
+ * @returns {string | null}
+ */
 const resolveRemoteVideoUrl = (searchParams) => {
     const raw = searchParams.get('url');
     if (raw === null || raw === '') return null;
+    /** @type {URL} */
     let parsed;
     try {
         parsed = new URL(raw);
@@ -1099,29 +1410,59 @@ const resolveRemoteVideoUrl = (searchParams) => {
 };
 
 /**
+ * @typedef {'times' | 'uniform' | 'first' | 'last'} FrameMode
+ * @typedef {object} FramesQueryOptions
+ * @property {FrameMode} mode
+ * @property {number[]} [times]
+ * @property {number} [count]
+ * @property {number} [start]
+ * @property {number} [end]
+ * @property {number} size
+ * @property {'jpeg' | 'png'} format
+ */
+
+/**
+ * @param {string} value
+ * @returns {value is FrameMode}
+ */
+const isFrameMode = (value) => value === 'times' || value === 'uniform' || value === 'first' || value === 'last';
+
+/**
  * Validate the /frames query into the options the extraction uses. `times`
  * and `count` are mutually exclusive; first/last override both.
+ * @param {URLSearchParams} searchParams
+ * @param {string} inputMime
+ * @returns {FramesQueryOptions}
  */
 const parseFramesQuery = (searchParams, inputMime) => {
     if (inputMime !== 'image/gif' && !inputMime.startsWith('video/')) {
         throw new HttpError(415, `unsupported video MIME: ${inputMime || '(empty)'}`);
     }
     const modeRaw = searchParams.get('mode');
-    if (modeRaw !== null && !['times', 'uniform', 'first', 'last'].includes(modeRaw)) {
+    if (modeRaw !== null && !isFrameMode(modeRaw)) {
         throw new HttpError(400, 'mode must be times, uniform, first or last');
     }
     const timesRaw = searchParams.get('times');
+    /** @type {number[]} */
     let times = [];
     if (timesRaw !== null && timesRaw !== '') {
-        times = timesRaw.split(',').map((value) => Number(value.trim()));
-        if (times.length === 0 || times.length > FRAMES_MAX_COUNT) {
+        const rawEntries = timesRaw.split(',');
+        if (rawEntries.length === 0 || rawEntries.length > FRAMES_MAX_COUNT) {
             throw new HttpError(400, `times must contain 1-${FRAMES_MAX_COUNT} entries`);
         }
+        times = rawEntries.map((value) => {
+            const trimmed = value.trim();
+            if (trimmed === '') {
+                throw new HttpError(400, 'times must not contain empty entries');
+            }
+            return Number(trimmed);
+        });
         if (times.some((value) => !Number.isFinite(value) || value < 0)) {
             throw new HttpError(400, 'times must be non-negative numbers');
         }
     }
     const countRaw = searchParams.get('count');
+    /** @type {number | undefined} */
     let count;
     if (countRaw !== null && countRaw !== '') {
         count = Number(countRaw);
@@ -1132,14 +1473,19 @@ const parseFramesQuery = (searchParams, inputMime) => {
     if (times.length > 0 && count !== undefined) {
         throw new HttpError(400, 'times and count are mutually exclusive');
     }
+    /** @type {FrameMode} */
     const mode = modeRaw ?? (times.length > 0 ? 'times' : 'uniform');
     if (mode === 'times' && times.length === 0) {
         throw new HttpError(400, 'mode=times needs times');
     }
     const startRaw = searchParams.get('start');
     const endRaw = searchParams.get('end');
-    const start = startRaw === null || startRaw === '' ? undefined : Number(startRaw);
-    const end = endRaw === null || endRaw === '' ? undefined : Number(endRaw);
+    const start = startRaw === null || startRaw === ''
+        ? undefined
+        : (startRaw.trim() === '' ? Number.NaN : Number(startRaw));
+    const end = endRaw === null || endRaw === ''
+        ? undefined
+        : (endRaw.trim() === '' ? Number.NaN : Number(endRaw));
     if (start !== undefined && (!Number.isFinite(start) || start < 0)) {
         throw new HttpError(400, 'start must be a non-negative number');
     }
@@ -1170,6 +1516,13 @@ const parseFramesQuery = (searchParams, inputMime) => {
 /** One remote read timeout for both ffprobe and each ffmpeg call */
 const REMOTE_IO_TIMEOUT_US = '15000000';
 
+/**
+ * @param {string} input
+ * @param {boolean} isRemote
+ * @param {string} jobDirectory
+ * @param {AbortSignal} signal
+ * @returns {Promise<{ duration: number, width: number, height: number, fps: number, rotation: number }>}
+ */
 const probeVideoSource = async (input, isRemote, jobDirectory, signal) => {
     const args = ['-v', 'error'];
     if (isRemote) args.push('-rw_timeout', REMOTE_IO_TIMEOUT_US);
@@ -1181,18 +1534,23 @@ const probeVideoSource = async (input, isRemote, jobDirectory, signal) => {
         'ffprobe timed out',
         { jobDirectory, maxFileBytes: MAX_PROCESS_OUTPUT_BYTES, signal }
     );
+    /** @type {unknown} */
     let probe;
     try {
-        probe = JSON.parse(stdout);
+        probe = parseJsonUnknown(stdout);
     } catch {
         throw new HttpError(422, 'invalid video: ffprobe returned unreadable output');
     }
-    const streams = Array.isArray(probe.streams) ? probe.streams : [];
-    const video = streams.find((stream) => stream && stream.codec_type === 'video');
+    if (!isRecord(probe)) {
+        throw new HttpError(422, 'invalid video: ffprobe returned unreadable output');
+    }
+    const streams = Array.isArray(probe.streams) ? probe.streams.filter(isRecord) : [];
+    const video = streams.find((stream) => stream.codec_type === 'video');
     if (video === undefined) throw new HttpError(415, 'input has no video stream');
+    const format = isRecord(probe.format) ? probe.format : undefined;
     const width = Number(video.width);
     const height = Number(video.height);
-    const duration = Number(video.duration ?? probe.format?.duration);
+    const duration = Number(video.duration ?? format?.duration);
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0
         || width * height > 100 * 1024 * 1024) {
         throw new HttpError(422, 'video dimensions are unusable');
@@ -1201,12 +1559,12 @@ const probeVideoSource = async (input, isRemote, jobDirectory, signal) => {
         throw new HttpError(422, 'video duration is unknown or empty', { duration: null });
     }
     let rotation = 0;
-    const sideData = Array.isArray(video.side_data_list) ? video.side_data_list : [];
+    const sideData = Array.isArray(video.side_data_list) ? video.side_data_list.filter(isRecord) : [];
     for (const item of sideData) {
-        const value = item && item.rotation !== undefined ? Number(item.rotation) : Number.NaN;
+        const value = item.rotation !== undefined ? Number(item.rotation) : Number.NaN;
         if (Number.isFinite(value)) rotation = value;
     }
-    if (rotation === 0 && video.tags !== undefined && video.tags.rotate !== undefined) {
+    if (rotation === 0 && isRecord(video.tags) && video.tags.rotate !== undefined) {
         const value = Number(video.tags.rotate);
         if (Number.isFinite(value)) rotation = value;
     }
@@ -1220,9 +1578,18 @@ const probeVideoSource = async (input, isRemote, jobDirectory, signal) => {
     };
 };
 
+/**
+ * @param {FramesQueryOptions} options
+ * @param {number} duration
+ * @returns {number[]}
+ */
 const frameTimesOf = (options, duration) => {
+    /** @param {number} value */
     const clamp = (value) => Math.min(Math.max(0, value), duration);
     if (options.mode === 'times') {
+        if (options.times === undefined || options.times.length === 0) {
+            throw new HttpError(400, 'mode=times needs times');
+        }
         for (const time of options.times) {
             if (!(time >= 0 && time < duration)) {
                 throw new HttpError(422, `time ${time}s is outside the video (0-${duration}s)`, { duration });
@@ -1244,39 +1611,82 @@ const frameTimesOf = (options, duration) => {
  * The frame actually shown, relative to the requested second. Input seek
  * resets output timestamps to ~0, so `showinfo`'s pts_time is the offset past
  * the seek target, not a wall-clock position; add the request back.
+ * @param {string} stderr
+ * @param {number} requestedT
+ * @param {number} duration
+ * @returns {number}
  */
 const actualTimeOf = (stderr, requestedT, duration) => {
     const matches = [...stderr.matchAll(/pts_time:\s*([0-9]+(?:\.[0-9]+)?)/g)];
     const last = matches[matches.length - 1];
-    const offset = last === undefined ? Number.NaN : Number(last[1]);
+    const offset = last?.[1] === undefined ? Number.NaN : Number(last[1]);
     if (!Number.isFinite(offset)) return requestedT;
     return Math.min(duration, requestedT + offset);
 };
 
 /**
+ * @typedef {{ kind: 'url', url: string } | { kind: 'bytes', data: Buffer }} FramesSource
+ * @typedef {{
+ *   requestedT: number,
+ *   actualT: number,
+ *   mime: 'image/png' | 'image/jpeg',
+ *   width: number | null,
+ *   height: number | null,
+ *   data: string,
+ * }} ExtractedFramePayload
+ * @typedef {{
+ *   duration: number,
+ *   width: number,
+ *   height: number,
+ *   fps: number | null,
+ *   rotation: number,
+ *   frames: ExtractedFramePayload[],
+ *   notes: string[],
+ * }} FramesResult
+ */
+
+/**
  * Extract stills of one clip. `source` is either bytes (the media cache inline
  * path) or a signed https URL (the >20MB GCS path, where ffmpeg reads remotely
  * and the bot never downloads the file).
+ * @param {FramesSource} source
+ * @param {FramesQueryOptions} options
+ * @param {AbortSignal} signal
+ * @returns {Promise<FramesResult>}
  */
 const extractFrames = async (source, options, signal) => {
     const isRemote = source.kind === 'url';
+    const totalTimeoutMs = isRemote ? FRAMES_REMOTE_TIMEOUT_MS : FRAMES_TIMEOUT_MS;
     const dir = await mkdtemp(join(tmpdir(), 'frames-'));
     try {
-        let input = source.url;
+        /** @type {string} */
+        let input;
         if (source.kind === 'bytes') {
             input = join(dir, 'input.bin');
             await writeFile(input, source.data);
+        } else {
+            input = source.url;
         }
+        const startedAt = Date.now();
         const probe = await probeVideoSource(input, isRemote, dir, signal);
         const times = frameTimesOf(options, probe.duration);
         const extension = options.format === 'png' ? 'png' : 'jpg';
+        /** @type {'image/png' | 'image/jpeg'} */
         const mime = options.format === 'png' ? 'image/png' : 'image/jpeg';
+        /** @type {ExtractedFramePayload[]} */
         const frames = [];
         let totalBytes = 0;
-        const startedAt = Date.now();
         for (const [index, requestedT] of times.entries()) {
-            if (isRemote && Date.now() - startedAt > FRAMES_REMOTE_TIMEOUT_MS * 0.8) {
+            const elapsedMs = Date.now() - startedAt;
+            if (isRemote && elapsedMs > FRAMES_REMOTE_TIMEOUT_MS * 0.8) {
                 throw new HttpError(504, 'remote video did not answer in time');
+            }
+            const remainingMs = totalTimeoutMs - elapsedMs;
+            if (remainingMs <= 0) {
+                throw new HttpError(
+                    504,
+                    isRemote ? 'remote video did not answer in time' : 'frame extraction timed out'
+                );
             }
             const outPath = join(dir, `frame-${index}.${extension}`);
             const args = ['-hide_banner', '-nostdin', '-y', '-threads', '2'];
@@ -1290,7 +1700,10 @@ const extractFrames = async (source, options, signal) => {
             );
             if (options.format === 'jpeg') args.push('-q:v', '2');
             args.push(outPath);
-            const singleTimeout = isRemote ? FRAMES_REMOTE_SINGLE_TIMEOUT_MS : FRAMES_SINGLE_TIMEOUT_MS;
+            const singleTimeout = Math.min(
+                isRemote ? FRAMES_REMOTE_SINGLE_TIMEOUT_MS : FRAMES_SINGLE_TIMEOUT_MS,
+                remainingMs
+            );
             const { stderr } = await runProcess(
                 'ffmpeg',
                 args,
@@ -1335,11 +1748,22 @@ const extractFrames = async (source, options, signal) => {
 };
 
 
+/**
+ * @param {Buffer} buffer
+ * @param {readonly number[]} magic
+ * @returns {boolean}
+ */
 const hasMagic = (buffer, magic) =>
     buffer.length >= magic.length && magic.every((value, index) => buffer[index] === value);
 
+/**
+ * @param {unknown} root
+ * @param {number} maximum
+ * @returns {number}
+ */
 const countJsonNodes = (root, maximum) => {
     let count = 0;
+    /** @type {unknown[]} */
     const stack = [root];
     while (stack.length > 0) {
         const value = stack.pop();
@@ -1354,21 +1778,28 @@ const countJsonNodes = (root, maximum) => {
     return count;
 };
 
+/**
+ * @param {Buffer} buffer
+ * @param {number} maxNodes
+ * @returns {Promise<TgsAnimationBounds>}
+ */
 const parseTgs = async (buffer, maxNodes) => {
     if (!hasMagic(buffer, [0x1f, 0x8b])) throw new HttpError(415, 'invalid TGS gzip magic');
+    /** @type {Buffer} */
     let jsonBuffer;
     try {
         jsonBuffer = await gunzipAsync(buffer, { maxOutputLength: MAX_TGS_JSON_BYTES });
     } catch {
         throw new HttpError(422, 'invalid or oversized TGS gzip payload');
     }
+    /** @type {unknown} */
     let animation;
     try {
-        animation = JSON.parse(jsonBuffer.toString('utf8'));
+        animation = parseJsonUnknown(jsonBuffer.toString('utf8'));
     } catch {
         throw new HttpError(422, 'invalid TGS JSON');
     }
-    if (animation === null || typeof animation !== 'object') throw new HttpError(422, 'invalid TGS document');
+    if (!isRecord(animation)) throw new HttpError(422, 'invalid TGS document');
     if (countJsonNodes(animation, maxNodes) > maxNodes) {
         throw new HttpError(422, `TGS document exceeds ${maxNodes} JSON nodes`);
     }
@@ -1392,20 +1823,35 @@ const parseTgs = async (buffer, maxNodes) => {
     if (!Number.isFinite(duration) || duration <= 0 || duration > MAX_TGS_DURATION_SECONDS) {
         throw new HttpError(422, `TGS duration must be within ${MAX_TGS_DURATION_SECONDS} seconds`);
     }
-    return animation;
+    return { ip: firstFrame, op: lastFrame };
 };
 
+/**
+ * @param {Buffer} buffer
+ * @returns {Promise<TgsAnimationBounds>}
+ */
 const validateTgs = (buffer) => parseTgs(buffer, MAX_TGS_JSON_NODES);
 
+/**
+ * @param {unknown} value
+ * @returns {number}
+ */
 const parseFrameRate = (value) => {
     if (typeof value !== 'string') return Number.NaN;
     const [numeratorText, denominatorText] = value.split('/');
+    if (numeratorText === undefined || numeratorText.trim() === '') return Number.NaN;
     const numerator = Number(numeratorText);
     const denominator = denominatorText === undefined ? 1 : Number(denominatorText);
     if (!Number.isFinite(numerator) || !Number.isFinite(denominator) || denominator <= 0) return Number.NaN;
     return numerator / denominator;
 };
 
+/**
+ * @param {string} filePath
+ * @param {string} jobDirectory
+ * @param {AbortSignal} signal
+ * @returns {Promise<Record<string, unknown>>}
+ */
 const probeMedia = async (filePath, jobDirectory, signal) => {
     const { stdout } = await runProcess('ffprobe', [
         '-v', 'error',
@@ -1419,28 +1865,35 @@ const probeMedia = async (filePath, jobDirectory, signal) => {
         signal,
     });
     try {
-        return JSON.parse(stdout);
+        const parsed = parseJsonUnknown(stdout);
+        if (!isRecord(parsed)) throw new Error('expected JSON object');
+        return parsed;
     } catch {
         throw new HttpError(422, 'invalid ffprobe output');
     }
 };
 
 /**
+ * @param {string} filePath
+ * @param {string} jobDirectory
+ * @param {AbortSignal} signal
  * @param {object} [options]
  * @param {boolean} [options.allowUnknownDuration] animated images often report
  *   no duration at all; the caller bounds those with `-t` instead.
+ * @returns {Promise<{ duration: number | undefined }>}
  */
 const probeNormalizeVideo = async (filePath, jobDirectory, signal, options = {}) => {
     const probe = await probeMedia(filePath, jobDirectory, signal);
-    const streams = Array.isArray(probe.streams) ? probe.streams : [];
-    const videoStreams = streams.filter((stream) => stream?.codec_type === 'video');
-    if (streams.length === 0 || streams.length > MAX_NORMALIZE_STREAMS || videoStreams.length !== 1) {
+    const streams = Array.isArray(probe.streams) ? probe.streams.filter(isRecord) : [];
+    const videoStreams = streams.filter((stream) => stream.codec_type === 'video');
+    const video = videoStreams[0];
+    if (streams.length === 0 || streams.length > MAX_NORMALIZE_STREAMS || videoStreams.length !== 1 || video === undefined) {
         throw new HttpError(422, 'video must contain one video stream and a bounded stream count');
     }
-    const video = videoStreams[0];
+    const format = isRecord(probe.format) ? probe.format : undefined;
     const width = Number(video.width);
     const height = Number(video.height);
-    const duration = Number(video.duration ?? probe.format?.duration);
+    const duration = Number(video.duration ?? format?.duration);
     const frameRate = parseFrameRate(video.avg_frame_rate || video.r_frame_rate);
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0
         || width > MAX_NORMALIZE_DIMENSION || height > MAX_NORMALIZE_DIMENSION
@@ -1460,18 +1913,25 @@ const probeNormalizeVideo = async (filePath, jobDirectory, signal, options = {})
     return { duration: durationUsable ? duration : undefined };
 };
 
+/**
+ * @param {string} filePath
+ * @param {string} jobDirectory
+ * @param {AbortSignal} signal
+ * @returns {Promise<{ duration: number }>}
+ */
 const probeWebm = async (filePath, jobDirectory, signal) => {
     const probe = await probeMedia(filePath, jobDirectory, signal);
-    const streams = Array.isArray(probe.streams) ? probe.streams : [];
-    const videoStreams = streams.filter((stream) => stream?.codec_type === 'video');
-    const audioStreams = streams.filter((stream) => stream?.codec_type === 'audio');
-    if (streams.length !== 1 || videoStreams.length !== 1 || audioStreams.length !== 0) {
+    const streams = Array.isArray(probe.streams) ? probe.streams.filter(isRecord) : [];
+    const videoStreams = streams.filter((stream) => stream.codec_type === 'video');
+    const audioStreams = streams.filter((stream) => stream.codec_type === 'audio');
+    const video = videoStreams[0];
+    if (streams.length !== 1 || videoStreams.length !== 1 || audioStreams.length !== 0 || video === undefined) {
         throw new HttpError(422, 'WEBM must contain exactly one video stream and no audio');
     }
-    const video = videoStreams[0];
+    const format = isRecord(probe.format) ? probe.format : undefined;
     const width = Number(video.width);
     const height = Number(video.height);
-    const duration = Number(video.duration ?? probe.format?.duration);
+    const duration = Number(video.duration ?? format?.duration);
     const frameRate = parseFrameRate(video.avg_frame_rate || video.r_frame_rate);
     if (video.codec_name !== 'vp9') throw new HttpError(422, 'WEBM video codec must be VP9');
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0
@@ -1492,18 +1952,27 @@ import sys
 import warnings
 from PIL import Image
 
-Image.MAX_IMAGE_PIXELS = 1048576
+path, expected_format, max_pixels_text, max_dimension_text = sys.argv[1:5]
+max_dimension = int(max_dimension_text)
+Image.MAX_IMAGE_PIXELS = int(max_pixels_text)
 warnings.simplefilter('error', Image.DecompressionBombWarning)
-path, expected_format = sys.argv[1], sys.argv[2]
 with Image.open(path) as image:
     if image.format != expected_format:
         raise ValueError(f'expected {expected_format}, got {image.format}')
     width, height = image.size
-    if width <= 0 or height <= 0 or width > 1024 or height > 1024:
-        raise ValueError('image dimensions must be within 1024x1024')
+    if width <= 0 or height <= 0 or width > max_dimension or height > max_dimension:
+        raise ValueError(f'image dimensions must be within {max_dimension}x{max_dimension}')
     image.verify()
 `;
 
+/**
+ * @param {string} filePath
+ * @param {Buffer} buffer
+ * @param {'.png' | '.webp'} extension
+ * @param {string} jobDirectory
+ * @param {AbortSignal} signal
+ * @returns {Promise<void>}
+ */
 const validateStaticImage = async (filePath, buffer, extension, jobDirectory, signal) => {
     const isPng = extension === '.png';
     const magicValid = isPng
@@ -1515,7 +1984,13 @@ const validateStaticImage = async (filePath, buffer, extension, jobDirectory, si
     try {
         await runProcess(
             process.env.PYTHON_BIN || 'python3',
-            ['-c', IMAGE_VERIFY_PYTHON, filePath, isPng ? 'PNG' : 'WEBP'],
+            [
+                '-c', IMAGE_VERIFY_PYTHON,
+                filePath,
+                isPng ? 'PNG' : 'WEBP',
+                String(MAX_IMAGE_PIXELS),
+                String(MAX_IMAGE_DIMENSION),
+            ],
             EMOJI_TIMEOUT_MS,
             'image validation timed out',
             {
@@ -1530,6 +2005,11 @@ const validateStaticImage = async (filePath, buffer, extension, jobDirectory, si
     }
 };
 
+/**
+ * @param {URLSearchParams} searchParams
+ * @param {string} name
+ * @returns {boolean}
+ */
 const parseBinaryFlag = (searchParams, name) => {
     const value = searchParams.get(name);
     if (value === '0') return false;
@@ -1537,6 +2017,12 @@ const parseBinaryFlag = (searchParams, name) => {
     throw new HttpError(400, `${name} must be 0 or 1`);
 };
 
+/**
+ * @param {string} mime
+ * @param {boolean} animated
+ * @param {boolean} video
+ * @returns {'.webm' | '.tgs' | '.png' | '.webp'}
+ */
 const safeInputExtension = (mime, animated, video) => {
     if (video && mime === 'video/webm') return '.webm';
     if (animated && (mime === 'application/x-tgsticker' || mime === 'application/gzip')) return '.tgs';
@@ -1545,6 +2031,16 @@ const safeInputExtension = (mime, animated, video) => {
     throw new HttpError(415, `unsupported emoji media combination: ${mime || '(empty)'}`);
 };
 
+/**
+ * @typedef {{ mime: string, animated: boolean, video: boolean, repaint: boolean }} EmojiPreviewOptions
+ */
+
+/**
+ * @param {Buffer} inputBuffer
+ * @param {EmojiPreviewOptions} options
+ * @param {AbortSignal} signal
+ * @returns {Promise<Buffer>}
+ */
 const createEmojiPreview = async (inputBuffer, options, signal) => {
     const extension = safeInputExtension(options.mime, options.animated, options.video);
     const dir = await mkdtemp(join(tmpdir(), 'emoji-preview-'));
@@ -1604,21 +2100,30 @@ const createEmojiPreview = async (inputBuffer, options, signal) => {
     }
 };
 
+/**
+ * @typedef {{ label: string, data: Buffer }} AtlasItem
+ */
+
+/**
+ * @param {Buffer} body
+ * @returns {AtlasItem[]}
+ */
 const decodeAtlasRequest = (body) => {
+    /** @type {unknown} */
     let payload;
     try {
-        payload = JSON.parse(body.toString('utf8'));
+        payload = parseJsonUnknown(body.toString('utf8'));
     } catch {
         throw new HttpError(400, 'invalid JSON body');
     }
-    if (payload === null || typeof payload !== 'object' || !Array.isArray(payload.items)) {
+    if (!isRecord(payload) || !Array.isArray(payload.items)) {
         throw new HttpError(400, 'items must be an array');
     }
     if (payload.items.length === 0 || payload.items.length > ATLAS_MAX_ITEMS) {
         throw new HttpError(400, `items must contain 1-${ATLAS_MAX_ITEMS} entries`);
     }
     return payload.items.map((item, index) => {
-        if (item === null || typeof item !== 'object') {
+        if (!isRecord(item)) {
             throw new HttpError(400, `item ${index + 1} must be an object`);
         }
         const label = item.label;
@@ -1650,9 +2155,10 @@ import sys
 import warnings
 from PIL import Image, ImageDraw, ImageFont
 
-Image.MAX_IMAGE_PIXELS = 1048576
+manifest_path, output_path, max_pixels_text, max_dimension_text = sys.argv[1:5]
+max_dimension = int(max_dimension_text)
+Image.MAX_IMAGE_PIXELS = int(max_pixels_text)
 warnings.simplefilter('error', Image.DecompressionBombWarning)
-manifest_path, output_path = sys.argv[1], sys.argv[2]
 with open(manifest_path, 'r', encoding='utf-8') as manifest_file:
     items = json.load(manifest_file)
 columns = 2
@@ -1680,8 +2186,8 @@ for index, item in enumerate(items):
         width, height = candidate.size
         if candidate.format != 'PNG':
             raise ValueError('atlas item must be PNG')
-        if width <= 0 or height <= 0 or width > 1024 or height > 1024:
-            raise ValueError('atlas image dimensions must be within 1024x1024')
+        if width <= 0 or height <= 0 or width > max_dimension or height > max_dimension:
+            raise ValueError(f'atlas image dimensions must be within {max_dimension}x{max_dimension}')
         candidate.verify()
     with Image.open(item['path']) as candidate:
         image = candidate.convert('RGBA')
@@ -1695,6 +2201,11 @@ for index, item in enumerate(items):
 atlas.save(output_path, 'PNG', optimize=True)
 `;
 
+/**
+ * @param {AtlasItem[]} items
+ * @param {AbortSignal} signal
+ * @returns {Promise<Buffer>}
+ */
 const createEmojiAtlas = async (items, signal) => {
     const dir = await mkdtemp(join(tmpdir(), 'emoji-atlas-'));
     const manifestPath = join(dir, 'manifest.json');
@@ -1709,7 +2220,13 @@ const createEmojiAtlas = async (items, signal) => {
         await writeFile(manifestPath, JSON.stringify(manifest), 'utf8');
         await runProcess(
             process.env.PYTHON_BIN || 'python3',
-            ['-c', ATLAS_PYTHON, manifestPath, outputPath],
+            [
+                '-c', ATLAS_PYTHON,
+                manifestPath,
+                outputPath,
+                String(MAX_IMAGE_PIXELS),
+                String(MAX_IMAGE_DIMENSION),
+            ],
             EMOJI_TIMEOUT_MS,
             'emoji atlas timed out',
             {
@@ -1728,12 +2245,23 @@ const createEmojiAtlas = async (items, signal) => {
     }
 };
 
+/**
+ * @param {http.ServerResponse} res
+ * @param {number} statusCode
+ * @param {http.OutgoingHttpHeaders} headers
+ * @param {Buffer | string} data
+ */
 const sendBuffer = (res, statusCode, headers, data) => {
     if (res.destroyed || res.writableEnded) return;
     res.writeHead(statusCode, headers);
     res.end(data);
 };
 
+/**
+ * @param {http.ServerResponse} res
+ * @param {string} context
+ * @param {unknown} error
+ */
 const sendError = (res, context, error) => {
     const message = error instanceof Error ? error.message : 'unknown';
     const statusCode = error instanceof HttpError ? error.statusCode : 500;
@@ -1741,7 +2269,11 @@ const sendError = (res, context, error) => {
     sendBuffer(res, statusCode, { 'Content-Type': 'text/plain' }, `${context} failed: ${message}`);
 };
 
-/** A signed read URL's query is a credential: never let it reach a log line */
+/**
+ * A signed read URL's query is a credential: never let it reach a log line
+ * @param {string} text
+ * @returns {string}
+ */
 const redactUrlSecrets = (text) =>
     text.replace(/(https:\/\/storage\.googleapis\.com\/[^\s"']*)\?[^\s"']*/g, '$1?…');
 
@@ -1749,6 +2281,9 @@ const redactUrlSecrets = (text) =>
  * A validation failure that carries values the caller needs to correct itself
  * (source dimensions, the clip duration) answers JSON; everything else keeps
  * the plain-text shape the existing endpoints have.
+ * @param {http.ServerResponse} res
+ * @param {string} context
+ * @param {unknown} error
  */
 const sendJsonAwareError = (res, context, error) => {
     if (error instanceof HttpError && error.details !== undefined) {
@@ -1766,13 +2301,23 @@ const sendJsonAwareError = (res, context, error) => {
 };
 
 const server = http.createServer(async (req, res) => {
-    if (req.method === 'GET' && req.url === '/health') {
+    /** @type {URL} */
+    let url;
+    try {
+        url = new URL(req.url ?? '/', 'http://localhost');
+    } catch {
+        sendBuffer(res, 400, { 'Content-Type': 'text/plain' }, 'invalid request url');
+        return;
+    }
+    const { pathname, searchParams } = url;
+
+    if (req.method === 'GET' && pathname === '/health') {
         res.writeHead(200, { 'Content-Type': 'text/plain' });
         res.end('ok');
         return;
     }
 
-    if (req.method === 'POST' && req.url === '/convert') {
+    if (req.method === 'POST' && pathname === '/convert') {
         try {
             const webm = await withExpensiveRequest(req, res, async (signal) => {
                 const body = await readBody(req, MAX_INPUT_BYTES, signal);
@@ -1780,12 +2325,12 @@ const server = http.createServer(async (req, res) => {
                 await validateTgs(body);
                 const key = createHash('sha256').update('convert\0').update(body).digest('hex');
                 const cached = cacheGet(key);
-                if (Buffer.isBuffer(cached)) {
+                if (cached?.kind === 'buffer') {
                     console.log(`[tgs-converter] cache hit for ${key.slice(0, 12)}`);
-                    return cached;
+                    return cached.data;
                 }
                 const converted = await convertTgsToWebm(body, signal);
-                cacheSet(key, converted);
+                cacheSet(key, { kind: 'buffer', data: converted });
                 console.log(`[tgs-converter] converted ${body.length}B tgs -> ${converted.length}B webm (cache miss)`);
                 return converted;
             });
@@ -1799,10 +2344,9 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    if (req.method === 'POST' && req.url.split('?')[0] === '/still') {
+    if (req.method === 'POST' && pathname === '/still') {
         try {
-            const parsed = new URL(req.url, 'http://localhost');
-            const requestedFrame = parsed.searchParams.get('frame');
+            const requestedFrame = searchParams.get('frame');
             const still = await withExpensiveRequest(req, res, async (signal) => {
                 const body = await readBody(req, MAX_INPUT_BYTES, signal);
                 if (body.length === 0) throw new HttpError(400, 'empty body');
@@ -1815,12 +2359,12 @@ const server = http.createServer(async (req, res) => {
                     .update(body)
                     .digest('hex');
                 const cached = cacheGet(key);
-                if (Buffer.isBuffer(cached)) {
+                if (cached?.kind === 'buffer') {
                     console.log(`[tgs-converter] still cache hit for ${key.slice(0, 12)}`);
-                    return cached;
+                    return cached.data;
                 }
                 const rendered = await renderTgsStill(body, frame, signal);
-                cacheSet(key, rendered);
+                cacheSet(key, { kind: 'buffer', data: rendered });
                 console.log(`[tgs-converter] still ${body.length}B tgs frame=${frame} -> ${rendered.length}B png (cache miss)`);
                 return rendered;
             });
@@ -1834,11 +2378,10 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    if (req.method === 'POST' && req.url.split('?')[0] === '/normalize-video') {
+    if (req.method === 'POST' && pathname === '/normalize-video') {
         try {
-            const parsed = new URL(req.url, 'http://localhost');
-            const inputMime = parsed.searchParams.get('mime') || 'video/webm';
-            const format = parsed.searchParams.get('format');
+            const inputMime = searchParams.get('mime') || 'video/webm';
+            const format = searchParams.get('format');
             if (format !== null && format !== 'mp4') {
                 throw new HttpError(400, `unsupported format: ${format}`);
             }
@@ -1853,12 +2396,12 @@ const server = http.createServer(async (req, res) => {
                 if (body.length === 0) throw new HttpError(400, 'empty body');
                 const key = createHash('sha256').update('normalize\0').update(inputMime).update('\0').update(format ?? '').update('\0').update(body).digest('hex');
                 const cached = cacheGet(key);
-                if (cached !== undefined && !Buffer.isBuffer(cached)) {
+                if (cached?.kind === 'normalize') {
                     console.log(`[tgs-converter] normalize cache hit for ${key.slice(0, 12)}`);
-                    return cached;
+                    return cached.value;
                 }
                 const result = await normalizeShortVideo(body, inputMime, signal, { forceMp4 });
-                if (result.normalized) cacheSet(key, result);
+                if (result.normalized) cacheSet(key, { kind: 'normalize', value: result });
                 console.log(`[tgs-converter] ${result.normalized ? 'normalized' : 'passed'} ${body.length}B ${inputMime} -> ${result.data.length}B ${result.mimeType} (cache miss)`);
                 return result;
             });
@@ -1873,17 +2416,17 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    if (req.method === 'POST' && req.url.split('?')[0] === '/frame') {
+    if (req.method === 'POST' && pathname === '/frame') {
         try {
-            const parsed = new URL(req.url, 'http://localhost');
-            const inputMime = parsed.searchParams.get('mime') || '';
-            const requestedFormat = parsed.searchParams.get('format');
+            const inputMime = searchParams.get('mime') || '';
+            const requestedFormat = searchParams.get('format');
             if (requestedFormat !== null && requestedFormat !== 'jpeg' && requestedFormat !== 'png') {
                 throw new HttpError(400, `unsupported format: ${requestedFormat}`);
             }
             if (!FRAME_VIDEO_MIMES.has(inputMime)) {
                 throw new HttpError(415, `unsupported video MIME: ${inputMime}`);
             }
+            /** @type {'jpeg' | 'png'} */
             const format = requestedFormat ?? (inputMime === 'video/webm' ? 'png' : 'jpeg');
             const frame = await withExpensiveRequest(req, res, async (signal) => {
                 const body = await readBody(req, FRAME_MAX_INPUT_BYTES, signal);
@@ -1897,12 +2440,12 @@ const server = http.createServer(async (req, res) => {
                     .update(body)
                     .digest('hex');
                 const cached = cacheGet(key);
-                if (Buffer.isBuffer(cached)) {
+                if (cached?.kind === 'buffer') {
                     console.log(`[tgs-converter] frame cache hit for ${key.slice(0, 12)}`);
-                    return cached;
+                    return cached.data;
                 }
                 const extracted = await extractFirstFrame(body, inputMime, format, signal);
-                cacheSet(key, extracted);
+                cacheSet(key, { kind: 'buffer', data: extracted });
                 console.log(`[tgs-converter] frame ${body.length}B ${inputMime} -> ${extracted.length}B ${format} (cache miss)`);
                 return extracted;
             });
@@ -1916,26 +2459,28 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    if (req.method === 'POST' && req.url.split('?')[0] === '/crop') {
+    if (req.method === 'POST' && pathname === '/crop') {
         try {
-            const parsed = new URL(req.url, 'http://localhost');
-            const options = parseCropQuery(parsed.searchParams);
-            const body = await readBody(req, CROP_MAX_INPUT_BYTES);
-            if (body.length === 0) throw new HttpError(400, 'empty body');
-            const key = createHash('sha256')
-                .update('crop\0')
-                .update(JSON.stringify(options))
-                .update('\0')
-                .update(body)
-                .digest('hex');
-            let cropped = cacheGet(key);
-            if (cropped !== undefined && Buffer.isBuffer(cropped) === false) {
-                console.log(`[tgs-converter] crop cache hit for ${key.slice(0, 12)}`);
-            } else {
-                cropped = await cropStillImage(body, options);
-                cacheSet(key, cropped);
-                console.log(`[tgs-converter] crop ${body.length}B box=${cropped.meta.x1},${cropped.meta.y1},${cropped.meta.x2},${cropped.meta.y2} -> ${cropped.data.length}B ${cropped.mime} (cache miss)`);
-            }
+            const options = parseCropQuery(searchParams);
+            const cropped = await withExpensiveRequest(req, res, async (signal) => {
+                const body = await readBody(req, CROP_MAX_INPUT_BYTES, signal);
+                if (body.length === 0) throw new HttpError(400, 'empty body');
+                const key = createHash('sha256')
+                    .update('crop\0')
+                    .update(JSON.stringify(options))
+                    .update('\0')
+                    .update(body)
+                    .digest('hex');
+                const cached = cacheGet(key);
+                if (cached?.kind === 'crop') {
+                    console.log(`[tgs-converter] crop cache hit for ${key.slice(0, 12)}`);
+                    return cached.value;
+                }
+                const result = await cropStillImage(body, options, signal);
+                cacheSet(key, { kind: 'crop', value: result });
+                console.log(`[tgs-converter] crop ${body.length}B box=${result.meta.x1},${result.meta.y1},${result.meta.x2},${result.meta.y2} -> ${result.data.length}B ${result.mime} (cache miss)`);
+                return result;
+            });
             sendBuffer(res, 200, {
                 'Content-Type': cropped.mime,
                 'Content-Length': cropped.data.length,
@@ -1955,33 +2500,31 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    if (req.method === 'POST' && req.url.split('?')[0] === '/resize-image') {
-        const controller = new AbortController();
-        const abort = () => controller.abort(new Error('client disconnected'));
-        req.once('aborted', abort);
-        res.once('close', abort);
+    if (req.method === 'POST' && pathname === '/resize-image') {
         try {
-            const parsed = new URL(req.url, 'http://localhost');
-            const options = parseResizeQuery(parsed.searchParams);
-            const body = await readBody(req, RESIZE_MAX_INPUT_BYTES, controller.signal);
-            if (body.length === 0) throw new HttpError(400, 'empty body');
-            const key = createHash('sha256')
-                .update('resize-image\0')
-                .update(JSON.stringify(options))
-                .update('\0')
-                .update(body)
-                .digest('hex');
-            let resized = cacheGet(key);
-            if (resized !== undefined && Buffer.isBuffer(resized) === false) {
-                console.log(`[tgs-converter] resize-image cache hit for ${key.slice(0, 12)}`);
-            } else {
-                resized = await resizeStillImage(body, options, controller.signal);
-                cacheSet(key, resized);
+            const options = parseResizeQuery(searchParams);
+            const resized = await withExpensiveRequest(req, res, async (signal) => {
+                const body = await readBody(req, RESIZE_MAX_INPUT_BYTES, signal);
+                if (body.length === 0) throw new HttpError(400, 'empty body');
+                const key = createHash('sha256')
+                    .update('resize-image\0')
+                    .update(JSON.stringify(options))
+                    .update('\0')
+                    .update(body)
+                    .digest('hex');
+                const cached = cacheGet(key);
+                if (cached?.kind === 'resize') {
+                    console.log(`[tgs-converter] resize-image cache hit for ${key.slice(0, 12)}`);
+                    return cached.value;
+                }
+                const result = await resizeStillImage(body, options, signal);
+                cacheSet(key, { kind: 'resize', value: result });
                 console.log(
-                    `[tgs-converter] resize-image ${body.length}B ${resized.meta.sourceWidth}x${resized.meta.sourceHeight} -> ` +
-                        `${resized.data.length}B ${resized.meta.outputWidth}x${resized.meta.outputHeight} jpeg (cache miss)`
+                    `[tgs-converter] resize-image ${body.length}B ${result.meta.sourceWidth}x${result.meta.sourceHeight} -> ` +
+                        `${result.data.length}B ${result.meta.outputWidth}x${result.meta.outputHeight} jpeg (cache miss)`
                 );
-            }
+                return result;
+            });
             sendBuffer(res, 200, {
                 'Content-Type': 'image/jpeg',
                 'Content-Length': resized.data.length,
@@ -1992,29 +2535,28 @@ const server = http.createServer(async (req, res) => {
             }, resized.data);
         } catch (error) {
             sendError(res, 'resize-image', error);
-        } finally {
-            req.removeListener('aborted', abort);
-            res.removeListener('close', abort);
         }
         return;
     }
 
-    if (req.method === 'POST' && req.url.split('?')[0] === '/frames') {
+    if (req.method === 'POST' && pathname === '/frames') {
+        /** @type {string | null} */
         let remoteUrl = null;
         try {
-            const parsed = new URL(req.url, 'http://localhost');
-            remoteUrl = resolveRemoteVideoUrl(parsed.searchParams);
-            const inputMime = parsed.searchParams.get('mime') ?? '';
-            const options = parseFramesQuery(parsed.searchParams, inputMime);
-            const declaredSourceBytes = Number(parsed.searchParams.get('sourceBytes'));
+            remoteUrl = resolveRemoteVideoUrl(searchParams);
+            const inputMime = searchParams.get('mime') ?? '';
+            const options = parseFramesQuery(searchParams, inputMime);
+            const declaredSourceBytes = Number(searchParams.get('sourceBytes'));
             if (remoteUrl !== null && Number.isFinite(declaredSourceBytes)
                 && declaredSourceBytes > FRAMES_MAX_REMOTE_INPUT_BYTES) {
                 throw new HttpError(413, 'remote input exceeds the size limit');
             }
-            const result = await withExpensiveRequest(req, res, async (signal) => {
-                if (remoteUrl !== null) {
+            const resolvedRemoteUrl = remoteUrl;
+            const payload = await withExpensiveRequest(req, res, async (signal) => {
+                if (resolvedRemoteUrl !== null) {
                     console.log(`[tgs-converter] frames remote ${inputMime} mode=${options.mode} (no cache)`);
-                    return extractFrames({ kind: 'url', url: remoteUrl }, options, signal);
+                    const extracted = await extractFrames({ kind: 'url', url: resolvedRemoteUrl }, options, signal);
+                    return Buffer.from(JSON.stringify(extracted), 'utf8');
                 }
                 const body = await readBody(req, FRAMES_MAX_INPUT_BYTES, signal);
                 if (body.length === 0) throw new HttpError(400, 'empty body');
@@ -2027,23 +2569,20 @@ const server = http.createServer(async (req, res) => {
                     .update(body)
                     .digest('hex');
                 const cached = cacheGet(key);
-                if (Buffer.isBuffer(cached)) {
+                if (cached?.kind === 'buffer') {
                     console.log(`[tgs-converter] frames cache hit for ${key.slice(0, 12)}`);
-                    try {
-                        return JSON.parse(cached.toString('utf8'));
-                    } catch {
-                        // A corrupted cache entry is not worth failing over
-                    }
+                    return cached.data;
                 }
                 const extracted = await extractFrames({ kind: 'bytes', data: body }, options, signal);
-                cacheSet(key, Buffer.from(JSON.stringify(extracted)));
+                const serialized = Buffer.from(JSON.stringify(extracted), 'utf8');
+                cacheSet(key, { kind: 'buffer', data: serialized });
                 console.log(`[tgs-converter] frames ${body.length}B ${inputMime} mode=${options.mode} -> ${extracted.frames.length} frame(s) (cache miss)`);
-                return extracted;
+                return serialized;
             });
             sendBuffer(res, 200, {
                 'Content-Type': 'application/json',
-                'Content-Length': Buffer.byteLength(JSON.stringify(result)),
-            }, Buffer.from(JSON.stringify(result)));
+                'Content-Length': payload.length,
+            }, payload);
         } catch (error) {
             if (remoteUrl !== null && error instanceof Error) {
                 // ffprobe/ffmpeg quote the URL in their errors; its query is a signature
@@ -2058,14 +2597,13 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    if (req.method === 'POST' && req.url.split('?')[0] === '/emoji-preview') {
+    if (req.method === 'POST' && pathname === '/emoji-preview') {
         try {
-            const parsed = new URL(req.url, 'http://localhost');
             const options = {
-                mime: parsed.searchParams.get('mime') || '',
-                animated: parseBinaryFlag(parsed.searchParams, 'animated'),
-                video: parseBinaryFlag(parsed.searchParams, 'video'),
-                repaint: parseBinaryFlag(parsed.searchParams, 'repaint'),
+                mime: searchParams.get('mime') || '',
+                animated: parseBinaryFlag(searchParams, 'animated'),
+                video: parseBinaryFlag(searchParams, 'video'),
+                repaint: parseBinaryFlag(searchParams, 'repaint'),
             };
             const png = await withExpensiveRequest(req, res, async (signal) => {
                 const body = await readBody(req, EMOJI_MAX_INPUT_BYTES, signal);
@@ -2078,12 +2616,12 @@ const server = http.createServer(async (req, res) => {
                     .update(body)
                     .digest('hex');
                 const cached = cacheGet(key);
-                if (Buffer.isBuffer(cached)) {
+                if (cached?.kind === 'buffer') {
                     console.log(`[tgs-converter] emoji preview cache hit for ${key.slice(0, 12)}`);
-                    return cached;
+                    return cached.data;
                 }
                 const preview = await createEmojiPreview(body, options, signal);
-                cacheSet(key, preview);
+                cacheSet(key, { kind: 'buffer', data: preview });
                 console.log(`[tgs-converter] emoji preview ${body.length}B -> ${preview.length}B (cache miss)`);
                 return preview;
             });
@@ -2097,20 +2635,20 @@ const server = http.createServer(async (req, res) => {
         return;
     }
 
-    if (req.method === 'POST' && req.url.split('?')[0] === '/emoji-atlas') {
+    if (req.method === 'POST' && pathname === '/emoji-atlas') {
         try {
             const png = await withExpensiveRequest(req, res, async (signal) => {
                 const body = await readBody(req, ATLAS_MAX_BODY_BYTES, signal);
                 if (body.length === 0) throw new HttpError(400, 'empty body');
                 const key = createHash('sha256').update('emoji-atlas\0').update(body).digest('hex');
                 const cached = cacheGet(key);
-                if (Buffer.isBuffer(cached)) {
+                if (cached?.kind === 'buffer') {
                     console.log(`[tgs-converter] emoji atlas cache hit for ${key.slice(0, 12)}`);
-                    return cached;
+                    return cached.data;
                 }
                 const items = decodeAtlasRequest(body);
                 const atlas = await createEmojiAtlas(items, signal);
-                cacheSet(key, atlas);
+                cacheSet(key, { kind: 'buffer', data: atlas });
                 console.log(`[tgs-converter] emoji atlas ${items.length} items -> ${atlas.length}B (cache miss)`);
                 return atlas;
             });
@@ -2133,6 +2671,35 @@ server.requestTimeout = 70000;
 server.keepAliveTimeout = 5000;
 server.maxHeadersCount = 32;
 server.maxRequestsPerSocket = 100;
+
+/** @param {string} signalName */
+const shutdown = (signalName) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[tgs-converter] received ${signalName}, shutting down...`);
+    while (expensiveProcessQueue.length > 0) {
+        const waiter = expensiveProcessQueue.shift();
+        if (waiter === undefined) break;
+        if (waiter.timer !== undefined) clearTimeout(waiter.timer);
+        if (waiter.onAbort !== undefined) waiter.signal.removeEventListener('abort', waiter.onAbort);
+        waiter.reject(new HttpError(503, 'server is shutting down'));
+    }
+    for (const proc of activeChildProcesses) {
+        killProcessGroup(proc);
+    }
+    const forceExitTimer = setTimeout(() => {
+        process.exit(0);
+    }, PROCESS_REAP_TIMEOUT_MS);
+    forceExitTimer.unref();
+    server.close(() => {
+        clearTimeout(forceExitTimer);
+        process.exit(0);
+    });
+    server.closeIdleConnections();
+};
+
+process.once('SIGTERM', () => shutdown('SIGTERM'));
+process.once('SIGINT', () => shutdown('SIGINT'));
 
 server.listen(PORT, () => {
     console.log(`[tgs-converter] listening on :${PORT}`);
