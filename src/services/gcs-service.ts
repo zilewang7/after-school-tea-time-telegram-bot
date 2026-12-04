@@ -12,6 +12,7 @@
  */
 import type { Readable } from 'node:stream';
 import { Storage } from '@google-cloud/storage';
+import { isTestInstance } from '../config/instance.js';
 
 const bucketName = process.env.GCS_BUCKET;
 
@@ -53,10 +54,14 @@ export interface GcsByteRange {
     end: number;
 }
 
-/** Stable object name from the content-addressed fileUniqueId. */
-const buildObjectName = (fileUniqueId: string): string => {
+export const GCS_PROD_OBJECT_PREFIX = 'media/';
+export const GCS_TEST_OBJECT_PREFIX = 'test-media/';
+
+/** Stable object name from the content-addressed fileUniqueId, isolated by instance role. */
+export const buildGcsObjectName = (fileUniqueId: string): string => {
     const safeId = fileUniqueId.replace(/[^a-zA-Z0-9_-]/g, '_');
-    return `media/${safeId}`;
+    const prefix = isTestInstance() ? GCS_TEST_OBJECT_PREFIX : GCS_PROD_OBJECT_PREFIX;
+    return `${prefix}${safeId}`;
 };
 
 /** Upload a local file (streamed, not read fully into memory). Returns gs:// URI. */
@@ -66,7 +71,7 @@ export const uploadFileToGcs = async (
     mime: string
 ): Promise<string> => {
     const bucket = requireBucket();
-    const objectName = buildObjectName(fileUniqueId);
+    const objectName = buildGcsObjectName(fileUniqueId);
     await getStorage().bucket(bucket).upload(localPath, {
         destination: objectName,
         metadata: { contentType: mime },
@@ -81,7 +86,7 @@ export const uploadBytesToGcs = async (
     mime: string
 ): Promise<string> => {
     const bucket = requireBucket();
-    const objectName = buildObjectName(fileUniqueId);
+    const objectName = buildGcsObjectName(fileUniqueId);
     await getStorage().bucket(bucket).file(objectName).save(bytes, {
         metadata: { contentType: mime },
         resumable: false,
@@ -89,10 +94,24 @@ export const uploadBytesToGcs = async (
     return `gs://${bucket}/${objectName}`;
 };
 
+/** Whether the current instance is allowed to delete the given gs:// URI. */
+export const canDeleteGcsUri = (gsUri: string): boolean => {
+    const location = parseGsUri(gsUri);
+    if (location === null) return false;
+    if (isTestInstance() && !location.objectName.startsWith(GCS_TEST_OBJECT_PREFIX)) {
+        return false;
+    }
+    return true;
+};
+
 /** Delete an object given its gs:// URI. Never throws (best-effort cleanup). */
 export const deleteGcsObject = async (gsUri: string): Promise<void> => {
     const location = parseGsUri(gsUri);
     if (location === null) return;
+    if (isTestInstance() && !location.objectName.startsWith(GCS_TEST_OBJECT_PREFIX)) {
+        console.warn('[gcs] Refusing to delete non-test object from test instance:', gsUri);
+        return;
+    }
     try {
         await getStorage().bucket(location.bucket).file(location.objectName).delete({ ignoreNotFound: true });
     } catch (error) {

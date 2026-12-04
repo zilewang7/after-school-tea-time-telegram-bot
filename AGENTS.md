@@ -30,9 +30,13 @@ runs from the same directory. Most rules below exist because of that.
    whether the moment is safe. Never change production without an approved
    release; the bot serves real people.
 5. **Never print or copy secrets**: `.env`, `.env.test`, `gcp-sa.json`.
-6. **A new production env variable also goes into `.env.test` with an empty
-   value** when the test instance must not use it: the test container inherits
-   the production `.env`.
+6. **Container env isolation is Fail-Closed (`K_ON_BOT_ENV_SOURCE=compose`)**:
+   `src/config/load-env.ts` skips loading `.env` whenever
+   `K_ON_BOT_ENV_SOURCE=compose`, and `k-on-bot-test` also mounts
+   `/dev/null:/app/k-on-bot/.env:ro`, hardcodes `TEST_INSTANCE=1`, and isolates
+   GCS objects under `test-media/`. Production `.env` variables do not inherit
+   into `k-on-bot-test`; add a key to `.env.test` only when the test instance
+   needs it.
 7. **Do not create `CLAUDE.md` or `CLAUDE.local.md`** here or in a parent
    directory; this file would stop being read.
 8. **Kill only processes you started, by PID.** No `pkill -f`, no `killall`.

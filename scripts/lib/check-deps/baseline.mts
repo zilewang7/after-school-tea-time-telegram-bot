@@ -13,6 +13,8 @@ export interface Baseline {
     indexFileCode: ReadonlyMap<string, number>;
     /** Type assertions per file */
     typeAssertions: ReadonlyMap<string, number>;
+    /** Direct `process.env` reads per `src/` file outside `src/config/` */
+    directEnvReads: ReadonlyMap<string, number>;
 }
 
 const ABOUT =
@@ -25,6 +27,7 @@ export const EMPTY_BASELINE: Baseline = {
     dbBoundary: [],
     indexFileCode: new Map(),
     typeAssertions: new Map(),
+    directEnvReads: new Map(),
 };
 
 const countsOf = (linesByFile: LinesByFile): Map<string, number> =>
@@ -37,6 +40,7 @@ export const baselineOf = (findings: Findings): Baseline => ({
     dbBoundary: findings.dbBoundary.map((violation) => violation.key),
     indexFileCode: countsOf(findings.indexFileCode),
     typeAssertions: countsOf(findings.typeAssertions),
+    directEnvReads: countsOf(findings.directEnvReads),
 });
 
 const sortedKeys = (keys: readonly string[]): string[] => [...new Set(keys)].sort(compareText);
@@ -54,6 +58,7 @@ export const serializeBaseline = (baseline: Baseline): string =>
             indexFileCode: sortedCounts(baseline.indexFileCode),
             dbBoundary: sortedKeys(baseline.dbBoundary),
             typeAssertions: sortedCounts(baseline.typeAssertions),
+            directEnvReads: sortedCounts(baseline.directEnvReads),
         },
         null,
         2,
@@ -97,5 +102,6 @@ export const parseBaseline = (text: string): Baseline => {
         dbBoundary: readKeys(document, 'dbBoundary'),
         indexFileCode: readCounts(document, 'indexFileCode'),
         typeAssertions: readCounts(document, 'typeAssertions'),
+        directEnvReads: readCounts(document, 'directEnvReads'),
     };
 };

@@ -17,6 +17,7 @@ export interface Findings {
     unlistedEntries: KeyedViolation[];
     indexFileCode: LinesByFile;
     typeAssertions: LinesByFile;
+    directEnvReads: LinesByFile;
 }
 
 /** Files with at least one line, keyed by path */
@@ -46,5 +47,6 @@ export const analyzeFacts = (factsByPath: ReadonlyMap<string, FileFacts>): Findi
         unlistedEntries: findUnlistedEntries([...factsByPath.keys()].filter(isSrcFile)),
         indexFileCode: nonEmpty(factsByPath, (facts) => facts.indexFileCode),
         typeAssertions: nonEmpty(factsByPath, (facts) => facts.typeAssertions),
+        directEnvReads: nonEmpty(factsByPath, (facts) => facts.directEnvReads),
     };
 };

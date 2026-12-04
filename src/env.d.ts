@@ -1,11 +1,19 @@
 declare global {
     namespace NodeJS {
         interface ProcessEnv {
+            /** 'compose' tells load-env.ts that Docker Compose already supplied the environment; skips reading .env */
+            K_ON_BOT_ENV_SOURCE?: string
+            /** Explicit dotenv file path for local host runs (ignored when K_ON_BOT_ENV_SOURCE=compose) */
+            K_ON_BOT_ENV_FILE?: string
             BOT_TOKEN?: string
             BOT_USER_ID?: string
+            BOT_NAME?: string
             BOT_USER_NAME?: string
+            TZ?: string
             OPENAI_API_KEY?: string
             OPENAI_API_URL?: string
+            ANTHROPIC_API_KEY?: string
+            ANTHROPIC_API_URL?: string
             SYSTEM_PROMPT?: string
             SYSTEM_PROMPT_FILE?: string
             GOOGLE_CLOUD_LOCATION?: string
@@ -13,16 +21,25 @@ declare global {
             GOOGLE_GENAI_USE_VERTEXAI?: string
             GEMINI_API_KEY?: string
             GEMINI_API_URL?: string
+            /** Dedicated Gemini key/URL for image generation */
+            GEMINI_IMAGE_API_KEY?: string
+            GEMINI_IMAGE_API_URL?: string
             /** Second hub key bound to Vertex-type channels, used for gs:// media */
             GEMINI_LARGE_MEDIA_API_KEY?: string
             /** Origin-side base URL for gs:// media (no CDN 100s cut-off) */
             GEMINI_LARGE_MEDIA_API_URL?: string
+            /** OpenCode Go relay credentials and model mapping */
+            OPENCODE_GO_API_KEY?: string
+            OPENCODE_GO_API_URL?: string
+            OPENCODE_GO_MODEL_MAP?: string
             DEFAULT_MODEL?: string
             DEEPSEEK_API_URL?: string
             DEEPSEEK_API_KEY?: string
             GROK_API_KEY?: string
             GROK_API_URL?: string
             MCP_SERVERS?: string
+            /** Idle lifetime (hours) for /jb jailbreak sessions; default 168 */
+            JAILBREAK_TTL_HOURS?: string
             /** Comma-separated chat ids offered send_sms_to_owner and generate_image */
             TOOL_CHAT_IDS?: string
             /** Comma-separated tool names or MCP server keys to switch off */
@@ -33,6 +50,34 @@ declare global {
             HISTORY_CHAT_IDS?: string
             /** '0' turns off harness_issue tool */
             HARNESS_ISSUES?: string
+            /** '0' turns off send_file tool */
+            FILE_TOOLS?: string
+            /** '0' turns off find_image / fetch_image / send_image tools */
+            IMAGE_TOOLS?: string
+            /** SearXNG JSON API base URL for find_image(web) */
+            IMAGE_SEARCH_URL?: string
+            /** Comma-separated SearXNG engine names */
+            IMAGE_SEARCH_ENGINES?: string
+            /** SearXNG safesearch level: 0 | 1 | 2 */
+            IMAGE_SEARCH_SAFESEARCH?: string
+            /** '0' disables imageSearch grounding for image generation */
+            IMAGE_SEARCH_GROUNDING?: string
+            /** '0' turns off find_image(reverse) */
+            IMAGE_REVERSE_SEARCH?: string
+            /** '0' turns off SauceNAO supplement in reverse image search */
+            IMAGE_REVERSE_SEARCH_SAUCENAO?: string
+            /** SauceNAO JSON API key */
+            SAUCENAO_API_KEY?: string
+            /** SauceNAO pacing overrides (ms / daily cap) */
+            SAUCENAO_MIN_INTERVAL_MS?: string
+            SAUCENAO_DAILY_LIMIT?: string
+            SAUCENAO_CIRCUIT_MS?: string
+            /** '0' turns off sticker tools */
+            STICKER_TOOLS?: string
+            /** Sticker set name for sticker tools */
+            STICKER_SET_NAME?: string
+            /** '0' disables inline grounding citation markers */
+            GROUNDING_CITATIONS?: string
             /** '1' offers send_widget (Phase 0 default off) */
             WIDGET_ENABLE?: string
             /** Comma-separated chat ids offered the widget tools; empty = TOOL_CHAT_IDS */
@@ -91,8 +136,29 @@ declare global {
             GCS_BUCKET?: string
             GOOGLE_APPLICATION_CREDENTIALS?: string
             LUOXU_PREVIEW_URL?: string
+            /** Optional dedicated OCR endpoint overriding LUOXU_PREVIEW_URL */
+            LUOXU_OCR_URL?: string
             /** '0' bypasses the luoxu read caches (JSON TTL/LRU and archived image bytes) */
             LUOXU_CACHE?: string
+            /** Luoxu link-preview Instant View polling/cooldown tuning (ms) */
+            LUOXU_PREVIEW_POLL_INTERVAL_MS?: string
+            LUOXU_PREVIEW_IV_SETTLE_MS?: string
+            LUOXU_PREVIEW_IV_RECHECK_COOLDOWN_MS?: string
+            /** Custom emoji visual context switches and pool limits */
+            CUSTOM_EMOJI_ENABLED?: string
+            CUSTOM_EMOJI_PER_MESSAGE?: string
+            CUSTOM_EMOJI_CONTEXT_LIMIT?: string
+            CUSTOM_EMOJI_CONTEXT_BYTES?: string
+            CUSTOM_EMOJI_CONTEXT_TIMEOUT_MS?: string
+            CUSTOM_EMOJI_PREVIEW_CONCURRENCY?: string
+            CUSTOM_EMOJI_ACQUISITION_CONCURRENCY?: string
+            CUSTOM_EMOJI_ACQUISITION_QUEUE?: string
+            CUSTOM_EMOJI_ACQUISITION_TIMEOUT_MS?: string
+            CUSTOM_EMOJI_ASSET_TIMEOUT_MS?: string
+            CUSTOM_EMOJI_RECOVERY_BATCH?: string
+            CUSTOM_EMOJI_RECOVERY_INTERVAL_MS?: string
+            CUSTOM_EMOJI_TELEGRAM_CONCURRENCY?: string
+            CUSTOM_EMOJI_TELEGRAM_QUEUE?: string
             /** Sliding batch window for merging a burst of triggers (default 500ms) */
             MENTION_BATCH_WINDOW_MS?: string
             /** Control panel HTTP port; unset = no panel server (set in compose, never in .env) */
@@ -107,6 +173,8 @@ declare global {
             WIDGET_GROUP_FALLBACK?: string
             /** '0' turns off the public share pages and the share API */
             SHARE_ENABLED?: string
+            /** '0' stops expanding own /s/<token> links inside model context */
+            SHARE_CONTEXT_EXPAND?: string
             /** '1' offers the workspace draft tools (default off) */
             WORKSPACE_ENABLE?: string
             /** Comma-separated chat ids offered the workspace tools; empty = TOOL_CHAT_IDS */
@@ -125,8 +193,6 @@ declare global {
             SKILLS_DIR?: string
             /** '0' turns off the /share and /shareone commands */
             SHARE_COMMAND?: string
-            /** '1' compares catalog capability data with the code heuristics (shadow only, default off) */
-            MODEL_TRAITS_SHADOW?: string
             /** '0' turns off the long-thinking link pages and the link mode */
             THINKING_LINK?: string
             /** '0' turns off the public Google-search page and the folded search footer */
@@ -143,10 +209,12 @@ declare global {
             DB_POOL_IDLE_MS?: string
             /** Comma-separated allowlisted chat/user ids (Fail-Closed; empty = owner DM only) */
             ALLOWED_CHAT_IDS?: string
+            /** Comma-separated sender user ids silently ignored by the sender gate */
+            IGNORED_SENDER_IDS?: string
             /** '1' marks the dev/test instance */
             TEST_INSTANCE?: string
         }
     }
 }
 
-export { }
+export {}

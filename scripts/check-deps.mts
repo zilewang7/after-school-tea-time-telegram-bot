@@ -17,6 +17,8 @@
  *    src/, webapp/src/ and scripts/ does not grow.
  * 5. Files in src/ outside src/db/ do not import `@sequelize/*` or
  *    `src/db/config.ts` directly.
+ * 6. The number of direct `process.env` reads per file in src/ outside
+ *    src/config/ does not grow.
  *
  * The baseline (scripts/check-deps.baseline.json) lists what existed before.
  * A check never writes it: several sessions edit this checkout, and a baseline

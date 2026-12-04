@@ -13,6 +13,7 @@ export const formatSummary = (findings: Findings, seconds: number, parsedCount: 
     `  db boundary violations ${findings.dbBoundary.length}`,
     `  index files with code  ${findings.indexFileCode.size}`,
     `  type assertions        ${totalLines(findings.typeAssertions)} in ${findings.typeAssertions.size} files`,
+    `  direct env reads       ${totalLines(findings.directEnvReads)} in ${findings.directEnvReads.size} files`,
 ];
 
 /** `path:line  what is wrong and what to do instead` */

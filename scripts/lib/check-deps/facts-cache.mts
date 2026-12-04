@@ -29,7 +29,8 @@ const isFileFacts = (value: unknown): value is FileFacts =>
     Array.isArray(value.references) &&
     value.references.every(isModuleReference) &&
     isLineList(value.indexFileCode) &&
-    isLineList(value.typeAssertions);
+    isLineList(value.typeAssertions) &&
+    isLineList(value.directEnvReads);
 
 const isCachedFacts = (value: unknown): value is CachedFacts =>
     isRecord(value) && typeof value.hash === 'string' && isFileFacts(value.facts);

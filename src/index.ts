@@ -1,4 +1,4 @@
-import 'dotenv/config';
+import './config/load-env.js';
 import { installHttpDispatcher } from './shared/http-dispatcher.js';
 import { Api, Bot } from "grammy";
 import { autoRetry } from "@grammyjs/auto-retry";

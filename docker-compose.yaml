@@ -13,25 +13,16 @@ services:
     env_file:
       - ./.env
     environment:
+      - K_ON_BOT_ENV_SOURCE=compose
       - NODE_OPTIONS=--max-old-space-size=896
       - BOT_PROXY=socks5h://warp:1080
       - TZ=Asia/Shanghai
       - TGS_CONVERTER_URL=http://tgs-converter:8080
       - DB_PATH=/app/k-on-bot/db-data/database.sqlite
-      # --- Large media (all optional; empty → current behavior, see .env) ---
-      # Local Bot API server: raises getFile to 200MB. Set in .env to
-      # http://telegram-bot-api:8081, then: docker compose --profile bigfile up -d
-      - TG_LOCAL_API_ROOT=${TG_LOCAL_API_ROOT:-}
-      # Full Vertex + GCS for >20MB media (gs:// refs). Empty → express + inline.
-      - GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT:-}
-      - GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-global}
-      - GCS_BUCKET=${GCS_BUCKET:-}
       - GOOGLE_APPLICATION_CREDENTIALS=/app/k-on-bot/gcp-sa.json
-      # Link previews via luoxu's MTProto client (empty → feature off).
-      - LUOXU_PREVIEW_URL=${LUOXU_PREVIEW_URL:-}
-      # Mini App control panel (docs/2026-1106-2321). Kept out of .env on
-      # purpose: the test instance inherits .env via dotenv and must not point
-      # at the production domain. The port must match the Traefik label below.
+      # Mini App control panel (docs/2026-1106-2321). Kept per-service in
+      # compose so production and test each pin their own public domain.
+      # The port must match the Traefik label below.
       - WEBAPP_PORT=8080
       - WEBAPP_PUBLIC_URL=https://miniapp.heimaois.me
       - WEBAPP_BOT_SHORT_NAME=panel
@@ -48,7 +39,6 @@ services:
       # sidecars stay on the host alongside database.sqlite and container recreates
       # never lose uncheckpointed WAL pages.
       - ./db-data:/app/k-on-bot/db-data
-      - ./.env:/app/k-on-bot/.env:ro
       # Multi-line system prompt, referenced by SYSTEM_PROMPT_FILE in .env
       - ./system-prompt.md:/app/k-on-bot/system-prompt.md:ro
       # Service account JSON for Vertex/GCS (an empty placeholder is fine until used).
@@ -74,6 +64,8 @@ services:
     env_file:
       - ./.env.test
     environment:
+      - K_ON_BOT_ENV_SOURCE=compose
+      - TEST_INSTANCE=1
       - BOT_PROXY=socks5h://warp:1080
       - TZ=Asia/Shanghai
       - TGS_CONVERTER_URL=http://tgs-converter:8080
@@ -96,6 +88,9 @@ services:
       - "traefik.http.services.k-on-bot-test-panel.loadbalancer.server.port=8080"
     volumes:
       - .:/app/k-on-bot
+      # Second physical barrier: shadow host ./.env so no subprocess inside the
+      # test container can ever read production secrets or toggles from disk.
+      - /dev/null:/app/k-on-bot/.env:ro
       - k-on-bot-test-node-modules:/app/k-on-bot/node_modules
       # The webapp's deps and build output stay in volumes too, so the root
       # container never writes them into the mounted working tree.

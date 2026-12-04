@@ -26,6 +26,11 @@ const INDEX_FILE_RULE: CountedRule = {
     insteadAdvice: 'move the code into a module of its own and re-export it from here',
 };
 
+const DIRECT_ENV_READS_RULE: CountedRule = {
+    what: 'direct `process.env` reads outside `src/config/`',
+    insteadAdvice: 'read the environment variable through a typed reader in `src/config/`',
+};
+
 /** Enough lines to find the new one without flooding the output */
 const MAX_LISTED_LINES = 12;
 
@@ -67,6 +72,7 @@ export const findNewViolations = (findings: Findings, baseline: Baseline): NewVi
         ...uncovered(findings.dbBoundary, baseline.dbBoundary),
         ...grownCounts(findings.indexFileCode, baseline.indexFileCode, INDEX_FILE_RULE),
         ...grownCounts(findings.typeAssertions, baseline.typeAssertions, TYPE_ASSERTION_RULE),
+        ...grownCounts(findings.directEnvReads, baseline.directEnvReads, DIRECT_ENV_READS_RULE),
     ]
         .map(({ path, line, message }) => ({ path, line, message }))
         .sort(byLocation);

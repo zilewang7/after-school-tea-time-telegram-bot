@@ -1,3 +1,4 @@
+import { findDirectEnvReads } from './env-reads.mts';
 import { findIndexFileCode } from './index-files.mts';
 import { moduleReferencesOf, type ModuleReference } from './module-references.mts';
 import { parseSource } from './parse-source.mts';
@@ -12,6 +13,8 @@ export interface FileFacts {
     /** Lines of statements that are not re-exports, for index files that may not hold code */
     indexFileCode: number[];
     typeAssertions: number[];
+    /** Lines of direct `process.env` reads in `src/` outside `src/config/` */
+    directEnvReads: number[];
 }
 
 export const factsOf = (path: string, text: string): FileFacts => {
@@ -20,5 +23,6 @@ export const factsOf = (path: string, text: string): FileFacts => {
         references: moduleReferencesOf(sourceFile),
         indexFileCode: findIndexFileCode(path, sourceFile),
         typeAssertions: findTypeAssertions(sourceFile),
+        directEnvReads: findDirectEnvReads(path, sourceFile),
     };
 };

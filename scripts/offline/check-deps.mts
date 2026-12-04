@@ -46,6 +46,7 @@ results.push(
         expect(findings.unlistedEntries.length === 0, 'every entry has a layer');
         expect(findings.indexFileCode.size === 0, 'the index file only re-exports');
         expect(findings.typeAssertions.size === 0, 'no type assertion');
+        expect(findings.directEnvReads.size === 0, 'no direct env read');
         expect(findNewViolations(findings, EMPTY_BASELINE).length === 0, 'nothing new against an empty baseline');
     }),
 );
@@ -357,6 +358,48 @@ results.push(
 );
 
 results.push(
+    await runCase('directEnvReads flags process.env forms in src/ outside src/config/', () => {
+        const findings = analyzeSources(
+            sourcesOf({
+                ...CLEAN_TREE,
+                'src/config/allowed.ts': `export const token = (): string => process.env.BOT_TOKEN ?? '';\n`,
+                'scripts/tool.mts': `export const ok = process.env.BOT_TOKEN;\n`,
+                'webapp/src/app.ts': `export const mode = process.env.NODE_ENV;\n`,
+                'src/services/direct.ts': [
+                    `const a = process.env.FOO;`,
+                    `const b = globalThis.process.env.BAR;`,
+                    `const c = process['env'].BAZ;`,
+                    `const { env } = process;`,
+                    `const { env: renamed } = globalThis.process;`,
+                    `const { process: { env: nested } } = globalThis;`,
+                    `let assigned: NodeJS.ProcessEnv;`,
+                    `({ env: assigned } = process);`,
+                    `export type EnvType = typeof process.env;`,
+                    `export const all = [a, b, c, env, renamed, nested, assigned];`,
+                ].join('\n'),
+            }),
+        );
+        expect(findings.directEnvReads.has('src/config/allowed.ts') === false, 'src/config/ is exempt');
+        expect(findings.directEnvReads.has('scripts/tool.mts') === false, 'scripts/ is exempt');
+        expect(findings.directEnvReads.has('webapp/src/app.ts') === false, 'webapp/src/ is exempt');
+        expect(
+            findings.directEnvReads.get('src/services/direct.ts')?.join(',') === '1,2,3,4,5,6,8',
+            'detects process.env, globalThis.process.env, bracket access and destructuring; ignores typeof process.env',
+        );
+
+        const newViolations = findNewViolations(findings, EMPTY_BASELINE);
+        expect(newViolations.length === 1, 'fails against empty baseline');
+        expect(
+            newViolations[0]?.message.includes('grew from 0 to 7') === true &&
+                newViolations[0]?.message.includes('src/config/') === true,
+            'violation reports count and config remediation advice',
+        );
+        const accepted = baselineOf(findings);
+        expect(findNewViolations(findings, accepted).length === 0, 'accepted baseline covers existing direct env reads');
+    }),
+);
+
+results.push(
     await runCase('the ratchet drops what no longer occurs and lowers counts, but never adds', () => {
         const baseline = {
             importCycles: ['src/a.ts -> src/b.ts', 'src/b.ts -> src/a.ts'],
@@ -368,6 +411,10 @@ results.push(
                 ['scripts/fixed.mts', 1],
                 ['scripts/same.mts', 2],
             ]),
+            directEnvReads: new Map([
+                ['src/services/env-lower.ts', 2],
+                ['src/services/env-fixed.ts', 1],
+            ]),
         };
         const findings = analyzeSources(
             sourcesOf({
@@ -377,6 +424,7 @@ results.push(
                 'src/telegram/index.ts': `export const a = 1;\nexport const b = 2;\n`,
                 'scripts/sample.mts': `export const a = (1 as number) + (2 as number);\n`,
                 'scripts/same.mts': `export const a = (1 as number) + (2 as number) + (3 as number);\n`,
+                'src/services/env-lower.ts': `export const x = process.env.BOT_NAME;\n`,
             }),
         );
         const tightening = tightenBaseline(baseline, findings);
@@ -387,9 +435,11 @@ results.push(
         expect(tightening.baseline.typeAssertions.get('scripts/sample.mts') === 2, 'a lower count is lowered');
         expect(!tightening.baseline.typeAssertions.has('scripts/fixed.mts'), 'a file at zero drops out');
         expect(tightening.baseline.typeAssertions.get('scripts/same.mts') === 2, 'a grown count is not raised');
+        expect(tightening.baseline.directEnvReads.get('src/services/env-lower.ts') === 1, 'direct env read count is lowered');
+        expect(!tightening.baseline.directEnvReads.has('src/services/env-fixed.ts'), 'file with zero direct env reads drops out');
         expect(
             tightening.changes.join(', ') ===
-                '2 import cycle edge(s) gone, 1 upward import(s) gone, 1 db boundary violation(s) gone, fewer type assertions in 2 file(s)',
+                '2 import cycle edge(s) gone, 1 upward import(s) gone, 1 db boundary violation(s) gone, fewer type assertions in 2 file(s), fewer direct env reads in 2 file(s)',
             'the changes are summed up',
         );
         expect(tightenBaseline(tightening.baseline, findings).changes.length === 0, 'a second pass changes nothing');
@@ -407,6 +457,10 @@ results.push(
                 ['src/z.ts', 2],
                 ['scripts/a.mts', 1],
                 ['src/empty.ts', 0],
+            ]),
+            directEnvReads: new Map([
+                ['src/services/b.ts', 2],
+                ['src/services/a.ts', 1],
             ]),
         };
         const text = serializeBaseline(baseline);
