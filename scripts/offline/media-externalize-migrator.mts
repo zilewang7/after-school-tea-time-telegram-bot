@@ -11,6 +11,7 @@
  *
  * Run: pnpm test:offline media-externalize-migrator
  */
+import { statSync } from 'node:fs';
 import { buffer as readStreamToBuffer } from 'node:stream/consumers';
 import {
     OFFLINE_CHAT_ID,
@@ -27,7 +28,7 @@ const { Message } = db;
 const { BotResponse, ButtonState } = await import('../../src/db/botResponseDTO.js');
 const { MediaCache } = await import('../../src/db/mediaCacheDTO.js');
 const { createBotResponse } = await import('../../src/db/queries/bot-response-queries.js');
-const { readBlobBytes } = await import('../../src/services/media-blob-store.js');
+const { readBlobBytes, resolveSafeBlobPath } = await import('../../src/services/media-blob-store.js');
 const { getCachedMedia, openCachedMediaStream } = await import('../../src/services/media-cache-service.js');
 const {
     runMediaExternalizeMigrationOnce,
@@ -268,6 +269,140 @@ results.push(
 
         const migrated = await MediaCache.findByPk('legacy-abort-resume-1');
         expect(migrated?.data === null && typeof migrated?.blobPath === 'string', 'row externalized after resume');
+    })
+);
+
+results.push(
+    await runCase('migrator advances cursors past empty/unmigratable rows without stalling and avoids duplicate disk writes', async () => {
+        const validCacheBytes = fakePng('cursor-valid-cache');
+        const validMsgBytes = fakePng('cursor-valid-msg');
+        const sharedReplyImgBytes = fakePng('single-write-shared-img');
+
+        // 1) media_cache: empty-buffer row sorted BEFORE valid row by fileUniqueId ASC
+        await MediaCache.upsert({
+            fileUniqueId: '000-empty-inline-cache',
+            mime: 'image/png',
+            kind: 'photo',
+            data: Buffer.alloc(0),
+            blobPath: null,
+            fileUri: null,
+            sizeBytes: 0,
+            durationSeconds: null,
+            lastUsedAt: new Date(Date.now() - 60_000),
+        });
+        await MediaCache.upsert({
+            fileUniqueId: 'zzz-valid-inline-cache',
+            mime: 'image/png',
+            kind: 'photo',
+            data: validCacheBytes,
+            blobPath: null,
+            fileUri: null,
+            sizeBytes: validCacheBytes.length,
+            durationSeconds: null,
+            lastUsedAt: new Date(),
+        });
+
+        // 2) telegram_messages: empty-buffer row with smaller messageId BEFORE valid row
+        const emptyFileMsgId = takeMessageId();
+        const validFileMsgId = takeMessageId();
+        for (const [msgId, payload] of [
+            [emptyFileMsgId, Buffer.alloc(0)],
+            [validFileMsgId, validMsgBytes],
+        ] as const) {
+            await Message.create({
+                chatId: OFFLINE_CHAT_ID,
+                messageId: msgId,
+                fromBotSelf: true,
+                date: new Date(),
+                userName: 'Bot',
+                text: `msg-${msgId}`,
+                quoteText: null,
+                file: payload,
+                fileMime: 'image/png',
+                fileUniqueId: null,
+                replyToId: null,
+                chatCommand: null,
+                modelParts: null,
+                mediaHint: null,
+                messageKind: null,
+                messageDetail: null,
+                forwardOrigin: null,
+                forwardFromId: null,
+                viaBot: null,
+                ocrText: null,
+            });
+        }
+
+        // Run with batchSize=1 so a missing cursor would stall on the first empty row
+        const cursorStats = await runMediaExternalizeMigrationOnce({ batchSize: 1, batchDelayMs: 0 });
+        expect(cursorStats.mediaCacheMigrated === 1, `migrated valid media_cache past empty row (got ${cursorStats.mediaCacheMigrated})`);
+        expect(cursorStats.telegramMessagesMigrated === 1, `migrated valid telegram_messages past empty row (got ${cursorStats.telegramMessagesMigrated})`);
+
+        const validCacheRow = await MediaCache.findByPk('zzz-valid-inline-cache');
+        expect(validCacheRow?.data === null && typeof validCacheRow?.blobPath === 'string', 'valid media_cache row externalized past empty row');
+        const validMsgRow = await Message.findOne({ where: { chatId: OFFLINE_CHAT_ID, messageId: validFileMsgId } });
+        expect(validMsgRow?.file === null && typeof validMsgRow?.fileUniqueId === 'string', 'valid telegram_messages row externalized past empty row');
+
+        // 3) ensureExternalMediaKey writes externalized blob directly (even under MEDIA_EXTERNAL_WRITE=false)
+        //    and reuses an already-verified blob without rewriting it (same inode)
+        const userMsgId = takeMessageId();
+        const firstRespMsgId = takeMessageId();
+        const firstResp = await createBotResponse(OFFLINE_CHAT_ID, firstRespMsgId, userMsgId, {
+            commandType: 'chat',
+            model: 'gemini-4-hydrogen',
+            hasImage: true,
+        });
+        firstResp.addVersion({
+            versionId: 1,
+            createdAt: new Date().toISOString(),
+            messageIds: [firstRespMsgId],
+            currentMessageId: firstRespMsgId,
+            text: 'shared image #1',
+            wasStoppedByUser: false,
+            imageBase64: sharedReplyImgBytes.toString('base64'),
+        });
+        firstResp.buttonState = ButtonState.NONE;
+        await firstResp.save();
+
+        await withEnv({ MEDIA_EXTERNAL_WRITE: 'false' }, async () => {
+            const pass1 = await runMediaExternalizeMigrationOnce({ batchSize: 5, batchDelayMs: 0 });
+            expect(pass1.botResponsesMigrated === 1, `migrated first shared-image response (got ${pass1.botResponsesMigrated})`);
+        });
+
+        const migratedFirst = await BotResponse.findOne({ where: { chatId: OFFLINE_CHAT_ID, messageId: firstRespMsgId } });
+        const sharedKey = migratedFirst?.getVersions()[0]?.media?.[0]?.mediaKey;
+        expect(typeof sharedKey === 'string' && sharedKey.length > 0, 'first response received external mediaKey');
+        const sharedCacheRow = sharedKey ? await MediaCache.findByPk(sharedKey) : null;
+        expect(
+            sharedCacheRow !== null && sharedCacheRow.data === null && typeof sharedCacheRow.blobPath === 'string',
+            'ensureExternalMediaKey upserts external blobPath with data=null even when MEDIA_EXTERNAL_WRITE=false'
+        );
+        const blobAbsPath = sharedCacheRow?.blobPath ? resolveSafeBlobPath(sharedCacheRow.blobPath) : '';
+        const inodeBefore = statSync(blobAbsPath).ino;
+
+        // Second response carrying the exact same image must reuse the verified disk blob without rewriting it
+        const secondRespMsgId = takeMessageId();
+        const secondResp = await createBotResponse(OFFLINE_CHAT_ID, secondRespMsgId, userMsgId, {
+            commandType: 'chat',
+            model: 'gemini-4-hydrogen',
+            hasImage: true,
+        });
+        secondResp.addVersion({
+            versionId: 1,
+            createdAt: new Date().toISOString(),
+            messageIds: [secondRespMsgId],
+            currentMessageId: secondRespMsgId,
+            text: 'shared image #2',
+            wasStoppedByUser: false,
+            imageBase64: sharedReplyImgBytes.toString('base64'),
+        });
+        secondResp.buttonState = ButtonState.NONE;
+        await secondResp.save();
+
+        const pass2 = await runMediaExternalizeMigrationOnce({ batchSize: 5, batchDelayMs: 0 });
+        expect(pass2.botResponsesMigrated === 1, 'migrated second shared-image response');
+        const inodeAfter = statSync(blobAbsPath).ino;
+        expect(inodeAfter === inodeBefore, 'reused verified disk blob without overwriting file (inode unchanged)');
     })
 );
 

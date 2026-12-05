@@ -14,6 +14,8 @@
  * Run: pnpm test:offline media-externalize
  */
 import { createHash } from 'node:crypto';
+import { unlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { buffer as readStreamToBuffer } from 'node:stream/consumers';
 import {
     OFFLINE_CHAT_ID,
@@ -63,7 +65,11 @@ const {
     resolveMessageMedia,
     resolveVersionMedia,
 } = await import('../../src/panel/media/media-content.js');
-const { replyMediaKeyOf } = await import('../../src/shared/reply-media.js');
+const {
+    replyFileMediaKeyOf,
+    replyMediaKeyOf,
+    replyWidgetMediaKeyOf,
+} = await import('../../src/shared/reply-media.js');
 
 const PNG_HEADER = Buffer.from([
     0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
@@ -416,6 +422,215 @@ results.push(
         expect((await statBlobSize(sharedPath)) !== null, 'active share_links disk blob retained');
         expect((await MediaCache.findByPk('budget-recent-blob')) !== null, 'recent <24h blob protected');
         expect((await statBlobSize(recentPath)) !== null, 'recent <24h disk blob retained');
+    })
+);
+
+results.push(
+    await runCase('cache write failure falls back to inline payloads without emitting dangling media keys', async () => {
+        const dbPath = process.env.DB_PATH ?? '';
+        const blockingFile = join(dirname(dbPath), 'media-blob-dir-blocked');
+        writeFileSync(blockingFile, 'not-a-directory');
+
+        const imageBytes = fakePng('cache-fail-picture', 64);
+        const stickerBytes = Buffer.concat([
+            Buffer.from('RIFF', 'ascii'),
+            Buffer.from([0x24, 0x00, 0x00, 0x00]),
+            Buffer.from('WEBP', 'ascii'),
+            Buffer.from('cache-fail-sticker-payload', 'utf8'),
+        ]);
+        const fileBytes = Buffer.from('cache-fail-file-content', 'utf8');
+        const widgetPng = fakePng('cache-fail-widget', 64);
+
+        const telegram = createFakeTelegram();
+        const chatId = OFFLINE_CHAT_ID;
+        const openSession = async () => {
+            const ctx = contextOf(
+                messageUpdate({ chatId, messageId: takeMessageId(), userId: 77_002, text: 'fallback test' }),
+                telegram
+            );
+            const chatContext = await createChatContext(ctx, { model: 'gemini-4-hydrogen' });
+            if (chatContext === null) throw new Error('failed to open offline chat context');
+            trackReply(chatContext);
+            return chatContext.session;
+        };
+
+        let imgMsgId = 0;
+        let stickerMsgId = 0;
+        let fileMsgId = 0;
+        let widgetMsgId = 0;
+
+        try {
+            await withEnv({ MEDIA_EXTERNAL_WRITE: 'true', MEDIA_BLOB_DIR: blockingFile }, async () => {
+                // 1) Single picture reply when blob store write fails (ENOTDIR)
+                const imgSession = await openSession();
+                imgMsgId = imgSession.firstMessageId;
+                imgSession.textBuffer = 'picture fallback';
+                imgSession.deliveredImages = [
+                    {
+                        placement: 'attachment',
+                        messageId: imgMsgId,
+                        mediaKey: replyMediaKeyOf(imageBytes),
+                        data: imageBytes,
+                        mimeType: 'image/png',
+                    },
+                ];
+                await persistFinalizedVersion(imgSession);
+
+                // 2) Sticker reply when blob store write fails
+                const stickerSession = await openSession();
+                stickerMsgId = stickerSession.firstMessageId;
+                stickerSession.sticker = {
+                    packIndex: 1,
+                    label: 'wave',
+                    emoji: '👋',
+                    fileId: 'fid-fail-sticker',
+                    fileUniqueId: 'fuid-fail-sticker',
+                };
+                stickerSession.stickerBytes = stickerBytes;
+                await persistFinalizedVersion(stickerSession);
+
+                // 3) File reply when blob store write fails
+                const fileSession = await openSession();
+                fileMsgId = fileSession.firstMessageId;
+                fileSession.file = {
+                    data: fileBytes,
+                    name: 'fallback.txt',
+                    mimeType: 'text/plain',
+                };
+                await persistFinalizedVersion(fileSession);
+
+                // 4) Widget reply when blob store write fails
+                const widgetSession = await openSession();
+                widgetMsgId = widgetSession.firstMessageId;
+                widgetSession.widget = {
+                    html: '<p>fallback widget</p>',
+                    htmlBytes: 22,
+                    zlibBytes: 22,
+                    mode: 'html',
+                };
+                widgetSession.widgetImageBase64 = widgetPng.toString('base64');
+                await persistFinalizedVersion(widgetSession);
+            });
+        } finally {
+            unlinkSync(blockingFile);
+        }
+
+        // Verify none of the failed assets were written to media_cache
+        expect((await MediaCache.findByPk(replyMediaKeyOf(imageBytes))) === null, 'failed picture is absent from media_cache');
+        expect((await MediaCache.findByPk(replyMediaKeyOf(stickerBytes))) === null, 'failed sticker is absent from media_cache');
+        expect((await MediaCache.findByPk(replyFileMediaKeyOf(fileBytes))) === null, 'failed file is absent from media_cache');
+        expect((await MediaCache.findByPk(replyWidgetMediaKeyOf(widgetPng))) === null, 'failed widget PNG is absent from media_cache');
+
+        // 1) Picture fell back to inline imageBase64 + telegram_messages.file with no dangling mediaKey
+        const imgResp = await BotResponse.findOne({ where: { chatId, messageId: imgMsgId } });
+        const imgVer = imgResp?.getVersions()[0];
+        const imgRow = await Message.findOne({ where: { chatId, messageId: imgMsgId } });
+        expect(imgVer?.imageBase64 === imageBytes.toString('base64'), 'failed picture falls back to inline imageBase64');
+        expect(imgVer?.media === undefined, 'failed picture omits dangling version.media[]');
+        expect(imgRow?.file?.equals(imageBytes) === true && imgRow.fileUniqueId === null, 'failed picture falls back to inline telegram_messages.file');
+        if (imgVer !== undefined) {
+            const replayed = await versionPicturesOf(imgVer);
+            expect(replayed.length === 1 && replayed[0]?.data?.equals(imageBytes) === true, 'inline fallback picture replays losslessly');
+            const resolved = await resolveVersionMedia(chatId, imgMsgId, imgVer.versionId, 0);
+            expect(resolved?.inlineData?.equals(imageBytes) === true, 'panel resolves inline fallback picture');
+        }
+
+        // 2) Sticker fell back to inline imageBase64 + telegram_messages.file with no dangling stickerMediaEntry
+        const stickerResp = await BotResponse.findOne({ where: { chatId, messageId: stickerMsgId } });
+        const stickerVer = stickerResp?.getVersions()[0];
+        const stickerRow = await Message.findOne({ where: { chatId, messageId: stickerMsgId } });
+        expect(stickerVer?.imageBase64 === stickerBytes.toString('base64'), 'failed sticker falls back to inline imageBase64');
+        expect(stickerVer?.media === undefined, 'failed sticker omits dangling version.media[]');
+        expect(stickerRow?.file?.equals(stickerBytes) === true && stickerRow.fileUniqueId === null, 'failed sticker falls back to inline telegram_messages.file');
+
+        // 3) File fell back to inline fileBase64 with no dangling fileMediaKey
+        const fileResp = await BotResponse.findOne({ where: { chatId, messageId: fileMsgId } });
+        const fileVer = fileResp?.getVersions()[0];
+        expect(fileVer?.fileMediaKey === undefined, 'failed file omits dangling fileMediaKey');
+        expect(fileVer?.fileBase64 === fileBytes.toString('base64'), 'failed file falls back to inline fileBase64');
+
+        // 4) Widget fell back to inline widget.imageBase64 + telegram_messages.file with no dangling imageMediaKey
+        const widgetResp = await BotResponse.findOne({ where: { chatId, messageId: widgetMsgId } });
+        const widgetVer = widgetResp?.getVersions()[0];
+        const widgetRow = await Message.findOne({ where: { chatId, messageId: widgetMsgId } });
+        expect(widgetVer?.widget?.imageMediaKey === undefined, 'failed widget omits dangling imageMediaKey');
+        expect(widgetVer?.widget?.imageBase64 === widgetPng.toString('base64'), 'failed widget falls back to inline imageBase64');
+        expect(widgetRow?.file?.equals(widgetPng) === true && widgetRow.fileUniqueId === null, 'failed widget falls back to inline telegram_messages.file');
+    })
+);
+
+results.push(
+    await runCase('errored reply skips cache writes without leaving dangling external media keys', async () => {
+        const fileBytes = Buffer.from('errored-reply-file-bytes', 'utf8');
+        const widgetPng = fakePng('errored-reply-widget', 64);
+        const stickerBytes = Buffer.concat([
+            Buffer.from('RIFF', 'ascii'),
+            Buffer.from([0x24, 0x00, 0x00, 0x00]),
+            Buffer.from('WEBP', 'ascii'),
+            Buffer.from('errored-reply-sticker-bytes', 'utf8'),
+        ]);
+
+        const telegram = createFakeTelegram();
+        const chatId = OFFLINE_CHAT_ID;
+        const openSession = async () => {
+            const ctx = contextOf(
+                messageUpdate({ chatId, messageId: takeMessageId(), userId: 77_003, text: 'error path' }),
+                telegram
+            );
+            const chatContext = await createChatContext(ctx, { model: 'gemini-4-hydrogen' });
+            if (chatContext === null) throw new Error('failed to open offline chat context');
+            trackReply(chatContext);
+            return chatContext.session;
+        };
+
+        let fileErrMsgId = 0;
+        let widgetErrMsgId = 0;
+        let stickerErrMsgId = 0;
+
+        await withEnv({ MEDIA_EXTERNAL_WRITE: 'true' }, async () => {
+            const fileSession = await openSession();
+            fileErrMsgId = fileSession.firstMessageId;
+            fileSession.file = { data: fileBytes, name: 'err.txt', mimeType: 'text/plain' };
+            await persistFinalizedVersion(fileSession, { errorMessage: 'stream interrupted' });
+
+            const widgetSession = await openSession();
+            widgetErrMsgId = widgetSession.firstMessageId;
+            widgetSession.widget = { html: '<p>err</p>', htmlBytes: 10, zlibBytes: 10, mode: 'html' };
+            widgetSession.widgetImageBase64 = widgetPng.toString('base64');
+            await persistFinalizedVersion(widgetSession, { errorMessage: 'delivery failed' });
+
+            const stickerSession = await openSession();
+            stickerErrMsgId = stickerSession.firstMessageId;
+            stickerSession.sticker = {
+                packIndex: 0,
+                label: 'oops',
+                emoji: '😅',
+                fileId: 'fid-err-sticker',
+                fileUniqueId: 'fuid-err-sticker',
+            };
+            stickerSession.stickerBytes = stickerBytes;
+            await persistFinalizedVersion(stickerSession, { errorMessage: 'edit failed' });
+        });
+
+        expect((await MediaCache.findByPk(replyFileMediaKeyOf(fileBytes))) === null, 'errored file skips media_cache write');
+        expect((await MediaCache.findByPk(replyWidgetMediaKeyOf(widgetPng))) === null, 'errored widget skips media_cache write');
+        expect((await MediaCache.findByPk(replyMediaKeyOf(stickerBytes))) === null, 'errored sticker skips media_cache write');
+
+        const fileVer = (await BotResponse.findOne({ where: { chatId, messageId: fileErrMsgId } }))?.getVersions()[0];
+        expect(fileVer?.fileMediaKey === undefined, 'errored file has no dangling fileMediaKey');
+        expect(fileVer?.fileBase64 === fileBytes.toString('base64'), 'errored file preserves inline fileBase64');
+
+        const widgetVer = (await BotResponse.findOne({ where: { chatId, messageId: widgetErrMsgId } }))?.getVersions()[0];
+        const widgetRow = await Message.findOne({ where: { chatId, messageId: widgetErrMsgId } });
+        expect(widgetVer?.widget?.imageMediaKey === undefined, 'errored widget has no dangling imageMediaKey');
+        expect(widgetVer?.widget?.imageBase64 === widgetPng.toString('base64'), 'errored widget preserves inline imageBase64');
+        expect(widgetRow?.fileUniqueId === null, 'errored widget message row has no dangling fileUniqueId');
+
+        const stickerVer = (await BotResponse.findOne({ where: { chatId, messageId: stickerErrMsgId } }))?.getVersions()[0];
+        const stickerRow = await Message.findOne({ where: { chatId, messageId: stickerErrMsgId } });
+        expect(stickerVer?.media === undefined, 'errored sticker has no dangling version.media[]');
+        expect(stickerVer?.imageBase64 === stickerBytes.toString('base64'), 'errored sticker preserves inline imageBase64');
+        expect(stickerRow?.fileUniqueId === null, 'errored sticker message row has no dangling fileUniqueId');
     })
 );
 

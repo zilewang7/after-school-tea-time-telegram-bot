@@ -15,7 +15,10 @@ runs from the same directory. Most rules below exist because of that.
    `-shm` persist alongside the database file, but a host process opening the
    live files still contends with the container and risks corruption or stale
    reads. To look at production data use `npx tsx scripts/prod-query.mts`
-   (read-only, runs inside the container).
+   (read-only, runs inside the container). The sole maintenance exception is
+   `npx tsx scripts/ops/vacuum-sqlite.mts --execute` after `k-on-bot` is
+   stopped cleanly during a maintenance window (the script verifies the
+   container is stopped and the WAL is empty before opening the database).
 2. **A script that imports anything from `src/` imports
    `scripts/offline/harness.mts` first** (and awaits `setupOfflineDb()` when it
    needs the database). The harness points the database at a scratch file.

@@ -26,28 +26,40 @@ export interface LegacyInlineMessageFileRow {
     readonly fileUniqueId: string | null;
 }
 
-export interface BotResponseCursor {
+export interface ChatMessageCursor {
     readonly chatId: number;
     readonly messageId: number;
 }
 
+export type BotResponseCursor = ChatMessageCursor;
+
+export interface UpsertExternalizedMediaCacheInput {
+    readonly fileUniqueId: string;
+    readonly blobPath: string;
+    readonly sizeBytes: number;
+    readonly mime: string;
+    readonly kind: string;
+}
+
 /** List a small batch of `media_cache` rows still carrying an inline BLOB without `blobPath`. */
 export const listLegacyInlineMediaCacheBatch = async (
-    limit: number
+    limit: number,
+    afterFileUniqueId?: string
 ): Promise<LegacyInlineMediaCacheRow[]> => {
     const rows = await MediaCache.findAll({
         where: {
+            ...(afterFileUniqueId === undefined ? {} : { fileUniqueId: { [Op.gt]: afterFileUniqueId } }),
             data: { [Op.ne]: null },
             fileUri: null,
             [Op.or]: [{ blobPath: null }, { blobPath: '' }],
         },
         attributes: ['fileUniqueId', 'data', 'sizeBytes'],
-        order: [['lastUsedAt', 'ASC']],
+        order: [['fileUniqueId', 'ASC']],
         limit,
     });
     const result: LegacyInlineMediaCacheRow[] = [];
     for (const row of rows) {
-        if (row.data === null || row.data.length === 0) continue;
+        if (row.data === null) continue;
         result.push({
             fileUniqueId: row.fileUniqueId,
             data: row.data,
@@ -55,6 +67,30 @@ export const listLegacyInlineMediaCacheBatch = async (
         });
     }
     return result;
+};
+
+/**
+ * Upsert an externalized `media_cache` row pointing at an already-written and
+ * size-verified disk blob without rewriting the blob file.
+ */
+export const upsertExternalizedMediaCacheRow = async (
+    input: UpsertExternalizedMediaCacheInput
+): Promise<void> => {
+    await withBusyRetry(
+        () =>
+            MediaCache.upsert({
+                fileUniqueId: input.fileUniqueId,
+                data: null,
+                blobPath: input.blobPath,
+                fileUri: null,
+                sizeBytes: input.sizeBytes,
+                durationSeconds: null,
+                mime: input.mime,
+                kind: input.kind,
+                lastUsedAt: new Date(),
+            }),
+        'media-externalize:media_cache_upsert'
+    );
 };
 
 /**
@@ -128,14 +164,25 @@ export const saveExternalizedBotResponse = async (response: BotResponse): Promis
 
 /** List a small batch of `telegram_messages` rows still storing a binary `file` BLOB. */
 export const listLegacyMessagesWithFileBatch = async (
-    limit: number
+    limit: number,
+    after?: ChatMessageCursor
 ): Promise<LegacyInlineMessageFileRow[]> => {
     const rows = await Message.findAll({
-        where: {
-            file: { [Op.ne]: null },
-        },
+        where:
+            after === undefined
+                ? { file: { [Op.ne]: null } }
+                : {
+                      file: { [Op.ne]: null },
+                      [Op.or]: [
+                          { chatId: { [Op.gt]: after.chatId } },
+                          { chatId: after.chatId, messageId: { [Op.gt]: after.messageId } },
+                      ],
+                  },
         attributes: ['chatId', 'messageId', 'file', 'fileMime', 'fileUniqueId'],
-        order: [['date', 'ASC']],
+        order: [
+            ['chatId', 'ASC'],
+            ['messageId', 'ASC'],
+        ],
         limit,
     });
     const result: LegacyInlineMessageFileRow[] = [];

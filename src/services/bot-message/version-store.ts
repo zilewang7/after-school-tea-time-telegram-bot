@@ -141,10 +141,10 @@ const ensureCachedAsset = async (
     mime: string,
     kind: string,
     data: Buffer
-): Promise<void> => {
+): Promise<boolean> => {
     try {
         const cached = await getCachedMedia(fileUniqueId);
-        if (cached !== null) return;
+        if (cached !== null) return true;
         await putCachedMedia({
             fileUniqueId,
             mime,
@@ -152,20 +152,29 @@ const ensureCachedAsset = async (
             data,
             sizeBytes: data.length,
         });
+        return true;
     } catch (error) {
         console.error('[bot-message-service] media cache write failed:', fileUniqueId, error);
+        return false;
     }
 };
 
 /**
  * Put the delivered pictures in media_cache once (content-addressed): a hit
  * only refreshes the LRU stamp, a miss inserts the bytes. Never fails the
- * finalize; a missing row only degrades later replays/panel reads.
+ * finalize; returns the set of mediaKeys confirmed persisted so the caller
+ * never emits a dangling reference.
  */
-export const cacheDeliveredReplyPictures = async (pictures: DeliveredReplyPictures): Promise<void> => {
+export const cacheDeliveredReplyPictures = async (
+    pictures: DeliveredReplyPictures
+): Promise<ReadonlySet<string>> => {
+    const cachedKeys = new Set<string>();
     for (const picture of pictures.writes) {
-        await ensureCachedAsset(picture.mediaKey, picture.mimeType, 'photo', picture.data);
+        if (await ensureCachedAsset(picture.mediaKey, picture.mimeType, 'photo', picture.data)) {
+            cachedKeys.add(picture.mediaKey);
+        }
     }
+    return cachedKeys;
 };
 
 /** The message_media rows of the delivered pictures (ordinal is 1-based delivery order) */
@@ -213,6 +222,21 @@ export const botRowTextOf = (reply: {
     return parts.length > 0 ? parts.join('\n\n') : null;
 };
 
+/** Which reply assets have been confirmed persisted in `media_cache` */
+export interface CachedVersionAssets {
+    readonly pictureKeys: ReadonlySet<string>;
+    readonly stickerCached: boolean;
+    readonly fileCached: boolean;
+    readonly widgetImageCached: boolean;
+}
+
+const EMPTY_CACHED_ASSETS: CachedVersionAssets = {
+    pictureKeys: new Set(),
+    stickerCached: false,
+    fileCached: false,
+    widgetImageCached: false,
+};
+
 interface BuiltVersionResult {
     readonly version: ResponseVersion;
     readonly pictureBuffer: Buffer | undefined;
@@ -220,25 +244,30 @@ interface BuiltVersionResult {
     readonly rowFileUniqueId: string | null;
     readonly mediaMime: string | null;
     readonly imageCaption: string | undefined;
+    readonly storedMessageMedia: readonly StoredReplyMedia[];
 }
 
 /** Build a ResponseVersion snapshot from a finalized session and its delivered pictures */
 export const buildResponseVersion = (
     session: BotMessageSession,
     deliveredPictures: DeliveredReplyPictures,
-    options?: FinalizeOptions
+    options?: FinalizeOptions,
+    cachedAssets: CachedVersionAssets = EMPTY_CACHED_ASSETS
 ): BuiltVersionResult => {
     const externalWrite = isMediaExternalWriteEnabled();
     const inlinePictures = deliveredPictures.stored.filter((media) => media.placement === 'inline');
     // Only one static attachment and nothing inline keeps the legacy slots
     // (imageBase64 in the version, bytes in the message row) when external
-    // writes are off: old readers and old tests keep working for the single-image path.
+    // writes are off (or when the cache write fails): old readers keep working
+    // and no dangling mediaKey is emitted.
     const legacySinglePicture =
         deliveredPictures.stored.length === 1 &&
         deliveredPictures.stored[0]?.placement === 'attachment' &&
         inlinePictures.length === 0
             ? deliveredPictures.writes[0]
             : undefined;
+    const singlePictureCached =
+        legacySinglePicture !== undefined && cachedAssets.pictureKeys.has(legacySinglePicture.mediaKey);
     const attachmentPictures = deliveredPictures.stored.filter((media) => media.placement === 'attachment');
 
     const sticker = session.sticker;
@@ -256,8 +285,16 @@ export const buildResponseVersion = (
     const rawRowPicture = pictureBuffer ?? widgetImage;
     const rawMediaMime = rawRowPicture ? sniffMediaMime(rawRowPicture) : null;
 
+    // Only emit external media references when the asset is confirmed persisted
+    // in media_cache (never emit dangling keys on cache failure or errored replies).
+    const stickerExternalized =
+        externalWrite &&
+        cachedAssets.stickerCached &&
+        sticker !== undefined &&
+        session.stickerBytes !== undefined &&
+        session.stickerBytes.length > 0;
     const stickerMediaEntry: StoredReplyMedia | undefined =
-        externalWrite && sticker !== undefined && session.stickerBytes !== undefined && session.stickerBytes.length > 0
+        stickerExternalized && session.stickerBytes !== undefined
             ? {
                   placement: 'attachment',
                   mediaKey: replyMediaKeyOf(session.stickerBytes),
@@ -265,33 +302,89 @@ export const buildResponseVersion = (
                   sizeBytes: session.stickerBytes.length,
               }
             : undefined;
-    const fileMediaKey = externalWrite && file !== undefined ? replyFileMediaKeyOf(file.data) : undefined;
+    const fileMediaKey =
+        externalWrite && cachedAssets.fileCached && file !== undefined
+            ? replyFileMediaKeyOf(file.data)
+            : undefined;
     const widgetImageMediaKey =
-        externalWrite && widget !== undefined && widgetImage !== undefined
+        externalWrite && cachedAssets.widgetImageCached && widget !== undefined && widgetImage !== undefined
             ? replyWidgetMediaKeyOf(widgetImage)
             : undefined;
 
+    const pictureExternalized =
+        sticker !== undefined
+            ? stickerExternalized
+            : legacySinglePicture !== undefined
+              ? externalWrite && singlePictureCached
+              : false;
+
+    const deliveredStoredWithVerifiedKeys: StoredReplyMedia[] =
+        legacySinglePicture !== undefined && !singlePictureCached
+            ? []
+            : deliveredPictures.stored.map((media) => {
+                  if (media.mediaKey !== undefined && !cachedAssets.pictureKeys.has(media.mediaKey)) {
+                      const { mediaKey: _uncachedKey, ...restMedia } = media;
+                      return restMedia;
+                  }
+                  return media;
+              });
+
     const versionMedia: StoredReplyMedia[] =
-        deliveredPictures.stored.length > 0
-            ? deliveredPictures.stored
+        deliveredStoredWithVerifiedKeys.length > 0
+            ? deliveredStoredWithVerifiedKeys
             : stickerMediaEntry !== undefined
               ? [stickerMediaEntry]
               : [];
 
-    const rowPicture = externalWrite ? undefined : rawRowPicture;
-    const rowFileUniqueId = externalWrite
-        ? (deliveredPictures.stored[0]?.mediaKey ??
-          stickerMediaEntry?.mediaKey ??
-          widgetImageMediaKey ??
-          null)
-        : (rowPicture === undefined && deliveredPictures.stored.length > 0
-              ? deliveredPictures.stored[0]?.mediaKey ?? null
-              : null);
-    const mediaMime = externalWrite
-        ? (deliveredPictures.stored[0]?.mimeType ??
-          stickerMediaEntry?.mimeType ??
-          (widgetImageMediaKey !== undefined ? 'image/png' : null))
-        : (rawMediaMime ?? (rowFileUniqueId === null ? null : deliveredPictures.stored[0]?.mimeType ?? null));
+    const storedMessageMedia = deliveredStoredWithVerifiedKeys.filter(
+        (media) => media.mediaKey !== undefined && media.mediaKey !== ''
+    );
+
+    const firstVerifiedDelivered = deliveredStoredWithVerifiedKeys[0];
+    const firstDeliveredKey = firstVerifiedDelivered?.mediaKey;
+
+    let rowPicture: Buffer | undefined;
+    let rowFileUniqueId: string | null = null;
+    let mediaMime: string | null = null;
+
+    if (deliveredPictures.stored.length > 0) {
+        if (legacySinglePicture !== undefined) {
+            if (externalWrite && singlePictureCached) {
+                rowFileUniqueId = legacySinglePicture.mediaKey;
+                mediaMime = firstVerifiedDelivered?.mimeType ?? legacySinglePicture.mimeType;
+            } else {
+                rowPicture = legacySinglePicture.data;
+                mediaMime = rawMediaMime;
+            }
+        } else if (firstDeliveredKey !== undefined && firstDeliveredKey !== '') {
+            if (externalWrite || rawRowPicture === undefined) {
+                rowFileUniqueId = firstDeliveredKey;
+                mediaMime = firstVerifiedDelivered?.mimeType ?? null;
+            } else {
+                rowPicture = rawRowPicture;
+                mediaMime = rawMediaMime;
+            }
+        } else if (widgetImageMediaKey === undefined && rawRowPicture !== undefined) {
+            rowPicture = rawRowPicture;
+            mediaMime = rawMediaMime;
+        }
+    } else if (sticker !== undefined && session.stickerBytes !== undefined && session.stickerBytes.length > 0) {
+        if (stickerMediaEntry?.mediaKey !== undefined) {
+            rowFileUniqueId = stickerMediaEntry.mediaKey;
+            mediaMime = stickerMediaEntry.mimeType;
+        } else {
+            rowPicture = session.stickerBytes;
+            mediaMime = rawMediaMime;
+        }
+    } else if (widget !== undefined && widgetImage !== undefined) {
+        if (widgetImageMediaKey !== undefined) {
+            rowFileUniqueId = widgetImageMediaKey;
+            mediaMime = 'image/png';
+        } else {
+            rowPicture = widgetImage;
+            mediaMime = rawMediaMime;
+        }
+    }
 
     // Only the legacy single attachment has a caption in the legacy slots;
     // multi-image and inline versions keep every caption in `media[]`.
@@ -370,7 +463,7 @@ export const buildResponseVersion = (
                           : {}),
                   },
               }),
-        ...(externalWrite || pictureBuffer === undefined ? {} : { imageBase64: pictureBuffer.toString('base64') }),
+        ...(pictureExternalized || pictureBuffer === undefined ? {} : { imageBase64: pictureBuffer.toString('base64') }),
         imageCaption: sticker !== undefined || file !== undefined ? undefined : imageCaption,
         // The rich layout this version went out as, plus the replay snapshot;
         // only a delivered rich body has them (see versionDeliveryOf)
@@ -409,7 +502,7 @@ export const buildResponseVersion = (
               }),
     };
 
-    return { version, pictureBuffer, rowPicture, rowFileUniqueId, mediaMime, imageCaption };
+    return { version, pictureBuffer, rowPicture, rowFileUniqueId, mediaMime, imageCaption, storedMessageMedia };
 };
 
 /**
@@ -427,12 +520,16 @@ export const persistFinalizedVersion = async (
         options?.errorMessage === undefined
             ? deliveredReplyPicturesOf(session.deliveredImages)
             : EMPTY_DELIVERED_PICTURES;
-    await cacheDeliveredReplyPictures(deliveredPictures);
+    const pictureKeys = await cacheDeliveredReplyPictures(deliveredPictures);
+
+    let stickerCached = false;
+    let fileCached = false;
+    let widgetImageCached = false;
 
     if (externalWrite && options?.errorMessage === undefined) {
         if (session.sticker !== undefined && session.stickerBytes !== undefined && session.stickerBytes.length > 0) {
             const stickerMime = sniffMediaMime(session.stickerBytes) ?? 'image/webp';
-            await ensureCachedAsset(
+            stickerCached = await ensureCachedAsset(
                 replyMediaKeyOf(session.stickerBytes),
                 stickerMime,
                 'sticker',
@@ -440,7 +537,7 @@ export const persistFinalizedVersion = async (
             );
         }
         if (session.file !== undefined) {
-            await ensureCachedAsset(
+            fileCached = await ensureCachedAsset(
                 replyFileMediaKeyOf(session.file.data),
                 session.file.mimeType,
                 'reply-file',
@@ -449,7 +546,7 @@ export const persistFinalizedVersion = async (
         }
         if (session.widget !== undefined && session.widgetImageBase64 !== undefined) {
             const widgetPng = Buffer.from(session.widgetImageBase64, 'base64');
-            await ensureCachedAsset(
+            widgetImageCached = await ensureCachedAsset(
                 replyWidgetMediaKeyOf(widgetPng),
                 'image/png',
                 'widget',
@@ -458,11 +555,20 @@ export const persistFinalizedVersion = async (
         }
     }
 
-    const { version, pictureBuffer, rowPicture, rowFileUniqueId, mediaMime, imageCaption } = buildResponseVersion(
-        session,
-        deliveredPictures,
-        options
-    );
+    const {
+        version,
+        pictureBuffer,
+        rowPicture,
+        rowFileUniqueId,
+        mediaMime,
+        imageCaption,
+        storedMessageMedia,
+    } = buildResponseVersion(session, deliveredPictures, options, {
+        pictureKeys,
+        stickerCached,
+        fileCached,
+        widgetImageCached,
+    });
 
     const sticker = session.sticker;
     const file = session.file;
@@ -511,7 +617,7 @@ export const persistFinalizedVersion = async (
     await replaceMessageMedia(
         session.chatId,
         session.firstMessageId,
-        messageMediaRowsOf(deliveredPictures.stored)
+        messageMediaRowsOf(storedMessageMedia)
     );
 
     // Also save to Message table for context building: the bot's reply is
@@ -617,18 +723,33 @@ export const persistVersionSwitch = async (input: PersistVersionSwitchInput): Pr
         } else if (imageBuffer !== null) {
             const mime = sniffMediaMime(imageBuffer) ?? (newVersion.sticker !== undefined ? 'image/webp' : 'image/png');
             const key = replyMediaKeyOf(imageBuffer);
-            await ensureCachedAsset(key, mime, newVersion.sticker !== undefined ? 'sticker' : 'photo', imageBuffer);
-            rowFileUniqueId = key;
-            rowFileMime = mime;
+            const cached = await ensureCachedAsset(
+                key,
+                mime,
+                newVersion.sticker !== undefined ? 'sticker' : 'photo',
+                imageBuffer
+            );
+            if (cached) {
+                rowFileUniqueId = key;
+                rowFileMime = mime;
+            } else {
+                rowPicture = imageBuffer;
+                rowFileMime = mime;
+            }
         } else if (storedWidget !== undefined) {
             if (typeof storedWidget.imageMediaKey === 'string' && storedWidget.imageMediaKey !== '') {
                 rowFileUniqueId = storedWidget.imageMediaKey;
                 rowFileMime = 'image/png';
             } else if (widgetImage !== null) {
                 const key = replyWidgetMediaKeyOf(widgetImage);
-                await ensureCachedAsset(key, 'image/png', 'widget', widgetImage);
-                rowFileUniqueId = key;
-                rowFileMime = 'image/png';
+                const cached = await ensureCachedAsset(key, 'image/png', 'widget', widgetImage);
+                if (cached) {
+                    rowFileUniqueId = key;
+                    rowFileMime = 'image/png';
+                } else {
+                    rowPicture = widgetImage;
+                    rowFileMime = 'image/png';
+                }
             }
         }
     } else {

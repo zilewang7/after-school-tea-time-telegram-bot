@@ -25,7 +25,9 @@ import {
     markMediaCacheRowExternalized,
     markMessageFileExternalized,
     saveExternalizedBotResponse,
+    upsertExternalizedMediaCacheRow,
     type BotResponseCursor,
+    type ChatMessageCursor,
 } from '../db/queries/media-externalize-queries.js';
 import {
     generatedMediaKeyOf,
@@ -35,7 +37,7 @@ import {
     type StoredReplyMedia,
 } from '../shared/reply-media.js';
 import { statBlobSize, writeBlobBytes } from './media-blob-store.js';
-import { getCachedMedia, putCachedMedia } from './media-cache-service.js';
+import { getCachedMedia, getCachedMediaMetadata } from './media-cache-service.js';
 
 export interface MediaExternalizeMigrationOptions {
     readonly batchSize?: number;
@@ -77,12 +79,16 @@ const ensureExternalMediaKey = async (
     kind: string
 ): Promise<boolean> => {
     if (bytes.length === 0 || bytes.length > MEDIA_INLINE_MAX_BYTES) return false;
+    const existing = await getCachedMediaMetadata(fileUniqueId);
+    if (existing !== null && existing.blobAvailable && existing.sizeBytes === bytes.length) {
+        return true;
+    }
     const written = await writeBlobBytes(fileUniqueId, bytes);
     const verifiedSize = await statBlobSize(written.relPath);
     if (verifiedSize !== bytes.length) return false;
-    await putCachedMedia({
+    await upsertExternalizedMediaCacheRow({
         fileUniqueId,
-        data: bytes,
+        blobPath: written.relPath,
         sizeBytes: bytes.length,
         mime,
         kind,
@@ -97,14 +103,16 @@ const migrateInlineMediaCache = async (
     signal?: AbortSignal
 ): Promise<number> => {
     let migrated = 0;
+    let cursor: string | undefined;
     for (let batch = 0; batch < maxBatches; batch += 1) {
         if (signal?.aborted) break;
-        const rows = await listLegacyInlineMediaCacheBatch(batchSize);
+        const rows = await listLegacyInlineMediaCacheBatch(batchSize, cursor);
         if (rows.length === 0) break;
 
-        let progressedInBatch = 0;
         for (const row of rows) {
             if (signal?.aborted) break;
+            cursor = row.fileUniqueId;
+            if (row.data.length === 0) continue;
             const written = await writeBlobBytes(row.fileUniqueId, row.data);
             const verifiedSize = await statBlobSize(written.relPath);
             if (verifiedSize !== row.data.length) {
@@ -120,10 +128,8 @@ const migrateInlineMediaCache = async (
             );
             if (updated) {
                 migrated += 1;
-                progressedInBatch += 1;
             }
         }
-        if (progressedInBatch === 0) break;
         await sleepAbortable(batchDelayMs, signal);
     }
     return migrated;
@@ -250,14 +256,15 @@ const migrateLegacyMessageFiles = async (
     signal?: AbortSignal
 ): Promise<number> => {
     let migrated = 0;
+    let cursor: ChatMessageCursor | undefined;
     for (let batch = 0; batch < maxBatches; batch += 1) {
         if (signal?.aborted) break;
-        const rows = await listLegacyMessagesWithFileBatch(batchSize);
+        const rows = await listLegacyMessagesWithFileBatch(batchSize, cursor);
         if (rows.length === 0) break;
 
-        let progressedInBatch = 0;
         for (const row of rows) {
             if (signal?.aborted) break;
+            cursor = { chatId: row.chatId, messageId: row.messageId };
             if (row.file.length === 0) continue;
 
             const mime = row.fileMime ?? sniffMediaMime(row.file) ?? 'application/octet-stream';
@@ -282,10 +289,8 @@ const migrateLegacyMessageFiles = async (
             );
             if (updated) {
                 migrated += 1;
-                progressedInBatch += 1;
             }
         }
-        if (progressedInBatch === 0) break;
         await sleepAbortable(batchDelayMs, signal);
     }
     return migrated;
