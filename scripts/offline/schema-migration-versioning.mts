@@ -4,8 +4,8 @@
  * - First boot on a fresh database sets PRAGMA user_version === CURRENT_SCHEMA_VERSION
  * - Second boot hits the fast-path (2 PRAGMAs only; 0 table_info, 0 sync, 0 backfills)
  * - Contract guard (R5): fresh bootstrap schema equals schema after importing every
- *   src/db/*DTO.ts + extra sequelize.sync(), and matches the pinned baseline when
- *   CURRENT_SCHEMA_VERSION has not been bumped
+ *   src/db/*DTO.ts + extra sequelize.sync(), and unconditionally matches the pinned
+ *   v47 baseline (CURRENT_SCHEMA_VERSION === SCHEMA_BASELINE_VERSION)
  * - Fresh DB -> seed (model catalog + prices) -> reboot hits fast-path with intact seeds
  * - Simulated production DB (user_version = 0 + 44 legacy schema_migrations names)
  *   upgrades cleanly without re-running historical backfills
@@ -94,7 +94,7 @@ const LEGACY_44_PRODUCTION_MIGRATIONS: readonly string[] = [
 /**
  * Contract guard baseline (R5): table -> sorted column names at schema v47.
  * When a DTO gains/changes tables or columns, add a new MigrationStep (v48+),
- * bump CURRENT_SCHEMA_VERSION, and update this baseline if desired.
+ * bump CURRENT_SCHEMA_VERSION, and update SCHEMA_BASELINE_VERSION + this baseline together.
  */
 const SCHEMA_BASELINE_VERSION = 47;
 const SCHEMA_BASELINE_TABLES: Readonly<Record<string, readonly string[]>> = {
@@ -570,14 +570,17 @@ results.push(
             `fresh bootstrap schema differs from all-DTOs + extra sequelize.sync(): ${syncDiffs.join('; ')}`
         );
 
-        if (CURRENT_SCHEMA_VERSION === SCHEMA_BASELINE_VERSION) {
-            const baselineDiffs = diffSchemas(SCHEMA_BASELINE_TABLES, schemaAfterExtraSync);
-            expect(
-                baselineDiffs.length === 0,
-                `DTO schema changed while CURRENT_SCHEMA_VERSION is still ${CURRENT_SCHEMA_VERSION} `
-                    + `(add a MigrationStep + bump CURRENT_SCHEMA_VERSION): ${baselineDiffs.join('; ')}`
-            );
-        }
+        expect(
+            CURRENT_SCHEMA_VERSION === SCHEMA_BASELINE_VERSION,
+            `SCHEMA_BASELINE_VERSION (${SCHEMA_BASELINE_VERSION}) is out of sync with CURRENT_SCHEMA_VERSION (${CURRENT_SCHEMA_VERSION}); `
+                + 'update SCHEMA_BASELINE_VERSION and SCHEMA_BASELINE_TABLES together with the MigrationStep'
+        );
+        const baselineDiffs = diffSchemas(SCHEMA_BASELINE_TABLES, schemaAfterExtraSync);
+        expect(
+            baselineDiffs.length === 0,
+            `DTO schema differs from SCHEMA_BASELINE_TABLES at schema v${CURRENT_SCHEMA_VERSION} `
+                + `(add a MigrationStep + bump CURRENT_SCHEMA_VERSION + update baseline): ${baselineDiffs.join('; ')}`
+        );
     })
 );
 
