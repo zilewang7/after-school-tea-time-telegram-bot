@@ -82,6 +82,12 @@ export const canUserCancelTaskInTelegram = async (
     }
 };
 
+const modeBadgeOf = (mode: ScheduledTask['mode']): string =>
+    match(mode)
+        .with('static', () => '直发')
+        .with('agent', () => 'AI会话')
+        .exhaustive();
+
 const kindBadgeOf = (task: ScheduledTask): string =>
     match(task.scheduleKind)
         .with('once', () => '一次')
@@ -89,7 +95,7 @@ const kindBadgeOf = (task: ScheduledTask): string =>
         .with('cron', () => `cron:${task.cronExpr ?? ''}`)
         .exhaustive();
 
-const renderTasksListMessage = (
+export const renderTasksListMessage = (
     tasks: readonly ScheduledTask[],
     nowMs: number
 ): { readonly text: string; readonly keyboard: InlineKeyboard | undefined } => {
@@ -102,7 +108,7 @@ const renderTasksListMessage = (
         ...shown.map((task) => {
             const localTime = formatScheduledTimeLocal(task.nextRunAt, task.timezone);
             const rel = formatRelativeDelay(task.nextRunAt.getTime(), nowMs);
-            return `#${task.id} · [${kindBadgeOf(task)}] ${localTime}（${rel}）\n  ${task.title}`;
+            return `#${task.id} · [${modeBadgeOf(task.mode)} · ${kindBadgeOf(task)}] ${localTime}（${rel}）\n  ${task.title}`;
         }),
         '',
         '使用 `/tasks cancel <ID>` 或点击下方按钮取消。',

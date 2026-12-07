@@ -165,7 +165,7 @@ export interface ResponseVersion {
 /**
  * Command type for bot responses
  */
-export type CommandType = 'chat' | 'picbanana' | 'picgpt' | 'picgrok';
+export type CommandType = 'chat' | 'picbanana' | 'picgpt' | 'picgrok' | 'scheduled';
 
 /**
  * Response metadata

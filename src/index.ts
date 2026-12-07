@@ -210,11 +210,6 @@ async function main() {
     // The prompt templates chat settings may name load right after them: both
     // caches are read synchronously by the reply path
     await loadPromptTemplatesCache();
-    // Persistent scheduled tasks: runs after chat settings cache is ready so
-    // pause/override gates read live state; L2 engine receives L3 executor here
-    await startScheduler({
-        executor: createScheduledTaskExecutor({ api: bot.api }),
-    });
     console.log(`Initial model: ${getGlobalDefaultModel()}`);
     if (!isAllowlistConfigured()) {
         const ownerId = getOwnerUserId();
@@ -240,6 +235,12 @@ async function main() {
     console.log('[mcp] Initialization complete');
     // Listening before "Bot started" is logged: e2e treats that line as ready
     await startPanel({ api: bot.api, clientConfig: botConfig?.client });
+    // Persistent scheduled tasks: starts after interrupted-response reconciliation,
+    // MCP initialization, and panel startup so due `agent` tasks have full tool
+    // and link readiness and never race startup reconciliation.
+    await startScheduler({
+        executor: createScheduledTaskExecutor({ api: bot.api }),
+    });
     // Test instance: never react to updates queued while it was offline
     // (it shares a group with the production bot)
     // onStart fires when long polling actually begins; the promise bot.start()

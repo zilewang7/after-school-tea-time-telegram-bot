@@ -48,6 +48,7 @@ export interface UpdateScheduledTaskRowInput {
     readonly cronExpr?: string | null;
     readonly timezone?: string;
     readonly scheduleKind?: ScheduleKind;
+    readonly mode?: ScheduleMode;
     readonly maxRuns?: number | null;
     readonly expiresAt?: Date | null;
     readonly title?: string;
@@ -180,9 +181,15 @@ export const countActiveScheduledTasksGlobal = (): Promise<number> =>
         },
     });
 
-export const getNextPendingScheduledTaskRunAt = async (): Promise<Date | null> => {
+export const getNextPendingScheduledTaskRunAt = async (
+    modes?: readonly ScheduleMode[]
+): Promise<Date | null> => {
+    if (modes !== undefined && modes.length === 0) return null;
     const row = await ScheduledTaskRecord.findOne({
-        where: { status: 'pending' },
+        where: {
+            status: 'pending',
+            ...(modes === undefined ? {} : { mode: { [Op.in]: [...modes] } }),
+        },
         order: [
             ['nextRunAt', 'ASC'],
             ['id', 'ASC'],
@@ -209,6 +216,86 @@ export const listRunningScheduledTasks = (): Promise<ScheduledTaskRecord[]> =>
             ['id', 'ASC'],
         ],
     });
+
+/**
+ * Atomically claim due pending tasks respecting independent per-mode concurrency
+ * budgets (`static` vs `agent`) in one IMMEDIATE SQLite transaction.
+ */
+export const claimDueScheduledTasksByMode = async (
+    now: Date,
+    limits: { readonly static: number; readonly agent: number }
+): Promise<ScheduledTaskRecord[]> => {
+    const staticLimit = Math.max(0, limits.static);
+    const agentLimit = Math.max(0, limits.agent);
+    if (staticLimit === 0 && agentLimit === 0) return [];
+    return withBusyRetry(
+        () =>
+            sequelize.transaction({ type: TransactionType.IMMEDIATE }, async (transaction) => {
+                const dueStatic =
+                    staticLimit > 0
+                        ? await ScheduledTaskRecord.findAll({
+                              where: {
+                                  status: 'pending',
+                                  mode: 'static',
+                                  nextRunAt: { [Op.lte]: now },
+                              },
+                              order: [
+                                  ['nextRunAt', 'ASC'],
+                                  ['id', 'ASC'],
+                              ],
+                              limit: staticLimit,
+                              transaction,
+                          })
+                        : [];
+                const dueAgent =
+                    agentLimit > 0
+                        ? await ScheduledTaskRecord.findAll({
+                              where: {
+                                  status: 'pending',
+                                  mode: 'agent',
+                                  nextRunAt: { [Op.lte]: now },
+                              },
+                              order: [
+                                  ['nextRunAt', 'ASC'],
+                                  ['id', 'ASC'],
+                              ],
+                              limit: agentLimit,
+                              transaction,
+                          })
+                        : [];
+                const due = [...dueStatic, ...dueAgent].sort(
+                    (left, right) =>
+                        left.nextRunAt.getTime() - right.nextRunAt.getTime() || left.id - right.id
+                );
+                if (due.length === 0) return [];
+
+                const ids = due.map((row) => row.id);
+                await ScheduledTaskRecord.update(
+                    {
+                        status: 'running',
+                        lockedAt: now,
+                        sentMessageId: null,
+                        updatedAt: now,
+                    },
+                    {
+                        where: {
+                            id: { [Op.in]: ids },
+                            status: 'pending',
+                        },
+                        transaction,
+                    }
+                );
+                for (const row of due) {
+                    row.status = 'running';
+                    row.lockedAt = now;
+                    row.sentMessageId = null;
+                    row.updatedAt = now;
+                }
+                return due;
+            }),
+        'claim due scheduled tasks by mode'
+    );
+};
 
 /**
  * Atomically claim up to `limit` due pending tasks inside an IMMEDIATE SQLite
@@ -303,6 +390,7 @@ export const updatePendingScheduledTaskRow = async (
                     ...(patch.cronExpr === undefined ? {} : { cronExpr: patch.cronExpr }),
                     ...(patch.timezone === undefined ? {} : { timezone: patch.timezone }),
                     ...(patch.scheduleKind === undefined ? {} : { scheduleKind: patch.scheduleKind }),
+                    ...(patch.mode === undefined ? {} : { mode: patch.mode }),
                     ...(patch.maxRuns === undefined ? {} : { maxRuns: patch.maxRuns }),
                     ...(patch.expiresAt === undefined ? {} : { expiresAt: patch.expiresAt }),
                     ...(patch.title === undefined ? {} : { title: patch.title }),

@@ -57,6 +57,7 @@ import type { SearchLinkRow } from '../../src/panel/search/search-types.js';
 
 type BotMessageSession = import('../../src/services/bot-message-service.js').BotMessageSession;
 type ChatContext = import('../../src/reply/response-handler.js').ChatContext;
+type InteractiveChatContext = import('../../src/reply/response-handler.js').InteractiveChatContext;
 
 await setupOfflineDb();
 const responseHandler = await import('../../src/reply/response-handler.js');
@@ -157,7 +158,7 @@ const streamOf = (steps: readonly StreamChunk[]): AsyncIterable<StreamChunk> => 
 
 interface StartedReply {
     readonly telegram: FakeTelegram;
-    readonly chatContext: ChatContext;
+    readonly chatContext: InteractiveChatContext;
     readonly chatId: number;
     readonly userMessageId: number;
     readonly firstMessageId: number;

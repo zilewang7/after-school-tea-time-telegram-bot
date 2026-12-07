@@ -19,6 +19,7 @@ import {
 } from '../db/queries/scheduled-task-queries.js';
 import { countCodePoints } from '../shared/code-points.js';
 import {
+    isScheduleMode,
     SCHEDULE_CONTEXT_SNAPSHOT_MAX_CODE_POINTS,
     SCHEDULE_DEDUPE_KEY_MAX_LENGTH,
     SCHEDULE_DEFAULT_MAX_RETRIES,
@@ -98,7 +99,7 @@ export interface CreateScheduledTaskInput {
     readonly cronExpr?: string;
     readonly timezone?: string;
     readonly maxRuns?: number;
-    /** Reserved for Phase 3; Phase 1+2 only accepts 'static' */
+    /** Delivery mode: 'static' (default, direct send) or 'agent' (proactive AI session) */
     readonly mode?: ScheduleMode;
     readonly title?: string;
     readonly payloadText: string;
@@ -118,6 +119,7 @@ export interface UpdateScheduledTaskInput {
     readonly cronExpr?: string;
     readonly timezone?: string;
     readonly maxRuns?: number;
+    readonly mode?: ScheduleMode;
     readonly title?: string;
     readonly payloadText?: string;
     readonly contextSnapshot?: string | null;
@@ -532,11 +534,11 @@ export const createScheduledTask = async (
     const now = input.now ?? new Date();
     const config = input.config ?? getToolConfig();
     const mode = input.mode ?? 'static';
-    if (mode !== 'static') {
+    if (!isScheduleMode(mode)) {
         return {
             ok: false,
             code: 'invalid',
-            message: '当前版本仅支持 static 静态提醒模式（agent 主动唤醒模式预留在 Phase 3）。',
+            message: 'mode 必须是 static（静态直发）或 agent（AI 主动唤醒会话）。',
         };
     }
 
@@ -712,6 +714,14 @@ export const updateScheduledTask = async (
         };
     }
 
+    if (input.mode !== undefined && !isScheduleMode(input.mode)) {
+        return {
+            ok: false,
+            code: 'invalid',
+            message: 'mode 必须是 static（静态直发）或 agent（AI 主动唤醒会话）。',
+        };
+    }
+
     const nextPayload =
         input.payloadText === undefined ? existing.payloadText : input.payloadText.trim();
     if (nextPayload === '') {
@@ -804,6 +814,7 @@ export const updateScheduledTask = async (
                       misfirePolicy: schedulePatch.misfirePolicy,
                       misfireGraceMs: schedulePatch.misfireGraceMs,
                   }),
+            ...(input.mode === undefined ? {} : { mode: input.mode }),
             title: nextTitle,
             payloadText: nextPayload,
             contextSnapshot: nextContextSnapshot,

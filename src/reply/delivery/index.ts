@@ -1,8 +1,10 @@
 export {
     createChatContext,
     createChatContextForRetry,
+    createChatContextFromTransport,
     type ChatContext,
     type CreateChatContextOptions,
+    type InteractiveChatContext,
 } from './chat-context.js';
 export {
     cleanReplyBody,

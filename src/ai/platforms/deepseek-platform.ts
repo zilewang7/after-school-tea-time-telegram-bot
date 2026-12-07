@@ -232,7 +232,9 @@ export class DeepSeekPlatform extends BasePlatform {
                 signal,
                 usageSink,
                 thinkingWire,
-                config.interjection
+                config.interjection,
+                config.toolLoopDeadlineMs,
+                config.toolLoopWallMs
             );
         }
 
@@ -355,7 +357,9 @@ export class DeepSeekPlatform extends BasePlatform {
         signal: AbortSignal | undefined,
         usageSink: UsageSink | undefined,
         thinkingWire: EffortWire | null,
-        interjection: InterjectionHook | undefined
+        interjection: InterjectionHook | undefined,
+        toolLoopDeadlineMs?: number,
+        toolLoopWallMs?: number
     ): AsyncGenerator<StreamChunk, void, undefined> {
         const sdkTools = toAiSdkTools(tools.definitions);
         let currentMessages: ModelMessage[] = [...initialMessages];
@@ -385,6 +389,8 @@ export class DeepSeekPlatform extends BasePlatform {
             tools,
             signal,
             interjection,
+            ...(toolLoopDeadlineMs === undefined ? {} : { deadlineMs: toolLoopDeadlineMs }),
+            ...(toolLoopWallMs === undefined ? {} : { wallMs: toolLoopWallMs }),
             logPrefix: '[deepseek]',
             streamRound: async function* (roundIndex, mode, separator) {
                 const opened = await openRound(mode === 'final');

@@ -90,9 +90,9 @@ export const handleResponseError = async (
         }
     }
 
-    // A checkpoint at hand: the failed version and its row count the tools of
-    // the kept rounds, and whether it is kept is decided before the row is written
-    const preparedCheckpoint = prepareErrorKeep(chatContext);
+    // Scheduled replies cannot be resumed/retried interactively, so skip checkpoint keeping
+    const preparedCheckpoint =
+        chatContext.commandType === 'scheduled' ? null : prepareErrorKeep(chatContext);
 
     // Finalize session with error first: persists partial text as the version
     // content and the error string in the separate errorMessage field
@@ -136,19 +136,24 @@ export const handleResponseError = async (
             ? errorDisplay
             : withKeptRoundsLine(errorDisplay, keptCheckpoint.checkpoint.loop.completedRounds);
 
-    // Get the correct button state after finalization (may be HAS_VERSIONS for retry errors)
+    // Get the correct button state after finalization (may be HAS_VERSIONS for retry errors).
+    // Scheduled replies never leave broken retry buttons on screen.
     const botResponse = await getBotResponse(chatId, session.firstMessageId);
-    // Always show at least RETRY_ONLY for errors
     const finalButtonState =
-        botResponse?.buttonState === ButtonState.NONE
-            ? ButtonState.RETRY_ONLY
-            : (botResponse?.buttonState ?? ButtonState.RETRY_ONLY);
-    const errorButtons = buildResponseButtons(
-        finalButtonState,
-        botResponse?.currentVersionIndex ?? 0,
-        botResponse?.getVersions().length ?? 1,
-        { resumable: showsResumable(chatId, botResponse) }
-    );
+        chatContext.commandType === 'scheduled'
+            ? ButtonState.NONE
+            : botResponse?.buttonState === ButtonState.NONE
+              ? ButtonState.RETRY_ONLY
+              : (botResponse?.buttonState ?? ButtonState.RETRY_ONLY);
+    const errorButtons =
+        finalButtonState === ButtonState.NONE
+            ? undefined
+            : buildResponseButtons(
+                  finalButtonState,
+                  botResponse?.currentVersionIndex ?? 0,
+                  botResponse?.getVersions().length ?? 1,
+                  { resumable: showsResumable(chatId, botResponse) }
+              );
 
     // A rich reply shows the error in rich form too, unless its link message
     // is still pending (that one stays entities). Not delivered: demoted, and

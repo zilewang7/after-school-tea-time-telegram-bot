@@ -17,5 +17,8 @@ export * from './streaming-editor.js';
 // Context-number → message link resolver
 export * from './message-link.js';
 
+// Reply transport abstraction (interactive Context + proactive Api)
+export * from './reply-transport.js';
+
 // Formatters
 export * from './formatters/index.js';

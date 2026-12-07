@@ -21,12 +21,14 @@ import {
     type ScheduledTask,
 } from '../../services/scheduler-service.js';
 import {
+    isScheduleMode,
     SCHEDULE_MAX_DELAY_SECONDS,
     SCHEDULE_MAX_INTERVAL_SECONDS,
     SCHEDULE_MAX_MENTION_USERS,
     SCHEDULE_MAX_RUNS_LIMIT,
     SCHEDULE_MIN_DELAY_SECONDS,
     SCHEDULE_MIN_INTERVAL_SECONDS,
+    type ScheduleMode,
 } from '../../shared/contracts/scheduled-tasks.js';
 import type { ReplyToolContext } from './reply-tool-context.js';
 import type { ScheduleTaskToolState } from './schedule-task-state.js';
@@ -34,8 +36,9 @@ import { SCHEDULE_TASK_TOOL_NAME } from './tool-names.js';
 import { traceText } from './tool-trace.js';
 
 const DESCRIPTION =
-    '在本聊天创建、查看、修改或取消定时任务（一次性提醒、延迟回复指定消息或周期任务）。' +
+    '在本聊天创建、查看、修改或取消定时任务（一次性提醒、延迟回复指定消息、周期任务或到点主动唤醒 AI 会话）。' +
     'action 可选 create / list / cancel / update。' +
+    'mode 默认 static（静态直发，0 费用）；需到点查实时信息、读小本本或调用工具后再回复时传 mode="agent"。' +
     '相对延迟优先用 delay_seconds，绝对时间用带时区的 ISO 8601 run_at；周期任务支持 interval_seconds（≥900）或 5 段 cron + timezone。' +
     '所有操作严格限定在当前聊天内。';
 
@@ -77,13 +80,19 @@ const INPUT_SCHEMA = {
             maximum: SCHEDULE_MAX_RUNS_LIMIT,
             description: '可选：周期任务最大执行次数（1..365；默认 90 天自动过期）',
         },
+        mode: {
+            type: 'string',
+            enum: ['static', 'agent'],
+            description:
+                '可选：执行模式，默认 static（到点直接发送 text，0 模型费用）；传 agent 时到点真正开启一轮 AI 会话执行 text 指令（可调用工具与读取小本本，但禁止再创建定时任务）',
+        },
         title: {
             type: 'string',
             description: '可选：简短任务标题（≤60 字，供 /tasks 与面板展示）',
         },
         text: {
             type: 'string',
-            description: '到点发送的 Markdown 正文（≤2000 字）',
+            description: 'static 模式为到点直接发送的 Markdown 正文；agent 模式为到点唤醒 AI 执行的任务指令（≤2000 字）',
         },
         reply_to_message: {
             type: 'integer',
@@ -195,6 +204,22 @@ const collectFallbackNamesFromContext = (
     return names;
 };
 
+const parseOptionalMode = (
+    raw: Readonly<Record<string, unknown>>
+): { readonly ok: true; readonly value: ScheduleMode | undefined } | { readonly ok: false; readonly error: string } => {
+    if (raw.mode === undefined || raw.mode === null) return { ok: true, value: undefined };
+    if (typeof raw.mode !== 'string' || !isScheduleMode(raw.mode)) {
+        return { ok: false, error: '参数有误：mode 必须是 static 或 agent。' };
+    }
+    return { ok: true, value: raw.mode };
+};
+
+const describeScheduleMode = (mode: ScheduleMode): string =>
+    match(mode)
+        .with('static', () => '直发')
+        .with('agent', () => 'AI会话')
+        .exhaustive();
+
 const describeScheduleKind = (task: ScheduledTask): string =>
     match(task.scheduleKind)
         .with('once', () => '一次性')
@@ -206,13 +231,14 @@ const formatTaskSummaryLine = (task: ScheduledTask, nowMs: number): string => {
     const localTime = formatScheduledTimeLocal(task.nextRunAt, task.timezone);
     const relative = formatRelativeDelay(task.nextRunAt.getTime(), nowMs);
     const kindLabel = describeScheduleKind(task);
+    const modeLabel = describeScheduleMode(task.mode);
     const runsNote =
         task.scheduleKind === 'once'
             ? ''
             : task.maxRuns !== null
               ? ` · 已执行 ${task.runCount}/${task.maxRuns} 次`
               : ` · 已执行 ${task.runCount} 次`;
-    return `- #${task.id} [${kindLabel}] ${localTime}（${relative}）· ${task.title}${runsNote}`;
+    return `- #${task.id} [${modeLabel} · ${kindLabel}] ${localTime}（${relative}）· ${task.title}${runsNote}`;
 };
 
 const okResult = (text: string): ToolResult => ({
@@ -268,6 +294,8 @@ export const createScheduleTaskTool = (options: ScheduleTaskToolOptions): ToolHa
         if (!timezone.ok) return errorResult(timezone.error);
         const maxRuns = parseOptionalInt(raw, 'max_runs');
         if (!maxRuns.ok) return errorResult(maxRuns.error);
+        const mode = parseOptionalMode(raw);
+        if (!mode.ok) return errorResult(mode.error);
         const title = parseOptionalString(raw, 'title');
         if (!title.ok) return errorResult(title.error);
         const payloadText = parseOptionalString(raw, 'text');
@@ -303,6 +331,7 @@ export const createScheduleTaskTool = (options: ScheduleTaskToolOptions): ToolHa
             cronExpr: cronExpr.value,
             timezone: timezone.value,
             maxRuns: maxRuns.value,
+            mode: mode.value,
             title: title.value,
             payloadText: payloadText.value,
             contextSnapshot: contextSnapshot.value ?? null,
@@ -323,12 +352,14 @@ export const createScheduleTaskTool = (options: ScheduleTaskToolOptions): ToolHa
             ? `已存在相同 dedupe_key 的活跃定时任务 #${task.id}`
             : `已创建定时任务 #${task.id}`;
         const kindLabel = describeScheduleKind(task);
+        const modeLabel = describeScheduleMode(task.mode);
         const replyNote =
             replyToMessage.value !== undefined ? `，将回复 #${replyToMessage.value}` : '';
         const mentionNote =
             task.targetUserIds.length > 0 ? `，将 @ ${task.targetUserIds.length} 位用户` : '';
+        const actionVerb = task.mode === 'agent' ? '唤醒 AI 会话执行' : '发送';
         return okResult(
-            `${prefix}（${kindLabel}）：将在 ${localTime}（${relative}）发送「${task.title}」${replyNote}${mentionNote}。`
+            `${prefix}（${modeLabel} · ${kindLabel}）：将在 ${localTime}（${relative}）${actionVerb}「${task.title}」${replyNote}${mentionNote}。`
         );
     };
 
@@ -380,6 +411,8 @@ export const createScheduleTaskTool = (options: ScheduleTaskToolOptions): ToolHa
         if (!timezone.ok) return errorResult(timezone.error);
         const maxRuns = parseOptionalInt(raw, 'max_runs');
         if (!maxRuns.ok) return errorResult(maxRuns.error);
+        const mode = parseOptionalMode(raw);
+        if (!mode.ok) return errorResult(mode.error);
         const title = parseOptionalString(raw, 'title');
         if (!title.ok) return errorResult(title.error);
         const payloadText = parseOptionalString(raw, 'text');
@@ -403,6 +436,7 @@ export const createScheduleTaskTool = (options: ScheduleTaskToolOptions): ToolHa
             cronExpr: cronExpr.value,
             timezone: timezone.value,
             maxRuns: maxRuns.value,
+            mode: mode.value,
             title: title.value,
             payloadText: payloadText.value,
             contextSnapshot: contextSnapshot.value,
@@ -419,7 +453,7 @@ export const createScheduleTaskTool = (options: ScheduleTaskToolOptions): ToolHa
         const localTime = formatScheduledTimeLocal(task.nextRunAt, task.timezone);
         const relative = formatRelativeDelay(task.nextRunAt.getTime(), now.getTime());
         return okResult(
-            `已更新定时任务 #${task.id}（${describeScheduleKind(task)}）：下次触发 ${localTime}（${relative}）· 「${task.title}」。`
+            `已更新定时任务 #${task.id}（${describeScheduleMode(task.mode)} · ${describeScheduleKind(task)}）：下次触发 ${localTime}（${relative}）· 「${task.title}」。`
         );
     };
 

@@ -33,6 +33,7 @@ import { toolOverrideOf } from '../services/tool-overrides.js';
 import { toApiEntities } from '../telegram/api-entities.js';
 import { runApiCall } from '../telegram/edit-coordinator.js';
 import { TELEGRAM_MAX_ENTITIES, TELEGRAM_MAX_LENGTH } from '../telegram/formatters/message-budget.js';
+import { executeScheduledAgentTurn } from './scheduled-agent-turn.js';
 import { SCHEDULE_TASK_TOOL_NAME } from './tools/tool-names.js';
 
 /** Only annotate delivery delay when a one-off reminder is noticeably late (>= 5 min) */
@@ -159,11 +160,10 @@ export const classifyDeliveryError = (error: unknown): TaskExecutionResult => {
     return { kind: 'transient_error', error: description };
 };
 
-const executeStaticTask = async (
+const checkExecutionGates = async (
     task: ScheduledTask,
-    context: TaskExecutionContext,
     deps: ScheduledTaskExecutorDependencies
-): Promise<TaskExecutionResult> => {
+): Promise<TaskExecutionResult | null> => {
     const config = (deps.getConfig ?? getToolConfig)();
     const allowed =
         task.chatId < 0
@@ -183,6 +183,14 @@ const executeStaticTask = async (
         return { kind: 'skipped', reason: 'scheduler_disabled' };
     }
 
+    return null;
+};
+
+const executeStaticTask = async (
+    task: ScheduledTask,
+    context: TaskExecutionContext,
+    deps: ScheduledTaskExecutorDependencies
+): Promise<TaskExecutionResult> => {
     if (context.signal.aborted) {
         return { kind: 'transient_error', error: 'scheduler_stopping' };
     }
@@ -267,14 +275,18 @@ const executeStaticTask = async (
 export const createScheduledTaskExecutor = (
     deps: ScheduledTaskExecutorDependencies
 ): TaskExecutor => {
-    return async (task, context) =>
-        match(task.mode)
+    return async (task, context) => {
+        const blocked = await checkExecutionGates(task, deps);
+        if (blocked !== null) return blocked;
+
+        return match(task.mode)
             .with('static', () => executeStaticTask(task, context, deps))
-            // Phase 3 reservation: agent mode requires ReplyTransport decoupling + spawnDepth=0 guard
-            .with('agent', async () => ({
-                kind: 'permanent_error' as const,
-                error: 'agent_mode_reserved_for_phase3',
-                disableChatRecurring: false,
-            }))
+            .with('agent', () =>
+                executeScheduledAgentTurn(task, context, {
+                    api: deps.api,
+                    classifyError: classifyDeliveryError,
+                })
+            )
             .exhaustive();
+    };
 };

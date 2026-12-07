@@ -17,7 +17,6 @@
  * follows as trailing messages (L2), and only if that is refused as well does
  * the reply fall to entities (L3).
  */
-import type { Context } from 'grammy';
 import type { Message, RichBlock } from 'grammy/types';
 import type { InlineKeyboardMarkup } from 'grammy/types';
 import { match } from 'ts-pattern';
@@ -57,6 +56,10 @@ import {
     searchFooterPresent,
 } from '../telegram/formatters/rich-reply-body.js';
 import { thinkingLinkSummaryOf, toThinkingLinkChunk } from '../telegram/formatters/thinking-link.js';
+import {
+    replyParametersOf,
+    type ReplyTransport,
+} from '../telegram/reply-transport.js';
 import type { StreamingEditor } from '../telegram/streaming-editor.js';
 import { withKeptRoundsLine } from './resume/keep-checkpoint.js';
 
@@ -79,7 +82,7 @@ export type RichFallbackReason = 'stream-rejected' | 'overflow' | 'final-rejecte
 
 /** What delivery needs of a running reply; the ChatContext is one */
 export interface RichDeliveryHolder {
-    readonly ctx: Context;
+    readonly transport: ReplyTransport;
     readonly chatId: number;
     readonly userMessageId: number;
     readonly session: BotMessageSession;
@@ -88,12 +91,12 @@ export interface RichDeliveryHolder {
     delivery: ReplyDelivery;
 }
 
-/** The delivery a reply starts with: rich only for a chat reply in a chat that asks for it */
+/** The delivery a reply starts with: rich only for a chat/scheduled reply in a chat that asks for it */
 export const initialDeliveryOf = (richReplies: boolean, commandType: CommandType): ReplyDelivery =>
     match(commandType)
         // The image commands answer with a picture and a caption
         .with('picbanana', 'picgpt', 'picgrok', (): ReplyDelivery => 'entities')
-        .with('chat', (): ReplyDelivery => (richReplies ? 'rich' : 'entities'))
+        .with('chat', 'scheduled', (): ReplyDelivery => (richReplies ? 'rich' : 'entities'))
         .exhaustive();
 
 /**
@@ -564,10 +567,13 @@ export const deliverRichFinal = async (
         };
         let refusal: string | undefined;
         let message: Message | undefined;
+        const replyParameters = replyParametersOf(holder.transport);
         const laidOut = await layOutChunks({
-            api: holder.ctx.api,
+            api: holder.transport.api,
             chatId: holder.chatId,
             userMessageId: holder.userMessageId,
+            ...(replyParameters === undefined ? {} : { replyParameters }),
+            threadId: holder.transport.threadId,
             firstMessageId: session.firstMessageId,
             messageIds: layoutMessageIds(),
             chunks: [...linkChunks(), bodyChunk, ...toolLogChunk, ...searchChunk],

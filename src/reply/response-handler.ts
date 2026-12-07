@@ -5,6 +5,7 @@
 export {
     createChatContext,
     createChatContextForRetry,
+    createChatContextFromTransport,
     createReplyHeartbeat,
     handleResponseError,
     processChunk,
@@ -13,4 +14,5 @@ export {
     sendFinalResponse,
     type ChatContext,
     type CreateChatContextOptions,
+    type InteractiveChatContext,
 } from './delivery/index.js';

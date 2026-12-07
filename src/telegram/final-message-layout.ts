@@ -16,7 +16,7 @@
  * (it has no db dependency); the caller books the message under its reply.
  */
 import { GrammyError, type Api, type RawApi } from 'grammy';
-import type { InlineKeyboardMarkup, Message } from 'grammy/types';
+import type { InlineKeyboardMarkup, Message, ReplyParameters } from 'grammy/types';
 import type { ReplyPartKind } from '../shared/reply-part.js';
 import { to } from '../shared/result.js';
 import { registerContinuation, unregisterBotReplyInFlight, unregisterContinuation } from '../state.js';
@@ -101,8 +101,12 @@ const runLedgerCallback = async (
 export interface LayOutChunksInput {
     readonly api: Api<RawApi>;
     readonly chatId: number;
-    /** The user message the reply answers; a sent chunk replies to it as well */
+    /** The user message the reply answers; a sent chunk replies to it when `replyParameters` is absent and > 0 */
     readonly userMessageId: number;
+    /** Explicit reply_parameters (supports `allow_sending_without_reply` and standalone replies) */
+    readonly replyParameters?: ReplyParameters;
+    /** Optional Forum Supergroup topic thread id for newly sent overflow chunks */
+    readonly threadId?: number | null;
     /** The reply's first message id, for the continuation registry */
     readonly firstMessageId: number;
     /** Existing text message ids in chat order (media messages excluded) */
@@ -210,6 +214,17 @@ export const layOutChunks = async (input: LayOutChunksInput): Promise<LayOutChun
         }
     }
 
+    const replyParameters: ReplyParameters | undefined =
+        input.replyParameters !== undefined
+            ? input.replyParameters
+            : userMessageId > 0
+              ? { message_id: userMessageId }
+              : undefined;
+    const threadOption =
+        input.threadId !== undefined && input.threadId !== null && input.threadId > 0
+            ? { message_thread_id: input.threadId }
+            : {};
+
     // The layout needs more messages than the chat has (the stream ended before
     // the last continuation existed, or the layout grew while finalizing)
     for (let index = messageIds.length; index < chunks.length; index += 1) {
@@ -223,13 +238,19 @@ export const layOutChunks = async (input: LayOutChunksInput): Promise<LayOutChun
                           chatId,
                           { markdown: chunk.richMarkdown, ...richMediaFieldOf(chunk.richMedia) },
                           {
-                              reply_parameters: { message_id: userMessageId },
+                              ...(replyParameters === undefined
+                                  ? {}
+                                  : { reply_parameters: replyParameters }),
+                              ...threadOption,
                               reply_markup: carriesButtons ? input.replyMarkup : undefined,
                           }
                       )
                     : api.sendMessage(chatId, chunk.text, {
                           entities: toApiEntities(chunk.entities),
-                          reply_parameters: { message_id: userMessageId },
+                          ...(replyParameters === undefined
+                              ? {}
+                              : { reply_parameters: replyParameters }),
+                          ...threadOption,
                           reply_markup: carriesButtons ? input.replyMarkup : undefined,
                           link_preview_options: chunk.linkPreviewOptions,
                       })

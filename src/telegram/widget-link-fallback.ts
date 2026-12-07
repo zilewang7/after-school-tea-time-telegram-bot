@@ -8,7 +8,7 @@
  * fallback is testable without Telegram, a renderer or a share service.
  */
 import { GrammyError } from 'grammy';
-import type { LinkPreviewOptions, MessageEntity } from 'grammy/types';
+import type { LinkPreviewOptions, MessageEntity, ReplyParameters } from 'grammy/types';
 import { encodeStartParam } from '../shared/contracts/start-param.js';
 import { miniAppShortName } from '../shared/public-url.js';
 import type { ImageCaptionFields } from './image-message.js';
@@ -114,7 +114,9 @@ export interface WidgetLinkMessageInput {
     /** The share page in preview mode; absent = no forced large preview */
     readonly previewUrl?: string;
     readonly miniAppLink: string;
-    readonly replyToMessageId?: number;
+    readonly replyToMessageId?: number | null;
+    readonly allowSendingWithoutReply?: boolean;
+    readonly threadId?: number | null;
 }
 
 export interface WidgetLinkMessage {
@@ -122,7 +124,8 @@ export interface WidgetLinkMessage {
     readonly entities: MessageEntity[];
     /** The large share-page preview; absent = Telegram's own card for the t.me link */
     readonly linkPreviewOptions?: LinkPreviewOptions;
-    readonly replyParameters?: { readonly message_id: number };
+    readonly replyParameters?: ReplyParameters;
+    readonly threadId?: number | null;
 }
 
 /**
@@ -178,8 +181,20 @@ export const buildWidgetLinkMessage = (input: WidgetLinkMessageInput): WidgetLin
                   } satisfies LinkPreviewOptions,
               }
             : {}),
-        ...(input.replyToMessageId !== undefined
-            ? { replyParameters: { message_id: input.replyToMessageId } }
+        ...(input.replyToMessageId !== undefined &&
+        input.replyToMessageId !== null &&
+        input.replyToMessageId > 0
+            ? {
+                  replyParameters: {
+                      message_id: input.replyToMessageId,
+                      ...(input.allowSendingWithoutReply === true
+                          ? { allow_sending_without_reply: true }
+                          : {}),
+                  },
+              }
+            : {}),
+        ...(input.threadId !== undefined && input.threadId !== null && input.threadId > 0
+            ? { threadId: input.threadId }
             : {}),
     };
 };

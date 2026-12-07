@@ -193,6 +193,8 @@ export class GrokPlatform extends BasePlatform {
             startedAt,
             signal,
             interjection: config.interjection,
+            ...(config.toolLoopDeadlineMs === undefined ? {} : { deadlineMs: config.toolLoopDeadlineMs }),
+            ...(config.toolLoopWallMs === undefined ? {} : { wallMs: config.toolLoopWallMs }),
             logPrefix: '[grok]',
             streamRound: async function* (roundIndex, _mode, separator) {
                 const round = yield* streamGrokRound(nextOpened, roundIndex, separator);

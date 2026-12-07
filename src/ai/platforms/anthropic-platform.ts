@@ -93,6 +93,10 @@ interface RequestOptions {
     output: MaxTokensWire;
     /** Optional mid-turn interjection hook */
     interjection?: InterjectionHook;
+    /** Optional tool-loop deadline override in ms */
+    toolLoopDeadlineMs?: number;
+    /** Optional tool-loop wall-clock ceiling override in ms */
+    toolLoopWallMs?: number;
 }
 
 export class AnthropicPlatform extends BasePlatform {
@@ -156,6 +160,8 @@ export class AnthropicPlatform extends BasePlatform {
             thinking: effortWireOf(config),
             output: maxTokensWireOf(model, traits),
             interjection: config.interjection,
+            toolLoopDeadlineMs: config.toolLoopDeadlineMs,
+            toolLoopWallMs: config.toolLoopWallMs,
         };
 
         if (tools && tools.definitions.length > 0) {
@@ -288,6 +294,8 @@ export class AnthropicPlatform extends BasePlatform {
             tools,
             signal: options.signal,
             interjection: options.interjection,
+            ...(options.toolLoopDeadlineMs === undefined ? {} : { deadlineMs: options.toolLoopDeadlineMs }),
+            ...(options.toolLoopWallMs === undefined ? {} : { wallMs: options.toolLoopWallMs }),
             logPrefix: '[anthropic]',
             streamRound: async function* (_roundIndex, mode, separator) {
                 const round = yield* runRound(mode === 'final', separator);

@@ -56,7 +56,7 @@ import {
 import type { AIResponse, GroundingData, StreamChunk } from '../../src/ai/types.js';
 import type { CommandType } from '../../src/db/botResponseDTO.js';
 
-type ChatContext = import('../../src/reply/response-handler.js').ChatContext;
+type InteractiveChatContext = import('../../src/reply/response-handler.js').InteractiveChatContext;
 
 // The bench sets the env (public URL, bot name, tool chats) and prepares the
 // scratch database before anything from src is imported
@@ -176,7 +176,7 @@ const thinkingSteps = (thinking: string, chunkSize = 500): StreamStep[] => {
 
 interface StartedReply {
     readonly telegram: FakeTelegram;
-    readonly chatContext: ChatContext;
+    readonly chatContext: InteractiveChatContext;
     readonly chatId: number;
     readonly userMessageId: number;
     readonly firstMessageId: number;

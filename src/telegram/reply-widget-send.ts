@@ -14,7 +14,7 @@
  * local client, so no widget-specific plumbing is needed.
  */
 import type { Api } from 'grammy';
-import type { InlineKeyboardMarkup } from 'grammy/types';
+import type { InlineKeyboardMarkup, ReplyParameters } from 'grammy/types';
 import { GrammyError } from 'grammy';
 import type { WidgetDelivery } from '../ai/types.js';
 import { sendWithCaptionFallback, type ImageCaptionFields } from './image-message.js';
@@ -24,7 +24,8 @@ import { runApiCall } from './edit-coordinator.js';
 import { sendWidgetViaApi } from './widget-api.js';
 
 export interface ReplyWidgetTarget {
-    readonly reply_parameters: { readonly message_id: number };
+    readonly reply_parameters?: ReplyParameters;
+    readonly message_thread_id?: number;
     readonly reply_markup?: InlineKeyboardMarkup;
 }
 
@@ -95,6 +96,9 @@ const sendWidgetLink = async (
                     : {}),
                 ...(message.replyParameters !== undefined
                     ? { reply_parameters: message.replyParameters }
+                    : {}),
+                ...(message.threadId !== undefined && message.threadId !== null && message.threadId > 0
+                    ? { message_thread_id: message.threadId }
                     : {}),
                 ...(input.replyMarkup !== undefined ? { reply_markup: input.replyMarkup } : {}),
             })

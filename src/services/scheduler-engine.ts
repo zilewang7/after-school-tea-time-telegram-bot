@@ -17,12 +17,13 @@
 import { match } from 'ts-pattern';
 import {
     cancelPendingRecurringTasksInChat,
-    claimDueScheduledTasks,
+    claimDueScheduledTasksByMode,
     finalizeScheduledTaskRow,
     getNextPendingScheduledTaskRunAt,
     listRunningScheduledTasks,
     recordScheduledTaskSentMessageId,
 } from '../db/queries/scheduled-task-queries.js';
+import type { ScheduleMode } from '../shared/contracts/scheduled-tasks.js';
 import { settledWithin } from '../shared/settled-within.js';
 import {
     computeNextRecurringRun,
@@ -36,10 +37,10 @@ import {
 export const MAX_TIMER_SLEEP_MS = 60_000;
 /** Hard drain budget during graceful shutdown so closeDatabase() keeps its WAL checkpoint window */
 export const SCHEDULER_STOP_TIMEOUT_MS = 2_000;
-/** Max concurrent static deliveries globally */
-const MAX_CONCURRENT_STATIC = 3;
-/** Max concurrent agent wakeups globally (Phase 3 reservation) */
-const MAX_CONCURRENT_AGENT = 1;
+/** Max concurrent static deliveries globally (per-chat pacing is enforced by edit-coordinator) */
+export const MAX_CONCURRENT_STATIC = 6;
+/** Max concurrent agent wakeups globally (bounds parallel LLM turns) */
+export const MAX_CONCURRENT_AGENT = 2;
 /** Default per-chat stagger jitter between consecutive due tasks in the same chat */
 const DEFAULT_PER_CHAT_JITTER_MS = 1_000;
 /** Default batch size per atomic claim */
@@ -497,25 +498,43 @@ const runOneTaskInChatQueue = (task: ScheduledTask): Promise<void> => {
     return tracked;
 };
 
-const availableSlots = (): number => {
-    const staticFree = Math.max(0, MAX_CONCURRENT_STATIC - engine.runningStatic);
-    const agentFree = Math.max(0, MAX_CONCURRENT_AGENT - engine.runningAgent);
-    return Math.min(engine.batchLimit, staticFree + agentFree);
+const availableModeSlots = (): { readonly static: number; readonly agent: number } => ({
+    static: Math.min(engine.batchLimit, Math.max(0, MAX_CONCURRENT_STATIC - engine.runningStatic)),
+    agent: Math.min(engine.batchLimit, Math.max(0, MAX_CONCURRENT_AGENT - engine.runningAgent)),
+});
+
+const eligibleModesForNextWakeup = (): ScheduleMode[] => {
+    const slots = availableModeSlots();
+    const modes: ScheduleMode[] = [];
+    if (slots.static > 0) modes.push('static');
+    if (slots.agent > 0) modes.push('agent');
+    return modes;
 };
 
-/** Schedule the single wake timer for the earliest pending task (clamped to 60s) */
+/** Schedule the single wake timer for the earliest pending task with available concurrency slots (clamped to 60s) */
 const scheduleNextWakeup = async (): Promise<void> => {
     clearWakeTimer();
     if (!engine.started || engine.stopping) return;
 
+    const modes = eligibleModesForNextWakeup();
+    if (modes.length === 0) {
+        // Every mode slot is occupied: the finishing task's `.finally()` re-arms immediately,
+        // while a 60s backstop guards against any missed wakeup.
+        engine.wakeTimer = setTimeout(() => {
+            void runSchedulerTickOnce({ waitForCompletion: false });
+        }, MAX_TIMER_SLEEP_MS);
+        engine.wakeTimer.unref?.();
+        return;
+    }
+
     let nextRunAt: Date | null;
     try {
-        nextRunAt = await getNextPendingScheduledTaskRunAt();
+        nextRunAt = await getNextPendingScheduledTaskRunAt(modes);
     } catch (error) {
         console.warn('[scheduler] failed to query next pending task:', error);
         if (engine.started && !engine.stopping) {
             engine.wakeTimer = setTimeout(() => {
-                void runSchedulerTickOnce();
+                void runSchedulerTickOnce({ waitForCompletion: false });
             }, MAX_TIMER_SLEEP_MS);
             engine.wakeTimer.unref?.();
         }
@@ -529,16 +548,28 @@ const scheduleNextWakeup = async (): Promise<void> => {
             : computeWakeDelayMs(nextRunAt.getTime(), engine.now());
 
     engine.wakeTimer = setTimeout(() => {
-        void runSchedulerTickOnce();
+        void runSchedulerTickOnce({ waitForCompletion: false });
     }, delayMs);
     engine.wakeTimer.unref?.();
 };
+
+export interface RunSchedulerTickOptions {
+    /**
+     * Wait for dispatched tasks in this tick to finish before returning.
+     * Defaults to `true` for deterministic offline test stepping; the internal
+     * wake timer passes `false` so long-running agent turns never block static ticks.
+     */
+    readonly waitForCompletion?: boolean;
+}
 
 /**
  * Claim and dispatch due tasks once, then re-arm the wake timer.
  * Exported so offline tests can step the scheduler deterministically.
  */
-export const runSchedulerTickOnce = async (): Promise<number> => {
+export const runSchedulerTickOnce = async (
+    options: RunSchedulerTickOptions = {}
+): Promise<number> => {
+    const waitForCompletion = options.waitForCompletion ?? true;
     if (!engine.started || engine.stopping) return 0;
     if (engine.tickInFlight) {
         engine.tickRescheduleRequested = true;
@@ -548,17 +579,15 @@ export const runSchedulerTickOnce = async (): Promise<number> => {
     engine.tickInFlight = true;
     clearWakeTimer();
     let claimedCount = 0;
+    let dispatches: Promise<void>[] = [];
 
     try {
-        const slots = availableSlots();
-        if (slots > 0) {
+        const slots = availableModeSlots();
+        if (slots.static > 0 || slots.agent > 0) {
             const now = new Date(engine.now());
-            const claimed = await claimDueScheduledTasks(now, slots);
+            const claimed = await claimDueScheduledTasksByMode(now, slots);
             claimedCount = claimed.length;
-            const dispatches = claimed.map((row) => runOneTaskInChatQueue(toScheduledTask(row)));
-            if (dispatches.length > 0) {
-                await Promise.allSettled(dispatches);
-            }
+            dispatches = claimed.map((row) => runOneTaskInChatQueue(toScheduledTask(row)));
         }
     } catch (error) {
         console.error('[scheduler] tick failed:', error);
@@ -568,13 +597,24 @@ export const runSchedulerTickOnce = async (): Promise<number> => {
         engine.tickRescheduleRequested = false;
         if (engine.started && !engine.stopping) {
             if (shouldRunAgain) {
-                void runSchedulerTickOnce();
+                void runSchedulerTickOnce({ waitForCompletion: false });
             } else {
                 await scheduleNextWakeup();
             }
         }
     }
+
+    if (waitForCompletion && dispatches.length > 0) {
+        await Promise.allSettled(dispatches);
+    }
     return claimedCount;
+};
+
+/** Wait for all currently executing tasks in the engine (helper for concurrency tests) */
+export const drainInFlightScheduledTasks = async (): Promise<void> => {
+    while (engine.inFlightPromises.size > 0) {
+        await Promise.allSettled(engine.inFlightPromises);
+    }
 };
 
 /** Re-evaluate the wake timer after a task is created, modified or cancelled */

@@ -42,7 +42,10 @@ import { readStoredChatCommand } from './commands/chat-command-parser.js';
 import { buildOcrFallbackPart } from '../services/luoxu-ocr-service.js';
 import { applyModelCapabilities } from '../ai/message-transformer.js';
 import { renderFormatLegend } from '../ai/system-prompt/format-legend.js';
-import { buildRuntimeContext } from '../ai/system-prompt/runtime-context.js';
+import {
+    buildRuntimeContext,
+    type RuntimeReactionGroup,
+} from '../ai/system-prompt/runtime-context.js';
 import { isFormatLegendEnabled } from '../config/prompt-disclosure.js';
 import { getRepliesInFlight, isBotReplyInFlight, setContextNumbering } from '../state.js';
 import { getGlobalDefaultModel } from '../services/chat-settings-service.js';
@@ -1458,6 +1461,209 @@ export const buildInterjectionUserTurns = async (
     return {
         messages: applyModelCapabilities(withIntro, capabilities),
         appendedEntries,
+    };
+};
+
+export interface BuildScheduledContextInput {
+    readonly chatId: number;
+    /** Optional existing message in DB whose reply tree should precede the scheduled trigger */
+    readonly anchorMessage: Message | null;
+    /** Formatted scheduled-task wakeup prompt for the synthetic trailing user turn */
+    readonly promptText: string;
+    /** Additional users (creator / mention targets) merged into the runtime roster */
+    readonly extraUsers?: readonly ContextUser[];
+    /** Conversation root ids to keep when no anchor message remains in DB */
+    readonly fallbackRootIds?: readonly number[];
+    /** Key under which `#N` context numbering is published (negative synthetic id avoids collisions) */
+    readonly numberingKey?: number;
+    readonly capabilities: ModelCapabilities;
+    readonly model: string;
+    readonly chatTitle?: string | null;
+    readonly chatAddendum?: string | null;
+    readonly dryRun?: boolean;
+}
+
+const mergeContextUsers = (
+    base: readonly ContextUser[],
+    extras: readonly ContextUser[]
+): ContextUser[] => {
+    if (extras.length === 0) return [...base];
+    const merged: ContextUser[] = [...base];
+    const seenIds = new Set<number>();
+    for (const user of base) {
+        if (user.userId !== undefined) seenIds.add(user.userId);
+    }
+    for (const extra of extras) {
+        if (extra.userId !== undefined && seenIds.has(extra.userId)) continue;
+        if (extra.userId !== undefined) seenIds.add(extra.userId);
+        merged.push(extra);
+    }
+    return merged;
+};
+
+/**
+ * Build AI context for a scheduled `mode: 'agent'` wakeup.
+ *
+ * When an anchor message (`targetMessageId` / `sourceMessageId` / `sourceRootId`)
+ * still exists in `telegram_messages`, its full reply tree is rendered ahead of
+ * the synthetic scheduled trigger turn so the model sees prior context and `#N`
+ * references. When the anchor has expired (>7 days `autoClear`) or the task is
+ * standalone, it gracefully degrades to the synthetic trigger turn carrying
+ * `contextSnapshot` + `payloadText` with the runtime block and volatile tail
+ * (notepad / skills / workspace) attached to the final turn.
+ */
+export const buildScheduledContext = async (
+    input: BuildScheduledContextInput
+): Promise<BuiltContext> => {
+    const {
+        chatId,
+        anchorMessage,
+        promptText,
+        extraUsers = [],
+        fallbackRootIds = [],
+        numberingKey,
+        capabilities,
+        model,
+        chatTitle = null,
+        chatAddendum = null,
+        dryRun = false,
+    } = input;
+
+    let contextMessages: ContextMessage[] = [];
+    let index: ContextNumbering = { numberOf: new Map(), byId: new Map() };
+    let conversationRootIds: number[] = [...fallbackRootIds];
+    let contextUsers: ContextUser[] = [];
+    let runtimeReactions: readonly RuntimeReactionGroup[] = [];
+    const legends = new Set<LegendKey>();
+    const chatContents: UnifiedMessage[] = [];
+    const imagesByMessageId = new Map<number, readonly ContextImage[]>();
+
+    if (anchorMessage !== null) {
+        const anchorContextMessage = toContextMessage(anchorMessage);
+        const assembled = await assembleContextMessages(chatId, anchorMessage.messageId, {
+            trigger: anchorContextMessage,
+            excludeMessageIds: [],
+            recover: !dryRun,
+        });
+        contextMessages = assembled.messages;
+        index = assembled.numbering;
+        conversationRootIds = assembled.conversationRootIds;
+
+        const messageLinkPlan = planTgMessageLinkPreviews(
+            chatId,
+            contextMessages
+                .filter((contextMessage) => !contextMessage.fromBotSelf)
+                .map((contextMessage) => ({
+                    messageId: contextMessage.messageId,
+                    text: contextMessage.text,
+                }))
+        );
+        if (!dryRun && numberingKey !== undefined) {
+            await publishContextNumbering(chatId, numberingKey, index);
+        }
+
+        const contextMessageIds = contextMessages.map((contextMessage) => contextMessage.messageId);
+        const [storedReactions, customEmojiPlan, widgetSurfaces, storedMediaByMessageId] = await Promise.all([
+            listReactionsForMessages(chatId, contextMessageIds),
+            buildCustomEmojiContextPlan(chatId, contextMessageIds, capabilities.supportsImageInput),
+            loadWidgetSurfaces(
+                chatId,
+                contextMessages
+                    .filter(
+                        (contextMessage) =>
+                            contextMessage.fromBotSelf && contextMessage.mediaHint?.startsWith('a widget')
+                    )
+                    .map((contextMessage) => contextMessage.messageId)
+            ),
+            listMessageMediaForMessages(chatId, contextMessageIds),
+        ]);
+        contextUsers = await collectContextUsers(contextMessages, reactionParticipantsOf(storedReactions));
+        runtimeReactions = buildRuntimeReactionView(storedReactions, index);
+
+        const turns: MediaDedupeInput[] = [];
+        const seenLinkPreviews = new Map<string, number>();
+        const shareExpansion = shareContextExpansionEnabled() ? createShareContextBudget() : undefined;
+
+        for (const contextMsg of contextMessages) {
+            const contents = await loadMessageFiles(
+                contextMsg,
+                storedMediaByMessageId.get(contextMsg.messageId) ?? []
+            );
+            const builtTurns = await buildMessageContent(contextMsg, contents, {
+                capabilities,
+                index,
+                exclusions: assembled.exclusions,
+                customEmojiAnnotation: customEmojiPlan.annotations.get(contextMsg.messageId),
+                customEmojiAtlasParts:
+                    contextMsg.messageId === anchorMessage.messageId ? customEmojiPlan.atlasParts : [],
+                messageLinkPlan: messageLinkPlan.get(contextMsg.messageId),
+                seenLinkPreviews,
+                ...(shareExpansion === undefined ? {} : { shareExpansion }),
+                widgetSurfaces,
+                chatTitle,
+                dryRun,
+                legends,
+            });
+            for (const built of builtTurns) {
+                turns.push({ messageId: contextMsg.messageId, message: built.message, images: built.images });
+            }
+        }
+
+        const deduped = dedupeContextMedia(turns, {
+            supportsImageInput: capabilities.supportsImageInput === true,
+            supportsMediaInput: capabilities.supportsMediaInput === true,
+            contextNumbers: index.numberOf,
+        });
+        if (deduped.removed > 0) {
+            legends.add('media-dedupe');
+        }
+
+        for (const turn of deduped.turns) {
+            chatContents.push(turn.message);
+            const previous = imagesByMessageId.get(turn.messageId);
+            imagesByMessageId.set(
+                turn.messageId,
+                previous === undefined ? turn.images : [...previous, ...turn.images]
+            );
+        }
+    }
+
+    const mergedUsers = mergeContextUsers(contextUsers, extraUsers);
+    const legendKeys = isFormatLegendEnabled()
+        ? FORMAT_LEGEND_ORDER.filter((key) => legends.has(key))
+        : [];
+    const renderedLegend = legendKeys.length > 0 ? renderFormatLegend(legendKeys) : null;
+    const legendChars = renderedLegend === null ? 0 : countCodePoints(renderedLegend);
+    const runtimeBlock: UnifiedContentPart = {
+        type: 'text',
+        text: buildRuntimeContext(
+            model,
+            mergedUsers,
+            chatTitle,
+            chatAddendum,
+            runtimeReactions,
+            legendKeys
+        ),
+    };
+
+    const scheduledTriggerTurn: UnifiedMessage = {
+        role: 'user',
+        content: [{ type: 'text', text: promptText }, runtimeBlock],
+    };
+
+    const finalMessages = applyModelCapabilities([...chatContents, scheduledTriggerTurn], capabilities);
+    const mutableContextIndex = buildToolContextIndex(index, imagesByMessageId);
+
+    return {
+        messages: finalMessages,
+        contextUsers: mergedUsers,
+        contextIndex: mutableContextIndex,
+        mutableContextIndex,
+        contextNumbering: index,
+        includedMessageIds: new Set(contextMessages.map((message) => message.messageId)),
+        triggerTurnIndex: findTriggerTurnIndex(finalMessages, runtimeBlock.text ?? ''),
+        conversationRootIds,
+        legendChars,
     };
 };
 

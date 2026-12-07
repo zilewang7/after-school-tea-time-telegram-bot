@@ -31,7 +31,11 @@ import {
 import { to } from '../../shared/result.js';
 import { consumePendingEditWhileProcessing } from '../../state.js';
 import { runApiCall } from '../../telegram/edit-coordinator.js';
-import { buildResponseButtons } from '../../telegram/response-buttons.js';
+import {
+    applyReplyMarkupSafe,
+    buildResponseButtons,
+    EMPTY_REPLY_MARKUP,
+} from '../../telegram/response-buttons.js';
 import { decideFinalButtonState } from '../final-button-state.js';
 import { getCachedMedia, putCachedMedia } from '../media-cache-service.js';
 import type { BotMessageSession, FinalizeOptions } from './session-store.js';
@@ -580,18 +584,20 @@ export const persistFinalizedVersion = async (
     if (response) {
         response.addVersion(version);
 
-        // Determine button state; a user edit that arrived while we were
-        // still generating means the retry offer should ship with the final
-        // edit itself (adding it afterwards would race the final edit)
-        const editedWhileProcessing = consumePendingEditWhileProcessing(
-            session.chatId,
-            session.userMessageId
-        );
-        response.buttonState = decideFinalButtonState({
-            versions: response.getVersions(),
-            hasError: Boolean(options?.wasStoppedByUser || options?.errorMessage),
-            editedWhileProcessing,
-        });
+        // Determine button state; scheduled turns never show retry/edit buttons
+        // (their synthetic userMessageId = 0 has no interactive retry path).
+        const editedWhileProcessing =
+            session.commandType === 'scheduled' || session.userMessageId <= 0
+                ? false
+                : consumePendingEditWhileProcessing(session.chatId, session.userMessageId);
+        response.buttonState =
+            session.commandType === 'scheduled'
+                ? ButtonState.NONE
+                : decideFinalButtonState({
+                      versions: response.getVersions(),
+                      hasError: Boolean(options?.wasStoppedByUser || options?.errorMessage),
+                      editedWhileProcessing,
+                  });
 
         // The metadata names the model of the latest version (a retry may
         // use another one) and whether the reply ever carried an attachment
@@ -623,10 +629,17 @@ export const persistFinalizedVersion = async (
     // Also save to Message table for context building: the bot's reply is
     // ONE row with text + its first image, overwritten whole so nothing of an
     // earlier version survives in it.
+    const storedReplyToId =
+        session.replyToMessageId !== undefined
+            ? session.replyToMessageId
+            : session.userMessageId > 0
+              ? session.userMessageId
+              : null;
+
     await writeBotMessageRow({
         chatId: session.chatId,
         messageId: session.firstMessageId,
-        replyToId: session.userMessageId,
+        replyToId: storedReplyToId,
         date: new Date(),
         text: botRowTextOf({
             text: session.textBuffer,
@@ -817,10 +830,19 @@ export const reconcileInterruptedResponses = async (api: Api): Promise<number> =
     }
 
     for (const response of found) {
-        response.buttonState = ButtonState.RETRY_ONLY;
+        const isScheduled = response.getMetadata().commandType === 'scheduled';
+        const nextButtonState = isScheduled ? ButtonState.NONE : ButtonState.RETRY_ONLY;
+        response.buttonState = nextButtonState;
         const [saveErr] = await to(response.save());
         if (saveErr) {
             console.error('[bot-message-service] Failed to mark response retryable:', response.messageId, saveErr);
+            continue;
+        }
+
+        if (isScheduled) {
+            await applyReplyMarkupSafe(api, response.chatId, response.messageId, EMPTY_REPLY_MARKUP, {
+                logTag: '[bot-message-service]',
+            });
             continue;
         }
 

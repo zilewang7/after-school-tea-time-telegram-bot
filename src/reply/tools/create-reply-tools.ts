@@ -83,8 +83,8 @@ export const createReplyTools = (
     carriedToolState?: ReplyToolState,
     /** Pre-resolved capabilities so every caller in the reply sees one snapshot */
     resolvedCapabilities?: ModelCapabilities,
-    /** Extra per-chat tool options (e.g. notepadReadOnly) */
-    toolOptions?: { readonly notepadReadOnly?: boolean }
+    /** Extra per-chat tool options (e.g. notepadReadOnly, spawnDepth) */
+    toolOptions?: { readonly notepadReadOnly?: boolean; readonly spawnDepth?: number }
 ): ReplyTools => {
     const config = getToolConfig();
     const capabilities = resolvedCapabilities ?? getModelCapabilities(model);

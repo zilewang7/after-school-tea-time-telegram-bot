@@ -28,7 +28,14 @@ import {
     registerBotReplyInFlight,
     registerReplyInFlight,
 } from '../../state.js';
-import { createMessageEditor, runApiCall } from '../../telegram/index.js';
+import {
+    createMessageEditor,
+    replyParametersOf,
+    replyTransportFromContext,
+    runApiCall,
+    threadOptionOf,
+    type ReplyTransport,
+} from '../../telegram/index.js';
 import { buildResponseButtons } from '../../telegram/response-buttons.js';
 import { createReplyMetricsDraft, type ReplyMetricsDraft } from '../reply-metrics-draft.js';
 import { finalizeSession, handleSessionError } from './finalize-coordinator.js';
@@ -102,6 +109,12 @@ export interface BotMessageSession {
     // Identifiers
     chatId: number;
     userMessageId: number;
+    /**
+     * Explicit `replyToId` written to `telegram_messages` on finalize when
+     * `userMessageId` is synthetic (e.g. `0` for scheduled agent replies).
+     * Absent falls back to `userMessageId` (or null when `userMessageId <= 0`).
+     */
+    replyToMessageId?: number | null;
     firstMessageId: number;
     /** Command type that created this reply ('chat', 'picbanana', etc.) */
     commandType: CommandType;
@@ -221,6 +234,10 @@ export interface CreateSessionOptions {
     conversationRootIds?: readonly number[];
     /** Existing transient status message (e.g. interjection notice) to edit in place as placeholder */
     reusePlaceholderMessageId?: number;
+    /** Explicit `replyToId` written to `telegram_messages` (e.g. scheduled task target message) */
+    replyToMessageId?: number | null;
+    /** Optional error callback when placeholder send fails (allows error classification) */
+    onPlaceholderError?: (error: unknown) => void;
 }
 
 /**
@@ -290,22 +307,21 @@ const stopSession = async (session: BotMessageSession): Promise<void> => {
 };
 
 /**
- * Create a new bot message session
+ * Create a new bot message session from a transport (supports both inbound
+ * interactive replies and detached proactive scheduled agent replies).
  */
-export const createSession = async (
-    ctx: Context,
+export const createSessionFromTransport = async (
+    transport: ReplyTransport,
     userMessageId: number,
     options: CreateSessionOptions
 ): Promise<BotMessageSession | null> => {
-    if (!ctx.chat) return null;
-
-    const chatId = ctx.chat.id;
-    const api = ctx.api;
+    const chatId = transport.chat.id;
+    const api = transport.api;
     // Taken first: the attempt's clock includes the placeholder and the context build
     const metrics = createReplyMetricsDraft({
         model: options.model,
         commandType: options.commandType ?? 'chat',
-        triggerUserId: ctx.from?.id ?? null,
+        triggerUserId: transport.triggerUserId,
     });
 
     // For retry, we reuse the existing first message
@@ -348,15 +364,29 @@ export const createSession = async (
             }
         } else {
             // Send new processing message with stop button
+            const replyParameters = replyParametersOf(transport);
             const sendResult = await to(
-                ctx.reply(initialStatus, {
-                    reply_parameters: { message_id: userMessageId },
-                    reply_markup: stopButton,
-                })
+                runApiCall(chatId, () =>
+                    transport.sendInitialMessage !== undefined
+                        ? transport.sendInitialMessage(initialStatus, {
+                              ...(replyParameters === undefined
+                                  ? {}
+                                  : { reply_parameters: replyParameters }),
+                              reply_markup: stopButton,
+                          })
+                        : api.sendMessage(chatId, initialStatus, {
+                              ...(replyParameters === undefined
+                                  ? {}
+                                  : { reply_parameters: replyParameters }),
+                              ...threadOptionOf(transport),
+                              reply_markup: stopButton,
+                          })
+                )
             );
 
             if (isErr(sendResult)) {
                 console.error('[bot-message-service] Failed to create processing message:', sendResult[0]);
+                options.onPlaceholderError?.(sendResult[0]);
                 return null;
             }
 
@@ -390,6 +420,9 @@ export const createSession = async (
     const session: BotMessageSession = {
         chatId,
         userMessageId,
+        ...(options.replyToMessageId === undefined
+            ? {}
+            : { replyToMessageId: options.replyToMessageId }),
         firstMessageId: resolvedFirstMessageId,
         commandType: options.commandType ?? 'chat',
         ...(options.rootId === undefined ? {} : { rootId: options.rootId }),
@@ -422,9 +455,11 @@ export const createSession = async (
     activeSessions.set(sessionKey, session);
 
     // Another trigger may assemble its context while this reply streams: mark
-    // both the user message as answered and the reply itself as still being
-    // written, so a context that includes either can say so (see context-builder)
-    registerReplyInFlight(chatId, userMessageId);
+    // both the user message (when real, > 0) as answered and the reply itself
+    // as still being written, so a context that includes either can say so.
+    if (userMessageId > 0) {
+        registerReplyInFlight(chatId, userMessageId);
+    }
     registerBotReplyInFlight(chatId, resolvedFirstMessageId);
 
     // The delivery ledger: the reply's first message is its body's first segment.
@@ -450,6 +485,19 @@ export const createSession = async (
     }
 
     return session;
+};
+
+/**
+ * Create a new bot message session from an inbound grammY Context.
+ */
+export const createSession = async (
+    ctx: Context,
+    userMessageId: number,
+    options: CreateSessionOptions
+): Promise<BotMessageSession | null> => {
+    const transport = replyTransportFromContext(ctx, { replyToMessageId: userMessageId });
+    if (transport === null) return null;
+    return createSessionFromTransport(transport, userMessageId, options);
 };
 
 /**

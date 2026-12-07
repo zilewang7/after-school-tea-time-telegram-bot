@@ -390,6 +390,10 @@ export interface PlatformConfig {
     signal?: AbortSignal;
     /** Client tools offered this turn; absent = no client tools */
     tools?: TurnTools;
+    /** Optional client tool-time budget override in ms (defaults to TOOL_LOOP_DEADLINE_MS) */
+    toolLoopDeadlineMs?: number;
+    /** Optional reply wall-clock ceiling override in ms (defaults to TOOL_LOOP_WALL_MS) */
+    toolLoopWallMs?: number;
     /** Image model output knobs (aspect ratio, size, instruction) */
     imageOutput?: ImageOutputOptions;
     /** The reply's usage collector: the platform reports each round as it finishes */

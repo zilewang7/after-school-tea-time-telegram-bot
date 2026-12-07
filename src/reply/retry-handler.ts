@@ -59,6 +59,9 @@ export const handleRetryRequest = async (
         .with('picgpt', () => handlePicgptRetry(ctx, botResponse))
         .with('picgrok', () => handlePicgrokRetry(ctx, botResponse))
         .with('chat', () => handleChatRetry(ctx, botResponse))
+        .with('scheduled', async () => {
+            console.warn('[retry-handler] Scheduled replies cannot be retried interactively');
+        })
         .exhaustive();
 };
 

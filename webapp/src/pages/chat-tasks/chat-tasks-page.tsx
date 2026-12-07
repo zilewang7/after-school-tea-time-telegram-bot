@@ -53,6 +53,12 @@ const statusLabelOf = (status: ScheduledTaskView['status']): string =>
         .with('cancelled', () => '已取消')
         .exhaustive();
 
+const modeLabelOf = (mode: ScheduledTaskView['mode']): string =>
+    match(mode)
+        .with('static', () => '直发')
+        .with('agent', () => 'AI会话')
+        .exhaustive();
+
 const scheduleLabelOf = (task: ScheduledTaskView): string =>
     match(task.scheduleKind)
         .with('once', () => '一次性')
@@ -87,7 +93,10 @@ const TaskCard = ({ task, cancelling, onCancel }: TaskCardProps) => {
                 <strong>
                     #{task.id} · {task.title}
                 </strong>
-                <span className="hint">{statusLabelOf(task.status)}</span>
+                <span className="row" style={{ gap: 6, alignItems: 'center' }}>
+                    <span className="badge">{modeLabelOf(task.mode)}</span>
+                    <span className="hint">{statusLabelOf(task.status)}</span>
+                </span>
             </div>
             <p className="hint" style={{ marginTop: 4 }}>
                 {scheduleLabelOf(task)} · {scheduledTime}（{task.timezone}）

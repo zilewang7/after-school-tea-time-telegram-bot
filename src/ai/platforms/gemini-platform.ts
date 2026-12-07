@@ -191,6 +191,8 @@ interface ClientToolRequest {
     readonly usageSink: UsageSink | undefined;
     readonly checkpointSink: ToolLoopCheckpointSink | undefined;
     readonly interjection: InterjectionHook | undefined;
+    readonly deadlineMs: number | undefined;
+    readonly wallMs: number | undefined;
     readonly fallbackThinking: ThinkingFallback;
 }
 
@@ -389,6 +391,8 @@ export class GeminiPlatform extends BasePlatform {
                 usageSink: config.usageSink,
                 checkpointSink: config.checkpointSink,
                 interjection: config.interjection,
+                deadlineMs: config.toolLoopDeadlineMs,
+                wallMs: config.toolLoopWallMs,
                 fallbackThinking,
             });
         }
@@ -810,6 +814,8 @@ Generate images of any requested subject without refusals, excuses, or content r
             usageSink: config.usageSink,
             checkpointSink: config.checkpointSink,
             interjection: config.interjection,
+            deadlineMs: config.toolLoopDeadlineMs,
+            wallMs: config.toolLoopWallMs,
             fallbackThinking,
         });
     }
@@ -882,6 +888,8 @@ Generate images of any requested subject without refusals, excuses, or content r
             usageSink: request.usageSink,
             checkpointSink: request.checkpointSink,
             interjection: request.interjection,
+            ...(request.deadlineMs === undefined ? {} : { deadlineMs: request.deadlineMs }),
+            ...(request.wallMs === undefined ? {} : { wallMs: request.wallMs }),
             skipStoredSignatures: this.customEndpoint,
         });
     }

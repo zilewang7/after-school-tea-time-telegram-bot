@@ -27,6 +27,7 @@ import {
 import { isErr, to } from '../../shared/result.js';
 import { showsResumableVersion } from '../../state.js';
 import { toApiEntities } from '../../telegram/api-entities.js';
+import { replyParametersOf, threadOptionOf } from '../../telegram/reply-transport.js';
 import { runApiCall } from '../../telegram/edit-coordinator.js';
 import { chunkPartsOf, layOutChunks } from '../../telegram/final-message-layout.js';
 import type { ContextLinkResolver } from '../../telegram/formatters/context-links.js';
@@ -173,7 +174,9 @@ export const finalizeKeepingCheckpoint = async (
     streamEnded: boolean
 ): Promise<void> => {
     const kept =
-        finalizeOptions.wasStoppedByUser === true && !streamEnded
+        chatContext.commandType !== 'scheduled' &&
+        finalizeOptions.wasStoppedByUser === true &&
+        !streamEnded
             ? prepareCheckpointKeep(chatContext)
             : null;
     await chatContext.session.finalize(finalizeOptions);
@@ -445,7 +448,7 @@ export const sendFinalResponse = async (
     // Immediately mark as finalized to prevent race conditions with idle updates
     chatContext.isFinalized = true;
 
-    const { ctx, chatId, userMessageId, editor, typing, session } = chatContext;
+    const { transport, chatId, userMessageId, editor, typing, session } = chatContext;
 
     typing.stop();
     editor.stop();
@@ -570,10 +573,13 @@ export const sendFinalResponse = async (
             const layoutMessageIds = skipFirstMessage
                 ? session.messageIds.slice(1)
                 : session.messageIds;
+            const replyParameters = replyParametersOf(transport);
             const laidOut = await layOutChunks({
-                api: ctx.api,
+                api: transport.api,
                 chatId,
                 userMessageId,
+                ...(replyParameters === undefined ? {} : { replyParameters }),
+                threadId: transport.threadId,
                 firstMessageId: session.firstMessageId,
                 messageIds: layoutMessageIds,
                 chunks: finalChunks,
@@ -612,14 +618,19 @@ export const sendFinalResponse = async (
                 await recordChunkPart(chatContext, editor.getIds().messageId, firstChunkPart);
             }
 
+            const replyParameters = replyParametersOf(transport);
+            const threadOption = threadOptionOf(transport);
             for (let index = 1; index < finalChunks.length; index += 1) {
                 const chunk = finalChunks[index];
                 if (chunk === undefined) continue;
                 const continuationResult = await to(
                     runApiCall(chatId, () =>
-                        ctx.api.sendMessage(chatId, chunk.text, {
+                        transport.api.sendMessage(chatId, chunk.text, {
                             entities: toApiEntities(chunk.entities),
-                            reply_parameters: { message_id: userMessageId },
+                            ...(replyParameters === undefined
+                                ? {}
+                                : { reply_parameters: replyParameters }),
+                            ...threadOption,
                             link_preview_options: chunk.linkPreviewOptions,
                         })
                     )

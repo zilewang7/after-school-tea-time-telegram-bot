@@ -388,6 +388,8 @@ export class OpenAIPlatform extends BasePlatform {
             tools,
             signal,
             interjection: config.interjection,
+            ...(config.toolLoopDeadlineMs === undefined ? {} : { deadlineMs: config.toolLoopDeadlineMs }),
+            ...(config.toolLoopWallMs === undefined ? {} : { wallMs: config.toolLoopWallMs }),
             logPrefix: '[openai]',
             streamRound: async function* (roundIndex, mode, separator) {
                 const final = mode === 'final';

@@ -66,7 +66,9 @@ export const finalizeSession = async (
     // Remove from active sessions; the reply now has stored content, so it is no
     // longer "still being written" for contexts assembled later
     onFinalized?.();
-    unregisterReplyInFlight(session.chatId, session.userMessageId);
+    if (session.userMessageId > 0) {
+        unregisterReplyInFlight(session.chatId, session.userMessageId);
+    }
 
     // The first message is not among messageIds when a retry replaced a
     // media-only version, yet createSession marked it in flight

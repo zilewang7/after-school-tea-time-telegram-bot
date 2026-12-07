@@ -1,5 +1,6 @@
 export {
     createSession,
+    createSessionFromTransport,
     createStreamController,
     findActiveSessionByBotMessageId,
     getActiveSession,

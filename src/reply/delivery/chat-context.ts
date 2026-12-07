@@ -6,13 +6,18 @@ import type { Context, GrammyError } from 'grammy';
 import type { ToolLoopCheckpoint } from '../../ai/tools/tool-loop-checkpoint.js';
 import type { ResponseState } from '../../ai/types.js';
 import { ButtonState, type CommandType } from '../../db/index.js';
-import { createSession, type BotMessageSession } from '../../services/index.js';
+import {
+    createSessionFromTransport,
+    type BotMessageSession,
+} from '../../services/index.js';
 import { INITIAL_STREAM_STATUS } from '../../shared/reply-copy.js';
 import type { ReplyImageDelivery, ReplyImageDeliveryMode } from '../../shared/reply-media.js';
 import type { ContextLinkResolver } from '../../telegram/formatters/context-links.js';
 import {
     createStreamingEditor,
     createTypingIndicator,
+    replyTransportFromContext,
+    type ReplyTransport,
     type StreamingEditor,
     type TypingIndicator,
 } from '../../telegram/index.js';
@@ -27,9 +32,17 @@ import type { ReplyMediaState } from '../tools/reply-media-state.js';
  * Chat context for response handling
  */
 export interface ChatContext {
-    ctx: Context;
+    /** Present on inbound interactive replies; absent on proactive scheduled agent replies */
+    ctx?: Context;
+    /** Unified Telegram delivery transport (always present) */
+    transport: ReplyTransport;
     chatId: number;
     userMessageId: number;
+    /**
+     * Optional override key for `contextNumbering` lookups (used by scheduled
+     * turns so synthetic `userMessageId = 0` never collides with real message ids).
+     */
+    numberingKey?: number;
     editor: StreamingEditor;
     typing: TypingIndicator;
     /** Current response state for idle updates */
@@ -79,6 +92,11 @@ export interface ChatContext {
     contextIndex?: ContextIndex;
 }
 
+/** Narrowed ChatContext guaranteed to carry the inbound grammY Context */
+export interface InteractiveChatContext extends ChatContext {
+    ctx: Context;
+}
+
 /**
  * Options for creating chat context
  */
@@ -95,6 +113,10 @@ export interface CreateChatContextOptions {
     conversationRootIds?: readonly number[];
     /** Existing transient status message (e.g. interjection notice) to edit in place as placeholder */
     reusePlaceholderMessageId?: number;
+    /** Explicit `replyToId` written to `telegram_messages` (e.g. scheduled task target message) */
+    replyToMessageId?: number | null;
+    /** Optional error callback when placeholder creation fails */
+    onPlaceholderError?: (error: unknown) => void;
 }
 
 /** A refused streaming rich frame hands the reply to the entities path */
@@ -110,7 +132,7 @@ export const demoteOnRefusedFrame = (chatContext: ChatContext) => (error: Grammy
 export const contextLinkResolverFor = (
     chatContext: ChatContext
 ): ContextLinkResolver | undefined =>
-    buildMessageLinkResolver(chatContext.chatId, chatContext.userMessageId);
+    buildMessageLinkResolver(chatContext.chatId, chatContext.numberingKey ?? chatContext.userMessageId);
 
 /**
  * Whether the editor is on a continuation message (the reply already split).
@@ -123,7 +145,8 @@ export const isContinuationMessage = (chatContext: ChatContext): boolean =>
     chatContext.session.messageIds.length > 1;
 
 interface BuildChatContextInput {
-    readonly ctx: Context;
+    readonly ctx?: Context;
+    readonly transport: ReplyTransport;
     readonly chatId: number;
     readonly userMessageId: number;
     readonly session: BotMessageSession;
@@ -132,9 +155,10 @@ interface BuildChatContextInput {
     readonly richReplies: boolean;
 }
 
-/** Shared builder for fresh and retried reply contexts */
+/** Shared builder for fresh, retried and proactive reply contexts */
 const buildChatContext = ({
     ctx,
+    transport,
     chatId,
     userMessageId,
     session,
@@ -149,7 +173,7 @@ const buildChatContext = ({
     let chatContextRef: ChatContext | undefined;
 
     const editor = createStreamingEditor({
-        api: ctx.api,
+        api: transport.api,
         chatId,
         messageId: session.currentMessageId,
         idleInterval: 2500,
@@ -173,7 +197,8 @@ const buildChatContext = ({
     });
 
     const chatContext: ChatContext = {
-        ctx,
+        ...(ctx === undefined ? {} : { ctx }),
+        transport,
         chatId,
         userMessageId,
         editor,
@@ -193,28 +218,26 @@ const buildChatContext = ({
 };
 
 /**
- * Create chat context from grammy context
+ * Create a chat context from a detached ReplyTransport (used by proactive
+ * scheduled agent turns without an inbound grammY Context).
  */
-export const createChatContext = async (
-    ctx: Context,
+export const createChatContextFromTransport = async (
+    transport: ReplyTransport,
+    userMessageId: number,
     options: CreateChatContextOptions
 ): Promise<ChatContext | null> => {
-    if (!ctx.message || !ctx.chat) return null;
-
-    const chatId = ctx.chat.id;
-    const userMessageId = ctx.message.message_id;
-
-    // Create typing indicator
-    const typing = createTypingIndicator(ctx.api, chatId);
+    const chatId = transport.chat.id;
+    const typing = createTypingIndicator(transport.api, chatId);
     typing.start();
 
-    // Create bot message session (handles processing message creation)
-    const session = await createSession(ctx, userMessageId, {
+    const session = await createSessionFromTransport(transport, userMessageId, {
         model: options.model,
         commandType: options.commandType,
         rootId: options.rootId,
         conversationRootIds: options.conversationRootIds,
         reusePlaceholderMessageId: options.reusePlaceholderMessageId,
+        replyToMessageId: options.replyToMessageId,
+        onPlaceholderError: options.onPlaceholderError,
     });
     if (!session) {
         typing.stop();
@@ -223,7 +246,7 @@ export const createChatContext = async (
     }
 
     return buildChatContext({
-        ctx,
+        transport,
         chatId,
         userMessageId,
         session,
@@ -231,6 +254,26 @@ export const createChatContext = async (
         commandType: options.commandType ?? 'chat',
         richReplies: options.richReplies === true,
     });
+};
+
+/**
+ * Create chat context from grammy context
+ */
+export const createChatContext = async (
+    ctx: Context,
+    options: CreateChatContextOptions
+): Promise<InteractiveChatContext | null> => {
+    if (!ctx.message || !ctx.chat) return null;
+
+    const userMessageId = ctx.message.message_id;
+    const transport = replyTransportFromContext(ctx, { replyToMessageId: userMessageId });
+    if (transport === null) return null;
+
+    const created = await createChatContextFromTransport(transport, userMessageId, options);
+    if (created === null) return null;
+
+    // Preserve the exact object identity referenced by `editor.onRichRejected`
+    return Object.assign(created, { ctx });
 };
 
 /**
@@ -242,15 +285,26 @@ export const createChatContextForRetry = (
     session: BotMessageSession,
     commandType: CommandType = 'chat',
     options: { readonly richReplies?: boolean } = {}
-): ChatContext => {
+): InteractiveChatContext => {
     const chatId = session.chatId;
+    const transport = replyTransportFromContext(ctx, { replyToMessageId: session.userMessageId }) ?? {
+        api: ctx.api,
+        chat: { id: chatId, type: chatId > 0 ? 'private' : 'supergroup' },
+        triggerUserId: ctx.from?.id ?? null,
+        replyToMessageId: session.userMessageId,
+        allowSendingWithoutReply: false,
+        threadId: null,
+        botUsername: ctx.me?.username,
+        sendInitialMessage: (text, sendOptions) => ctx.reply(text, sendOptions),
+    };
 
     // Create typing indicator
-    const typing = createTypingIndicator(ctx.api, chatId);
+    const typing = createTypingIndicator(transport.api, chatId);
     typing.start();
 
-    return buildChatContext({
+    const built = buildChatContext({
         ctx,
+        transport,
         chatId,
         userMessageId: session.userMessageId,
         session,
@@ -259,4 +313,6 @@ export const createChatContextForRetry = (
         // The switch as the click found it, not as the first version had it
         richReplies: options.richReplies === true,
     });
+    // Preserve the exact object identity referenced by `editor.onRichRejected`
+    return Object.assign(built, { ctx });
 };

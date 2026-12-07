@@ -12,7 +12,7 @@
  * method. No grammY upgrade is needed.
  */
 import { Api, GrammyError, type ApiClientOptions, type RawApi } from 'grammy';
-import type { InlineKeyboardMarkup, Message, MessageEntity } from 'grammy/types';
+import type { InlineKeyboardMarkup, Message, MessageEntity, ReplyParameters } from 'grammy/types';
 import { autoRetry } from '@grammyjs/auto-retry';
 import { SocksProxyAgent } from 'socks-proxy-agent';
 import { requireBotToken } from '../config/bot-token.js';
@@ -34,7 +34,8 @@ export interface SendWidgetArgs {
     readonly is_shared?: boolean;
     readonly chat_data?: string;
     readonly public_data?: string;
-    readonly reply_parameters?: { readonly message_id: number };
+    readonly reply_parameters?: ReplyParameters;
+    readonly message_thread_id?: number;
     readonly reply_markup?: InlineKeyboardMarkup;
 }
 

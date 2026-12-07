@@ -6,6 +6,7 @@ import type { Chat } from 'grammy/types';
 import type { RoundUsage } from '../../ai/usage/usage-types.js';
 import type { ImageGenerationRecordOutcome } from '../../services/reply-metrics-draft.js';
 import type { CapabilityEvent } from '../../shared/capability-event.js';
+import type { ReplyTransportChat } from '../../telegram/reply-transport.js';
 import type { ContextIndex } from '../context-index.js';
 
 export type RecordImageGeneration = (
@@ -61,7 +62,7 @@ export interface TriggerMessageRow {
 }
 
 export const buildReplyToolContext = (input: {
-    readonly chat: Chat;
+    readonly chat: Chat | ReplyTransportChat;
     readonly triggerMessage: TriggerMessageRow;
     readonly threadId?: number | null;
     readonly contextIndex: ContextIndex;
@@ -72,7 +73,7 @@ export const buildReplyToolContext = (input: {
     readonly onCapabilityEvent?: (event: CapabilityEvent) => void;
 }): ReplyToolContext => ({
     chatId: input.chat.id,
-    chatTitle: input.chat.type === 'private' ? undefined : input.chat.title,
+    chatTitle: input.chat.type === 'private' ? undefined : ('title' in input.chat ? input.chat.title : undefined),
     triggerMessageId: input.triggerMessage.messageId,
     ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
     requester: {

@@ -18,6 +18,11 @@ import {
 } from '../../shared/reply-media.js';
 import type { ReplyPartKind } from '../../shared/reply-part.js';
 import { isErr, to } from '../../shared/result.js';
+import {
+    replyParametersOf,
+    threadOptionOf,
+    transportChatTitleOf,
+} from '../../telegram/reply-transport.js';
 import { runApiCall } from '../../telegram/edit-coordinator.js';
 import type { DeliveredChunk, ReplyChunkPart } from '../../telegram/final-message-layout.js';
 import type { ImageCaptionFields } from '../../telegram/image-message.js';
@@ -107,13 +112,21 @@ export const editCurrentMessageButtons = async (
     logTag: string = '[response-handler]'
 ): Promise<boolean> => {
     if (buttons === undefined) return false;
-    const { ctx, chatId, session } = chatContext;
+    const { transport, chatId, session } = chatContext;
     const isNativeWidget = session.widget !== undefined && session.widgetDeliveredAs !== 'link';
-    const outcome = await applyReplyMarkupSafe(ctx.api, chatId, session.currentMessageId, buttons, {
+    const outcome = await applyReplyMarkupSafe(transport.api, chatId, session.currentMessageId, buttons, {
         isNativeWidget,
         logTag,
     });
     return outcome === 'updated' || outcome === 'not_modified';
+};
+
+const mediaTargetOf = (chatContext: ChatContext) => {
+    const replyParameters = replyParametersOf(chatContext.transport);
+    return {
+        ...(replyParameters === undefined ? {} : { reply_parameters: replyParameters }),
+        ...threadOptionOf(chatContext.transport),
+    };
 };
 
 /**
@@ -131,13 +144,13 @@ export const deliverReplyImages = async (
     plan: ReplyImagePlan,
     hasTextMessage: boolean
 ): Promise<boolean> => {
-    const { chatId, session, userMessageId } = chatContext;
+    const { chatId, session, transport } = chatContext;
     const dropped = new Set<number>();
     const sent = await sendReplyImagesMessage({
-        api: chatContext.ctx.api,
+        api: transport.api,
         chatId,
         images: plan.uploads,
-        target: { reply_parameters: { message_id: userMessageId } },
+        target: mediaTargetOf(chatContext),
         runApiCall: (operation) => runApiCall(chatId, operation),
         // An album takes no keyboard; a reply with no text message needs the
         // keyboard on the last picture instead, so it sends them one by one
@@ -215,11 +228,11 @@ export const deliverReplyFile = async (
     if (!file) return false;
 
     const sent = await sendReplyFileMessage({
-        api: chatContext.ctx.api,
+        api: chatContext.transport.api,
         chatId: chatContext.chatId,
         file,
         captionFields,
-        target: { reply_parameters: { message_id: chatContext.userMessageId } },
+        target: mediaTargetOf(chatContext),
         runApiCall: (operation) => runApiCall(chatContext.chatId, operation),
     });
     if (isErr(sent)) {
@@ -243,12 +256,14 @@ export const deliverReplySticker = async (
     chatContext: ChatContext,
     sticker: StickerDelivery
 ): Promise<boolean> => {
-    const { ctx, chatId, userMessageId, session } = chatContext;
+    const { transport, chatId, session } = chatContext;
+    const replyParameters = replyParametersOf(transport);
 
     const sent = await to(
         runApiCall(chatId, () =>
-            ctx.api.sendSticker(chatId, sticker.fileId, {
-                reply_parameters: { message_id: userMessageId },
+            transport.api.sendSticker(chatId, sticker.fileId, {
+                ...(replyParameters === undefined ? {} : { reply_parameters: replyParameters }),
+                ...threadOptionOf(transport),
             })
         )
     );
@@ -267,7 +282,7 @@ export const deliverReplySticker = async (
     const setName = getToolConfig().stickerSetName;
     if (entry && setName !== '') {
         try {
-            const preview = await downloadStickerPreview(ctx.api, setName, entry, 'thumbnail');
+            const preview = await downloadStickerPreview(transport.api, setName, entry, 'thumbnail');
             session.stickerBytes = preview.data;
         } catch (error) {
             console.warn('[response-handler] sticker preview for storage failed:', error);
@@ -298,7 +313,7 @@ const ensureWidgetShare = async (
     chatContext: ChatContext,
     widget: WidgetDelivery
 ): Promise<ShareLinkRecord | null> => {
-    const { ctx, chatId, session } = chatContext;
+    const { transport, chatId, session } = chatContext;
     const [error, share] = await to(
         ensureSystemReplyShare({
             chatId,
@@ -310,7 +325,7 @@ const ensureWidgetShare = async (
                     ? { widgetImageBase64: session.widgetImageBase64 }
                     : {}),
                 caption: widget.caption ?? null,
-                chatTitle: ctx.chat?.title ?? null,
+                chatTitle: transportChatTitleOf(transport.chat) ?? null,
             },
         })
     );
@@ -333,8 +348,8 @@ export const deliverReplyWidgetLink = async (
     captionFields: ImageCaptionFields,
     share: ShareLinkRecord | null
 ): Promise<boolean> => {
-    const { ctx, chatId, session } = chatContext;
-    const botUsername = ctx.me.username;
+    const { transport, chatId, session } = chatContext;
+    const botUsername = transport.botUsername;
     if (botUsername === undefined || botUsername.length === 0) {
         console.warn('[response-handler] widget link fallback needs the bot username, card not sent');
         return false;
@@ -351,9 +366,11 @@ export const deliverReplyWidgetLink = async (
             firstMessageId: session.firstMessageId,
             shareToken: share?.token ?? null,
         }),
-        replyToMessageId: chatContext.userMessageId,
+        replyToMessageId: transport.replyToMessageId,
+        allowSendingWithoutReply: transport.allowSendingWithoutReply,
+        threadId: transport.threadId,
     });
-    const sent = await sendReplyWidgetLinkMessage({ chatId, api: ctx.api, message });
+    const sent = await sendReplyWidgetLinkMessage({ chatId, api: transport.api, message });
     if (isErr(sent)) return false;
 
     session.messageIds.push(sent[1]);
@@ -382,14 +399,14 @@ export const deliverReplyWidget = async (
     widget: WidgetDelivery | undefined,
     captionFields: ImageCaptionFields
 ): Promise<boolean> => {
-    const { ctx, session } = chatContext;
+    const { transport, session } = chatContext;
     if (!widget) return false;
 
     const config = getToolConfig();
     // Rendered first: the image is part of the version and the bot row in
     // either shape, and a render failure only drops the image
     const image = await renderWidgetImage(widget);
-    const chatType = ctx.chat?.type;
+    const chatType = transport.chat.type;
     const initialPlan = resolveWidgetDelivery({
         chatType,
         groupFallback: config.widgetGroupFallback,
@@ -411,7 +428,7 @@ export const deliverReplyWidget = async (
             chatId: chatContext.chatId,
             widget,
             captionFields,
-            target: { reply_parameters: { message_id: chatContext.userMessageId } },
+            target: mediaTargetOf(chatContext),
         });
         if (!isErr(sent)) {
             session.messageIds.push(sent[1]);

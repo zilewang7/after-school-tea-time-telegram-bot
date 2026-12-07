@@ -227,7 +227,7 @@ const notepadLine = (readOnly: boolean): string =>
         : "- `notepad` 读写查删本聊天长期备忘小本本，规范先 `load_skill(['notepad-usage'])`。";
 
 const SCHEDULER_LINE =
-    '- `schedule_task` 创建/查看/修改/取消本聊天的定时提醒或周期任务（支持延迟秒数、带时区 ISO 时间、cron/间隔、回复 `#N` 与 @ 用户）。';
+    "- `schedule_task` 创建/查看/修改/取消本聊天的定时任务（默认 `static` 静态直发，需到点查实时信息/小本本/工具再回复用 `mode='agent'`，规范先 `load_skill(['scheduler-usage'])`）。";
 
 export const buildCapabilitiesSection = (options: CapabilityOptions): string => {
     const lines: string[] = [CAPABILITIES_SECTION];

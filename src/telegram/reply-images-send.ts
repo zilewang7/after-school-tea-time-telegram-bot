@@ -129,7 +129,12 @@ const sendAlbum = async (
     const sent = await to(
         input.runApiCall(() =>
             input.api.sendMediaGroup(input.chatId, media, {
-                reply_parameters: input.target.reply_parameters,
+                ...(input.target.reply_parameters === undefined
+                    ? {}
+                    : { reply_parameters: input.target.reply_parameters }),
+                ...(input.target.message_thread_id === undefined
+                    ? {}
+                    : { message_thread_id: input.target.message_thread_id }),
             })
         )
     );

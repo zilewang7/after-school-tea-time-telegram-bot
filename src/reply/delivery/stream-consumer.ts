@@ -52,7 +52,11 @@ import {
     thinkingLinkPreviewOptions,
     thinkingLinkSummaryOf,
 } from '../../telegram/formatters/thinking-link.js';
-import { createStreamingEditor } from '../../telegram/index.js';
+import {
+    createStreamingEditor,
+    replyParametersOf,
+    threadOptionOf,
+} from '../../telegram/index.js';
 import { buildResponseButtons } from '../../telegram/response-buttons.js';
 import { createContextLabelStripper } from '../context-label.js';
 import { createReplayTracker } from '../resume/replay-tracker.js';
@@ -303,17 +307,19 @@ const finalizeCurrentMessage = async (
  * Returns the new message ID.
  */
 const createContinuationMessage = async (chatContext: ChatContext): Promise<number | null> => {
-    const { ctx, chatId, userMessageId, session } = chatContext;
+    const { transport, chatId, session } = chatContext;
 
     // Build processing button for continuation
     const buttons = buildResponseButtons(chatContext.currentButtonState);
 
     // Create new processing message with button
     // Use a simple status placeholder - StreamingEditor will manage actual status
+    const replyParameters = replyParametersOf(transport);
     const sendResult = await to(
         runApiCall(chatId, () =>
-            ctx.api.sendMessage(chatId, CONTINUATION_PLACEHOLDER, {
-                reply_parameters: { message_id: userMessageId },
+            transport.api.sendMessage(chatId, CONTINUATION_PLACEHOLDER, {
+                ...(replyParameters === undefined ? {} : { reply_parameters: replyParameters }),
+                ...threadOptionOf(transport),
                 reply_markup: buttons,
             })
         )
@@ -336,7 +342,7 @@ const createContinuationMessage = async (chatContext: ChatContext): Promise<numb
 
     // Create new StreamingEditor for the continuation message
     const newEditor = createStreamingEditor({
-        api: ctx.api,
+        api: transport.api,
         chatId,
         messageId: newMessage.message_id,
         idleInterval: 2500,

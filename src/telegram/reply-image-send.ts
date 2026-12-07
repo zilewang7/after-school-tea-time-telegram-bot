@@ -9,13 +9,14 @@
  * a fresh one take the same path.
  */
 import { GrammyError, type Api } from 'grammy';
-import type { InlineKeyboardMarkup } from 'grammy/types';
+import type { InlineKeyboardMarkup, ReplyParameters } from 'grammy/types';
 import { sniffMediaMime } from '../ai/image-generation/image-mime.js';
 import { imageInputFile, sendWithCaptionFallback, type ImageCaptionFields } from './image-message.js';
 import { isErr, to, type Result } from '../shared/result.js';
 
 export interface ReplyImageTarget {
-    readonly reply_parameters: { readonly message_id: number };
+    readonly reply_parameters?: ReplyParameters;
+    readonly message_thread_id?: number;
     readonly reply_markup?: InlineKeyboardMarkup;
 }
 
