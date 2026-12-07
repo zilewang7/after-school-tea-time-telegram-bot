@@ -199,6 +199,20 @@ declare global {
             SKILLS_CHAT_IDS?: string
             /** Override repository skills directory (tests) */
             SKILLS_DIR?: string
+            /** '1' offers the per-chat long-term notepad tool (default off) */
+            NOTEPAD_ENABLE?: string
+            /** Comma-separated chat ids offered notepad; empty = TOOL_CHAT_IDS */
+            NOTEPAD_CHAT_IDS?: string
+            NOTEPAD_MAX_ENTRIES?: string
+            NOTEPAD_MAX_CHAT_CHARS?: string
+            NOTEPAD_MAX_GLOBAL_BYTES?: string
+            /** '1' enables schedule_task tool and /tasks scheduling (default off) */
+            SCHEDULER_ENABLE?: string
+            /** Comma-separated chat ids offered schedule_task; empty = TOOL_CHAT_IDS */
+            SCHEDULER_CHAT_IDS?: string
+            SCHEDULER_MAX_PER_CHAT?: string
+            SCHEDULER_MAX_PER_USER?: string
+            SCHEDULER_MAX_GLOBAL?: string
             /** '0' turns off the /share and /shareone commands */
             SHARE_COMMAND?: string
             /** '0' turns off the long-thinking link pages and the link mode */

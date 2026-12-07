@@ -1,8 +1,8 @@
 /**
  * Offline cases for explicit database bootstrap (src/db/bootstrap.ts):
  * - importing src/db/index.ts has no SQLite I/O side effect
- * - initDatabase() is an idempotent singleton that registers all 27 DTOs
- *   (including JailbreakSessionRecord) and creates their tables
+ * - initDatabase() is an idempotent singleton that registers all 29 DTOs
+ *   (including JailbreakSessionRecord, NotepadEntry, ScheduledTask) and creates their tables
  * - extracted message-store and bot-response-queries work through the barrel
  *
  * Run: npx tsx scripts/offline/db-bootstrap.mts
@@ -29,7 +29,7 @@ results.push(
 );
 
 results.push(
-    await runCase('initDatabase is idempotent and registers all 27 DTO models including jailbreak_sessions', async () => {
+    await runCase('initDatabase is idempotent and registers all 29 DTO models including jailbreak_sessions', async () => {
         mkdirSync(dirname(dbPath), { recursive: true });
         const dbIndex = await import('../../src/db/index.js');
         const { sequelize } = await import('../../src/db/config.js');
@@ -44,7 +44,7 @@ results.push(
         await third;
 
         expect(existsSync(dbPath), 'initDatabase() created the database file');
-        expect(sequelize.models.size === 27, `expected 27 registered models, got ${sequelize.models.size}`);
+        expect(sequelize.models.size === 29, `expected 29 registered models, got ${sequelize.models.size}`);
         expect(
             sequelize.models.get('JailbreakSessionRecord') !== undefined,
             'JailbreakSessionRecord DTO is registered before sync',

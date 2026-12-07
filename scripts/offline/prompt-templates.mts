@@ -2883,10 +2883,12 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             await runSchemaMigrations({ force: true });
             const after = await columnsOf('chat_settings');
             expect(
-                after.includes('promptTemplateIds') && after.includes('promptTemplatesAuto'),
-                `the migration adds both columns (got ${jsonOfText(after)})`
+                after.includes('promptTemplateIds') &&
+                    after.includes('promptTemplatesAuto') &&
+                    after.includes('notepadReadOnly'),
+                `the migration adds both prompt-template columns and notepadReadOnly (got ${jsonOfText(after)})`
             );
-            expect(after.length === before.length + 2, 'and nothing else');
+            expect(after.length === before.length + 3, 'and nothing else');
 
             const rows: unknown[] = await sequelize.query(
                 'SELECT promptTemplateIds, promptTemplatesAuto FROM chat_settings WHERE chatId = :chatId',
