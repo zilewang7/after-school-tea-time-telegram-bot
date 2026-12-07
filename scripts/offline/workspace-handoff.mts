@@ -274,19 +274,17 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                     readToolConfig({ ...base, ...overrides }),
                     null
                 );
-            const off = read({});
-            expect(!off.workspace && !off.handoff, 'the workspace is off by default');
-            const on = read({ WORKSPACE_ENABLE: '1' });
-            expect(on.workspace && on.handoff, 'the workspace on offers the note too');
-            const disabled = read({ WORKSPACE_ENABLE: '1', DISABLED_TOOLS: 'leave_handoff' });
+            const on = read({});
+            expect(on.workspace && on.handoff, 'workspace follows TOOL_CHAT_IDS and offers the note too');
+            const disabled = read({ DISABLED_TOOLS: 'leave_handoff' });
             expect(disabled.workspace && !disabled.handoff, 'its own switch does not close the workspace');
             const other = resolveToolAvailability(
                 'gemini-3.8-flash',
                 OTHER_CHAT,
-                readToolConfig({ ...base, WORKSPACE_ENABLE: '1' }),
+                readToolConfig(base),
                 null
             );
-            expect(!other.handoff, 'a chat outside the whitelist gets no note');
+            expect(!other.handoff, 'a chat outside TOOL_CHAT_IDS gets no note');
             expect(isTimeFreeToolName('leave_handoff'), 'the tool is time-free');
         },
     },

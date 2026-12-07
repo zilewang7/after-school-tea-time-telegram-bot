@@ -32,7 +32,6 @@ process.env.BOT_TOKEN = '123456789:AAFakeOfflineTokenForReplyPartLedger1';
 process.env.WEBAPP_PUBLIC_URL = 'https://miniapp.test';
 process.env.BOT_USER_NAME = 'k_on_test_bot';
 process.env.WEBAPP_BOT_SHORT_NAME = 'panel';
-process.env.WIDGET_ENABLE = '1';
 process.env.WIDGET_GROUP_FALLBACK = '1';
 process.env.SHARE_ENABLED = '1';
 delete process.env.THINKING_LINK;

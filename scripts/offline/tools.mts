@@ -1373,7 +1373,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const names = first.tools.definitions.map((definition) => definition.name);
             expect(
                 names.join(',') ===
-                    'resolve-library-id,generate_image_2,slow_tool,send_sms_to_owner,generate_image,find_image,fetch_image,send_image,send_file,load_skill,harness_issue,react_to_message',
+                    'resolve-library-id,generate_image_2,slow_tool,send_sms_to_owner,generate_image,find_image,fetch_image,send_image,send_file,load_skill,workspace,leave_handoff,harness_issue,react_to_message,notepad,schedule_task',
                 `order, and DISABLED_TOOLS applied per tool by original name (got ${names.join(',')})`
             );
             expect(
@@ -1504,7 +1504,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         },
     },
     {
-        name: 'static head profiles and the 16-tool declaration snapshot stay within their size caps',
+        name: 'static head profiles and the 18-tool declaration snapshot stay within their size caps',
         body: async () => {
             const { buildStaticSystemPrompt } = await import('../../src/ai/system-prompt/index.js');
             const chars = (text: string): number => Array.from(text).length;
@@ -1526,6 +1526,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 harnessIssues: true,
                 widget: true,
                 reaction: true,
+                notepad: true,
+                scheduler: true,
             };
             const allVision = buildStaticSystemPrompt('gemini-4-argon', allVisionOptions);
             const typicalGroup = buildStaticSystemPrompt('gemini-4-argon', {
@@ -1597,7 +1599,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 '  sms: true, imageTools: true, imageFetch: true, imageCrop: true, imageFrames: true,' +
                 '  imageReverseSearch: true, imageGenerate: true, stickerTools: true, fileTools: true,' +
                 '  workspace: true, workspacePreview: true, handoff: true, historyTools: true,' +
-                '  harnessIssues: true, widget: true, reaction: true' +
+                '  harnessIssues: true, widget: true, reaction: true, notepad: true, scheduler: true' +
                 '});' +
                 'const ctx = buildReplyToolContext({' +
                 '  chat: { id: -1001234567890, type: "supergroup", title: "测试群" },' +
@@ -1633,13 +1635,9 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                         LUOXU_PREVIEW_URL: 'http://127.0.0.1:9/luoxu',
                         IMAGE_SEARCH_URL: 'http://127.0.0.1:9/search',
                         IMAGE_REVERSE_SEARCH: '1',
-                        WIDGET_ENABLE: '1',
                         WIDGET_GROUP_FALLBACK: '1',
                         WIDGET_ALLOW_HTML: '1',
-                        WIDGET_CHAT_IDS: '-1001234567890',
                         WIDGET_RENDER_URL: 'http://127.0.0.1:9/render',
-                        WORKSPACE_ENABLE: '1',
-                        WORKSPACE_CHAT_IDS: '-1001234567890',
                         TGS_CONVERTER_URL: 'http://127.0.0.1:9/tgs',
                         OWNER_SMS_MCP_URL: 'http://127.0.0.1:9/sms',
                         GEMINI_API_KEY: 'offline-placeholder',
@@ -1659,18 +1657,18 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const names = asArray(snapshot.names).map(String);
 
             expect(
-                headChars > 0 && headChars <= 3_500,
-                `full all-tools vision static head <= 3500 chars (got ${headChars})`
+                headChars > 0 && headChars <= 3_700,
+                `full all-tools vision static head <= 3700 chars (got ${headChars})`
             );
             expect(
                 names.join(',') ===
-                    'send_sms_to_owner,generate_image,find_image,fetch_image,crop_image,extract_frames,send_image,send_sticker,send_file,send_widget,load_skill,workspace,leave_handoff,history,harness_issue,react_to_message',
-                `all 16 merged tools declared in fixed order (got ${names.join(',')})`
+                    'send_sms_to_owner,generate_image,find_image,fetch_image,crop_image,extract_frames,send_image,send_sticker,send_file,send_widget,load_skill,workspace,leave_handoff,history,harness_issue,react_to_message,notepad,schedule_task',
+                `all 18 merged tools declared in fixed order (got ${names.join(',')})`
             );
-            expect(skills === 5, `all 5 repository skills active (got ${skills})`);
+            expect(skills === 7, `all 7 repository skills active (got ${skills})`);
             expect(
-                netChars > 0 && netChars <= 14_276,
-                `16-tool net declaration length <= 14276 chars (got ${netChars})`
+                netChars > 0 && netChars <= 17_500,
+                `18-tool net declaration length <= 17500 chars (got ${netChars})`
             );
         },
     },

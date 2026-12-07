@@ -47,16 +47,14 @@ export interface ScheduledTaskExecutorDependencies {
     readonly isChatSchedulerEnabled?: (chatId: number, config: ToolConfig) => boolean;
 }
 
-/** Whether scheduler delivery is currently enabled for a chat (env + per-chat override) */
+/** Whether scheduler delivery is currently enabled for a chat (TOOL_CHAT_IDS + per-chat override) */
 export const isSchedulerEnabledForChat = (
     chatId: number,
     config: ToolConfig = getToolConfig()
 ): boolean => {
-    if (!config.schedulerEnabled) return false;
     if (config.disabledTools.has(SCHEDULE_TASK_TOOL_NAME)) return false;
     const overrides = getChatSettings(chatId)?.toolOverrides ?? null;
-    const chats = config.schedulerChatIds.size > 0 ? config.schedulerChatIds : config.toolChatIds;
-    return toolOverrideOf(overrides, 'scheduler') ?? chats.has(chatId);
+    return toolOverrideOf(overrides, 'scheduler') ?? config.toolChatIds.has(chatId);
 };
 
 const escapeLinkLabel = (label: string): string =>

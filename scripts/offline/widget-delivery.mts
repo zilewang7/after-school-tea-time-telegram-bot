@@ -35,7 +35,6 @@ import type { StoredWidget } from '../../src/db/botResponseDTO.js';
 // The group link fallback needs both switches on; the renderer and Bot API
 // roots are pointed at the local stub below.
 process.env.WIDGET_GROUP_FALLBACK = '1';
-process.env.WIDGET_ENABLE = '1';
 process.env.SHARE_ENABLED = '1';
 process.env.BOT_USER_ID = '7777';
 // The widget client is built with it; the stub below answers whatever the token
@@ -914,10 +913,8 @@ results.push(
 results.push(
     await runCase('a group gets send_widget only with both fallback switches on', async () => {
         const enabled = readToolConfig({
-            WIDGET_ENABLE: '1',
             WIDGET_GROUP_FALLBACK: '1',
             SHARE_ENABLED: '1',
-            WIDGET_CHAT_IDS: String(GROUP_CHAT_ID),
             TOOL_CHAT_IDS: String(GROUP_CHAT_ID),
             OWNER_USER_ID: String(OWNER_USER_ID),
         });
@@ -925,10 +922,8 @@ results.push(
         expect(group.widget && group.skills, 'the whitelisted group gets send_widget and skills');
 
         const noFallback = readToolConfig({
-            WIDGET_ENABLE: '1',
             WIDGET_GROUP_FALLBACK: '0',
             SHARE_ENABLED: '1',
-            WIDGET_CHAT_IDS: String(GROUP_CHAT_ID),
             TOOL_CHAT_IDS: String(GROUP_CHAT_ID),
             OWNER_USER_ID: String(OWNER_USER_ID),
         });
@@ -938,10 +933,8 @@ results.push(
         );
 
         const noShare = readToolConfig({
-            WIDGET_ENABLE: '1',
             WIDGET_GROUP_FALLBACK: '1',
             SHARE_ENABLED: '0',
-            WIDGET_CHAT_IDS: String(GROUP_CHAT_ID),
             TOOL_CHAT_IDS: String(GROUP_CHAT_ID),
             OWNER_USER_ID: String(OWNER_USER_ID),
         });
@@ -951,10 +944,8 @@ results.push(
         );
 
         const privateChat = readToolConfig({
-            WIDGET_ENABLE: '1',
             WIDGET_GROUP_FALLBACK: '0',
             SHARE_ENABLED: '1',
-            WIDGET_CHAT_IDS: String(PRIVATE_CHAT_ID),
             TOOL_CHAT_IDS: String(PRIVATE_CHAT_ID),
             OWNER_USER_ID: String(PRIVATE_CHAT_ID),
         });

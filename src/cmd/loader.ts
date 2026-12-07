@@ -2,7 +2,6 @@ import type { Bot } from "grammy";
 import type { BotCommand } from "grammy/types";
 import { isTestInstance, getAllowedChatIds } from "../config/instance.js";
 import { shareCommandEnabled } from "../config/share-command.js";
-import { getToolConfig } from "../config/tool-config.js";
 import {
     registerStartCommand,
     registerHelpCommand,
@@ -26,6 +25,7 @@ const COMMANDS: BotCommand[] = [
     { command: "vid", description: "生成视频（Grok 分镜 + 出片）" },
     { command: "panel", description: "打开控制面板（看会话树、改模板与工具）" },
     { command: "web", description: "获取网页版面板登录码（私聊）" },
+    { command: "tasks", description: "查看或取消本聊天的待执行定时任务" },
 ];
 
 /** Offered only while the share command is enabled */
@@ -34,16 +34,10 @@ const SHARE_COMMANDS: BotCommand[] = [
     { command: "shareone", description: "分享单条回复：回复 bot 的消息，生成公开分享链接" },
 ];
 
-/** Offered only while SCHEDULER_ENABLE=1 */
-const SCHEDULE_COMMANDS: BotCommand[] = [
-    { command: "tasks", description: "查看或取消本聊天的待执行定时任务" },
-];
-
 /** The command menu; the test instance registers this same list per chat */
 const commandMenuOf = (): BotCommand[] => [
     ...COMMANDS,
     ...(shareCommandEnabled() ? SHARE_COMMANDS : []),
-    ...(getToolConfig().schedulerEnabled ? SCHEDULE_COMMANDS : []),
 ];
 
 export const cmdLoad = async (bot: Bot) => {
@@ -74,6 +68,5 @@ export const cmdLoad = async (bot: Bot) => {
     registerWidgetCommands(bot);
     // Owner-only, hidden from the command menu: refresh prices and capabilities on demand
     registerPricingCommand(bot);
-    // Always registered so `/tasks` answers a clear disabled hint when SCHEDULER_ENABLE=0
     registerScheduleCommand(bot);
 };

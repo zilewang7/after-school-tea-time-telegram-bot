@@ -127,9 +127,6 @@ export const getH3PromptFile = (fallback: string): string => process.env.H3_PROM
 
 export const getGrokPromptModel = (fallback: string): string => process.env.GROK_PROMPT_MODEL ?? fallback;
 
-/** Mid-turn interjection / steering feature flag (default off: requires explicit '1'). */
-export const isInterjectionEnabled = (): boolean => process.env.INTERJECTION_ENABLE === '1';
-
 /** Bounded wait (ms) for pending media/preview/OCR on newly interjected messages. */
 export const getInterjectionMediaWaitMs = (): number =>
     parsePositiveIntStrict(process.env.INTERJECTION_MEDIA_WAIT_MS, TUNING_DEFAULTS.interjectionMediaWaitMs);

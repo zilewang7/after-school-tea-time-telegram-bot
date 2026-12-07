@@ -32,8 +32,6 @@ process.env.BOT_USER_ID = '7777';
 process.env.DEFAULT_MODEL = MODEL;
 process.env.SYSTEM_PROMPT = '你是测试用 bot。';
 delete process.env.SYSTEM_PROMPT_FILE;
-process.env.NOTEPAD_ENABLE = '1';
-process.env.NOTEPAD_CHAT_IDS = [CHAT_A, CHAT_B, CHAT_QUOTA, CHAT_PANEL].join(',');
 process.env.TOOL_CHAT_IDS = [CHAT_A, CHAT_B, CHAT_QUOTA, CHAT_PANEL].join(',');
 process.env.ALLOWED_CHAT_IDS = [OWNER_ID, ALICE.id, BOB.id, CHAT_A, CHAT_B, CHAT_QUOTA, CHAT_PANEL].join(',');
 

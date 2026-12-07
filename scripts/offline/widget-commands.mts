@@ -22,11 +22,10 @@ const rendererStub = await startStubServer();
 // Set env before importing src modules: getToolConfig and defaultWidgetRenderClient cache on first call.
 process.env.WIDGET_API_ROOT = cloudStub.url;
 process.env.WIDGET_RENDER_URL = rendererStub.url;
-process.env.WIDGET_ENABLE = '0';
 process.env.WIDGET_ALLOW_HTML = '1';
 process.env.WIDGET_GROUP_FALLBACK = '1';
 process.env.SHARE_ENABLED = '1';
-process.env.WIDGET_CHAT_IDS = '-100111,42,-100222';
+process.env.TOOL_CHAT_IDS = '-100111,42,-100222';
 process.env.OWNER_USER_ID = '90001';
 delete process.env.BOT_PROXY;
 delete process.env.BOT_TOKEN;
@@ -179,8 +178,8 @@ results.push(
             async () => {
                 await sendCommand(bot, OWNER_ID, '/widget_status');
                 const text = lastSentText(telegram);
-                expect(text.includes('WIDGET_ENABLE=0'), 'reports WIDGET_ENABLE');
                 expect(text.includes(`WIDGET_API_ROOT=${cloudStub.url}`), 'reports WIDGET_API_ROOT');
+                expect(text.includes('TOOL_CHAT_IDS=-100111,42,-100222'), 'reports TOOL_CHAT_IDS');
                 expect(text.includes('cloud methods: available (Bad Request: chat not found)'), 'cloud 400 chat not found counts as available');
                 expect(text.includes('local root: unset'), 'unset local root reported');
                 expect(text.includes('local methods: n/a'), 'unset local methods reported as n/a');
@@ -262,7 +261,7 @@ results.push(
                 if (
                     call.method === 'sendMessage' &&
                     typeof call.payload.text === 'string' &&
-                    call.payload.text.startsWith('WIDGET_ENABLE=') &&
+                    call.payload.text.startsWith('WIDGET_API_ROOT=') &&
                     !failedFirstReply
                 ) {
                     failedFirstReply = true;

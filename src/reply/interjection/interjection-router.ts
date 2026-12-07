@@ -10,7 +10,6 @@
  *    most recently opened accepting channel in that DM.
  */
 import type { Context } from 'grammy';
-import { isInterjectionEnabled } from '../../config/tuning.js';
 import { findActiveSessionByBotMessageId } from '../../services/bot-message-service.js';
 import { isGroupChat } from '../../util.js';
 import { resolveContextRoot } from '../context-root.js';
@@ -38,7 +37,6 @@ export const findTargetInterjectionChannel = async (
     ctx: Context,
     anchorMessageId: number
 ): Promise<InterjectionChannel | null> => {
-    if (!isInterjectionEnabled()) return null;
     const chatId = ctx.chat?.id;
     if (chatId === undefined) return null;
 

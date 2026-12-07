@@ -25,10 +25,6 @@
  * - HISTORY_TOOLS=0: no history tool (luoxu's archive)
  * - HISTORY_CHAT_IDS: chats whose history luoxu archives, comma-separated
  * - HARNESS_ISSUES=0: no harness_issue tool
- * - WIDGET_ENABLE=1: offer send_widget (Phase 0 default off; the readiness
- *   probe and the switch make it safe to turn on when Telegram opens widgets
- *   for group chats and the self-hosted Bot API is 10.4)
- * - WIDGET_CHAT_IDS: chats offered the widget tools (empty = TOOL_CHAT_IDS)
  * - WIDGET_ALLOW_HTML=1: additionally allow the model to write full widget
  *   HTML; default only the A2UI subset is accepted
  * - WIDGET_API_ROOT: Bot API root used for widget calls (cloud, or local after
@@ -37,19 +33,10 @@
  * - WIDGET_MAX_HTML_BYTES / WIDGET_MAX_GZIP_BYTES: server limits, kept as
  *   configuration so a future Telegram change only touches .env
  * - WIDGET_PROBE_CHAT_ID: chat the owner /widget_probe sends a throwaway widget to
- * - WORKSPACE_ENABLE=1: offer the workspace draft tools (default off, the
- *   WIDGET_ENABLE pattern: enable it for the chats in WORKSPACE_CHAT_IDS first)
- * - WORKSPACE_CHAT_IDS: chats offered the workspace tools (empty = TOOL_CHAT_IDS)
  * - WORKSPACE_MAX_FILE_BYTES / WORKSPACE_MAX_CONVERSATION_BYTES /
  *   WORKSPACE_MAX_FILES / WORKSPACE_MAX_GLOBAL_BYTES: workspace quotas
- * - SKILLS_ENABLE=0: disables load_skill and the skill catalog tail (default on)
- * - SKILLS_CHAT_IDS: chats allowed skills; empty = all chats allowed by default
  * - SKILLS_DIR: override repository skills directory (tests)
- * - NOTEPAD_ENABLE=1: offer the per-chat long-term notepad tool (default off)
- * - NOTEPAD_CHAT_IDS: chats offered notepad (empty = TOOL_CHAT_IDS)
  * - NOTEPAD_MAX_ENTRIES / NOTEPAD_MAX_CHAT_CHARS / NOTEPAD_MAX_GLOBAL_BYTES: notepad quotas
- * - SCHEDULER_ENABLE=1: offer schedule_task and enable /tasks scheduling (default off)
- * - SCHEDULER_CHAT_IDS: chats offered schedule_task (empty = TOOL_CHAT_IDS)
  * - SCHEDULER_MAX_PER_CHAT / SCHEDULER_MAX_PER_USER / SCHEDULER_MAX_GLOBAL: active task quotas
  */
 import {
@@ -100,10 +87,6 @@ export interface ToolConfig {
     readonly historyBaseUrl: string;
     readonly ownerSmsAllowTest: boolean;
     readonly owner: OwnerIdentity;
-    /** WIDGET_ENABLE is 1: send_widget may be offered */
-    readonly widgetEnabled: boolean;
-    /** Chats offered the widget tools; empty = toolChatIds */
-    readonly widgetChatIds: ReadonlySet<number>;
     /** WIDGET_ALLOW_HTML is 1: the model may write full widget HTML */
     readonly widgetAllowHtml: boolean;
     /** Bot API root for widget calls (cloud API, or local once it is 10.4) */
@@ -125,10 +108,6 @@ export interface ToolConfig {
     readonly widgetGroupFallback: boolean;
     /** SHARE_ENABLED is not 0: the public share pages and the share API are on */
     readonly shareEnabled: boolean;
-    /** WORKSPACE_ENABLE is 1: the model workspace (draft files) tools may be offered */
-    readonly workspaceEnabled: boolean;
-    /** Chats offered the workspace tools; empty = toolChatIds */
-    readonly workspaceChatIds: ReadonlySet<number>;
     /** One workspace file may not exceed this many bytes */
     readonly workspaceMaxFileBytes: number;
     /** One conversation's workspace may not exceed this many bytes */
@@ -137,26 +116,14 @@ export interface ToolConfig {
     readonly workspaceMaxFiles: number;
     /** All workspaces together may not exceed this many bytes */
     readonly workspaceMaxGlobalBytes: number;
-    /** SKILLS_ENABLE is not 0: load_skill and the skill catalog tail may be offered */
-    readonly skillsEnabled: boolean;
-    /** Chats allowed skills; null = SKILLS_CHAT_IDS empty (all chats allowed by default) */
-    readonly skillsChatIds: ReadonlySet<number> | null;
     /** Override skills directory; empty = <cwd>/skills */
     readonly skillsDir: string;
-    /** NOTEPAD_ENABLE is 1: the per-chat long-term notepad tool may be offered */
-    readonly notepadEnabled: boolean;
-    /** Chats offered notepad; empty = toolChatIds */
-    readonly notepadChatIds: ReadonlySet<number>;
     /** Maximum entries per chat */
     readonly notepadMaxEntries: number;
     /** Maximum total content code points per chat */
     readonly notepadMaxChatChars: number;
     /** Maximum total content UTF-8 bytes across all chats */
     readonly notepadMaxGlobalBytes: number;
-    /** SCHEDULER_ENABLE is 1: schedule_task tool and scheduler delivery are enabled */
-    readonly schedulerEnabled: boolean;
-    /** Chats offered schedule_task; empty = toolChatIds */
-    readonly schedulerChatIds: ReadonlySet<number>;
     /** Max active (pending/running) scheduled tasks per chat */
     readonly schedulerMaxPerChat: number;
     /** Max active (pending/running) scheduled tasks per creator in one chat */
@@ -235,7 +202,6 @@ export const readToolConfig = (env: EnvSource = process.env): ToolConfig => {
     if (legacyDisabled.length > 0) {
         console.warn(`[config] legacy DISABLED_TOOLS name ignored: ${legacyDisabled.join(', ')}`);
     }
-    const skillsChatList = parseChatIdList(env.SKILLS_CHAT_IDS);
     return {
     toolChatIds: new Set(parseChatIdList(env.TOOL_CHAT_IDS)),
     disabledTools,
@@ -255,8 +221,6 @@ export const readToolConfig = (env: EnvSource = process.env): ToolConfig => {
     harnessIssues: env.HARNESS_ISSUES !== '0',
     historyChatIds: new Set(parseChatIdList(env.HISTORY_CHAT_IDS)),
     historyBaseUrl: optionalValue(env.LUOXU_PREVIEW_URL) ?? '',
-    widgetEnabled: env.WIDGET_ENABLE === '1',
-    widgetChatIds: new Set(parseChatIdList(env.WIDGET_CHAT_IDS)),
     widgetAllowHtml: env.WIDGET_ALLOW_HTML === '1',
     widgetApiRoot: optionalValue(env.WIDGET_API_ROOT) ?? 'https://api.telegram.org',
     widgetReadyCheck: env.WIDGET_READY_CHECK !== '0',
@@ -270,8 +234,6 @@ export const readToolConfig = (env: EnvSource = process.env): ToolConfig => {
             : env.WIDGET_RENDER_URL.trim(),
     widgetGroupFallback: env.WIDGET_GROUP_FALLBACK === '1',
     shareEnabled: env.SHARE_ENABLED !== '0',
-    workspaceEnabled: env.WORKSPACE_ENABLE === '1',
-    workspaceChatIds: new Set(parseChatIdList(env.WORKSPACE_CHAT_IDS)),
     workspaceMaxFileBytes: parsePositiveInt(env.WORKSPACE_MAX_FILE_BYTES, 1024 * 1024),
     workspaceMaxConversationBytes: parsePositiveInt(
         env.WORKSPACE_MAX_CONVERSATION_BYTES,
@@ -282,19 +244,13 @@ export const readToolConfig = (env: EnvSource = process.env): ToolConfig => {
         env.WORKSPACE_MAX_GLOBAL_BYTES,
         1024 * 1024 * 1024
     ),
-    skillsEnabled: env.SKILLS_ENABLE !== '0',
-    skillsChatIds: skillsChatList.length > 0 ? new Set(skillsChatList) : null,
     skillsDir: optionalValue(env.SKILLS_DIR) ?? '',
-    notepadEnabled: env.NOTEPAD_ENABLE === '1',
-    notepadChatIds: new Set(parseChatIdList(env.NOTEPAD_CHAT_IDS)),
     notepadMaxEntries: parsePositiveInt(env.NOTEPAD_MAX_ENTRIES, NOTEPAD_DEFAULT_MAX_ENTRIES),
     notepadMaxChatChars: parsePositiveInt(env.NOTEPAD_MAX_CHAT_CHARS, NOTEPAD_DEFAULT_MAX_CHAT_CHARS),
     notepadMaxGlobalBytes: parsePositiveInt(
         env.NOTEPAD_MAX_GLOBAL_BYTES,
         NOTEPAD_DEFAULT_MAX_GLOBAL_BYTES
     ),
-    schedulerEnabled: env.SCHEDULER_ENABLE === '1',
-    schedulerChatIds: new Set(parseChatIdList(env.SCHEDULER_CHAT_IDS)),
     schedulerMaxPerChat: parsePositiveInt(env.SCHEDULER_MAX_PER_CHAT, 20),
     schedulerMaxPerUser: parsePositiveInt(env.SCHEDULER_MAX_PER_USER, 5),
     schedulerMaxGlobal: parsePositiveInt(env.SCHEDULER_MAX_GLOBAL, 200),

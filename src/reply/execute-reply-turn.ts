@@ -10,7 +10,6 @@ import { match } from 'ts-pattern';
 import { countCodePoints } from '../shared/code-points.js';
 import { userFacingError } from '../shared/errors.js';
 import { isErr, to } from '../shared/result.js';
-import { isInterjectionEnabled } from '../config/tuning.js';
 import { getMessage, type BotResponse } from '../db/index.js';
 import { getContextNumbering } from '../state.js';
 import {
@@ -324,7 +323,6 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
     // Strictly gate InterjectionChannel: only chat turns with active client tools
     // can ever pause between tool rounds; tool-less turns never open a channel.
     const canAcceptInterjections =
-        isInterjectionEnabled() &&
         chatContext.commandType === 'chat' &&
         tools.definitions.length > 0 &&
         capabilities.supportsClientTools === true;

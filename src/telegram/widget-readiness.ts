@@ -8,9 +8,10 @@
  * /widget_probe sends a throwaway widget into one chat to test the server-side
  * chat-type gate that no read-only call can see.
  *
- * Nothing here enables anything: it only reports. `WIDGET_ENABLE` stays the
- * single switch; groups get the Mini App link fallback instead of the native
- * widget, which is why the share and renderer switches are reported too.
+ * Nothing here enables anything: it only reports. Widget availability is
+ * controlled by `TOOL_CHAT_IDS` and per-chat panel overrides; groups get the
+ * Mini App link fallback instead of the native widget, which is why the share
+ * and renderer switches are reported too.
  */
 import { GrammyError } from 'grammy';
 import { getLocalApiRootTrimmed } from '../config/runtime.js';
@@ -36,7 +37,6 @@ export const readWidgetRendererReadiness = async (): Promise<WidgetRendererReadi
 };
 
 export interface WidgetReadiness {
-    readonly enabled: boolean;
     readonly apiRoot: string;
     readonly cloud: { readonly available: boolean; readonly detail: string };
     readonly local: { readonly available: boolean; readonly detail: string } | null;
@@ -59,7 +59,6 @@ export const readWidgetReadiness = async (): Promise<WidgetReadiness> => {
             ? null
             : await probeWidgetApiRoot(local);
     return {
-        enabled: config.widgetEnabled,
         apiRoot: config.widgetApiRoot,
         cloud,
         local: localProbe,
@@ -69,11 +68,10 @@ export const readWidgetReadiness = async (): Promise<WidgetReadiness> => {
     };
 };
 
-/** The group chats the widget tools may be offered to, per the env whitelist */
+/** The group chats the widget tools may be offered to, per TOOL_CHAT_IDS */
 const groupWidgetChats = (): number[] => {
     const config = getToolConfig();
-    const chats = config.widgetChatIds.size > 0 ? config.widgetChatIds : config.toolChatIds;
-    return [...chats].filter((chatId) => chatId < 0).sort((left, right) => left - right);
+    return [...config.toolChatIds].filter((chatId) => chatId < 0).sort((left, right) => left - right);
 };
 
 const rendererStatusOf = (renderer: WidgetRendererReadiness): string => {
@@ -107,7 +105,7 @@ export const logWidgetReadiness = async (): Promise<void> => {
         console.log(
             `[widget] ready cloud=${readiness.cloud.available ? 'yes' : 'no'} ` +
                 `local=${readiness.local === null ? 'n/a' : readiness.local.available ? 'yes' : 'no'} ` +
-                `groups=${readiness.groupChats} enabled=${readiness.enabled ? 'yes' : 'no'} ` +
+                `groups=${readiness.groupChats} ` +
                 `renderer=${rendererStatusOf(readiness.renderer)} root=${readiness.apiRoot}`
         );
         if (!readiness.renderer.ok) {
@@ -132,7 +130,6 @@ export const formatWidgetStatus = async (): Promise<string> => {
     const readiness = await readWidgetReadiness();
     const renderer = readiness.renderer;
     const lines = [
-        `WIDGET_ENABLE=${config.widgetEnabled ? '1' : '0'}`,
         `WIDGET_API_ROOT=${config.widgetApiRoot}`,
         `cloud methods: ${readiness.cloud.available ? 'available' : 'NOT available'} (${readiness.cloud.detail})`,
         `local root: ${local ?? 'unset'}`,
@@ -146,7 +143,7 @@ export const formatWidgetStatus = async (): Promise<string> => {
         `group chat send: unknown (use /widget_probe <chat_id>)`,
         `WIDGET_ALLOW_HTML=${config.widgetAllowHtml ? '1' : '0'}`,
         `limits: html<=${config.widgetMaxHtmlBytes} zlib<=${config.widgetMaxGzipBytes}`,
-        `WIDGET_CHAT_IDS=${[...config.widgetChatIds].join(',') || '(follow TOOL_CHAT_IDS)'}`,
+        `TOOL_CHAT_IDS=${[...config.toolChatIds].join(',') || '(none)'}`,
         `group widget chats: ${groupWidgetChats().join(',') || '(none)'}`,
         `renderer=${rendererStatusOf(renderer)} (${renderer.detail})`,
         `groupFallback=${config.widgetGroupFallback ? 'on' : 'off'}`,

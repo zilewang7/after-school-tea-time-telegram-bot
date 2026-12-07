@@ -19,9 +19,6 @@ import { createFakeTelegram } from './fake-telegram.mts';
 import type { StreamChunk } from '../../src/ai/types.js';
 import type { ToolLoopCheckpoint } from '../../src/ai/tools/tool-loop-checkpoint.js';
 
-// Read at import by the tool config: the workspace tools are off by default
-process.env.WORKSPACE_ENABLE = '1';
-
 await setupOfflineDb();
 const state = await import('../../src/state.js');
 const { ButtonState } = await import('../../src/db/index.js');

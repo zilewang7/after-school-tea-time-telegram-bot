@@ -18,8 +18,6 @@ import type { ToolCall, TurnTools } from '../../src/ai/tools/tool-types.js';
 const CHAT_ID = 5151;
 
 // Before any project import: the tool config snapshots the env on first read
-process.env.WORKSPACE_ENABLE = '1';
-process.env.WIDGET_ENABLE = '1';
 process.env.TOOL_CHAT_IDS = String(CHAT_ID);
 process.env.OWNER_USER_ID = '4242';
 process.env.BOT_USER_ID = '7777';

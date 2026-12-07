@@ -81,9 +81,6 @@ process.env.IMAGE_TOOLS = '0';
 process.env.STICKER_TOOLS = '0';
 process.env.FILE_TOOLS = '0';
 process.env.HARNESS_ISSUES = '0';
-process.env.SKILLS_ENABLE = '0';
-process.env.WIDGET_ENABLE = '0';
-process.env.WORKSPACE_ENABLE = '0';
 
 const db: OfflineDb = await setupOfflineDb();
 const seedMessage = (options?: SeedMessageOptions): Promise<number> => seedMessageWithDb(db, options);
@@ -249,7 +246,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         },
     },
     {
-        name: 'routing respects INTERJECTION_ENABLE, direct bot/continuation reply, group tree isolation, and DM follow-up',
+        name: 'routing handles direct bot/continuation reply, group tree isolation, and DM follow-up by default',
         body: async () => {
             clearInterjectionStoreForTests();
             clearContextRootCache();
@@ -278,39 +275,21 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             });
 
             try {
-                // Disabled by default when INTERJECTION_ENABLE !== '1'
-                process.env.INTERJECTION_ENABLE = '0';
-                const replyWhileDisabled = await seedMessage({
-                    text: '未开启时回复',
+                // Rule 1a: direct reply to live bot firstMessageId
+                const directReplyMsg = await seedMessage({
+                    text: '直接回复流式消息',
                     replyToId: sessionA.firstMessageId,
                 });
-                const disabledTarget = await findTargetInterjectionChannel(
-                    makeUserMessageCtx(telegram, {
-                        chatId: OFFLINE_CHAT_ID,
-                        messageId: replyWhileDisabled,
-                        userId: 101,
-                        text: '未开启时回复',
-                        replyToMessageId: sessionA.firstMessageId,
-                        replyToBot: true,
-                    }),
-                    replyWhileDisabled
-                );
-                expect(disabledTarget === null, 'flag off disables routing');
-
-                // Enable feature flag
-                process.env.INTERJECTION_ENABLE = '1';
-
-                // Rule 1a: direct reply to live bot firstMessageId
                 const hitDirect = await findTargetInterjectionChannel(
                     makeUserMessageCtx(telegram, {
                         chatId: OFFLINE_CHAT_ID,
-                        messageId: replyWhileDisabled,
+                        messageId: directReplyMsg,
                         userId: 101,
                         text: '直接回复流式消息',
                         replyToMessageId: sessionA.firstMessageId,
                         replyToBot: true,
                     }),
-                    replyWhileDisabled
+                    directReplyMsg
                 );
                 expect(hitDirect === channelA, 'direct reply to live bot message hits channelA');
 
@@ -409,7 +388,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         body: async () => {
             clearInterjectionStoreForTests();
             clearContextRootCache();
-            process.env.INTERJECTION_ENABLE = '1';
             const telegram = createFakeTelegram();
 
             const rootId = await seedMessage({ text: '主问题' });
@@ -529,7 +507,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         body: async () => {
             clearInterjectionStoreForTests();
             clearContextRootCache();
-            process.env.INTERJECTION_ENABLE = '1';
             const telegram = createFakeTelegram();
 
             const rootId = await seedMessage({ text: '竞态根消息' });
@@ -712,7 +689,6 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         body: async () => {
             clearInterjectionStoreForTests();
             clearContextRootCache();
-            process.env.INTERJECTION_ENABLE = '1';
             process.env.INTERJECTION_MEDIA_WAIT_MS = '150';
             process.env.INTERJECTION_MAX_PER_SESSION = '2';
             const telegram = createFakeTelegram();
@@ -844,13 +820,12 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         body: async () => {
             clearInterjectionStoreForTests();
             clearContextRootCache();
-            process.env.INTERJECTION_ENABLE = '1';
             const telegram = createFakeTelegram();
 
-            // 1. Tool-less session: turn off remaining default tool (`reaction`) -> tools.definitions.length === 0 -> NO channel opens
+            // 1. Tool-less session: turn off default tools (`reaction` + `skills`) -> tools.definitions.length === 0 -> NO channel opens
             await updateChatSettings({
                 chatId: OFFLINE_CHAT_ID,
-                patch: { toolOverrides: { reaction: false } },
+                patch: { toolOverrides: { reaction: false, skills: false } },
                 actor: { userId: 9001, isOwner: true },
             });
             let sawAcceptingDuringToolless = false;

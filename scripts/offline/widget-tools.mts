@@ -196,8 +196,6 @@ results.push(
 results.push(
     await runCase('the panel switch turns widget on and off, load_skill disable turns widget off, and groups stay gated', async () => {
         const config = readToolConfig({
-            WIDGET_ENABLE: '1',
-            WIDGET_CHAT_IDS: '603421700',
             TOOL_CHAT_IDS: '603421700',
             OWNER_USER_ID: '603421700',
         });
@@ -215,8 +213,6 @@ results.push(
         expect(!disabled.widget, 'the panel switch can turn widget off');
 
         const loadSkillOffConfig = readToolConfig({
-            WIDGET_ENABLE: '1',
-            WIDGET_CHAT_IDS: '603421700',
             TOOL_CHAT_IDS: '603421700',
             OWNER_USER_ID: '603421700',
             DISABLED_TOOLS: 'load_skill',

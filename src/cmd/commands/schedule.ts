@@ -10,7 +10,6 @@
 import { InlineKeyboard, type Bot, type Context } from 'grammy';
 import { match } from 'ts-pattern';
 import { isOwnerUser } from '../../config/owner.js';
-import { getToolConfig } from '../../config/tool-config.js';
 import { sendBotNotice } from '../../services/bot-notice-service.js';
 import {
     formatRelativeDelay,
@@ -149,10 +148,6 @@ export const registerScheduleCommand = (bot: Bot): void => {
     bot.command('tasks', async (ctx) => {
         if (!ctx.chat) return;
         const replyOptions = replyOptionsOf(ctx);
-        if (!getToolConfig().schedulerEnabled) {
-            await sendBotNotice(ctx, '定时任务功能当前未开启（SCHEDULER_ENABLE 未启用）。', replyOptions);
-            return;
-        }
 
         const rawArgs = (typeof ctx.match === 'string' ? ctx.match : '').trim();
         if (rawArgs === '' || rawArgs === 'list') {

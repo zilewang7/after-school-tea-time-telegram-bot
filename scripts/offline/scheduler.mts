@@ -17,7 +17,6 @@
 import { GrammyError, type Api } from 'grammy';
 import { expect, reportResults, runCase, setupOfflineDb, type CaseResult } from './harness.mts';
 
-process.env.SCHEDULER_ENABLE = '1';
 process.env.TOOL_CHAT_IDS = '-100100,-100200';
 process.env.EDIT_COORDINATOR_TIME_SCALE = '0.01';
 
@@ -194,7 +193,7 @@ await run('32-bit timer clamp protects long-horizon tasks (60 days)', () => {
 await run('partial unique dedupe index deduplicates active rows and allows reuse after cancel', async () => {
     await clearAllScheduledTasks();
     const baseNow = new Date('2026-12-07T10:00:00Z');
-    const cfg = readToolConfig({ SCHEDULER_ENABLE: '1', TOOL_CHAT_IDS: '-100100' });
+    const cfg = readToolConfig({ TOOL_CHAT_IDS: '-100100' });
 
     const first = await createScheduledTask({
         chatId: -100100,
@@ -247,17 +246,22 @@ await run('tool registration, quotas, cross-chat isolation, Prompt Cache stabili
     expect(TIME_FREE_TOOL_NAMES.has(SCHEDULE_TASK_TOOL_NAME), 'in TIME_FREE_TOOL_NAMES');
 
     const cfg = readToolConfig({
-        SCHEDULER_ENABLE: '1',
         TOOL_CHAT_IDS: '-100100',
         SCHEDULER_MAX_PER_CHAT: '4',
         SCHEDULER_MAX_PER_USER: '4',
         SCHEDULER_MAX_GLOBAL: '10',
     });
 
-    // spawnDepth > 0 unconditionally disables scheduler (Phase 3 anti-recursion)
+    // Follows TOOL_CHAT_IDS by default, toggleable per chat in panel; spawnDepth > 0 always disables
     const normalAvail = resolveToolAvailability('gpt-5.4', -100100, cfg, null, undefined, { spawnDepth: 0 });
+    const unlistedAvail = resolveToolAvailability('gpt-5.4', -100999, cfg, null, undefined, { spawnDepth: 0 });
+    const panelOnAvail = resolveToolAvailability('gpt-5.4', -100999, cfg, { scheduler: true }, undefined, { spawnDepth: 0 });
+    const panelOffAvail = resolveToolAvailability('gpt-5.4', -100100, cfg, { scheduler: false }, undefined, { spawnDepth: 0 });
     const spawnedAvail = resolveToolAvailability('gpt-5.4', -100100, cfg, null, undefined, { spawnDepth: 1 });
-    expect(normalAvail.scheduler === true, 'normal turn offers scheduler');
+    expect(normalAvail.scheduler === true, 'normal turn in TOOL_CHAT_IDS offers scheduler');
+    expect(unlistedAvail.scheduler === false, 'unlisted chat defaults scheduler off');
+    expect(panelOnAvail.scheduler === true, 'panel override turns scheduler on for unlisted chat');
+    expect(panelOffAvail.scheduler === false, 'panel override turns scheduler off for listed chat');
     expect(spawnedAvail.scheduler === false, 'spawnDepth=1 disables scheduler');
 
     const contextIndex = new Map([
@@ -362,7 +366,7 @@ await run('due static delivery: mentions refresh, allow_sending_without_reply, t
     });
 
     let currentNow = Date.parse('2026-12-07T12:00:00Z');
-    const cfg = readToolConfig({ SCHEDULER_ENABLE: '1', TOOL_CHAT_IDS: '-100100' });
+    const cfg = readToolConfig({ TOOL_CHAT_IDS: '-100100' });
     const created = await createScheduledTask({
         chatId: -100100,
         creatorUserId: 1001,
@@ -457,7 +461,7 @@ await run('due static delivery: mentions refresh, allow_sending_without_reply, t
 await run('crash recovery idempotency (sentMessageId prevents double-send) & misfire policies', async () => {
     await clearAllScheduledTasks();
     const baseMs = Date.parse('2026-12-07T14:00:00Z');
-    const cfg = readToolConfig({ SCHEDULER_ENABLE: '1', TOOL_CHAT_IDS: '-100100' });
+    const cfg = readToolConfig({ TOOL_CHAT_IDS: '-100100' });
 
     // 1. Crashed `running` row WITH sentMessageId -> must complete without resending
     const alreadySent = await createScheduledTask({
@@ -541,7 +545,7 @@ await run('crash recovery idempotency (sentMessageId prevents double-send) & mis
 await run('403 permanent error disables chat recurring tasks, transient retries with backoff, pause/allowlist gates', async () => {
     await clearAllScheduledTasks();
     let nowMs = Date.parse('2026-12-07T16:00:00Z');
-    const cfg = readToolConfig({ SCHEDULER_ENABLE: '1', TOOL_CHAT_IDS: '-100100,-100200,-100300' });
+    const cfg = readToolConfig({ TOOL_CHAT_IDS: '-100100,-100200,-100300' });
 
     // Chat -100100: permanent 403 kicked -> fails current task and cancels another pending recurring task in same chat
     const kickedTask = await createScheduledTask({
@@ -730,7 +734,7 @@ await run('/tasks permissions (creator, owner, admin, 429 fallback) & panel canc
 await run('30-day terminal cleanup preserves active tasks and deletes stale terminal rows', async () => {
     await clearAllScheduledTasks();
     const nowMs = Date.parse('2026-12-07T18:00:00Z');
-    const cfg = readToolConfig({ SCHEDULER_ENABLE: '1', TOOL_CHAT_IDS: '-100100' });
+    const cfg = readToolConfig({ TOOL_CHAT_IDS: '-100100' });
 
     const active = await createScheduledTask({
         chatId: -100100,

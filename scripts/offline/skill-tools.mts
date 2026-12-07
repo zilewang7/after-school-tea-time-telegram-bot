@@ -2,7 +2,7 @@
  * Offline integration cases for load_skill wiring in createReplyTools:
  * - auto-omission when 0 skills are available & fixed declaration slot when active;
  * - TIME_FREE_TOOL_NAMES and RESERVED_TOOL_NAMES membership + MCP load_skill -> load_skill_2;
- * - SKILLS_ENABLE=0, SKILLS_CHAT_IDS whitelist, DISABLED_TOOLS=load_skill, and panel 'skills' switch;
+ * - default skills availability across all chats, DISABLED_TOOLS=load_skill, and panel 'skills' switch;
  * - SkillToolState preserved across ReplyCheckpoint / "继续" and counted by estimateCheckpointBytes.
  *
  * Run: npx tsx scripts/offline/skill-tools.mts
@@ -205,7 +205,7 @@ cases.push(
     await runCase('createReplyTools omits load_skill at 0 skills and keeps its fixed slot when active', async () => {
         const activeTurn = createReplyTools(MODEL, makeContext(ACTIVE_CHAT_ID), null);
         const activeNames = activeTurn.tools.definitions.map((definition) => definition.name);
-        expect(activeTurn.availableSkills.length === 4, `all 4 skills available (got ${activeTurn.availableSkills.length})`);
+        expect(activeTurn.availableSkills.length === 6, `all 6 non-owner-only skills available (got ${activeTurn.availableSkills.length})`);
         const widgetIdx = activeNames.indexOf('send_widget');
         const skillIdx = activeNames.indexOf('load_skill');
         const workspaceIdx = activeNames.indexOf('workspace');
@@ -214,11 +214,11 @@ cases.push(
             `load_skill sits right between send_widget and workspace (${activeNames.join(',')})`
         );
 
-        // Turning off widget/workspace/harnessIssues leaves 0 matching skills -> load_skill omitted
+        // Turning off widget/workspace/harnessIssues/notepad/scheduler leaves 0 matching skills -> load_skill omitted
         const gatedOut = createReplyTools(
             MODEL,
             makeContext(ACTIVE_CHAT_ID),
-            { widget: false, workspace: false, harnessIssues: false }
+            { widget: false, workspace: false, harnessIssues: false, notepad: false, scheduler: false }
         );
         expect(gatedOut.availableSkills.length === 0, 'no skills pass gating when dependent tools are off');
         expect(
@@ -254,43 +254,30 @@ cases.push(
 );
 
 cases.push(
-    await runCase('SKILLS_ENABLE=0, SKILLS_CHAT_IDS, DISABLED_TOOLS=load_skill, and panel skills switch take effect', async () => {
+    await runCase('default skills availability, DISABLED_TOOLS=load_skill, and panel skills switch take effect', async () => {
         const baseEnv = {
             TOOL_CHAT_IDS: String(ACTIVE_CHAT_ID),
-            WIDGET_ENABLE: '1',
             WIDGET_GROUP_FALLBACK: '1',
             SHARE_ENABLED: '1',
-            WORKSPACE_ENABLE: '1',
         };
 
-        // Default: SKILLS_ENABLE unset & SKILLS_CHAT_IDS empty -> enabled for all chats
+        // Default: enabled across all chats (like reaction) without any env whitelist
         const defaultConfig = readToolConfig(baseEnv);
-        expect(defaultConfig.skillsEnabled === true, 'skillsEnabled defaults to true');
-        expect(defaultConfig.skillsChatIds === null, 'empty SKILLS_CHAT_IDS means null (no whitelist restriction)');
         expect(resolveToolAvailability(MODEL, ACTIVE_CHAT_ID, defaultConfig).skills === true, 'active chat gets skills');
         expect(resolveToolAvailability(MODEL, NO_TOOLS_CHAT_ID, defaultConfig).skills === true, 'unlisted chat also gets skills permission by default');
-
-        // SKILLS_ENABLE=0 kills skills even with panel override true
-        const killConfig = readToolConfig({ ...baseEnv, SKILLS_ENABLE: '0' });
-        expect(killConfig.skillsEnabled === false, 'SKILLS_ENABLE=0 disables skillsEnabled');
         expect(
-            resolveToolAvailability(MODEL, ACTIVE_CHAT_ID, killConfig, { skills: true }).skills === false,
-            'SKILLS_ENABLE=0 cannot be overridden by panel'
-        );
-
-        // SKILLS_CHAT_IDS whitelist restricts non-listed chats, and panel override can override whitelist
-        const whitelistConfig = readToolConfig({ ...baseEnv, SKILLS_CHAT_IDS: String(ACTIVE_CHAT_ID) });
-        expect(resolveToolAvailability(MODEL, ACTIVE_CHAT_ID, whitelistConfig).skills === true, 'whitelisted chat allowed');
-        expect(resolveToolAvailability(MODEL, NO_TOOLS_CHAT_ID, whitelistConfig).skills === false, 'non-whitelisted chat blocked');
-        expect(
-            resolveToolAvailability(MODEL, NO_TOOLS_CHAT_ID, whitelistConfig, { skills: true }).skills === true,
-            'panel skills=true overrides SKILLS_CHAT_IDS whitelist'
+            resolveToolAvailability(MODEL, ACTIVE_CHAT_ID, defaultConfig, { skills: false }).skills === false,
+            'panel skills=false turns skills off per chat'
         );
 
         // DISABLED_TOOLS=load_skill turns off both skills and widget
         const disabledConfig = readToolConfig({ ...baseEnv, DISABLED_TOOLS: 'load_skill' });
         const disabledAvail = resolveToolAvailability(MODEL, ACTIVE_CHAT_ID, disabledConfig);
         expect(!disabledAvail.skills && !disabledAvail.widget, 'DISABLED_TOOLS=load_skill disables both skills and widget');
+        expect(
+            resolveToolAvailability(MODEL, ACTIVE_CHAT_ID, disabledConfig, { skills: true }).skills === false,
+            'DISABLED_TOOLS=load_skill cannot be overridden by panel'
+        );
 
         // Panel 'skills' switch in normalizeToolOverrides, createReplyTools, and buildToolMatrix
         const normalizedOff = normalizeToolOverrides({ skills: false });

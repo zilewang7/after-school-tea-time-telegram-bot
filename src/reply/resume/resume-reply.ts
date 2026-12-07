@@ -19,7 +19,6 @@ import {
     openCodeGoSessionId,
     resolveRuntimeTraits,
 } from '../../ai/index.js';
-import { isInterjectionEnabled } from '../../config/tuning.js';
 import { getMessage } from '../../db/index.js';
 import type { BotMessageSession } from '../../services/bot-message-service.js';
 import { startRetry } from '../../services/index.js';
@@ -152,7 +151,6 @@ const continueFromCheckpoint = async (
     setCatalogVersion(session.metrics, traits.catalogVersion);
 
     const canAcceptInterjections =
-        isInterjectionEnabled() &&
         chatContext.commandType === 'chat' &&
         tools.definitions.length > 0 &&
         capabilities.supportsClientTools === true;

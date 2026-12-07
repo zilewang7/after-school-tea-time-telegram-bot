@@ -552,8 +552,10 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
             const workspaceGroup = body.tools.find((tool: any) => tool.key === 'workspace');
             expect(
-                workspaceGroup?.enabled === false && workspaceGroup?.reason === 'WORKSPACE_ENABLE 为 0',
-                `the workspace group is off until WORKSPACE_ENABLE=1 (got ${JSON.stringify(workspaceGroup)})`
+                workspaceGroup?.enabled === false &&
+                    workspaceGroup?.blocked === false &&
+                    workspaceGroup?.reason === '本聊天不在 TOOL_CHAT_IDS 中',
+                `workspace follows TOOL_CHAT_IDS and can be toggled in the panel (got ${JSON.stringify(workspaceGroup)})`
             );
             expect(body.recentAudit.length === 5, 'the latest five changes');
             const latest = body.recentAudit[0];

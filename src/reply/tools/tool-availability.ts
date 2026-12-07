@@ -71,7 +71,7 @@ export interface ToolAvailability {
     readonly history: boolean;
     /** harness_issue is offered */
     readonly harnessIssues: boolean;
-    /** send_widget is offered (WIDGET_ENABLE + widget chat whitelist + load_skill enabled) */
+    /** send_widget is offered (chat can receive widget + TOOL_CHAT_IDS/override + load_skill enabled) */
     readonly widget: boolean;
     /** workspace is offered */
     readonly workspace: boolean;
@@ -134,33 +134,29 @@ export const resolveToolAvailability = (
 
     const isEnabled = (name: string): boolean => !config.disabledTools.has(name);
     const platformType = platformTypeOf(model);
-    // Widget tools are off unless WIDGET_ENABLE=1, the chat is whitelisted (an
-    // empty WIDGET_CHAT_IDS follows the normal tool whitelist) and the chat can
-    // receive the card: a private chat gets the native widget, a group gets the
-    // Mini App link fallback (Telegram still rejects widgets in groups), which
-    // needs both WIDGET_GROUP_FALLBACK and the share pages as its preview
-    // landing spot. The panel may override the whitelist part, never the env
-    // switches or the chat kind.
-    const widgetChats = config.widgetChatIds.size > 0 ? config.widgetChatIds : config.toolChatIds;
+
+    // The one layer the panel may override: which chats are offered the tools
+    // with side effects. Everything else below stays a hard prerequisite.
+    const sideEffectGate = (key: ToolGroupKey): boolean =>
+        toolOverrideOf(overrides, key) ?? config.toolChatIds.has(chatId);
+
+    // Widget tools follow TOOL_CHAT_IDS (overridable per chat in the panel) and
+    // require the chat to be able to receive the card: a private chat gets the
+    // native widget, a group gets the Mini App link fallback (Telegram still
+    // rejects widgets in groups), which needs both WIDGET_GROUP_FALLBACK and
+    // SHARE_ENABLED.
     const linkFallbackReady = config.widgetGroupFallback && config.shareEnabled;
     const chatCanReceiveWidget = chatId > 0 || linkFallbackReady;
     const widget =
-        config.widgetEnabled &&
         chatCanReceiveWidget &&
-        (toolOverrideOf(overrides, 'widget') ?? widgetChats.has(chatId)) &&
+        sideEffectGate('widget') &&
         isEnabled(SEND_WIDGET_TOOL_NAME) &&
         isEnabled(LOAD_SKILL_TOOL_NAME);
 
-    // The model workspace (per-conversation draft files) follows WIDGET_ENABLE's
-    // pattern: off by default, then a chat whitelist the panel may override.
-    // Preview additionally needs a model that can see the PNG and the render
-    // sidecar; a text-only model would get a tool whose images it cannot read.
-    const workspaceChats =
-        config.workspaceChatIds.size > 0 ? config.workspaceChatIds : config.toolChatIds;
-    const workspace =
-        config.workspaceEnabled &&
-        (toolOverrideOf(overrides, 'workspace') ?? workspaceChats.has(chatId)) &&
-        isEnabled(WORKSPACE_TOOL_NAME);
+    // The model workspace (per-conversation draft files) follows TOOL_CHAT_IDS
+    // and can be toggled per chat in the panel. Preview additionally needs a
+    // model that can see the PNG and the render sidecar.
+    const workspace = sideEffectGate('workspace') && isEnabled(WORKSPACE_TOOL_NAME);
     const workspacePreview =
         workspace &&
         capabilities.supportsImageInput === true &&
@@ -178,10 +174,6 @@ export const resolveToolAvailability = (
         .filter((server) => server.tools.some((tool) => isEnabled(tool.name)))
         .map((server) => server.name);
 
-    // The one layer the panel may override: which chats are offered the tools
-    // with side effects. Everything else below stays a hard prerequisite.
-    const sideEffectGate = (key: ToolGroupKey): boolean =>
-        toolOverrideOf(overrides, key) ?? config.toolChatIds.has(chatId);
     // The test instance inherits the production env, so it must opt in to SMS
     const smsInstanceAllowed = !isTestInstance() || config.ownerSmsAllowTest;
 
@@ -214,33 +206,23 @@ export const resolveToolAvailability = (
     const image = wantsGenerateImage && sendImageEnabled;
     const tgsConverterReady = isTgsConverterConfigured();
 
-    // Repository skills are on by default across all chats (SKILLS_CHAT_IDS
-    // empty = null = no whitelist restriction), unless turned off by env, panel
-    // override, or DISABLED_TOOLS=load_skill.
+    // Repository skills are on by default across all chats (like reaction),
+    // unless turned off in the panel or disabled via DISABLED_TOOLS=load_skill.
     const skills =
-        config.skillsEnabled &&
-        (toolOverrideOf(overrides, 'skills') ??
-            (config.skillsChatIds === null || config.skillsChatIds.has(chatId))) &&
-        isEnabled(LOAD_SKILL_TOOL_NAME);
+        isEnabled(LOAD_SKILL_TOOL_NAME) &&
+        toolOverrideOf(overrides, 'skills') !== false;
 
-    // Per-chat long-term notepad follows WORKSPACE_ENABLE's gray rollout pattern.
-    const notepadChats = config.notepadChatIds.size > 0 ? config.notepadChatIds : config.toolChatIds;
-    const notepad =
-        config.notepadEnabled &&
-        (toolOverrideOf(overrides, 'notepad') ?? notepadChats.has(chatId)) &&
-        isEnabled(NOTEPAD_TOOL_NAME);
+    // Per-chat long-term notepad follows TOOL_CHAT_IDS and can be toggled per chat in the panel.
+    const notepad = sideEffectGate('notepad') && isEnabled(NOTEPAD_TOOL_NAME);
     const notepadReadOnly = notepad && options?.notepadReadOnly === true;
 
-    // Scheduled tasks follow the WORKSPACE_ENABLE / WIDGET_ENABLE gray-switch pattern.
+    // Scheduled tasks follow TOOL_CHAT_IDS and can be toggled per chat in the panel.
     // spawnDepth > 0 (reserved for Phase 3 scheduled agent turns) unconditionally disables
     // schedule_task to prevent recursive task creation bombs.
     const spawnDepth = options?.spawnDepth ?? 0;
-    const schedulerChats =
-        config.schedulerChatIds.size > 0 ? config.schedulerChatIds : config.toolChatIds;
     const scheduler =
         spawnDepth === 0 &&
-        config.schedulerEnabled &&
-        (toolOverrideOf(overrides, 'scheduler') ?? schedulerChats.has(chatId)) &&
+        sideEffectGate('scheduler') &&
         isEnabled(SCHEDULE_TASK_TOOL_NAME);
 
     return {

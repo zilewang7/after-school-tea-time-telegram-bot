@@ -325,7 +325,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'workspace tools follow WORKSPACE_ENABLE, the chat whitelist and DISABLED_TOOLS',
+        name: 'workspace tools follow TOOL_CHAT_IDS, panel overrides and DISABLED_TOOLS',
         body: async () => {
             const { readToolConfig } = await import('../../src/config/tool-config.js');
             const { resolveToolAvailability } = await import('../../src/reply/tools/tool-availability.js');
@@ -334,29 +334,26 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 WIDGET_RENDER_URL: 'http://127.0.0.1:9',
                 DISABLED_TOOLS: '',
             };
-            const off = resolveToolAvailability('gemini-3.8-flash', CHAT, readToolConfig(base), null);
-            expect(!off.workspace, 'the workspace is off by default (WIDGET_ENABLE pattern)');
-
             const on = resolveToolAvailability(
                 'gemini-3.8-flash',
                 CHAT,
-                readToolConfig({ ...base, WORKSPACE_ENABLE: '1' }),
+                readToolConfig(base),
                 null
             );
-            expect(on.workspace && on.workspacePreview, 'enabled for the whitelisted chat and a vision model');
+            expect(on.workspace && on.workspacePreview, 'enabled by default for a TOOL_CHAT_IDS chat and a vision model');
 
             const otherChat = resolveToolAvailability(
                 'gemini-3.8-flash',
                 -1007777777777,
-                readToolConfig({ ...base, WORKSPACE_ENABLE: '1' }),
+                readToolConfig(base),
                 null
             );
-            expect(!otherChat.workspace, 'a chat outside the whitelist gets no workspace tools');
+            expect(!otherChat.workspace, 'a chat outside TOOL_CHAT_IDS gets no workspace tools');
 
             const textOnly = resolveToolAvailability(
                 'deepseek-reasoner',
                 CHAT,
-                readToolConfig({ ...base, WORKSPACE_ENABLE: '1' }),
+                readToolConfig(base),
                 null
             );
             expect(textOnly.workspace && !textOnly.workspacePreview, 'a text-only model gets the file tools but not preview');
@@ -364,7 +361,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const noRender = resolveToolAvailability(
                 'gemini-3.8-flash',
                 CHAT,
-                readToolConfig({ ...base, WORKSPACE_ENABLE: '1', WIDGET_RENDER_URL: '' }),
+                readToolConfig({ ...base, WIDGET_RENDER_URL: '' }),
                 null
             );
             expect(noRender.workspace && !noRender.workspacePreview, 'preview needs the render sidecar');
@@ -372,15 +369,23 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const disabledPreview = resolveToolAvailability(
                 'gemini-3.8-flash',
                 CHAT,
-                readToolConfig({ ...base, WORKSPACE_ENABLE: '1', DISABLED_TOOLS: 'workspace_preview' }),
+                readToolConfig({ ...base, DISABLED_TOOLS: 'workspace_preview' }),
                 null
             );
             expect(disabledPreview.workspace && !disabledPreview.workspacePreview, 'DISABLED_TOOLS=workspace_preview is honored');
 
+            const disabledAll = resolveToolAvailability(
+                'gemini-3.8-flash',
+                CHAT,
+                readToolConfig({ ...base, DISABLED_TOOLS: 'workspace' }),
+                { workspace: true }
+            );
+            expect(!disabledAll.workspace, 'DISABLED_TOOLS=workspace cannot be overridden by panel');
+
             const panelOff = resolveToolAvailability(
                 'gemini-3.8-flash',
                 CHAT,
-                readToolConfig({ ...base, WORKSPACE_ENABLE: '1' }),
+                readToolConfig(base),
                 { workspace: false }
             );
             expect(!panelOff.workspace, 'the panel switch can turn the group off');
@@ -388,7 +393,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const panelOn = resolveToolAvailability(
                 'gemini-3.8-flash',
                 -1007777777777,
-                readToolConfig({ ...base, WORKSPACE_ENABLE: '1' }),
+                readToolConfig(base),
                 { workspace: true }
             );
             expect(panelOn.workspace, 'the panel switch can turn the group on for another chat');

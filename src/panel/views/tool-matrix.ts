@@ -163,42 +163,27 @@ const HARD_REASONS: Record<ToolGroupKey, readonly ReasonCheck[]> = {
         disabledByName(HARNESS_ISSUE_TOOL_NAME),
     ],
     widget: [
-        ({ chatId }) => (chatId > 0 ? null : '群聊暂不支持聊天卡片（Telegram 服务端限制）'),
-        ({ config }) => (config.widgetEnabled ? null : 'WIDGET_ENABLE 为 0'),
+        ({ config, chatId }) =>
+            chatId > 0 || (config.widgetGroupFallback && config.shareEnabled)
+                ? null
+                : '群聊暂不支持聊天卡片（Telegram 服务端限制）',
         disabledByName(SEND_WIDGET_TOOL_NAME),
         disabledByName(LOAD_SKILL_TOOL_NAME),
     ],
-    workspace: [
-        ({ config }) => (config.workspaceEnabled ? null : 'WORKSPACE_ENABLE 为 0'),
-        disabledByName(WORKSPACE_TOOL_NAME),
-    ],
+    workspace: [disabledByName(WORKSPACE_TOOL_NAME)],
     // No chat whitelist: free, one-emoji and visible only in this chat, so it
     // is on by default; the panel's own switch is the only chat-level control.
     reaction: [disabledByName(REACT_TO_MESSAGE_TOOL_NAME)],
-    skills: [
-        ({ config }) => (config.skillsEnabled ? null : 'SKILLS_ENABLE 为 0'),
-        disabledByName(LOAD_SKILL_TOOL_NAME),
-    ],
-    notepad: [
-        ({ config }) => (config.notepadEnabled ? null : 'NOTEPAD_ENABLE 为 0'),
-        disabledByName(NOTEPAD_TOOL_NAME),
-    ],
-    scheduler: [
-        ({ config }) => (config.schedulerEnabled ? null : 'SCHEDULER_ENABLE 为 0'),
-        disabledByName(SCHEDULE_TASK_TOOL_NAME),
-    ],
+    // No chat whitelist: repository skills are on everywhere by default; the
+    // panel's own switch is the chat-level control.
+    skills: [disabledByName(LOAD_SKILL_TOOL_NAME)],
+    notepad: [disabledByName(NOTEPAD_TOOL_NAME)],
+    scheduler: [disabledByName(SCHEDULE_TASK_TOOL_NAME)],
 };
 
 /** Why the env whitelist keeps a group off; the panel switch may turn it on */
-const whitelistReasonOf = (key: ToolGroupKey): string => {
-    if (key === 'history') return '本聊天不在 HISTORY_CHAT_IDS 中';
-    if (key === 'widget') return '本聊天不在 WIDGET_CHAT_IDS / TOOL_CHAT_IDS 中';
-    if (key === 'workspace') return '本聊天不在 WORKSPACE_CHAT_IDS / TOOL_CHAT_IDS 中';
-    if (key === 'skills') return '本聊天不在 SKILLS_CHAT_IDS 中';
-    if (key === 'notepad') return '本聊天不在 NOTEPAD_CHAT_IDS / TOOL_CHAT_IDS 中';
-    if (key === 'scheduler') return '本聊天不在 SCHEDULER_CHAT_IDS / TOOL_CHAT_IDS 中';
-    return '本聊天不在 TOOL_CHAT_IDS 中';
-};
+const whitelistReasonOf = (key: ToolGroupKey): string =>
+    key === 'history' ? '本聊天不在 HISTORY_CHAT_IDS 中' : '本聊天不在 TOOL_CHAT_IDS 中';
 
 const firstReason = (checks: readonly ReasonCheck[], context: ReasonContext): string | null => {
     for (const check of checks) {

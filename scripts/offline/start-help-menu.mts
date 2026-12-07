@@ -38,7 +38,7 @@ interface MenuEntry {
 const CHAT_ID = -1009700000001;
 const USER_ID = 71_001;
 
-const CORE_MENU_COMMANDS = ['start', 'help', 'chat', 'model', 'pic', 'vid', 'panel', 'web'] as const;
+const CORE_MENU_COMMANDS = ['start', 'help', 'chat', 'model', 'pic', 'vid', 'panel', 'web', 'tasks'] as const;
 const HIDDEN_COMMANDS = [
     'apply',
     'react',
@@ -109,7 +109,7 @@ const sendCommand = async (
 const results: CaseResult[] = [];
 
 results.push(
-    await runCase('cmdLoad menu with share disabled exposes only the 8 core commands', async () => {
+    await runCase('cmdLoad menu with share disabled exposes only the 9 core commands', async () => {
         await withEnv(
             {
                 TEST_INSTANCE: undefined,
@@ -126,7 +126,7 @@ results.push(
                 const names = menu.map((entry) => entry.command);
                 expect(
                     JSON.stringify(names) === JSON.stringify([...CORE_MENU_COMMANDS]),
-                    `menu contains exact 8 core commands (got ${JSON.stringify(names)})`
+                    `menu contains exact 9 core commands (got ${JSON.stringify(names)})`
                 );
                 for (const hidden of [...HIDDEN_COMMANDS, 'share', 'shareone']) {
                     expect(!names.includes(hidden), `hidden command /${hidden} is excluded from menu`);

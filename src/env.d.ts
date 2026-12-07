@@ -78,10 +78,6 @@ declare global {
             STICKER_SET_NAME?: string
             /** '0' disables inline grounding citation markers */
             GROUNDING_CITATIONS?: string
-            /** '1' offers send_widget (Phase 0 default off) */
-            WIDGET_ENABLE?: string
-            /** Comma-separated chat ids offered the widget tools; empty = TOOL_CHAT_IDS */
-            WIDGET_CHAT_IDS?: string
             /** '1' additionally allows the model to write full widget HTML */
             WIDGET_ALLOW_HTML?: string
             /** Bot API root for widget calls (default https://api.telegram.org) */
@@ -161,8 +157,6 @@ declare global {
             CUSTOM_EMOJI_TELEGRAM_QUEUE?: string
             /** Sliding batch window for merging a burst of triggers (default 500ms) */
             MENTION_BATCH_WINDOW_MS?: string
-            /** '1' enables mid-reply interjection / steering during tool loops (default off) */
-            INTERJECTION_ENABLE?: string
             /** Bounded wait (ms) for interjected media/preview/OCR (default 6000) */
             INTERJECTION_MEDIA_WAIT_MS?: string
             /** Max trigger interjections accepted per active reply session (default 10) */
@@ -183,33 +177,17 @@ declare global {
             SHARE_ENABLED?: string
             /** '0' stops expanding own /s/<token> links inside model context */
             SHARE_CONTEXT_EXPAND?: string
-            /** '1' offers the workspace draft tools (default off) */
-            WORKSPACE_ENABLE?: string
-            /** Comma-separated chat ids offered the workspace tools; empty = TOOL_CHAT_IDS */
-            WORKSPACE_CHAT_IDS?: string
             WORKSPACE_MAX_FILE_BYTES?: string
             WORKSPACE_MAX_CONVERSATION_BYTES?: string
             WORKSPACE_MAX_FILES?: string
             WORKSPACE_MAX_GLOBAL_BYTES?: string
             /** '0' falls back to the legacy full static format section without L1 legends */
             PROMPT_FORMAT_LEGEND?: string
-            /** '0' turns off the repository skill system (load_skill + catalog tail) */
-            SKILLS_ENABLE?: string
-            /** Comma-separated chat ids allowed skills; empty = all chats allowed by default */
-            SKILLS_CHAT_IDS?: string
             /** Override repository skills directory (tests) */
             SKILLS_DIR?: string
-            /** '1' offers the per-chat long-term notepad tool (default off) */
-            NOTEPAD_ENABLE?: string
-            /** Comma-separated chat ids offered notepad; empty = TOOL_CHAT_IDS */
-            NOTEPAD_CHAT_IDS?: string
             NOTEPAD_MAX_ENTRIES?: string
             NOTEPAD_MAX_CHAT_CHARS?: string
             NOTEPAD_MAX_GLOBAL_BYTES?: string
-            /** '1' enables schedule_task tool and /tasks scheduling (default off) */
-            SCHEDULER_ENABLE?: string
-            /** Comma-separated chat ids offered schedule_task; empty = TOOL_CHAT_IDS */
-            SCHEDULER_CHAT_IDS?: string
             SCHEDULER_MAX_PER_CHAT?: string
             SCHEDULER_MAX_PER_USER?: string
             SCHEDULER_MAX_GLOBAL?: string
