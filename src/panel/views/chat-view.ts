@@ -54,6 +54,7 @@ export const toSettingsView = (settings: ChatSettings): ChatSettingsView => ({
     geminiPriority: settings.geminiPriority,
     thinkingEffort: settings.thinkingEffort,
     richReplies: settings.richReplies,
+    notepadReadOnly: settings.notepadReadOnly,
     updatedAt: settings.updatedAt.toISOString(),
     updatedBy: settings.updatedBy,
 });

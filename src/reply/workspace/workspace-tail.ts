@@ -12,6 +12,7 @@ import type { UnifiedMessage } from '../../ai/types.js';
 import { countCodePoints } from '../../shared/code-points.js';
 import { buildSkillCatalogSection } from '../skills/skill-catalog-tail.js';
 import type { SkillEntry } from '../skills/skill-types.js';
+import { appendNotepadTailForReply } from '../notepad/notepad-tail.js';
 import type { AppendWorkspaceManifestInput } from './workspace-manifest.js';
 import { appendWorkspaceManifestForReply } from './workspace-manifest.js';
 import { appendWorkspaceHandoff, buildHandoffSection } from './workspace-handoff.js';
@@ -27,6 +28,10 @@ export interface AppendWorkspaceTailForReplyInput extends AppendWorkspaceManifes
     readonly richReplies?: boolean;
     /** Repository skills gated for this reply; empty/omitted = no catalog injected */
     readonly availableSkills?: readonly SkillEntry[];
+    /** Per-chat notepad is offered this turn: inject pinned notes and catalog index */
+    readonly notepad?: boolean;
+    /** Per-chat notepad is read-only for the model this turn */
+    readonly notepadReadOnly?: boolean;
 }
 
 export interface AppendWorkspaceTailResult {
@@ -83,6 +88,13 @@ export const appendWorkspaceTailForReply = async (
         }
     }
     await appendWorkspaceManifestForReply(input);
+    await appendNotepadTailForReply({
+        messages: input.messages,
+        triggerTurnIndex: input.triggerTurnIndex,
+        chatId: input.workspaceState.chatId,
+        enabled: input.notepad === true,
+        readOnly: input.notepadReadOnly === true,
+    });
     if (input.richReplies === true) {
         try {
             appendVolatileSection(input.messages, input.triggerTurnIndex, RICH_LATEX_TAIL);

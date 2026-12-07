@@ -40,6 +40,8 @@ export interface ChatSettings {
     thinkingEffort: ThinkingEffortValue | null;
     /** Experimental rich replies, presentation only; off unless the chat turned it on */
     richReplies: boolean;
+    /** When true, the model may read/search the chat's notepad but cannot upsert/delete */
+    notepadReadOnly: boolean;
     updatedAt: Date;
     /** Telegram user id of the last writer */
     updatedBy: number | null;
@@ -77,6 +79,7 @@ const toChatSettings = (record: ChatSettingsRecord): ChatSettings => ({
     thinkingEffort: storedThinkingEffortOf(record.thinkingEffort ?? null),
     // NULL (a row from before the column) is off, like a chat without a row
     richReplies: record.richReplies === true,
+    notepadReadOnly: record.notepadReadOnly === true,
     updatedAt: record.updatedAt,
     updatedBy: record.updatedBy ?? null,
 });

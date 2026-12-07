@@ -34,8 +34,8 @@ const sameTemplateIds = (draftIds: readonly number[] | null, savedIds: readonly 
     return draft.length === saved.length && draft.every((id, index) => id === saved[index]);
 };
 
-/** Every per-chat setting except toolOverrides (managed in its own tab) is diffed here */
-type FormChatSettingKey = Exclude<ChatSettingKey, 'toolOverrides'>;
+/** Every per-chat setting except toolOverrides and notepadReadOnly (managed on their own pages) is diffed here */
+type FormChatSettingKey = Exclude<ChatSettingKey, 'toolOverrides' | 'notepadReadOnly'>;
 
 const FORM_SETTING_DIFFERS: Readonly<
     Record<FormChatSettingKey, (settings: ChatSettings, draft: ChatSettingsDraft) => boolean>

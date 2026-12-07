@@ -120,6 +120,8 @@ export interface ReplySettingsSnapshot {
      * while a reply runs does not switch its form halfway.
      */
     richReplies: boolean;
+    /** When true, the notepad tool only exposes read-only actions */
+    notepadReadOnly: boolean;
 }
 
 export interface ChatSettingsUpdateResult {
@@ -137,6 +139,7 @@ export const snapshotReplySettings = (chatId: number): ReplySettingsSnapshot => 
     geminiPriority: resolveGeminiPriority(chatId),
     thinkingEffort: getChatSettings(chatId)?.thinkingEffort ?? null,
     richReplies: getChatSettings(chatId)?.richReplies === true,
+    notepadReadOnly: getChatSettings(chatId)?.notepadReadOnly === true,
 });
 
 /** What a chat without a settings row behaves as; updatedAt is the epoch, updatedBy null */
@@ -152,6 +155,7 @@ export const defaultChatSettings = (chatId: number): ChatSettings => ({
     geminiPriority: null,
     thinkingEffort: null,
     richReplies: false,
+    notepadReadOnly: false,
     updatedAt: new Date(0),
     updatedBy: null,
 });
@@ -219,6 +223,7 @@ const persistChatSettings = async (
                 geminiPriority: settings.geminiPriority,
                 thinkingEffort: settings.thinkingEffort,
                 richReplies: settings.richReplies,
+                notepadReadOnly: settings.notepadReadOnly,
                 updatedAt: settings.updatedAt,
                 updatedBy: settings.updatedBy,
             },

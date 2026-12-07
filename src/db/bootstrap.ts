@@ -21,6 +21,7 @@ import './messageReactionDTO.js';
 import './messageRevisionDTO.js';
 import './modelCatalogDTO.js';
 import './modelPriceDTO.js';
+import './notepadEntryDTO.js';
 import './promptTemplateDTO.js';
 import './replyMetricDTO.js';
 import './settingsAuditDTO.js';

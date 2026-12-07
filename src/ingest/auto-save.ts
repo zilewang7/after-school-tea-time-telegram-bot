@@ -7,6 +7,10 @@ import { getLocalApiRoot } from "../config/runtime.js";
 import { saveMessage, findBotResponseByMessageId, BotResponse, ButtonState } from "../db/index.js";
 import { deleteOrphanReactions } from '../db/queries/reaction-queries.js';
 import { deleteOrphanReplyParts, deleteReplyPartsForCanonical } from '../db/queries/reply-part-queries.js';
+import {
+    deleteExpiredNotepadEntriesByIds,
+    listExpiredNotepadEntryIds,
+} from '../db/queries/notepad-queries.js';
 import { runInTransaction } from '../db/transaction.js';
 import { parseChatCommand, serializeChatCommand } from "../shared/chat-command-parser.js";
 import { withBusyRetry } from "../db/busy-retry.js";
@@ -1831,6 +1835,24 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
             await new Promise((resolve) => setImmediate(resolve));
         }
 
+        // 小本本过期非置顶条目分批清理（置顶条目不会自动过期）
+        const nowForNotepad = new Date();
+        const expiredNotepadIds = await listExpiredNotepadEntryIds(nowForNotepad);
+        let notepadResult = 0;
+        for (let start = 0; start < expiredNotepadIds.length; start += CLEANUP_BATCH_SIZE) {
+            if (signal?.aborted) {
+                logCleanupAborted(startedAt);
+                return;
+            }
+            const chunk = expiredNotepadIds.slice(start, start + CLEANUP_BATCH_SIZE);
+            notepadResult += await deleteExpiredNotepadEntriesByIds(chunk, nowForNotepad);
+            if (signal?.aborted) {
+                logCleanupAborted(startedAt);
+                return;
+            }
+            await new Promise((resolve) => setImmediate(resolve));
+        }
+
         // 控制面板的设置审计保留 365 天
         const staleAuditIds = await listStaleSettingsAuditIds(oneYearAgo);
         const settingsAuditResult = await mutateInChunks(
@@ -1844,7 +1866,7 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
 
         const elapsedMs = Date.now() - startedAt;
-        const summary = `Cleared ${messageResult} messages, ${attachmentResult} attachments, ${revisionResult} revisions, ${reactionResult} message reactions, ${orphanReactionResult} orphaned message reactions, ${replyPartResult} reply part rows, ${orphanReplyPartResult} orphaned reply part rows, ${mediaResult} reply media rows, ${messageLinkResult} message links, ${botResponseResult} bot responses before ${oneWeekAgo.toISOString()}; dropped ${exclusionResult} orphaned context exclusions; cleared media bytes of ${mediaClearedCount} messages before ${oneWeekAgo.toISOString()}; deleted ${staleGcsRows.length} GCS refs; evicted ${mediaCacheResult} media cache entries (${budgetEvictedCount} over byte budget, ${orphanSweptCount} orphan blobs swept), ${emojiAssetResult} emoji assets, ${linkPreviewResult} link previews, ${tgLinkResult} tg message link snapshots, ${workspaceResult} workspace files; cleared ${settingsAuditResult} settings audit rows before ${oneYearAgo.toISOString()} (${elapsedMs}ms)`;
+        const summary = `Cleared ${messageResult} messages, ${attachmentResult} attachments, ${revisionResult} revisions, ${reactionResult} message reactions, ${orphanReactionResult} orphaned message reactions, ${replyPartResult} reply part rows, ${orphanReplyPartResult} orphaned reply part rows, ${mediaResult} reply media rows, ${messageLinkResult} message links, ${botResponseResult} bot responses before ${oneWeekAgo.toISOString()}; dropped ${exclusionResult} orphaned context exclusions; cleared media bytes of ${mediaClearedCount} messages before ${oneWeekAgo.toISOString()}; deleted ${staleGcsRows.length} GCS refs; evicted ${mediaCacheResult} media cache entries (${budgetEvictedCount} over byte budget, ${orphanSweptCount} orphan blobs swept), ${emojiAssetResult} emoji assets, ${linkPreviewResult} link previews, ${tgLinkResult} tg message link snapshots, ${workspaceResult} workspace files, ${notepadResult} expired notepad entries; cleared ${settingsAuditResult} settings audit rows before ${oneYearAgo.toISOString()} (${elapsedMs}ms)`;
         recordCleanupRun(summary, elapsedMs);
         if (elapsedMs > CLEANUP_SLOW_MS) {
             console.warn(`[autoClear] slow cleanup — ${summary}`);

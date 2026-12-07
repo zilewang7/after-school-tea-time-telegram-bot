@@ -40,4 +40,5 @@ export { MessageReaction } from './messageReactionDTO.js';
 export { BotReplyMessage } from './botReplyMessageDTO.js';
 export { HarnessIssue } from './harnessIssueDTO.js';
 export { WorkspaceFile } from './workspaceFileDTO.js';
+export { NotepadEntry } from './notepadEntryDTO.js';
 export { JailbreakSessionRecord } from './jailbreakSessionDTO.js';

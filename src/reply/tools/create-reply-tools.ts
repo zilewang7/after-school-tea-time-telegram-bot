@@ -38,6 +38,7 @@ import type { HistoryState } from './history-state.js';
 import { createHistoryTool } from './history-tool.js';
 import { createLeaveHandoffTool } from './leave-handoff-tool.js';
 import { createLoadSkillTool } from './load-skill-tool.js';
+import { createNotepadTool } from './notepad-tool.js';
 import { createReactToMessageTool } from './react-to-message-tool.js';
 import type { ReplyToolContext } from './reply-tool-context.js';
 import { createReplyToolState, type ReplyToolState } from './reply-tool-state.js';
@@ -80,7 +81,9 @@ export const createReplyTools = (
     /** The state of the version a continue picks up; absent = a fresh one */
     carriedToolState?: ReplyToolState,
     /** Pre-resolved capabilities so every caller in the reply sees one snapshot */
-    resolvedCapabilities?: ModelCapabilities
+    resolvedCapabilities?: ModelCapabilities,
+    /** Extra per-chat tool options (e.g. notepadReadOnly) */
+    toolOptions?: { readonly notepadReadOnly?: boolean }
 ): ReplyTools => {
     const config = getToolConfig();
     const capabilities = resolvedCapabilities ?? getModelCapabilities(model);
@@ -89,7 +92,8 @@ export const createReplyTools = (
         context.chatId,
         config,
         toolOverrides,
-        capabilities
+        capabilities,
+        toolOptions
     );
     const toolState =
         carriedToolState ??
@@ -271,6 +275,17 @@ export const createReplyTools = (
         // Appended last on purpose: the built-in declaration prefix stays put,
         // so only the tail of the snapshot grows.
         ...(availability.reaction ? [createReactToMessageTool(context)] : []),
+        ...(availability.notepad
+            ? [
+                  createNotepadTool({
+                      chatId: context.chatId,
+                      triggerMessageId: context.triggerMessageId,
+                      requesterUserId: context.requester.userId,
+                      readOnly: availability.notepadReadOnly,
+                      state: toolState.notepad,
+                  }),
+              ]
+            : []),
     ];
 
     const baseDeclaredToolNames = new Set(

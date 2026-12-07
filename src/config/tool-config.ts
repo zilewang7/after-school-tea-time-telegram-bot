@@ -45,7 +45,15 @@
  * - SKILLS_ENABLE=0: disables load_skill and the skill catalog tail (default on)
  * - SKILLS_CHAT_IDS: chats allowed skills; empty = all chats allowed by default
  * - SKILLS_DIR: override repository skills directory (tests)
+ * - NOTEPAD_ENABLE=1: offer the per-chat long-term notepad tool (default off)
+ * - NOTEPAD_CHAT_IDS: chats offered notepad (empty = TOOL_CHAT_IDS)
+ * - NOTEPAD_MAX_ENTRIES / NOTEPAD_MAX_CHAT_CHARS / NOTEPAD_MAX_GLOBAL_BYTES: notepad quotas
  */
+import {
+    NOTEPAD_DEFAULT_MAX_CHAT_CHARS,
+    NOTEPAD_DEFAULT_MAX_ENTRIES,
+    NOTEPAD_DEFAULT_MAX_GLOBAL_BYTES,
+} from '../shared/contracts/notepad.js';
 import { parseChatIdList } from './chat-id-list.js';
 import type { EnvSource } from './env-source.js';
 
@@ -132,6 +140,16 @@ export interface ToolConfig {
     readonly skillsChatIds: ReadonlySet<number> | null;
     /** Override skills directory; empty = <cwd>/skills */
     readonly skillsDir: string;
+    /** NOTEPAD_ENABLE is 1: the per-chat long-term notepad tool may be offered */
+    readonly notepadEnabled: boolean;
+    /** Chats offered notepad; empty = toolChatIds */
+    readonly notepadChatIds: ReadonlySet<number>;
+    /** Maximum entries per chat */
+    readonly notepadMaxEntries: number;
+    /** Maximum total content code points per chat */
+    readonly notepadMaxChatChars: number;
+    /** Maximum total content UTF-8 bytes across all chats */
+    readonly notepadMaxGlobalBytes: number;
 }
 
 /** Special DISABLED_TOOLS entry that disables only `workspace(action="preview")` */
@@ -254,6 +272,14 @@ export const readToolConfig = (env: EnvSource = process.env): ToolConfig => {
     skillsEnabled: env.SKILLS_ENABLE !== '0',
     skillsChatIds: skillsChatList.length > 0 ? new Set(skillsChatList) : null,
     skillsDir: optionalValue(env.SKILLS_DIR) ?? '',
+    notepadEnabled: env.NOTEPAD_ENABLE === '1',
+    notepadChatIds: new Set(parseChatIdList(env.NOTEPAD_CHAT_IDS)),
+    notepadMaxEntries: parsePositiveInt(env.NOTEPAD_MAX_ENTRIES, NOTEPAD_DEFAULT_MAX_ENTRIES),
+    notepadMaxChatChars: parsePositiveInt(env.NOTEPAD_MAX_CHAT_CHARS, NOTEPAD_DEFAULT_MAX_CHAT_CHARS),
+    notepadMaxGlobalBytes: parsePositiveInt(
+        env.NOTEPAD_MAX_GLOBAL_BYTES,
+        NOTEPAD_DEFAULT_MAX_GLOBAL_BYTES
+    ),
     owner: readOwner(env),
     };
 };

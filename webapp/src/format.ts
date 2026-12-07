@@ -27,6 +27,10 @@ const AUDIT_KEY_LABELS: Partial<Record<string, string>> = {
     create: '新建 issue',
     status: 'issue 状态',
     note: '处理备注',
+    notepad_upsert: '小本本写入',
+    notepad_delete: '删除小本本',
+    notepad_clear: '清空小本本',
+    notepad_restore: '恢复小本本',
 };
 
 // Boolean settings, audited as 'true' / 'false'
@@ -34,10 +38,42 @@ const ON_OFF_AUDIT_KEYS = [
     'paused',
     'settingsLocked',
     'richReplies',
+    'notepadReadOnly',
     'geminiPriority',
     'defaultGeminiPriority',
     'promptTemplatesAuto',
 ] as const;
+
+const NOTEPAD_SNAPSHOT_AUDIT_KEYS = [
+    'notepad_upsert',
+    'notepad_delete',
+    'notepad_clear',
+    'notepad_restore',
+] as const;
+
+const formatNotepadAuditValue = (json: string): string => {
+    let parsed: unknown;
+    try {
+        parsed = JSON.parse(json);
+    } catch {
+        return json;
+    }
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return json;
+    const record = parsed;
+    if ('key' in record && typeof record.key === 'string' && 'title' in record && typeof record.title === 'string') {
+        const pinned = 'pinned' in record && record.pinned === true ? ' [置顶]' : '';
+        const content = 'content' in record && typeof record.content === 'string' ? `\n${record.content}` : '';
+        return `[${record.key}] ${record.title}${pinned}${content}`;
+    }
+    if ('count' in record && typeof record.count === 'number') {
+        const keys =
+            'keys' in record && Array.isArray(record.keys)
+                ? record.keys.filter((item): item is string => typeof item === 'string')
+                : [];
+        return keys.length > 0 ? `共 ${record.count} 条：${keys.join('、')}` : `共 ${record.count} 条`;
+    }
+    return json;
+};
 
 /** The audit stores the enabled template ids as canonical JSON; show them as `#2、#5` */
 const formatPromptTemplateIdsValue = (json: string): string => {
@@ -135,10 +171,13 @@ export const formatAuditValue = (key: string, value: string | null): string =>
         .with({ key: P.union(...ON_OFF_AUDIT_KEYS), value: 'false' }, () => '关')
         // An issue's status change (scope issue:<id>)
         .with({ key: 'status', value: P.string }, ({ value: status }) => issueStatusLabel(status))
+        .with({ key: P.union(...NOTEPAD_SNAPSHOT_AUDIT_KEYS), value: P.string }, ({ value: snapshotJson }) =>
+            formatNotepadAuditValue(snapshotJson)
+        )
         .with({ value: P.string }, ({ value: text }) => text)
         .exhaustive();
 
-/** Scope of a global audit entry: global, chat:<id> or issue:<id> */
+/** Scope of a global audit entry: global, chat:<id>, notepad:<id> or issue:<id> */
 export const auditScopeLabel = (scope: string, chats: readonly ChatSummary[]): string =>
     match(scope)
         .with('global', () => '全局')
@@ -146,6 +185,11 @@ export const auditScopeLabel = (scope: string, chats: readonly ChatSummary[]): s
             const chatId = Number(chatScope.slice('chat:'.length));
             const chat = chats.find((candidate) => candidate.chatId === chatId);
             return chat === undefined ? chatScope : chatLabelOf(chat);
+        })
+        .with(P.string.startsWith('notepad:'), (notepadScope) => {
+            const chatId = Number(notepadScope.slice('notepad:'.length));
+            const chat = chats.find((candidate) => candidate.chatId === chatId);
+            return chat === undefined ? `${notepadScope} · 小本本` : `${chatLabelOf(chat)} · 小本本`;
         })
         .with(P.string.startsWith('issue:'), (issueScope) => `issue #${issueScope.slice('issue:'.length)}`)
         .otherwise((unknownScope) => unknownScope);

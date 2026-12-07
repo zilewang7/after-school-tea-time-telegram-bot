@@ -36,6 +36,7 @@ import { registerGlobalRoutes } from './routes/global.js';
 import { registerHealthRoute } from './routes/health.js';
 import { registerIssueRoutes } from './routes/issues.js';
 import { registerMeRoute } from './routes/me.js';
+import { registerNotepadRoutes } from './routes/notepad.js';
 import { registerPromptTemplateRoutes } from './routes/prompt-templates.js';
 import { registerSettingsPreviewRoute } from './routes/settings-preview.js';
 import type { ConversationRouteDeps } from './routes/conversation-deps.js';
@@ -183,6 +184,7 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     registerWebLogoutRoute(app, webAuth);
     registerChatRoutes(app);
     registerChatSettingsRoute(app);
+    registerNotepadRoutes(app);
     registerSettingsPreviewRoute(app);
     registerPromptTemplateRoutes(app);
     registerGlobalRoutes(app);

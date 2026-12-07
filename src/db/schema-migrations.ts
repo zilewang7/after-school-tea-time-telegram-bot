@@ -523,6 +523,15 @@ const migrateRichRepliesColumn = async (transaction: Transaction): Promise<void>
 };
 
 /**
+ * Per-chat notepad read-only lock column on chat_settings (v48).
+ * `notepad_entries` itself is created by sequelize.sync().
+ */
+const migrateNotepadSchema = async (transaction: Transaction): Promise<void> => {
+  if (!(await tableExists('chat_settings', transaction))) return;
+  await ensureColumn('chat_settings', 'notepadReadOnly', 'INTEGER DEFAULT NULL', transaction);
+};
+
+/**
  * The prompt-template columns of chat_settings (design 2026-1119-1146 §D14):
  * the manually enabled template ids (canonical JSON, NULL = none) and the
  * per-chat auto-load switch (a boolean that defaults to off, so existing rows
@@ -1346,6 +1355,8 @@ export const MIGRATION_STEPS: readonly MigrationStep[] = [
   { version: 45, name: '20261201_link_preview_media_completeness', phase: 'pre-sync', up: migrateLinkPreviewMediaCompleteness },
   { version: 46, name: '20261203_link_preview_iv_rechecked_at', phase: 'pre-sync', up: migrateLinkPreviewIvRecheckedAt },
   { version: 47, name: '20261204_media_cache_blob_path', phase: 'pre-sync', up: migrateMediaCacheBlobPath },
+  // notepad_entries is created by sequelize.sync(); adds chat_settings.notepadReadOnly
+  { version: 48, name: '20261207_notepad_entries', phase: 'pre-sync', up: migrateNotepadSchema },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATION_STEPS.length;

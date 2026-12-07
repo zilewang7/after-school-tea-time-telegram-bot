@@ -5,6 +5,7 @@
  * Pure TypeScript with zero Node/DOM/external dependencies.
  */
 import type { ChatType, PanelUser, StartTargetAccess, VisibleChatAccess } from './common.js';
+import type { NotepadSummaryView } from './notepad.js';
 import type { ChatSummaryView } from './stats.js';
 import type { ThinkingEffort, ThinkingEffortView } from './thinking-effort.js';
 import type { ToolGroupKey, ToolOverrides } from './tool-groups.js';
@@ -21,6 +22,7 @@ export const CHAT_SETTING_KEYS = [
     'geminiPriority',
     'thinkingEffort',
     'richReplies',
+    'notepadReadOnly',
 ] as const;
 
 export type ChatSettingKey = (typeof CHAT_SETTING_KEYS)[number];
@@ -41,6 +43,7 @@ export const CHAT_SETTING_LABELS: Readonly<Record<ChatSettingKey, string>> = {
     geminiPriority: 'Priority PayGo',
     thinkingEffort: '思考等级',
     richReplies: '富文本回复',
+    notepadReadOnly: '小本本只读',
 };
 
 /** Maximum length of a model id in code points */
@@ -118,6 +121,7 @@ export interface ChatSettings {
     geminiPriority: boolean | null;
     thinkingEffort: ThinkingEffort | null;
     richReplies: boolean;
+    notepadReadOnly: boolean;
     updatedAt: string;
     updatedBy: number | null;
 }
@@ -158,6 +162,7 @@ export interface ChatDetailResponse {
     geminiPriorityCanEnable: boolean;
     thinkingEffortView: ThinkingEffortView;
     tools: ToolGroupEntry[];
+    notepadSummary: NotepadSummaryView;
     summary: ChatSummaryView | null;
     recentAudit: ChatAuditEntry[];
 }
@@ -173,6 +178,7 @@ export interface ChatSettingsPatch {
     geminiPriority?: boolean | null;
     thinkingEffort?: ThinkingEffort | null;
     richReplies?: boolean;
+    notepadReadOnly?: boolean;
     expectedUpdatedAt?: string;
 }
 

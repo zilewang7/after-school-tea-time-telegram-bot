@@ -486,7 +486,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
             expect(
                 JSON.stringify(Object.keys(body.settings).sort()) ===
-                    JSON.stringify(['geminiPriority', 'model', 'paused', 'promptAddendum', 'promptTemplateIds', 'promptTemplatesAuto', 'richReplies', 'settingsLocked', 'thinkingEffort', 'toolOverrides', 'updatedAt', 'updatedBy']),
+                    JSON.stringify(['geminiPriority', 'model', 'notepadReadOnly', 'paused', 'promptAddendum', 'promptTemplateIds', 'promptTemplatesAuto', 'richReplies', 'settingsLocked', 'thinkingEffort', 'toolOverrides', 'updatedAt', 'updatedBy']),
                 'settings keys'
             );
             expect(
@@ -513,7 +513,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
             expect(body.globalDefaultModel === 'env-default-model', 'global default from the env');
             expect(body.summary === null, 'summary is null until reply_metrics exists');
-            expect(Array.isArray(body.tools) && body.tools.length === 13, `13 tool groups (got ${body.tools?.length})`);
+            expect(Array.isArray(body.tools) && body.tools.length === 14, `14 tool groups (got ${body.tools?.length})`);
             expect(
                 body.tools.every(
                     (tool: any) =>
@@ -530,7 +530,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
             expect(
                 JSON.stringify(body.tools.map((tool: any) => tool.key)) ===
-                    JSON.stringify(['sms', 'image', 'imageSearch', 'imageFetch', 'imageReverseSearch', 'sticker', 'file', 'history', 'harnessIssues', 'widget', 'workspace', 'reaction', 'skills']),
+                    JSON.stringify(['sms', 'image', 'imageSearch', 'imageFetch', 'imageReverseSearch', 'sticker', 'file', 'history', 'harnessIssues', 'widget', 'workspace', 'reaction', 'skills', 'notepad']),
                 'groups come in the fixed order'
             );
             const skillsGroup = body.tools.find((tool: any) => tool.key === 'skills');

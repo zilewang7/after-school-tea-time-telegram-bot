@@ -56,6 +56,10 @@ export interface StaticPromptOptions {
     readonly widget?: boolean;
     /** react_to_message is offered this turn */
     readonly reaction?: boolean;
+    /** notepad is offered this turn */
+    readonly notepad?: boolean;
+    /** notepad is restricted to read-only actions this turn */
+    readonly notepadReadOnly?: boolean;
     /**
      * Use the slim static format section and defer low-frequency legends to
      * runtime-context.ts; defaults to `isFormatLegendEnabled()`.
@@ -95,6 +99,8 @@ export const buildStaticSystemPrompt = (
             harnessIssues: options.harnessIssues === true,
             widget: options.widget === true,
             reactionTools: options.reaction === true,
+            notepad: options.notepad === true,
+            notepadReadOnly: options.notepadReadOnly === true,
         }),
         NOTES_SECTION,
     ]

@@ -8,6 +8,7 @@ export type * from '../../../src/shared/contracts/conversations.js';
 export type * from '../../../src/shared/contracts/errors.js';
 export type * from '../../../src/shared/contracts/issues.js';
 export type * from '../../../src/shared/contracts/model-catalog.js';
+export type * from '../../../src/shared/contracts/notepad.js';
 export type * from '../../../src/shared/contracts/prompt-templates.js';
 export type * from '../../../src/shared/contracts/replies.js';
 export type * from '../../../src/shared/contracts/shares.js';

@@ -31,6 +31,7 @@ import {
     HISTORY_TOOL_NAME,
     LEAVE_HANDOFF_TOOL_NAME,
     LOAD_SKILL_TOOL_NAME,
+    NOTEPAD_TOOL_NAME,
     REACT_TO_MESSAGE_TOOL_NAME,
     SEND_FILE_TOOL_NAME,
     SEND_IMAGE_TOOL_NAME,
@@ -81,6 +82,10 @@ export interface ToolAvailability {
     readonly reaction: boolean;
     /** Repository skills and load_skill are permitted for this chat (actual declaration still requires >=1 available skill) */
     readonly skills: boolean;
+    /** notepad is offered (per-chat long-term notes) */
+    readonly notepad: boolean;
+    /** notepad is offered in read-only mode (no upsert/delete) */
+    readonly notepadReadOnly: boolean;
 }
 
 const NO_TOOLS: ToolAvailability = {
@@ -104,6 +109,8 @@ const NO_TOOLS: ToolAvailability = {
     handoff: false,
     reaction: false,
     skills: false,
+    notepad: false,
+    notepadReadOnly: false,
 };
 
 export const resolveToolAvailability = (
@@ -111,7 +118,8 @@ export const resolveToolAvailability = (
     chatId: number,
     config: ToolConfig = getToolConfig(),
     overrides: ToolOverrides | null = null,
-    resolvedCapabilities?: ModelCapabilities
+    resolvedCapabilities?: ModelCapabilities,
+    options?: { readonly notepadReadOnly?: boolean }
 ): ToolAvailability => {
     const capabilities = resolvedCapabilities ?? getModelCapabilities(model);
     if (capabilities.supportsClientTools !== true) return NO_TOOLS;
@@ -207,6 +215,14 @@ export const resolveToolAvailability = (
             (config.skillsChatIds === null || config.skillsChatIds.has(chatId))) &&
         isEnabled(LOAD_SKILL_TOOL_NAME);
 
+    // Per-chat long-term notepad follows WORKSPACE_ENABLE's gray rollout pattern.
+    const notepadChats = config.notepadChatIds.size > 0 ? config.notepadChatIds : config.toolChatIds;
+    const notepad =
+        config.notepadEnabled &&
+        (toolOverrideOf(overrides, 'notepad') ?? notepadChats.has(chatId)) &&
+        isEnabled(NOTEPAD_TOOL_NAME);
+    const notepadReadOnly = notepad && options?.notepadReadOnly === true;
+
     return {
         mcpServers,
         isMcpToolEnabled: isEnabled,
@@ -270,5 +286,7 @@ export const resolveToolAvailability = (
             isEnabled(REACT_TO_MESSAGE_TOOL_NAME) &&
             toolOverrideOf(overrides, 'reaction') !== false,
         skills,
+        notepad,
+        notepadReadOnly,
     };
 };

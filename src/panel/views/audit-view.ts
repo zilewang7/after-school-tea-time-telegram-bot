@@ -2,6 +2,7 @@
  * settings_audit rows as the API returns them, with the actor's display name.
  */
 import type { SettingsAuditEntry } from '../../db/queries/settings-audit.js';
+import { NOTEPAD_MODEL_ACTOR_ID } from '../../shared/contracts/notepad.js';
 import { displayNameOf, lookupDisplayNames } from './display-names.js';
 
 export interface AuditEntryView {
@@ -19,11 +20,17 @@ export interface AuditEntryView {
 export type ChatAuditEntryView = Omit<AuditEntryView, 'scope'>;
 
 export const toAuditEntryViews = async (entries: readonly SettingsAuditEntry[]): Promise<AuditEntryView[]> => {
-    const names = await lookupDisplayNames(entries.map((entry) => entry.actorId));
+    const humanActorIds = entries
+        .map((entry) => entry.actorId)
+        .filter((actorId) => actorId !== NOTEPAD_MODEL_ACTOR_ID);
+    const names = await lookupDisplayNames(humanActorIds);
     return entries.map((entry) => ({
         id: entry.id,
         actorId: entry.actorId,
-        actorName: displayNameOf(names, entry.actorId),
+        actorName:
+            entry.actorId === NOTEPAD_MODEL_ACTOR_ID
+                ? '模型'
+                : displayNameOf(names, entry.actorId),
         scope: entry.scope,
         key: entry.key,
         oldValue: entry.oldValue,

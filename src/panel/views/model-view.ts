@@ -103,7 +103,8 @@ export const buildModelView = async (request: ModelViewRequest): Promise<ModelVi
         toolContextOf(chat, target.userMessage, built, request.toolApi),
         settings.toolOverrides,
         undefined,
-        capabilities
+        capabilities,
+        { notepadReadOnly: settings.notepadReadOnly }
     );
     // Mirror the real request: the skill catalog, workspace manifest and
     // rich-reply notes are part of the volatile tail the model would see, so
@@ -121,6 +122,8 @@ export const buildModelView = async (request: ModelViewRequest): Promise<ModelVi
         richInlineImages: settings.richReplies === true && availability.sendImage,
         richReplies: settings.richReplies,
         availableSkills,
+        notepad: availability.notepad,
+        notepadReadOnly: availability.notepadReadOnly,
     });
 
     return {

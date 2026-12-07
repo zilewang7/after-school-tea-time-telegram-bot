@@ -103,6 +103,13 @@ export const createAppRouter = (launch: LaunchState) =>
                         { path: 'settings/tools', element: <ChatToolsPage /> },
                         { path: 'settings/audit', element: <ChatAuditRoute /> },
                         {
+                            path: 'notepad',
+                            Component: lazyPage(
+                                () => import('./pages/notepad/notepad-page'),
+                                'ChatNotepadPage'
+                            ),
+                        },
+                        {
                             path: 'conv/:rootId',
                             Component: lazyPage(
                                 () => import('./pages/conversations/conversation-detail/conversation-detail-route'),

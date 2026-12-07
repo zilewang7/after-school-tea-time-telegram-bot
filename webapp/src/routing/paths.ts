@@ -37,6 +37,8 @@ export const chatSettingsToolsPath = (chatId: number): string => `/c/${chatId}/s
 
 export const chatSettingsAuditPath = (chatId: number): string => `/c/${chatId}/settings/audit`;
 
+export const chatNotepadPath = (chatId: number): string => `/c/${chatId}/notepad`;
+
 /** The conversation list tab (the chat's default tab) */
 export const chatConversationsPath = (chatId: number): string => chatTabPath(chatId, 'conv');
 

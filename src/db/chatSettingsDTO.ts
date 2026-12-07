@@ -40,6 +40,8 @@ export class ChatSettingsRecord extends Model<
   declare thinkingEffort: CreationOptional<string | null>;
   // Experimental rich replies (presentation only); NULL = off, like a missing row
   declare richReplies: CreationOptional<boolean | null>;
+  // Per-chat notepad read-only lock for model tool writes; NULL = writable
+  declare notepadReadOnly: CreationOptional<boolean | null>;
   declare updatedAt: Date;
   // Telegram user id of the last writer
   declare updatedBy: CreationOptional<number | null>;
@@ -100,6 +102,12 @@ ChatSettingsRecord.init({
   },
   // Added after the table shipped as well: nullable, so the migration needs no backfill
   richReplies: {
+    type: DataTypes.BOOLEAN,
+    allowNull: true,
+    defaultValue: null,
+  },
+  // Added in v48: nullable, so the migration needs no backfill
+  notepadReadOnly: {
     type: DataTypes.BOOLEAN,
     allowNull: true,
     defaultValue: null,

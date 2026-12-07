@@ -34,6 +34,10 @@ import type {
     ModelCatalogRefreshResponse,
     ModelCatalogResponse,
     ModelView,
+    NotepadAuditResponse,
+    NotepadEntryResponse,
+    NotepadListResponse,
+    NotepadUpsertBody,
     PromptTemplateCreateRequest,
     PromptTemplateDeleteResponse,
     PromptTemplateDetailResponse,
@@ -109,6 +113,24 @@ const issueListPath = ({ status, kind, source, chatId, offset }: IssueListQuery)
 };
 
 const chatPath = (chatId: number): string => `/api/chats/${chatId}`;
+
+const chatNotepadPath = (
+    chatId: number,
+    options?: { query?: string; tag?: string }
+): string => {
+    const params = new URLSearchParams();
+    if (options?.query && options.query.trim() !== '') params.set('query', options.query.trim());
+    if (options?.tag && options.tag.trim() !== '') params.set('tag', options.tag.trim());
+    const qs = params.toString();
+    return `${chatPath(chatId)}/notepad${qs === '' ? '' : `?${qs}`}`;
+};
+
+const chatNotepadAuditPath = (chatId: number, beforeId: number | null): string => {
+    const params = new URLSearchParams();
+    params.set('limit', String(AUDIT_PAGE_SIZE));
+    if (beforeId !== null) params.set('beforeId', String(beforeId));
+    return `${chatPath(chatId)}/notepad/audit?${params.toString()}`;
+};
 
 /** The templates one chat may enable (its visibility rules are the server's) */
 const chatPromptTemplatesPath = (chatId: number): string => `${chatPath(chatId)}/prompt-templates`;
@@ -224,6 +246,53 @@ export const createApi = (initData: string) => {
             request<PromptTemplateDeleteResponse>({ method: 'DELETE', path: promptTemplatePath(templateId) }),
         patchChatSettings: (chatId: number, patch: ChatSettingsPatch) =>
             request<ChatSettingsResponse>({ method: 'PATCH', path: `${chatPath(chatId)}/settings`, body: patch }),
+        getNotepad: (
+            chatId: number,
+            options?: { query?: string; tag?: string },
+            signal?: AbortSignal
+        ) =>
+            request<NotepadListResponse>({
+                method: 'GET',
+                path: chatNotepadPath(chatId, options),
+                signal,
+            }),
+        createNotepadEntry: (chatId: number, body: NotepadUpsertBody) =>
+            request<NotepadEntryResponse>({
+                method: 'POST',
+                path: `${chatPath(chatId)}/notepad`,
+                body,
+            }),
+        updateNotepadEntry: (
+            chatId: number,
+            key: string,
+            body: Omit<NotepadUpsertBody, 'key'>
+        ) =>
+            request<NotepadEntryResponse>({
+                method: 'PUT',
+                path: `${chatPath(chatId)}/notepad/${encodeURIComponent(key)}`,
+                body,
+            }),
+        deleteNotepadEntry: (chatId: number, key: string) =>
+            request<{ deletedKey: string }>({
+                method: 'DELETE',
+                path: `${chatPath(chatId)}/notepad/${encodeURIComponent(key)}`,
+            }),
+        clearNotepad: (chatId: number) =>
+            request<{ clearedCount: number }>({
+                method: 'DELETE',
+                path: `${chatPath(chatId)}/notepad`,
+            }),
+        getNotepadAudit: (chatId: number, beforeId: number | null, signal?: AbortSignal) =>
+            request<NotepadAuditResponse>({
+                method: 'GET',
+                path: chatNotepadAuditPath(chatId, beforeId),
+                signal,
+            }),
+        restoreNotepadAudit: (chatId: number, auditId: number) =>
+            request<NotepadEntryResponse>({
+                method: 'POST',
+                path: `${chatPath(chatId)}/notepad/restore/${auditId}`,
+            }),
         // Every key optional: an absent one previews the chat's current value
         previewAddendum: (chatId: number, draft: AddendumPreviewRequest) =>
             request<AddendumPreviewResponse>({

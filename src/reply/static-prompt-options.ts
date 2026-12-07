@@ -23,4 +23,6 @@ export const buildStaticPromptOptions = (availability: ToolAvailability): Static
     harnessIssues: availability.harnessIssues,
     widget: availability.widget,
     reaction: availability.reaction,
+    notepad: availability.notepad,
+    notepadReadOnly: availability.notepadReadOnly,
 });

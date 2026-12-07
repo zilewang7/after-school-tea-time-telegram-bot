@@ -562,8 +562,9 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                         geminiPriority: false,
                         thinkingEffort: null,
                         richReplies: false,
+                        notepadReadOnly: false,
                     }),
-                'the snapshot is model + addendum + templates + tool switches + the effective Priority PayGo switch + the thinking level + rich replies'
+                'the snapshot is model + addendum + templates + tool switches + the effective Priority PayGo switch + the thinking level + rich replies + notepad read-only'
             );
             expect(
                 JSON.stringify(service.snapshotReplySettings(-2999)) ===
@@ -576,6 +577,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                         geminiPriority: false,
                         thinkingEffort: null,
                         richReplies: false,
+                        notepadReadOnly: false,
                     }),
                 'a chat without settings snapshots the global default'
             );
@@ -850,6 +852,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 geminiPriority: null,
                 thinkingEffort: null,
                 richReplies: false,
+                notepadReadOnly: false,
             };
             const member = resolveChatSettingsPatch(current, { thinkingEffort: 'high' }, {
                 actorIsOwner: false,
@@ -955,6 +958,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 geminiPriority: null,
                 thinkingEffort: null,
                 richReplies: false,
+                notepadReadOnly: false,
             };
             const memberActor = { actorIsOwner: false, geminiPriorityCanEnable: false };
             const member = resolveChatSettingsPatch(current, { richReplies: true }, memberActor);

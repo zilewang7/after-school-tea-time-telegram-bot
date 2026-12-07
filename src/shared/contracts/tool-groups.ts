@@ -26,6 +26,8 @@ export const TOOL_GROUP_KEYS = [
     'reaction',
     // On-demand repository skill catalog and load_skill tool
     'skills',
+    // Per-chat long-term model notepad
+    'notepad',
 ] as const;
 
 export type ToolGroupKey = (typeof TOOL_GROUP_KEYS)[number];
@@ -55,6 +57,7 @@ export const TOOL_GROUP_LABELS: Readonly<Record<ToolGroupKey, string>> = {
     workspace: '工作区',
     reaction: '消息 reaction',
     skills: '技能规范',
+    notepad: '小本本',
 };
 
 /** What each group does that the owner may care about; shown under the panel row */
@@ -72,6 +75,7 @@ export const TOOL_GROUP_HINTS: Readonly<Record<ToolGroupKey, string>> = {
     workspace: '开启后模型可以在本会话的草稿区里写、读、改、删文件，7 天未使用自动清理',
     reaction: '开启后模型可以给本聊天里的消息点一个 emoji reaction',
     skills: '开启后模型可按需加载仓库内的工具使用规范（仅在存在可用技能时生效）',
+    notepad: '开启后模型可以读写本聊天的长期备忘小本本（按聊天隔离）',
 };
 
 export const toolGroupLabelOf = (key: ToolGroupKey): string => TOOL_GROUP_LABELS[key];

@@ -232,7 +232,8 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
         }),
         settings.toolOverrides,
         undefined,
-        capabilities
+        capabilities,
+        { notepadReadOnly: settings.notepadReadOnly }
     );
     // Picture references (gN/imgN/sN) and context numbers (#N) resolve through this turn's state
     chatContext.mediaState = toolState.media;
@@ -255,6 +256,8 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
         richInlineImages: settings.richReplies === true && availability.sendImage,
         richReplies: settings.richReplies,
         availableSkills,
+        notepad: availability.notepad,
+        notepadReadOnly: availability.notepadReadOnly,
     });
 
     const staticPrompt = buildStaticSystemPrompt(

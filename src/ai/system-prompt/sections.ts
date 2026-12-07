@@ -173,6 +173,10 @@ export interface CapabilityOptions {
     readonly widget: boolean;
     /** react_to_message is offered (a free per-chat tool, on by default) */
     readonly reactionTools?: boolean;
+    /** notepad is offered (per-chat long-term notes) */
+    readonly notepad?: boolean;
+    /** notepad is read-only for the model this turn */
+    readonly notepadReadOnly?: boolean;
 }
 
 const searchImageLine = (canDraw: boolean): string =>
@@ -215,6 +219,11 @@ const HARNESS_ISSUE_LINE =
 
 const REACTION_LINE = '- `react_to_message` 轻量加/改/删 reaction（≤6 条，不代替正文）。';
 
+const notepadLine = (readOnly: boolean): string =>
+    readOnly
+        ? '- `notepad` 查看/检索本聊天长期备忘小本本（当前为只读模式）。'
+        : "- `notepad` 读写查删本聊天长期备忘小本本，规范先 `load_skill(['notepad-usage'])`。";
+
 export const buildCapabilitiesSection = (options: CapabilityOptions): string => {
     const lines: string[] = [CAPABILITIES_SECTION];
     const owner = options.smsOwner;
@@ -240,6 +249,7 @@ export const buildCapabilitiesSection = (options: CapabilityOptions): string => 
     if (options.harnessIssues) lines.push(HARNESS_ISSUE_LINE);
     if (options.widget) lines.push(widgetLine(options.workspace === true));
     if (options.reactionTools === true) lines.push(REACTION_LINE);
+    if (options.notepad === true) lines.push(notepadLine(options.notepadReadOnly === true));
     return lines.join('\n');
 };
 

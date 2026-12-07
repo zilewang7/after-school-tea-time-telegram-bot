@@ -63,6 +63,7 @@ const settingsWith = (thinkingEffort: ThinkingEffort | null): ChatSettings => ({
     geminiPriority: null,
     thinkingEffort,
     richReplies: false,
+    notepadReadOnly: false,
     updatedAt: '1970-01-01T00:00:00.000Z',
     updatedBy: null,
 });

@@ -97,7 +97,8 @@ const sameToolsAndPrompt = (
         }),
         plan.settings.toolOverrides,
         undefined,
-        capabilities
+        capabilities,
+        { notepadReadOnly: plan.settings.notepadReadOnly }
     );
     const systemPrompt = buildStaticSystemPrompt(
         plan.model,

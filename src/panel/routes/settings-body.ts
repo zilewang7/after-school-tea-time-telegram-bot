@@ -98,6 +98,9 @@ export const toChatSettingsPatch = (body: JsonRecord, shape: SettingsPatchShape)
             .with('richReplies', () => {
                 patch.richReplies = booleanValue(value, key);
             })
+            .with('notepadReadOnly', () => {
+                patch.notepadReadOnly = booleanValue(value, key);
+            })
             .exhaustive();
     }
     return patch;

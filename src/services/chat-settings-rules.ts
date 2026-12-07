@@ -81,6 +81,11 @@ export interface ChatSettingsPatch {
      * as paused: any member while the chat is unlocked.
      */
     richReplies?: boolean;
+    /**
+     * Per-chat notepad read-only lock: when true, the model may only read/search
+     * the notepad. Same rule as paused/richReplies: any member while unlocked.
+     */
+    notepadReadOnly?: boolean;
 }
 
 /** `conflict`: the caller edited a version that someone else has since replaced */
@@ -99,6 +104,7 @@ export interface ChatSettingValues {
     geminiPriority: boolean | null;
     thinkingEffort: ThinkingEffortValue | null;
     richReplies: boolean;
+    notepadReadOnly: boolean;
 }
 
 /** Who asks, and what the chat allows; the service reads both before the rules run */
@@ -165,6 +171,7 @@ const auditValuesOf = (values: ChatSettingValues): Record<ChatSettingKey, string
     geminiPriority: nullableFlagAuditText(values.geminiPriority),
     thinkingEffort: values.thinkingEffort,
     richReplies: String(values.richReplies),
+    notepadReadOnly: String(values.notepadReadOnly),
 });
 
 /** Whether one key's value actually changes (overrides compare as canonical JSON) */
@@ -179,6 +186,7 @@ const CHANGED: Record<ChatSettingKey, (current: ChatSettingValues, next: ChatSet
     geminiPriority: (current, next) => current.geminiPriority !== next.geminiPriority,
     thinkingEffort: (current, next) => current.thinkingEffort !== next.thinkingEffort,
     richReplies: (current, next) => current.richReplies !== next.richReplies,
+    notepadReadOnly: (current, next) => current.notepadReadOnly !== next.notepadReadOnly,
 };
 
 /** Normalize every key present in the patch; absent keys keep `current`. The first bad value wins */
@@ -219,6 +227,10 @@ const applyPatchValues = (current: ChatSettingValues, patch: ChatSettingsPatch):
         ? unchanged(current.richReplies)
         : normalizeFlag(patch.richReplies, 'richReplies');
     if (!richReplies.ok) return richReplies;
+    const notepadReadOnly = patch.notepadReadOnly === undefined
+        ? unchanged(current.notepadReadOnly)
+        : normalizeFlag(patch.notepadReadOnly, 'notepadReadOnly');
+    if (!notepadReadOnly.ok) return notepadReadOnly;
     return {
         ok: true,
         value: {
@@ -232,6 +244,7 @@ const applyPatchValues = (current: ChatSettingValues, patch: ChatSettingsPatch):
             geminiPriority: geminiPriority.value,
             thinkingEffort: thinkingEffort.value,
             richReplies: richReplies.value,
+            notepadReadOnly: notepadReadOnly.value,
         },
     };
 };

@@ -11,6 +11,7 @@ import { getToolConfig, type ToolConfig } from '../../config/tool-config.js';
 import { createHarnessIssueState, type HarnessIssueState } from './harness-issue-state.js';
 import { createHistoryState, type HistoryState } from './history-state.js';
 import { createSkillToolState, type SkillToolState } from './load-skill-tool.js';
+import { createNotepadToolState, type NotepadToolState } from './notepad-state.js';
 import { createReplyMediaState, type ReplyMediaState } from './reply-media-state.js';
 import { createWorkspaceState, type WorkspaceState } from '../workspace/workspace-state.js';
 
@@ -20,6 +21,7 @@ export interface ReplyToolState {
     readonly harnessIssues: HarnessIssueState;
     readonly workspace: WorkspaceState;
     readonly skills: SkillToolState;
+    readonly notepad: NotepadToolState;
 }
 
 export interface ReplyToolStateInput {
@@ -37,6 +39,7 @@ export const createReplyToolState = (
     history: createHistoryState(),
     harnessIssues: createHarnessIssueState(),
     skills: createSkillToolState(),
+    notepad: createNotepadToolState(),
     workspace: createWorkspaceState({
         chatId: input.chatId,
         conversationRootIds: input.conversationRootIds,

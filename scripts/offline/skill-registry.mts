@@ -391,8 +391,8 @@ cases.push(
 
             const names = repoSkills.map((item) => item.name);
             expect(
-                names.join(',') === 'harness-reporting,history-sql,widget-a2ui,widget-html,workspace-usage',
-                `exact 5 repo skills loaded (got: ${names.join(',')})`
+                names.join(',') === 'harness-reporting,history-sql,notepad-usage,widget-a2ui,widget-html,workspace-usage',
+                `exact 6 repo skills loaded (got: ${names.join(',')})`
             );
 
             const byName = new Map(repoSkills.map((item) => [item.name, item]));
@@ -400,9 +400,13 @@ cases.push(
             const html = byName.get('widget-html');
             const workspace = byName.get('workspace-usage');
             const harness = byName.get('harness-reporting');
+            const notepad = byName.get('notepad-usage');
 
-            expect(a2ui !== undefined && html !== undefined && workspace !== undefined && harness !== undefined, 'all 4 skills present');
-            if (!a2ui || !html || !workspace || !harness) return;
+            expect(
+                a2ui !== undefined && html !== undefined && workspace !== undefined && harness !== undefined && notepad !== undefined,
+                'all repo skills present'
+            );
+            if (!a2ui || !html || !workspace || !harness || !notepad) return;
 
             expect(a2ui.version === String(WIDGET_GUIDE_VERSION), `widget-a2ui version matches WIDGET_GUIDE_VERSION (${WIDGET_GUIDE_VERSION})`);
             expect(html.version === String(WIDGET_GUIDE_VERSION), `widget-html version matches WIDGET_GUIDE_VERSION (${WIDGET_GUIDE_VERSION})`);
@@ -412,6 +416,7 @@ cases.push(
             expect(html.requiredFlags.join(',') === WIDGET_ALLOW_HTML_FLAG, 'widget-html requires widget-allow-html');
             expect(workspace.requiredTools.join(',') === 'workspace', 'workspace-usage requires workspace');
             expect(harness.requiredTools.join(',') === 'harness_issue', 'harness-reporting requires harness_issue');
+            expect(notepad.requiredTools.join(',') === 'notepad', 'notepad-usage requires notepad');
 
             // Neither widget guide references deprecated get_ui_guide or workspace_preview
             expect(!a2ui.body.includes('get_ui_guide') && !a2ui.body.includes('workspace_preview'), 'widget-a2ui migrated references');

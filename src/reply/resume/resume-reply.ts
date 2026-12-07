@@ -119,7 +119,8 @@ const continueFromCheckpoint = async (
         }),
         plan.settings.toolOverrides,
         entry.toolState,
-        capabilities
+        capabilities,
+        { notepadReadOnly: plan.settings.notepadReadOnly }
     );
     // The resumed version keeps the checkpoint's picture ids (gN/imgN/sN) alive
     // and resolves #N against the context it was built on
