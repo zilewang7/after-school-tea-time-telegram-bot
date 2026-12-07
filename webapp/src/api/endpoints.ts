@@ -8,9 +8,11 @@ import type {
     AddendumPreviewRequest,
     AddendumPreviewResponse,
     AuditResponse,
+    CancelScheduledTaskResponse,
     ChatActiveRepliesResponse,
     ChatDetailResponse,
     ChatPromptTemplateListResponse,
+    ChatScheduledTasksResponse,
     ChatSettingsPatch,
     ChatSettingsResponse,
     ConversationListResponse,
@@ -44,6 +46,7 @@ import type {
     PromptTemplateListResponse,
     PromptTemplatePatch,
     ReplyDetail,
+    ScheduleStatusFilter,
     ShareCreateRequest,
     ShareKind,
     ShareLookupResponse,
@@ -398,6 +401,23 @@ export const createApi = (initData: string) => {
         // The creator or the owner only
         revokeShare: (token: string) =>
             request<ShareRevokeResponse>({ method: 'POST', path: shareRevokePath(token) }),
+
+        // Scheduled tasks (per-chat list & cancel)
+        getChatScheduledTasks: (
+            chatId: number,
+            status: ScheduleStatusFilter = 'active',
+            signal?: AbortSignal
+        ) =>
+            request<ChatScheduledTasksResponse>({
+                method: 'GET',
+                path: `${chatPath(chatId)}/scheduled-tasks?status=${encodeURIComponent(status)}`,
+                signal,
+            }),
+        cancelChatScheduledTask: (chatId: number, taskId: number) =>
+            request<CancelScheduledTaskResponse>({
+                method: 'DELETE',
+                path: `${chatPath(chatId)}/scheduled-tasks/${taskId}`,
+            }),
     };
 };
 

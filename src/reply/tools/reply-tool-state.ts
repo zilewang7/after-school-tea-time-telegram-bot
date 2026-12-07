@@ -13,6 +13,10 @@ import { createHistoryState, type HistoryState } from './history-state.js';
 import { createSkillToolState, type SkillToolState } from './load-skill-tool.js';
 import { createNotepadToolState, type NotepadToolState } from './notepad-state.js';
 import { createReplyMediaState, type ReplyMediaState } from './reply-media-state.js';
+import {
+    createScheduleTaskToolState,
+    type ScheduleTaskToolState,
+} from './schedule-task-state.js';
 import { createWorkspaceState, type WorkspaceState } from '../workspace/workspace-state.js';
 
 export interface ReplyToolState {
@@ -22,6 +26,7 @@ export interface ReplyToolState {
     readonly workspace: WorkspaceState;
     readonly skills: SkillToolState;
     readonly notepad: NotepadToolState;
+    readonly scheduler: ScheduleTaskToolState;
 }
 
 export interface ReplyToolStateInput {
@@ -40,6 +45,7 @@ export const createReplyToolState = (
     harnessIssues: createHarnessIssueState(),
     skills: createSkillToolState(),
     notepad: createNotepadToolState(),
+    scheduler: createScheduleTaskToolState(),
     workspace: createWorkspaceState({
         chatId: input.chatId,
         conversationRootIds: input.conversationRootIds,

@@ -391,8 +391,9 @@ cases.push(
 
             const names = repoSkills.map((item) => item.name);
             expect(
-                names.join(',') === 'harness-reporting,history-sql,notepad-usage,widget-a2ui,widget-html,workspace-usage',
-                `exact 6 repo skills loaded (got: ${names.join(',')})`
+                names.join(',') ===
+                    'harness-reporting,history-sql,notepad-usage,scheduler-usage,widget-a2ui,widget-html,workspace-usage',
+                `exact 7 repo skills loaded (got: ${names.join(',')})`
             );
 
             const byName = new Map(repoSkills.map((item) => [item.name, item]));
@@ -401,12 +402,18 @@ cases.push(
             const workspace = byName.get('workspace-usage');
             const harness = byName.get('harness-reporting');
             const notepad = byName.get('notepad-usage');
+            const scheduler = byName.get('scheduler-usage');
 
             expect(
-                a2ui !== undefined && html !== undefined && workspace !== undefined && harness !== undefined && notepad !== undefined,
+                a2ui !== undefined &&
+                    html !== undefined &&
+                    workspace !== undefined &&
+                    harness !== undefined &&
+                    notepad !== undefined &&
+                    scheduler !== undefined,
                 'all repo skills present'
             );
-            if (!a2ui || !html || !workspace || !harness || !notepad) return;
+            if (!a2ui || !html || !workspace || !harness || !notepad || !scheduler) return;
 
             expect(a2ui.version === String(WIDGET_GUIDE_VERSION), `widget-a2ui version matches WIDGET_GUIDE_VERSION (${WIDGET_GUIDE_VERSION})`);
             expect(html.version === String(WIDGET_GUIDE_VERSION), `widget-html version matches WIDGET_GUIDE_VERSION (${WIDGET_GUIDE_VERSION})`);
@@ -417,6 +424,7 @@ cases.push(
             expect(workspace.requiredTools.join(',') === 'workspace', 'workspace-usage requires workspace');
             expect(harness.requiredTools.join(',') === 'harness_issue', 'harness-reporting requires harness_issue');
             expect(notepad.requiredTools.join(',') === 'notepad', 'notepad-usage requires notepad');
+            expect(scheduler.requiredTools.join(',') === 'schedule_task', 'scheduler-usage requires schedule_task');
 
             // Neither widget guide references deprecated get_ui_guide or workspace_preview
             expect(!a2ui.body.includes('get_ui_guide') && !a2ui.body.includes('workspace_preview'), 'widget-a2ui migrated references');

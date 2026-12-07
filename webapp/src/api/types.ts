@@ -11,6 +11,7 @@ export type * from '../../../src/shared/contracts/model-catalog.js';
 export type * from '../../../src/shared/contracts/notepad.js';
 export type * from '../../../src/shared/contracts/prompt-templates.js';
 export type * from '../../../src/shared/contracts/replies.js';
+export type * from '../../../src/shared/contracts/scheduled-tasks.js';
 export type * from '../../../src/shared/contracts/shares.js';
 export type * from '../../../src/shared/contracts/stats.js';
 export type * from '../../../src/shared/contracts/status.js';

@@ -24,6 +24,7 @@ import { tabRoutesOf } from './tabs/tab-routes';
 const GlobalAuditRoute = lazyPage(() => import('./pages/audit/audit-routes'), 'GlobalAuditRoute');
 const ChatAuditRoute = lazyPage(() => import('./pages/audit/audit-routes'), 'ChatAuditRoute');
 const ChatToolsPage = lazyPage(() => import('./pages/chat-tools/chat-tools-page'), 'ChatToolsPage');
+const ChatTasksPage = lazyPage(() => import('./pages/chat-tasks/chat-tasks-page'), 'ChatTasksPage');
 const ModelCatalogPage = lazyPage(() => import('./pages/model-catalog/model-catalog-page'), 'ModelCatalogPage');
 
 /**
@@ -102,6 +103,7 @@ export const createAppRouter = (launch: LaunchState) =>
                         // Chat drill-downs
                         { path: 'settings/tools', element: <ChatToolsPage /> },
                         { path: 'settings/audit', element: <ChatAuditRoute /> },
+                        { path: 'tasks', element: <ChatTasksPage /> },
                         {
                             path: 'notepad',
                             Component: lazyPage(

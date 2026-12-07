@@ -23,6 +23,12 @@ export interface StatusMcpServerView {
     readonly lastError?: string | null;
 }
 
+export interface StatusSchedulerView {
+    readonly pendingCount: number;
+    readonly runningCount: number;
+    readonly nextRunAt: string | null;
+}
+
 export interface ProcessStatus {
     online: true;
     startedAt: string;
@@ -33,6 +39,7 @@ export interface ProcessStatus {
     globalDefaultModelSource: 'panel' | 'env';
     mcpServers: readonly StatusMcpServerView[];
     lastCleanup: { readonly finishedAt: string; readonly elapsedMs: number; readonly summary: string } | null;
+    scheduler?: StatusSchedulerView;
 }
 
 /** preparing: waiting for media / building context; waiting: request out; streaming: chunk arrived */

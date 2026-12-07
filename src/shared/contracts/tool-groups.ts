@@ -28,6 +28,8 @@ export const TOOL_GROUP_KEYS = [
     'skills',
     // Per-chat long-term model notepad
     'notepad',
+    // Scheduled reminders, delayed replies and recurring tasks
+    'scheduler',
 ] as const;
 
 export type ToolGroupKey = (typeof TOOL_GROUP_KEYS)[number];
@@ -58,6 +60,7 @@ export const TOOL_GROUP_LABELS: Readonly<Record<ToolGroupKey, string>> = {
     reaction: '消息 reaction',
     skills: '技能规范',
     notepad: '小本本',
+    scheduler: '定时任务',
 };
 
 /** What each group does that the owner may care about; shown under the panel row */
@@ -76,6 +79,7 @@ export const TOOL_GROUP_HINTS: Readonly<Record<ToolGroupKey, string>> = {
     reaction: '开启后模型可以给本聊天里的消息点一个 emoji reaction',
     skills: '开启后模型可按需加载仓库内的工具使用规范（仅在存在可用技能时生效）',
     notepad: '开启后模型可以读写本聊天的长期备忘小本本（按聊天隔离）',
+    scheduler: '开启后模型可在指定时间发送提醒、延迟回复或周期任务（支持回复指定消息与 @ 成员）',
 };
 
 export const toolGroupLabelOf = (key: ToolGroupKey): string => TOOL_GROUP_LABELS[key];

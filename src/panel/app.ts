@@ -47,6 +47,7 @@ import { registerExclusionRoutes } from './routes/exclusions.js';
 import { registerModelCatalogRoute } from './routes/model-catalog.js';
 import { registerModelViewRoute } from './routes/model-view.js';
 import { registerReplyRoute } from './routes/replies.js';
+import { registerScheduledTaskRoutes } from './routes/scheduled-tasks.js';
 import { registerShareRoutes } from './routes/shares.js';
 import { registerStatsRoute } from './routes/stats.js';
 import { registerStatusRoute } from './routes/status.js';
@@ -207,6 +208,7 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     registerConversationExportRoute(app, conversationDeps);
     registerConversationLinksRoute(app, conversationDeps);
     registerReplyRoute(app, { signer: widgetSigner, mediaSigner });
+    registerScheduledTaskRoutes(app);
     registerExclusionRoutes(app, { botApi: options.botApi ?? null });
     registerStatsRoute(app);
     registerStatusRoute(app, { startedAt: options.startedAt, version: options.version });

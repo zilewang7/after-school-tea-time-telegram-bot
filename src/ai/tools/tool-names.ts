@@ -1,5 +1,5 @@
 /**
- * Names of the 17 built-in reply-layer tools and the time-free classification
+ * Names of the 18 built-in reply-layer tools and the time-free classification
  * used by the AI tool loops. MCP tools are renamed around them, and
  * DISABLED_TOOLS switches them off by these names.
  */
@@ -20,6 +20,7 @@ export const HARNESS_ISSUE_TOOL_NAME = 'harness_issue';
 export const REACT_TO_MESSAGE_TOOL_NAME = 'react_to_message';
 export const LOAD_SKILL_TOOL_NAME = 'load_skill';
 export const NOTEPAD_TOOL_NAME = 'notepad';
+export const SCHEDULE_TASK_TOOL_NAME = 'schedule_task';
 
 /**
  * The "product" tools: they produce or deliver what the reply exists to hand
@@ -65,6 +66,7 @@ export const TIME_FREE_TOOL_NAMES: ReadonlySet<string> = new Set([
     LOAD_SKILL_TOOL_NAME,
     REACT_TO_MESSAGE_TOOL_NAME,
     NOTEPAD_TOOL_NAME,
+    SCHEDULE_TASK_TOOL_NAME,
 ]);
 
 export const isTimeFreeToolName = (name: string): boolean => TIME_FREE_TOOL_NAMES.has(name);
@@ -88,4 +90,5 @@ export const RESERVED_TOOL_NAMES: readonly string[] = [
     REACT_TO_MESSAGE_TOOL_NAME,
     LOAD_SKILL_TOOL_NAME,
     NOTEPAD_TOOL_NAME,
+    SCHEDULE_TASK_TOOL_NAME,
 ];

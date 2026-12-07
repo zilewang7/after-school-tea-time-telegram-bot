@@ -48,6 +48,9 @@
  * - NOTEPAD_ENABLE=1: offer the per-chat long-term notepad tool (default off)
  * - NOTEPAD_CHAT_IDS: chats offered notepad (empty = TOOL_CHAT_IDS)
  * - NOTEPAD_MAX_ENTRIES / NOTEPAD_MAX_CHAT_CHARS / NOTEPAD_MAX_GLOBAL_BYTES: notepad quotas
+ * - SCHEDULER_ENABLE=1: offer schedule_task and enable /tasks scheduling (default off)
+ * - SCHEDULER_CHAT_IDS: chats offered schedule_task (empty = TOOL_CHAT_IDS)
+ * - SCHEDULER_MAX_PER_CHAT / SCHEDULER_MAX_PER_USER / SCHEDULER_MAX_GLOBAL: active task quotas
  */
 import {
     NOTEPAD_DEFAULT_MAX_CHAT_CHARS,
@@ -150,6 +153,16 @@ export interface ToolConfig {
     readonly notepadMaxChatChars: number;
     /** Maximum total content UTF-8 bytes across all chats */
     readonly notepadMaxGlobalBytes: number;
+    /** SCHEDULER_ENABLE is 1: schedule_task tool and scheduler delivery are enabled */
+    readonly schedulerEnabled: boolean;
+    /** Chats offered schedule_task; empty = toolChatIds */
+    readonly schedulerChatIds: ReadonlySet<number>;
+    /** Max active (pending/running) scheduled tasks per chat */
+    readonly schedulerMaxPerChat: number;
+    /** Max active (pending/running) scheduled tasks per creator in one chat */
+    readonly schedulerMaxPerUser: number;
+    /** Max active (pending/running) scheduled tasks globally */
+    readonly schedulerMaxGlobal: number;
 }
 
 /** Special DISABLED_TOOLS entry that disables only `workspace(action="preview")` */
@@ -280,6 +293,11 @@ export const readToolConfig = (env: EnvSource = process.env): ToolConfig => {
         env.NOTEPAD_MAX_GLOBAL_BYTES,
         NOTEPAD_DEFAULT_MAX_GLOBAL_BYTES
     ),
+    schedulerEnabled: env.SCHEDULER_ENABLE === '1',
+    schedulerChatIds: new Set(parseChatIdList(env.SCHEDULER_CHAT_IDS)),
+    schedulerMaxPerChat: parsePositiveInt(env.SCHEDULER_MAX_PER_CHAT, 20),
+    schedulerMaxPerUser: parsePositiveInt(env.SCHEDULER_MAX_PER_USER, 5),
+    schedulerMaxGlobal: parsePositiveInt(env.SCHEDULER_MAX_GLOBAL, 200),
     owner: readOwner(env),
     };
 };

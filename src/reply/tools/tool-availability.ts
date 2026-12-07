@@ -33,6 +33,7 @@ import {
     LOAD_SKILL_TOOL_NAME,
     NOTEPAD_TOOL_NAME,
     REACT_TO_MESSAGE_TOOL_NAME,
+    SCHEDULE_TASK_TOOL_NAME,
     SEND_FILE_TOOL_NAME,
     SEND_IMAGE_TOOL_NAME,
     SEND_SMS_TOOL_NAME,
@@ -86,6 +87,8 @@ export interface ToolAvailability {
     readonly notepad: boolean;
     /** notepad is offered in read-only mode (no upsert/delete) */
     readonly notepadReadOnly: boolean;
+    /** schedule_task is offered */
+    readonly scheduler: boolean;
 }
 
 const NO_TOOLS: ToolAvailability = {
@@ -111,6 +114,7 @@ const NO_TOOLS: ToolAvailability = {
     skills: false,
     notepad: false,
     notepadReadOnly: false,
+    scheduler: false,
 };
 
 export const resolveToolAvailability = (
@@ -119,7 +123,11 @@ export const resolveToolAvailability = (
     config: ToolConfig = getToolConfig(),
     overrides: ToolOverrides | null = null,
     resolvedCapabilities?: ModelCapabilities,
-    options?: { readonly notepadReadOnly?: boolean }
+    options?: {
+        readonly notepadReadOnly?: boolean;
+        /** Reserved for Phase 3 agentic scheduled turns: spawnDepth > 0 always disables schedule_task */
+        readonly spawnDepth?: number;
+    }
 ): ToolAvailability => {
     const capabilities = resolvedCapabilities ?? getModelCapabilities(model);
     if (capabilities.supportsClientTools !== true) return NO_TOOLS;
@@ -223,6 +231,18 @@ export const resolveToolAvailability = (
         isEnabled(NOTEPAD_TOOL_NAME);
     const notepadReadOnly = notepad && options?.notepadReadOnly === true;
 
+    // Scheduled tasks follow the WORKSPACE_ENABLE / WIDGET_ENABLE gray-switch pattern.
+    // spawnDepth > 0 (reserved for Phase 3 scheduled agent turns) unconditionally disables
+    // schedule_task to prevent recursive task creation bombs.
+    const spawnDepth = options?.spawnDepth ?? 0;
+    const schedulerChats =
+        config.schedulerChatIds.size > 0 ? config.schedulerChatIds : config.toolChatIds;
+    const scheduler =
+        spawnDepth === 0 &&
+        config.schedulerEnabled &&
+        (toolOverrideOf(overrides, 'scheduler') ?? schedulerChats.has(chatId)) &&
+        isEnabled(SCHEDULE_TASK_TOOL_NAME);
+
     return {
         mcpServers,
         isMcpToolEnabled: isEnabled,
@@ -288,5 +308,6 @@ export const resolveToolAvailability = (
         skills,
         notepad,
         notepadReadOnly,
+        scheduler,
     };
 };

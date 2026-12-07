@@ -184,6 +184,67 @@ const migrateMessageMedia = async (transaction: Transaction): Promise<void> => {
   );
 };
 
+/**
+ * Persistent scheduled tasks (`scheduled_tasks`): created via raw SQL so the
+ * SQLite partial unique dedupe index (`WHERE dedupeKey IS NOT NULL AND status IN
+ * ('pending', 'running')`) is guaranteed on both fresh and upgraded databases.
+ */
+const migrateScheduledTasks = async (transaction: Transaction): Promise<void> => {
+  await sequelize.query(`
+    CREATE TABLE IF NOT EXISTS scheduled_tasks (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      chatId INTEGER NOT NULL,
+      creatorUserId INTEGER,
+      sourceMessageId INTEGER,
+      sourceRootId INTEGER,
+      targetMessageId INTEGER,
+      targetThreadId INTEGER,
+      targetUserIdsJson TEXT,
+      targetFallbackNamesJson TEXT,
+      scheduleKind VARCHAR(32) NOT NULL DEFAULT 'once',
+      nextRunAt DATETIME NOT NULL,
+      intervalSeconds INTEGER,
+      cronExpr VARCHAR(128),
+      timezone VARCHAR(64) NOT NULL DEFAULT 'Asia/Shanghai',
+      maxRuns INTEGER,
+      runCount INTEGER NOT NULL DEFAULT 0,
+      expiresAt DATETIME,
+      mode VARCHAR(16) NOT NULL DEFAULT 'static',
+      title VARCHAR(120) NOT NULL,
+      payloadText TEXT NOT NULL,
+      contextSnapshot TEXT,
+      status VARCHAR(32) NOT NULL DEFAULT 'pending',
+      dedupeKey VARCHAR(128),
+      misfirePolicy VARCHAR(32) NOT NULL DEFAULT 'grace',
+      misfireGraceMs INTEGER NOT NULL DEFAULT 1800000,
+      retryCount INTEGER NOT NULL DEFAULT 0,
+      maxRetries INTEGER NOT NULL DEFAULT 3,
+      lastError TEXT,
+      lockedAt DATETIME,
+      lastRunAt DATETIME,
+      sentMessageId INTEGER,
+      createdAt DATETIME NOT NULL,
+      updatedAt DATETIME NOT NULL
+    )
+  `, { transaction });
+  await sequelize.query(
+    'CREATE INDEX IF NOT EXISTS scheduled_tasks_status_next_run_at ON scheduled_tasks (status, nextRunAt)',
+    { transaction }
+  );
+  await sequelize.query(
+    'CREATE INDEX IF NOT EXISTS scheduled_tasks_chat_status_next_run_at ON scheduled_tasks (chatId, status, nextRunAt)',
+    { transaction }
+  );
+  await sequelize.query(
+    "CREATE UNIQUE INDEX IF NOT EXISTS scheduled_tasks_active_dedupe_unique ON scheduled_tasks (chatId, dedupeKey) WHERE dedupeKey IS NOT NULL AND status IN ('pending', 'running')",
+    { transaction }
+  );
+  await sequelize.query(
+    'CREATE INDEX IF NOT EXISTS scheduled_tasks_terminal_cleanup ON scheduled_tasks (status, updatedAt)',
+    { transaction }
+  );
+};
+
 const migratePreviewOcrRevision = async (transaction: Transaction): Promise<void> => {
   if (!(await tableExists('link_preview_cache', transaction))) return;
   await ensureColumn(
@@ -1357,6 +1418,7 @@ export const MIGRATION_STEPS: readonly MigrationStep[] = [
   { version: 47, name: '20261204_media_cache_blob_path', phase: 'pre-sync', up: migrateMediaCacheBlobPath },
   // notepad_entries is created by sequelize.sync(); adds chat_settings.notepadReadOnly
   { version: 48, name: '20261207_notepad_entries', phase: 'pre-sync', up: migrateNotepadSchema },
+  { version: 49, name: '20261207_scheduled_tasks', phase: 'pre-sync', up: migrateScheduledTasks },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATION_STEPS.length;

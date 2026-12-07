@@ -26,6 +26,7 @@ import {
     LOAD_SKILL_TOOL_NAME,
     NOTEPAD_TOOL_NAME,
     REACT_TO_MESSAGE_TOOL_NAME,
+    SCHEDULE_TASK_TOOL_NAME,
     SEND_FILE_TOOL_NAME,
     SEND_IMAGE_TOOL_NAME,
     SEND_SMS_TOOL_NAME,
@@ -65,6 +66,7 @@ const GROUP_TOOLS: Record<ToolGroupKey, readonly string[]> = {
     reaction: [REACT_TO_MESSAGE_TOOL_NAME],
     skills: [LOAD_SKILL_TOOL_NAME],
     notepad: [NOTEPAD_TOOL_NAME],
+    scheduler: [SCHEDULE_TASK_TOOL_NAME],
 };
 
 const ENABLED_OF: Record<ToolGroupKey, (availability: ToolAvailability) => boolean> = {
@@ -83,6 +85,7 @@ const ENABLED_OF: Record<ToolGroupKey, (availability: ToolAvailability) => boole
     reaction: (availability) => availability.reaction,
     skills: (availability) => availability.skills,
     notepad: (availability) => availability.notepad,
+    scheduler: (availability) => availability.scheduler,
 };
 
 /** Facts every reason check reads */
@@ -180,6 +183,10 @@ const HARD_REASONS: Record<ToolGroupKey, readonly ReasonCheck[]> = {
         ({ config }) => (config.notepadEnabled ? null : 'NOTEPAD_ENABLE 为 0'),
         disabledByName(NOTEPAD_TOOL_NAME),
     ],
+    scheduler: [
+        ({ config }) => (config.schedulerEnabled ? null : 'SCHEDULER_ENABLE 为 0'),
+        disabledByName(SCHEDULE_TASK_TOOL_NAME),
+    ],
 };
 
 /** Why the env whitelist keeps a group off; the panel switch may turn it on */
@@ -189,6 +196,7 @@ const whitelistReasonOf = (key: ToolGroupKey): string => {
     if (key === 'workspace') return '本聊天不在 WORKSPACE_CHAT_IDS / TOOL_CHAT_IDS 中';
     if (key === 'skills') return '本聊天不在 SKILLS_CHAT_IDS 中';
     if (key === 'notepad') return '本聊天不在 NOTEPAD_CHAT_IDS / TOOL_CHAT_IDS 中';
+    if (key === 'scheduler') return '本聊天不在 SCHEDULER_CHAT_IDS / TOOL_CHAT_IDS 中';
     return '本聊天不在 TOOL_CHAT_IDS 中';
 };
 

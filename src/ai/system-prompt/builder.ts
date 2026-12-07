@@ -60,6 +60,8 @@ export interface StaticPromptOptions {
     readonly notepad?: boolean;
     /** notepad is restricted to read-only actions this turn */
     readonly notepadReadOnly?: boolean;
+    /** schedule_task is offered this turn */
+    readonly scheduler?: boolean;
     /**
      * Use the slim static format section and defer low-frequency legends to
      * runtime-context.ts; defaults to `isFormatLegendEnabled()`.
@@ -101,6 +103,7 @@ export const buildStaticSystemPrompt = (
             reactionTools: options.reaction === true,
             notepad: options.notepad === true,
             notepadReadOnly: options.notepadReadOnly === true,
+            scheduler: options.scheduler === true,
         }),
         NOTES_SECTION,
     ]

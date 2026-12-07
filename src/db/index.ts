@@ -42,3 +42,4 @@ export { HarnessIssue } from './harnessIssueDTO.js';
 export { WorkspaceFile } from './workspaceFileDTO.js';
 export { NotepadEntry } from './notepadEntryDTO.js';
 export { JailbreakSessionRecord } from './jailbreakSessionDTO.js';
+export { ScheduledTaskRecord } from './scheduledTaskDTO.js';

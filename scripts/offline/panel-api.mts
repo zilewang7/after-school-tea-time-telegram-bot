@@ -14,6 +14,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GrammyError } from 'grammy';
+import { TOOL_GROUP_KEYS } from '../../src/shared/contracts/tool-groups.js';
 import { expect, reportResults, runCase, setupOfflineDb, type CaseResult } from './harness.mts';
 import { INIT_DATA_MAX_AGE_SECONDS, signInitData, type InitDataUserInput } from '../lib/init-data.mts';
 
@@ -513,7 +514,10 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
             expect(body.globalDefaultModel === 'env-default-model', 'global default from the env');
             expect(body.summary === null, 'summary is null until reply_metrics exists');
-            expect(Array.isArray(body.tools) && body.tools.length === 14, `14 tool groups (got ${body.tools?.length})`);
+            expect(
+                Array.isArray(body.tools) && body.tools.length === TOOL_GROUP_KEYS.length,
+                `${TOOL_GROUP_KEYS.length} tool groups (got ${body.tools?.length})`
+            );
             expect(
                 body.tools.every(
                     (tool: any) =>
@@ -530,7 +534,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
             expect(
                 JSON.stringify(body.tools.map((tool: any) => tool.key)) ===
-                    JSON.stringify(['sms', 'image', 'imageSearch', 'imageFetch', 'imageReverseSearch', 'sticker', 'file', 'history', 'harnessIssues', 'widget', 'workspace', 'reaction', 'skills', 'notepad']),
+                    JSON.stringify([...TOOL_GROUP_KEYS]),
                 'groups come in the fixed order'
             );
             const skillsGroup = body.tools.find((tool: any) => tool.key === 'skills');

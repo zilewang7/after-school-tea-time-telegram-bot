@@ -221,6 +221,7 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
         buildReplyToolContext({
             chat,
             triggerMessage: userMessage,
+            threadId: ctx.message?.message_thread_id ?? null,
             contextIndex,
             conversationRootIds: built.conversationRootIds,
             signal,

@@ -42,6 +42,7 @@ import { createNotepadTool } from './notepad-tool.js';
 import { createReactToMessageTool } from './react-to-message-tool.js';
 import type { ReplyToolContext } from './reply-tool-context.js';
 import { createReplyToolState, type ReplyToolState } from './reply-tool-state.js';
+import { createScheduleTaskTool } from './schedule-task-tool.js';
 import { createSendFileTool } from './send-file-tool.js';
 import { createSendImageTool } from './send-image-tool.js';
 import { createSendSmsTool } from './send-sms-tool.js';
@@ -285,6 +286,9 @@ export const createReplyTools = (
                       state: toolState.notepad,
                   }),
               ]
+            : []),
+        ...(availability.scheduler
+            ? [createScheduleTaskTool({ context, state: toolState.scheduler, config })]
             : []),
     ];
 

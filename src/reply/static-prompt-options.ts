@@ -25,4 +25,5 @@ export const buildStaticPromptOptions = (availability: ToolAvailability): Static
     reaction: availability.reaction,
     notepad: availability.notepad,
     notepadReadOnly: availability.notepadReadOnly,
+    scheduler: availability.scheduler,
 });

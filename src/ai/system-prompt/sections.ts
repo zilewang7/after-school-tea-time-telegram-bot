@@ -177,6 +177,8 @@ export interface CapabilityOptions {
     readonly notepad?: boolean;
     /** notepad is read-only for the model this turn */
     readonly notepadReadOnly?: boolean;
+    /** schedule_task is offered this turn */
+    readonly scheduler?: boolean;
 }
 
 const searchImageLine = (canDraw: boolean): string =>
@@ -224,6 +226,9 @@ const notepadLine = (readOnly: boolean): string =>
         ? '- `notepad` 查看/检索本聊天长期备忘小本本（当前为只读模式）。'
         : "- `notepad` 读写查删本聊天长期备忘小本本，规范先 `load_skill(['notepad-usage'])`。";
 
+const SCHEDULER_LINE =
+    '- `schedule_task` 创建/查看/修改/取消本聊天的定时提醒或周期任务（支持延迟秒数、带时区 ISO 时间、cron/间隔、回复 `#N` 与 @ 用户）。';
+
 export const buildCapabilitiesSection = (options: CapabilityOptions): string => {
     const lines: string[] = [CAPABILITIES_SECTION];
     const owner = options.smsOwner;
@@ -250,6 +255,7 @@ export const buildCapabilitiesSection = (options: CapabilityOptions): string => 
     if (options.widget) lines.push(widgetLine(options.workspace === true));
     if (options.reactionTools === true) lines.push(REACTION_LINE);
     if (options.notepad === true) lines.push(notepadLine(options.notepadReadOnly === true));
+    if (options.scheduler === true) lines.push(SCHEDULER_LINE);
     return lines.join('\n');
 };
 

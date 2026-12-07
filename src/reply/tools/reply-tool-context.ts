@@ -26,6 +26,8 @@ export interface ReplyToolContext {
     readonly chatTitle: string | undefined;
     /** The user message this reply answers */
     readonly triggerMessageId: number;
+    /** Optional Telegram Forum Supergroup topic thread id */
+    readonly threadId?: number | null;
     /** Author of the trigger message — never whoever pressed retry */
     readonly requester: ToolRequester;
     /** `#N` → message of this turn's context */
@@ -61,6 +63,7 @@ export interface TriggerMessageRow {
 export const buildReplyToolContext = (input: {
     readonly chat: Chat;
     readonly triggerMessage: TriggerMessageRow;
+    readonly threadId?: number | null;
     readonly contextIndex: ContextIndex;
     readonly conversationRootIds?: readonly number[];
     readonly signal: AbortSignal;
@@ -71,6 +74,7 @@ export const buildReplyToolContext = (input: {
     chatId: input.chat.id,
     chatTitle: input.chat.type === 'private' ? undefined : input.chat.title,
     triggerMessageId: input.triggerMessage.messageId,
+    ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
     requester: {
         userId: input.triggerMessage.userId,
         name: input.triggerMessage.userName,

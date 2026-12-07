@@ -82,6 +82,11 @@ import type { Document, Message as TgMessage, MessageEntity, MessageOrigin, Rich
 import { upsertTelegramUser } from '../db/queries/user-queries.js';
 import { harvestChatRegistry } from '../db/queries/panel-registry.js';
 import { purgeOrphanedExclusions } from '../db/queries/context-exclusions.js';
+import {
+    deleteScheduledTasksByIds,
+    listStaleTerminalScheduledTaskIds,
+} from '../db/queries/scheduled-task-queries.js';
+import { SCHEDULE_TERMINAL_RETENTION_DAYS } from '../shared/contracts/scheduled-tasks.js';
 import { sweepExpiredJailbreakSessions } from '../services/jailbreak-session-service.js';
 import { recordCleanupRun } from '../services/cleanup-status.js';
 import { entitiesToMarkdown } from 'telegram-md-entities';
@@ -1865,8 +1870,23 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
             return;
         }
 
+        // 终态定时任务保留 30 天（仅清理 completed / failed / missed / cancelled）
+        const thirtyDaysAgo = new Date(
+            Date.now() - SCHEDULE_TERMINAL_RETENTION_DAYS * 24 * 60 * 60 * 1000
+        );
+        const staleScheduledTaskIds = await listStaleTerminalScheduledTaskIds(thirtyDaysAgo);
+        const scheduledTaskResult = await mutateInChunks(
+            staleScheduledTaskIds,
+            (chunk) => deleteScheduledTasksByIds(chunk),
+            signal
+        );
+        if (signal?.aborted) {
+            logCleanupAborted(startedAt);
+            return;
+        }
+
         const elapsedMs = Date.now() - startedAt;
-        const summary = `Cleared ${messageResult} messages, ${attachmentResult} attachments, ${revisionResult} revisions, ${reactionResult} message reactions, ${orphanReactionResult} orphaned message reactions, ${replyPartResult} reply part rows, ${orphanReplyPartResult} orphaned reply part rows, ${mediaResult} reply media rows, ${messageLinkResult} message links, ${botResponseResult} bot responses before ${oneWeekAgo.toISOString()}; dropped ${exclusionResult} orphaned context exclusions; cleared media bytes of ${mediaClearedCount} messages before ${oneWeekAgo.toISOString()}; deleted ${staleGcsRows.length} GCS refs; evicted ${mediaCacheResult} media cache entries (${budgetEvictedCount} over byte budget, ${orphanSweptCount} orphan blobs swept), ${emojiAssetResult} emoji assets, ${linkPreviewResult} link previews, ${tgLinkResult} tg message link snapshots, ${workspaceResult} workspace files, ${notepadResult} expired notepad entries; cleared ${settingsAuditResult} settings audit rows before ${oneYearAgo.toISOString()} (${elapsedMs}ms)`;
+        const summary = `Cleared ${messageResult} messages, ${attachmentResult} attachments, ${revisionResult} revisions, ${reactionResult} message reactions, ${orphanReactionResult} orphaned message reactions, ${replyPartResult} reply part rows, ${orphanReplyPartResult} orphaned reply part rows, ${mediaResult} reply media rows, ${messageLinkResult} message links, ${botResponseResult} bot responses before ${oneWeekAgo.toISOString()}; dropped ${exclusionResult} orphaned context exclusions; cleared media bytes of ${mediaClearedCount} messages before ${oneWeekAgo.toISOString()}; deleted ${staleGcsRows.length} GCS refs; evicted ${mediaCacheResult} media cache entries (${budgetEvictedCount} over byte budget, ${orphanSweptCount} orphan blobs swept), ${emojiAssetResult} emoji assets, ${linkPreviewResult} link previews, ${tgLinkResult} tg message link snapshots, ${workspaceResult} workspace files, ${notepadResult} expired notepad entries; cleared ${settingsAuditResult} settings audit rows before ${oneYearAgo.toISOString()}, ${scheduledTaskResult} terminal scheduled tasks before ${thirtyDaysAgo.toISOString()} (${elapsedMs}ms)`;
         recordCleanupRun(summary, elapsedMs);
         if (elapsedMs > CLEANUP_SLOW_MS) {
             console.warn(`[autoClear] slow cleanup — ${summary}`);

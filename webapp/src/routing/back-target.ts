@@ -26,6 +26,8 @@ const chatParentOf = (chatId: string, rest: readonly string[], chatTabs: Readonl
     if (first === 'replies') return `/c/${chatId}/conv`;
     // Notepad is drilled into from chat settings
     if (first === 'notepad') return `/c/${chatId}/settings`;
+    // Scheduled tasks are drilled into from chat settings
+    if (first === 'tasks') return `/c/${chatId}/settings`;
     // A drill-down under a segment that is not a tab: the chat's default tab
     if (!chatTabs.has(first)) return `/c/${chatId}`;
     // A tab goes up to home; a page below a tab goes back to that tab

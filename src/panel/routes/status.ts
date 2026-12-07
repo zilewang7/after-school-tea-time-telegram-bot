@@ -7,6 +7,7 @@
  */
 import type { Hono } from 'hono';
 import { listChats, type ChatRow } from '../../db/queries/panel-registry.js';
+import { getSchedulerOverviewCounts } from '../../db/queries/scheduled-task-queries.js';
 import { listActiveSessions, type BotMessageSession } from '../../services/bot-message-service.js';
 import { listRecentReplyErrors } from '../../services/recent-reply-errors.js';
 import { requireChatAccess } from '../access/require-access.js';
@@ -72,9 +73,19 @@ export const registerStatusRoute = (app: Hono<PanelEnv>, info: StatusRouteInfo):
             return access === undefined ? [] : [toStatusErrorView(entry, chatView(entry.chatId), access)];
         });
 
+        const schedulerOverview = auth.user.isOwner
+            ? await getSchedulerOverviewCounts()
+                  .then((counts) => ({
+                      pendingCount: counts.pendingCount,
+                      runningCount: counts.runningCount,
+                      nextRunAt: counts.nextRunAt === null ? null : counts.nextRunAt.toISOString(),
+                  }))
+                  .catch(() => undefined)
+            : undefined;
+
         const body: StatusResponse = {
             serverTime: now.toISOString(),
-            process: auth.user.isOwner ? buildProcessStatus(info, now) : null,
+            process: auth.user.isOwner ? buildProcessStatus(info, now, schedulerOverview) : null,
             active,
             recentErrors,
         };

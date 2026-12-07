@@ -34,6 +34,12 @@ import { registerWidgetSharePort } from './services/widget-share-port.js';
 import { loadModelPrices } from './services/model-price-service.js';
 import { loadModelCatalog } from './services/model-catalog-service.js';
 import { startDeletedMessageWatch } from './services/luoxu-deleted-service.js';
+import {
+    SCHEDULER_STOP_TIMEOUT_MS,
+    startScheduler,
+    stopScheduler,
+} from './services/scheduler-engine.js';
+import { createScheduledTaskExecutor } from './reply/scheduled-task-executor.js';
 
 const botToken = requireBotToken();
 
@@ -140,7 +146,9 @@ const shutdown = async (signal: string): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
     console.log(`[process] ${signal} received, shutting down...`);
-    // Stop hourly cleanup before draining so an active sweep releases the SQLite write lock
+    // Stop scheduler & background sweeps before draining so write locks clear
+    const schedulerStopped = await stopScheduler(SCHEDULER_STOP_TIMEOUT_MS);
+    if (!schedulerStopped) console.log('[process] scheduler did not drain in time');
     stopBackgroundMediaMigration();
     stopAutoClear();
     if (isTestInstance()) {
@@ -202,6 +210,11 @@ async function main() {
     // The prompt templates chat settings may name load right after them: both
     // caches are read synchronously by the reply path
     await loadPromptTemplatesCache();
+    // Persistent scheduled tasks: runs after chat settings cache is ready so
+    // pause/override gates read live state; L2 engine receives L3 executor here
+    await startScheduler({
+        executor: createScheduledTaskExecutor({ api: bot.api }),
+    });
     console.log(`Initial model: ${getGlobalDefaultModel()}`);
     if (!isAllowlistConfigured()) {
         const ownerId = getOwnerUserId();

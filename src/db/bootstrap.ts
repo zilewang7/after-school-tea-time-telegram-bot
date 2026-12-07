@@ -24,6 +24,7 @@ import './modelPriceDTO.js';
 import './notepadEntryDTO.js';
 import './promptTemplateDTO.js';
 import './replyMetricDTO.js';
+import './scheduledTaskDTO.js';
 import './settingsAuditDTO.js';
 import './telegramUserDTO.js';
 import './tgMessageLinkCacheDTO.js';
