@@ -42,7 +42,6 @@
     "src/ai/system-prompt/preference.ts": 3,
     "src/ingest/auto-save.ts": 2,
     "src/reply/commands/picgrok-handler.ts": 2,
-    "src/reply/mention-batcher.ts": 1,
     "src/reply/tools/owner-sms-sender.ts": 1,
     "src/services/chat-settings-cache.ts": 1,
     "src/services/comfy-forward-service.ts": 5,

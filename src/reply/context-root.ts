@@ -11,7 +11,7 @@
  * way is memoized — the first message of a thread pays the walk, the rest are
  * resolved from the cache without touching the database.
  */
-import { getMessage } from '../db/index.js';
+import { getContextMessage } from '../db/queries/context-queries.js';
 
 /** Never walk further than this, however broken a reply chain looks */
 const MAX_ROOT_HOPS = 200;
@@ -62,10 +62,13 @@ export const resolveContextRoot = async (
         seen.add(current);
         path.push(current);
 
-        const row = await getMessage(chatId, current);
-        if (!row || row.replyToId === null) return finish(current);
+        const row = await getContextMessage(chatId, current);
+        // A missing row (not persisted yet, or deleted) ends the walk without
+        // memoizing so an in-flight/unpersisted hole can never poison rootCache.
+        if (!row) return current;
+        if (row.replyToId === null) return finish(current);
         current = row.replyToId;
     }
 
-    return finish(path.at(-1) ?? messageId);
+    return path.at(-1) ?? messageId;
 };

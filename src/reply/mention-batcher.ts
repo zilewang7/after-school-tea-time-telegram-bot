@@ -19,6 +19,7 @@
  * context, so the links are redundant but harmless.
  */
 import type { Context } from 'grammy';
+import { getMentionBatchWindowMs } from '../config/tuning.js';
 import { isGroupChat } from '../util.js';
 
 /** Never keep extending the window past this, however the burst trickles in */
@@ -27,10 +28,7 @@ const MAX_WINDOW_MS = 10_000;
 const MAX_BATCH_SIZE = 20;
 
 /** Read per call so offline tests can inject a short window at runtime */
-const windowMs = (): number => {
-    const parsed = Number(process.env.MENTION_BATCH_WINDOW_MS);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 500;
-};
+const windowMs = (): number => getMentionBatchWindowMs();
 
 export type MentionBatchFlush = (
     anchorCtx: Context,
