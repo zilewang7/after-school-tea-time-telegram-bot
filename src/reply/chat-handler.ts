@@ -22,6 +22,7 @@ import { checkIfMentioned, isGroupChat } from '../util.js';
 import { saveMessageLinks } from '../db/queries/context-queries.js';
 import { resolveContextRoot } from './context-root.js';
 import { executeReplyTurn } from './execute-reply-turn.js';
+import { tryRouteAndEnqueueInterjection } from './interjection/index.js';
 import { submitToMentionBatch } from './mention-batcher.js';
 import { handlePicbananaCommand, checkPicbananaCommand } from './commands/picbanana-handler.js';
 import { handlePicgptCommand, checkPicgptCommand } from './commands/picgpt-handler.js';
@@ -290,7 +291,12 @@ const shouldSkipMessage = (ctx: Context): boolean => {
  */
 export const handleReply = async (
     ctx: Context,
-    options?: { mention?: boolean; jbPrompt?: string }
+    options?: {
+        mention?: boolean;
+        jbPrompt?: string;
+        bypassInterjection?: boolean;
+        reusePlaceholderMessageId?: number;
+    }
 ): Promise<void> => {
     if (!ctx.message || !ctx.chat) return;
 
@@ -308,6 +314,9 @@ export const handleReply = async (
             kind: 'new',
             userMessageId,
             ...(options?.jbPrompt === undefined ? {} : { triggerText: options.jbPrompt }),
+            ...(options?.reusePlaceholderMessageId === undefined
+                ? {}
+                : { reusePlaceholderMessageId: options.reusePlaceholderMessageId }),
             beforeSession: async ({ chatId, supportsImageInput }) => {
                 // Resolve the context tree (reply chain + any messages /chat pulled in)
                 // to learn which media this reply depends on, then wait for any
@@ -525,6 +534,9 @@ export const registerChatHandler = (bot: Bot): void => {
                                 anchorCtx.message.message_id,
                                 earlierMessageIds
                             );
+                        }
+                        if (await tryRouteAndEnqueueInterjection(anchorCtx, earlierMessageIds)) {
+                            return;
                         }
                         // The anchor passed checkIfMentioned before entering the
                         // batch, so the re-check is skipped via mention: true.

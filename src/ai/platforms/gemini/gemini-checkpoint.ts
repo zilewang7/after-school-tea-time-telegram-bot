@@ -72,7 +72,12 @@ const checkpointStatePattern = {
         roundNumber: P.number.int().gte(2),
         request: roundRequestPattern,
         baseRequest: roundRequestPattern,
-        toolRounds: P.array({ modelParts: P.array(), responseParts: P.array() }),
+        toolRounds: P.array({
+            modelParts: P.array(),
+            responseParts: P.array(),
+            interjectionParts: P.optional(P.array()),
+            interjectionFallbackText: P.optional(P.string),
+        }),
         groundings: P.array(),
         executedCallCount: P.number,
         toolTimeMs: P.number,

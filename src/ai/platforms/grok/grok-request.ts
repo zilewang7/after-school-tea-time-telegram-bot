@@ -4,7 +4,7 @@
  * message builder for `@ai-sdk/xai`.
  */
 import type { XaiProvider } from '@ai-sdk/xai';
-import type { ModelMessage, ToolSet } from 'ai';
+import type { ModelMessage, ToolSet, UserContent } from 'ai';
 import { match } from 'ts-pattern';
 import { codePolicyDefaultEffortOf } from '../../thinking-effort.js';
 import {
@@ -16,7 +16,8 @@ import {
     type ToolDefinition,
     type ToolResult,
 } from '../../tools/index.js';
-import { toAiSdkTools } from '../ai-sdk/index.js';
+import { toAiSdkTools, toAiSdkUserParts } from '../ai-sdk/index.js';
+import type { UnifiedMessage } from '../../types.js';
 import { errorTextOf, httpStatusOfError } from '../thinking-effort-wire.js';
 
 export type GrokSearchToolSet = 'rich' | 'plain-all' | 'plain-search' | 'web-only';
@@ -169,7 +170,8 @@ const notOfferedResult = (name: string): ToolResult => ({
 export const buildGrokContinuationMessages = (
     functionCalls: readonly ToolCall[],
     executedCalls: readonly ExecutedToolCall[],
-    supportsImageInput: boolean
+    supportsImageInput: boolean,
+    interjections: readonly UnifiedMessage[] = []
 ): ModelMessage[] => {
     const resultsByCall = new Map<ToolCall, ToolResult>(
         executedCalls.map(({ call, result }) => [call, result])
@@ -190,21 +192,28 @@ export const buildGrokContinuationMessages = (
         },
     ];
 
+    const trailingUserParts: Exclude<UserContent, string> = [];
     if (supportsImageInput) {
         const images = modelImagesOf(executedCalls);
         if (images.length > 0) {
-            messages.push({
-                role: 'user',
-                content: [
-                    { type: 'text', text: modelImagesIntro(images) },
-                    ...images.map((image) => ({
-                        type: 'image' as const,
-                        image: image.data,
-                        mediaType: image.mimeType,
-                    })),
-                ],
-            });
+            trailingUserParts.push(
+                { type: 'text', text: modelImagesIntro(images) },
+                ...images.map((image) => ({
+                    type: 'image' as const,
+                    image: image.data,
+                    mediaType: image.mimeType,
+                }))
+            );
         }
+    }
+    if (interjections.length > 0) {
+        trailingUserParts.push(...toAiSdkUserParts(interjections));
+    }
+    if (trailingUserParts.length > 0) {
+        messages.push({
+            role: 'user',
+            content: trailingUserParts,
+        });
     }
 
     return messages;

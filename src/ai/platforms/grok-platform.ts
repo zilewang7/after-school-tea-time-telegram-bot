@@ -192,6 +192,7 @@ export class GrokPlatform extends BasePlatform {
             tools: clientTools ?? NO_TURN_TOOLS,
             startedAt,
             signal,
+            interjection: config.interjection,
             logPrefix: '[grok]',
             streamRound: async function* (roundIndex, _mode, separator) {
                 const round = yield* streamGrokRound(nextOpened, roundIndex, separator);
@@ -227,13 +228,14 @@ export class GrokPlatform extends BasePlatform {
                 console.log(`[grok] Round ${roundNumber}: running ${offered.length} client tool call(s)`);
                 return offered;
             },
-            appendRound: async (round, executedCalls, nextMode) => {
+            appendRound: async (round, executedCalls, nextMode, interjections) => {
                 const responseId = round.response?.id;
                 if (!responseId) return;
                 const continuationMessages = buildGrokContinuationMessages(
                     round.toolCalls,
                     executedCalls,
-                    capabilities.supportsImageInput
+                    capabilities.supportsImageInput,
+                    interjections
                 );
                 nextOpened = await this.sendWithRetry(
                     (attemptSignal) =>

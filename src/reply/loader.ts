@@ -3,8 +3,13 @@
  */
 import type { Bot } from 'grammy';
 import { recordBotReaction } from '../db/queries/reaction-queries.js';
-import { setContinueHandler } from '../cmd/menus/response-menu.js';
-import { registerChatHandler } from './chat-handler.js';
+import { setContinueHandler, setInterjectionSoloHandler } from '../cmd/menus/index.js';
+import { handleReply, registerChatHandler } from './chat-handler.js';
+import {
+    handleInterjectionSoloClick,
+    setStandaloneReplyRunner,
+    type StandaloneReplyRunner,
+} from './interjection/index.js';
 import { handleContinueClick } from './resume/continue-click.js';
 
 /**
@@ -33,4 +38,18 @@ export const replyLoad = (bot: Bot): void => {
     // "继续" on a failed or stopped reply: the button handler claims the
     // reply, this layer checks the kept checkpoint and runs the resume
     setContinueHandler((ctx, response) => handleContinueClick(ctx, response));
+
+    // Mid-reply interjection: standalone runner for both fallback & `[单独回复]` clicks
+    const standaloneRunner: StandaloneReplyRunner = (targetCtx, options) =>
+        handleReply(targetCtx, {
+            mention: true,
+            bypassInterjection: true,
+            ...(options.reusePlaceholderMessageId === undefined
+                ? {}
+                : { reusePlaceholderMessageId: options.reusePlaceholderMessageId }),
+        });
+    setStandaloneReplyRunner(standaloneRunner);
+    setInterjectionSoloHandler((ctx, entryId) =>
+        handleInterjectionSoloClick(ctx, entryId, standaloneRunner)
+    );
 };

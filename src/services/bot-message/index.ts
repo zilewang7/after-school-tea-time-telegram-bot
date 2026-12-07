@@ -1,6 +1,7 @@
 export {
     createSession,
     createStreamController,
+    findActiveSessionByBotMessageId,
     getActiveSession,
     listActiveSessions,
     liveThinkingKeyOf,

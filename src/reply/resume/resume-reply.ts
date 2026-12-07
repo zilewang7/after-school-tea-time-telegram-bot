@@ -19,9 +19,11 @@ import {
     openCodeGoSessionId,
     resolveRuntimeTraits,
 } from '../../ai/index.js';
+import { isInterjectionEnabled } from '../../config/tuning.js';
 import { getMessage } from '../../db/index.js';
 import type { BotMessageSession } from '../../services/bot-message-service.js';
 import { startRetry } from '../../services/index.js';
+import { chatTitleOf } from '../../telegram/chat-title.js';
 import {
     addCapabilityEvent,
     recordContextSize,
@@ -34,7 +36,17 @@ import { userFacingError } from '../../shared/errors.js';
 import { to } from '../../shared/result.js';
 import { setContextNumbering } from '../../state.js';
 import { resolveContextRoot } from '../context-root.js';
-import { runStreamedAttempt } from '../execute-reply-turn.js';
+import { executeReplyTurn, runStreamedAttempt } from '../execute-reply-turn.js';
+import {
+    closeInterjectionChannel,
+    createInterjectionHook,
+    dispatchFallbackInterjections,
+    getStandaloneReplyRunner,
+    INTERJECTION_INJECTED_STATUS,
+    openInterjectionChannel,
+    type InterjectionChannel,
+    type StandaloneReplyRunner,
+} from '../interjection/index.js';
 import { priorityRequestOf } from '../priority-request.js';
 import { thinkingRequestOf } from '../thinking-request.js';
 import {
@@ -69,7 +81,8 @@ const continueFromCheckpoint = async (
     ctx: Context,
     chatContext: ChatContext,
     entry: ReplyCheckpoint,
-    plan: ResumePlan
+    plan: ResumePlan,
+    channelRef: { current: InterjectionChannel | null }
 ): Promise<void> => {
     const { session } = chatContext;
     const { chatId, userMessageId } = entry;
@@ -89,15 +102,18 @@ const continueFromCheckpoint = async (
 
     // The `#N` links of the replayed text and of what follows resolve
     // against the context the checkpoint was built on
-    setContextNumbering(chatId, userMessageId, new Map(entry.context.numbering));
-    recordContextSize(session.metrics, entry.context.contextIndex);
+    const displayNumbering = new Map(entry.context.numbering);
+    const mutableContextIndex = new Map(entry.context.contextIndex);
+    setContextNumbering(chatId, userMessageId, new Map(displayNumbering));
+    recordContextSize(session.metrics, mutableContextIndex);
 
     const { model } = plan;
     const traits = resolveRuntimeTraits(model);
     logReplyTraits(traits);
     const capabilities = capabilitiesOf(traits);
+    const rootId = await resolveContextRoot(chatId, userMessageId);
     const openCodeGoSession = isOpenCodeGoModel(model)
-        ? openCodeGoSessionId(chatId, await resolveContextRoot(chatId, userMessageId))
+        ? openCodeGoSessionId(chatId, rootId)
         : null;
 
     // The checkpoint's tool state, this attempt's signal and Bot API. No
@@ -108,7 +124,7 @@ const continueFromCheckpoint = async (
         buildReplyToolContext({
             chat,
             triggerMessage: userMessage,
-            contextIndex: entry.context.contextIndex,
+            contextIndex: mutableContextIndex,
             conversationRootIds: entry.context.conversationRootIds,
             signal,
             api: ctx.api,
@@ -125,13 +141,64 @@ const continueFromCheckpoint = async (
     // The resumed version keeps the checkpoint's picture ids (gN/imgN/sN) alive
     // and resolves #N against the context it was built on
     chatContext.mediaState = toolState.media;
-    chatContext.contextIndex = entry.context.contextIndex;
+    chatContext.contextIndex = mutableContextIndex;
+    session.rootId = rootId;
+    session.conversationRootIds = entry.context.conversationRootIds;
 
     // The continue validated the setting against the checkpoint, so this is the
     // same thinking level the interrupted version asked for
     const thinking = thinkingRequestOf(model, plan.settings.thinkingEffort, traits);
     recordThinkingEffort(session.metrics, thinking.facts);
     setCatalogVersion(session.metrics, traits.catalogVersion);
+
+    const canAcceptInterjections =
+        isInterjectionEnabled() &&
+        chatContext.commandType === 'chat' &&
+        tools.definitions.length > 0 &&
+        capabilities.supportsClientTools === true;
+    const interjectionChannel = canAcceptInterjections
+        ? openInterjectionChannel({
+              chatId,
+              firstMessageId: session.firstMessageId,
+              userMessageId,
+              rootId,
+              conversationRootIds: entry.context.conversationRootIds,
+              capabilities,
+              chatTitle: chatTitleOf(chat),
+              signal,
+              includedMessageIds: new Set(entry.context.contextMessageIds),
+              contextNumbering: {
+                  numberOf: new Map(
+                      [...mutableContextIndex.values()].map(
+                          (item) => [item.messageId, item.number] as const
+                      )
+                  ),
+                  byId: new Map(),
+              },
+              mutableContextIndex,
+              displayNumbering,
+              onInjectedStatus: () => {
+                  chatContext.editor.setStatus(INTERJECTION_INJECTED_STATUS);
+              },
+              onResumeFactsSync: () => {
+                  if (chatContext.resumeFacts === undefined) return;
+                  chatContext.resumeFacts = {
+                      ...chatContext.resumeFacts,
+                      context: {
+                          ...chatContext.resumeFacts.context,
+                          numbering: new Map(displayNumbering),
+                          contextIndex: mutableContextIndex,
+                          contextMessageIds: [...mutableContextIndex.values()].map(
+                              (item) => item.messageId
+                          ),
+                      },
+                  };
+              },
+          })
+        : null;
+    channelRef.current = interjectionChannel;
+    const interjectionHook =
+        interjectionChannel === null ? undefined : createInterjectionHook(interjectionChannel);
 
     await runStreamedAttempt(chatContext, {
         messages: [],
@@ -144,6 +211,7 @@ const continueFromCheckpoint = async (
             tools,
             usageSink: session.metrics.usage,
             checkpointSink: checkpointSinkFor(chatContext),
+            ...(interjectionHook === undefined ? {} : { interjection: interjectionHook }),
             resumeFrom: entry.loop,
             traits,
             ...priorityRequestOf(plan.settings.geminiPriority),
@@ -192,12 +260,40 @@ export const resumeReply = async (
     const chatContext = createChatContextForRetry(ctx, session, 'chat', { richReplies: plan.settings.richReplies });
     seedFromCheckpoint(chatContext, entry);
 
-    const [flowErr] = await to(continueFromCheckpoint(ctx, chatContext, entry, plan));
-    // Something the flow did not expect: still end the version, keeping the checkpoint
-    if (flowErr && !chatContext.isFinalized) {
-        console.error('[resume] Resumed reply failed unexpectedly:', flowErr);
-        await handleResponseError(chatContext, flowErr);
-    } else if (flowErr) {
-        console.error('[resume] Resumed reply failed after its final delivery:', flowErr);
+    const channelRef: { current: InterjectionChannel | null } = { current: null };
+    try {
+        const [flowErr] = await to(continueFromCheckpoint(ctx, chatContext, entry, plan, channelRef));
+        // Something the flow did not expect: still end the version, keeping the checkpoint
+        if (flowErr && !chatContext.isFinalized) {
+            if (channelRef.current !== null) closeInterjectionChannel(channelRef.current);
+            console.error('[resume] Resumed reply failed unexpectedly:', flowErr);
+            await handleResponseError(chatContext, flowErr);
+        } else if (flowErr) {
+            console.error('[resume] Resumed reply failed after its final delivery:', flowErr);
+        }
+    } finally {
+        const channel = channelRef.current;
+        if (channel !== null) {
+            closeInterjectionChannel(channel);
+            const fallbackRunner: StandaloneReplyRunner =
+                getStandaloneReplyRunner() ??
+                ((targetCtx, opts) =>
+                    executeReplyTurn({
+                        ctx: targetCtx,
+                        logTag: 'resume',
+                        mode: {
+                            kind: 'new',
+                            userMessageId: targetCtx.message?.message_id ?? 0,
+                            ...(opts.reusePlaceholderMessageId === undefined
+                                ? {}
+                                : { reusePlaceholderMessageId: opts.reusePlaceholderMessageId }),
+                        },
+                    }));
+            await dispatchFallbackInterjections(channel, fallbackRunner).catch(
+                (fallbackErr: unknown) => {
+                    console.error('[resume] Interjection fallback dispatch failed:', fallbackErr);
+                }
+            );
+        }
     }
 };

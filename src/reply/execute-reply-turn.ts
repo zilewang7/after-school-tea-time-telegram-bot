@@ -10,6 +10,7 @@ import { match } from 'ts-pattern';
 import { countCodePoints } from '../shared/code-points.js';
 import { userFacingError } from '../shared/errors.js';
 import { isErr, to } from '../shared/result.js';
+import { isInterjectionEnabled } from '../config/tuning.js';
 import { getMessage, type BotResponse } from '../db/index.js';
 import { getContextNumbering } from '../state.js';
 import {
@@ -49,6 +50,16 @@ import { startRetry } from '../services/index.js';
 import { buildContext } from './context-builder.js';
 import { resolveContextRoot } from './context-root.js';
 import { refuseImageChatModel } from './image-model-refusal.js';
+import {
+    closeInterjectionChannel,
+    createInterjectionHook,
+    dispatchFallbackInterjections,
+    getStandaloneReplyRunner,
+    INTERJECTION_INJECTED_STATUS,
+    openInterjectionChannel,
+    type InterjectionChannel,
+    type StandaloneReplyRunner,
+} from './interjection/index.js';
 import { priorityRequestOf } from './priority-request.js';
 import {
     createChatContext,
@@ -71,6 +82,8 @@ export type ReplyTurnMode =
           readonly userMessageId: number;
           /** `/jb` stripped prompt override so the command line never reaches the model */
           readonly triggerText?: string;
+          /** Existing transient status message (e.g. interjection notice) to edit in place as placeholder */
+          readonly reusePlaceholderMessageId?: number;
           /** Optional pre-session hook (e.g. awaiting pending media/OCR before placeholder) */
           readonly beforeSession?: (prepared: ReplyTurnPrepared) => Promise<void>;
       }
@@ -110,12 +123,15 @@ export const runStreamedAttempt = async (
     markRequestStarted(chatContext.session.metrics);
     const streamResult = await to(sendMessage(request.messages, request.config));
     if (isErr(streamResult)) {
+        request.config.interjection?.onLoopEnd?.();
         console.error(`[${request.logTag}] Failed to send message:`, streamResult[0]);
         await handleResponseError(chatContext, toError(streamResult[0]));
         return;
     }
 
     const processResult = await to(processStream(streamResult[1], chatContext));
+    // Close the interjection window synchronously before finalizeSession starts
+    request.config.interjection?.onLoopEnd?.();
     if (isErr(processResult)) {
         console.error(`[${request.logTag}] Failed to process stream:`, processResult[0]);
         await handleResponseError(chatContext, toError(processResult[0]));
@@ -142,6 +158,7 @@ interface TurnBodyInput {
     readonly addendumText: string | null;
     readonly traits: RuntimeTraits;
     readonly capabilities: ModelCapabilities;
+    readonly channelRef: { current: InterjectionChannel | null };
 }
 
 const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
@@ -159,6 +176,7 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
         addendumText,
         traits,
         capabilities,
+        channelRef,
     } = input;
     const chatId = chat.id;
 
@@ -239,6 +257,8 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
     // Picture references (gN/imgN/sN) and context numbers (#N) resolve through this turn's state
     chatContext.mediaState = toolState.media;
     chatContext.contextIndex = contextIndex;
+    chatContext.session.rootId = rootId;
+    chatContext.session.conversationRootIds = built.conversationRootIds;
 
     // The skill catalog, workspace manifest and rich-reply notes are volatile,
     // so they ride the trigger message after the tool snapshot is known (the
@@ -301,6 +321,51 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
     recordThinkingEffort(chatContext.session.metrics, thinking.facts);
     setCatalogVersion(chatContext.session.metrics, traits.catalogVersion);
 
+    // Strictly gate InterjectionChannel: only chat turns with active client tools
+    // can ever pause between tool rounds; tool-less turns never open a channel.
+    const canAcceptInterjections =
+        isInterjectionEnabled() &&
+        chatContext.commandType === 'chat' &&
+        tools.definitions.length > 0 &&
+        capabilities.supportsClientTools === true;
+    const displayNumbering = new Map(getContextNumbering(chatId, userMessageId) ?? []);
+    const interjectionChannel = canAcceptInterjections
+        ? openInterjectionChannel({
+              chatId,
+              firstMessageId: chatContext.session.firstMessageId,
+              userMessageId,
+              rootId,
+              conversationRootIds: built.conversationRootIds,
+              capabilities,
+              chatTitle: chatTitleOf(chat),
+              signal,
+              includedMessageIds: built.includedMessageIds,
+              contextNumbering: built.contextNumbering,
+              mutableContextIndex: built.mutableContextIndex,
+              displayNumbering,
+              onInjectedStatus: () => {
+                  chatContext.editor.setStatus(INTERJECTION_INJECTED_STATUS);
+              },
+              onResumeFactsSync: () => {
+                  if (chatContext.resumeFacts === undefined) return;
+                  chatContext.resumeFacts = {
+                      ...chatContext.resumeFacts,
+                      context: {
+                          ...chatContext.resumeFacts.context,
+                          numbering: new Map(displayNumbering),
+                          contextIndex: built.mutableContextIndex,
+                          contextMessageIds: [...built.mutableContextIndex.values()].map(
+                              (entry) => entry.messageId
+                          ),
+                      },
+                  };
+              },
+          })
+        : null;
+    channelRef.current = interjectionChannel;
+    const interjectionHook =
+        interjectionChannel === null ? undefined : createInterjectionHook(interjectionChannel);
+
     await runStreamedAttempt(chatContext, {
         messages: chatContents,
         config: {
@@ -311,6 +376,7 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
             tools,
             usageSink: chatContext.session.metrics.usage,
             checkpointSink: checkpointSinkFor(chatContext),
+            ...(interjectionHook === undefined ? {} : { interjection: interjectionHook }),
             traits,
             ...priorityRequestOf(settings.geminiPriority),
             ...thinking.platform,
@@ -383,6 +449,10 @@ export const executeReplyTurn = async (input: ReplyTurnInput): Promise<void> => 
             const created = await createChatContext(ctx, {
                 model,
                 richReplies: settings.richReplies,
+                rootId,
+                ...(newMode.reusePlaceholderMessageId === undefined
+                    ? {}
+                    : { reusePlaceholderMessageId: newMode.reusePlaceholderMessageId }),
             });
             if (!created) {
                 console.error(`[${logTag}] Failed to create chat context`);
@@ -403,6 +473,8 @@ export const executeReplyTurn = async (input: ReplyTurnInput): Promise<void> => 
 
     if (!chatContext) return;
 
+    const channelRef: { current: InterjectionChannel | null } = { current: null };
+
     // Full-lifecycle safety net: any unexpected error thrown between session
     // creation and stream completion still finalizes the session and stops typing/editor.
     try {
@@ -420,14 +492,44 @@ export const executeReplyTurn = async (input: ReplyTurnInput): Promise<void> => 
             addendumText: addendum.text,
             traits,
             capabilities,
+            channelRef,
         });
     } catch (error) {
+        if (channelRef.current !== null) {
+            closeInterjectionChannel(channelRef.current);
+        }
         const failure = toError(error);
         if (!chatContext.isFinalized) {
             console.error(`[${logTag}] Reply turn failed unexpectedly:`, failure);
             await handleResponseError(chatContext, failure);
         } else {
             console.error(`[${logTag}] Reply turn failed after its final delivery:`, failure);
+        }
+    } finally {
+        const channel = channelRef.current;
+        if (channel !== null) {
+            // Double safety net: ensure channel is closed before dispatching fallbacks
+            closeInterjectionChannel(channel);
+            const fallbackRunner: StandaloneReplyRunner =
+                getStandaloneReplyRunner() ??
+                ((targetCtx, opts) =>
+                    executeReplyTurn({
+                        ctx: targetCtx,
+                        logTag,
+                        mode: {
+                            kind: 'new',
+                            userMessageId: targetCtx.message?.message_id ?? 0,
+                            ...(opts.reusePlaceholderMessageId === undefined
+                                ? {}
+                                : { reusePlaceholderMessageId: opts.reusePlaceholderMessageId }),
+                        },
+                    }));
+            // Runs strictly AFTER finalizeSession persisted writeBotMessageRow
+            await dispatchFallbackInterjections(channel, fallbackRunner).catch(
+                (fallbackErr: unknown) => {
+                    console.error(`[${logTag}] Interjection fallback dispatch failed:`, fallbackErr);
+                }
+            );
         }
     }
 };

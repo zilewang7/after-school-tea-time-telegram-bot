@@ -3,6 +3,7 @@ export {
     openAiSdkStream,
     toAiSdkMessages,
     toAiSdkTools,
+    toAiSdkUserParts,
     toolInputToJson,
     type AiSdkStreamPart,
     type AiSdkStreamResult,

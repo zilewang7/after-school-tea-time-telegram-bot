@@ -23,8 +23,12 @@ import { isErr, to } from '../../shared/result.js';
 import type { SearchPageLink } from '../../shared/search-page.js';
 import { thinkingAttemptKeyOf, type ThinkingLinkRef } from '../../shared/thinking-page.js';
 import type { ToolLogPageLink } from '../../shared/tool-log-page.js';
-import { registerBotReplyInFlight, registerReplyInFlight } from '../../state.js';
-import { createMessageEditor } from '../../telegram/index.js';
+import {
+    findFirstMessageIdByContinuation,
+    registerBotReplyInFlight,
+    registerReplyInFlight,
+} from '../../state.js';
+import { createMessageEditor, runApiCall } from '../../telegram/index.js';
 import { buildResponseButtons } from '../../telegram/response-buttons.js';
 import { createReplyMetricsDraft, type ReplyMetricsDraft } from '../reply-metrics-draft.js';
 import { finalizeSession, handleSessionError } from './finalize-coordinator.js';
@@ -99,6 +103,12 @@ export interface BotMessageSession {
     chatId: number;
     userMessageId: number;
     firstMessageId: number;
+    /** Command type that created this reply ('chat', 'picbanana', etc.) */
+    commandType: CommandType;
+    /** Reply-tree root id of the trigger message when known */
+    rootId?: number;
+    /** All reply-tree root ids represented in this session's context */
+    conversationRootIds?: readonly number[];
 
     /** The model this version is generated with, as the caller chose it */
     model: string;
@@ -205,6 +215,12 @@ export interface CreateSessionOptions {
     dbAnchorMessageId?: number;
     /** Command type for retry routing */
     commandType?: CommandType;
+    /** Reply-tree root id of the trigger message */
+    rootId?: number;
+    /** All reply-tree roots represented in this session's context */
+    conversationRootIds?: readonly number[];
+    /** Existing transient status message (e.g. interjection notice) to edit in place as placeholder */
+    reusePlaceholderMessageId?: number;
 }
 
 /**
@@ -227,6 +243,32 @@ export const getActiveSession = (chatId: number, firstMessageId: number): BotMes
 
 /** Every reply still being generated, for the panel's live status (read only) */
 export const listActiveSessions = (): readonly BotMessageSession[] => [...activeSessions.values()];
+
+/**
+ * Look up a live session by ANY of its Telegram message IDs (its first message,
+ * a streamed continuation chunk registered in continuationRegistry, or any
+ * message recorded in session.messageIds).
+ */
+export const findActiveSessionByBotMessageId = (
+    chatId: number,
+    messageId: number
+): BotMessageSession | null => {
+    const direct = activeSessions.get(getSessionKey(chatId, messageId));
+    if (direct !== undefined) return direct;
+
+    const firstFromContinuation = findFirstMessageIdByContinuation(chatId, messageId);
+    if (firstFromContinuation !== undefined) {
+        const mapped = activeSessions.get(getSessionKey(chatId, firstFromContinuation));
+        if (mapped !== undefined) return mapped;
+    }
+
+    for (const session of activeSessions.values()) {
+        if (session.chatId === chatId && session.messageIds.includes(messageId)) {
+            return session;
+        }
+    }
+    return null;
+};
 
 /**
  * The live-thinking key of the version this session is about to store. The same
@@ -284,22 +326,44 @@ export const createSession = async (
             replyMarkup: stopButton,
         });
     } else {
-        // Send new processing message with stop button
-        const sendResult = await to(
-            ctx.reply(initialStatus, {
-                reply_parameters: { message_id: userMessageId },
-                reply_markup: stopButton,
-            })
-        );
-
-        if (isErr(sendResult)) {
-            console.error('[bot-message-service] Failed to create processing message:', sendResult[0]);
-            return null;
+        let reusedId: number | undefined;
+        if (options.reusePlaceholderMessageId !== undefined) {
+            const candidateId = options.reusePlaceholderMessageId;
+            const [reuseErr] = await to(
+                runApiCall(chatId, () =>
+                    api.editMessageText(chatId, candidateId, initialStatus, {
+                        reply_markup: stopButton,
+                    })
+                )
+            );
+            if (reuseErr === null) {
+                reusedId = candidateId;
+            }
         }
 
-        processingMsgId = sendResult[1].message_id;
-        if (!firstMessageId) {
-            firstMessageId = processingMsgId;
+        if (reusedId !== undefined) {
+            processingMsgId = reusedId;
+            if (!firstMessageId) {
+                firstMessageId = reusedId;
+            }
+        } else {
+            // Send new processing message with stop button
+            const sendResult = await to(
+                ctx.reply(initialStatus, {
+                    reply_parameters: { message_id: userMessageId },
+                    reply_markup: stopButton,
+                })
+            );
+
+            if (isErr(sendResult)) {
+                console.error('[bot-message-service] Failed to create processing message:', sendResult[0]);
+                return null;
+            }
+
+            processingMsgId = sendResult[1].message_id;
+            if (!firstMessageId) {
+                firstMessageId = processingMsgId;
+            }
         }
     }
 
@@ -327,6 +391,11 @@ export const createSession = async (
         chatId,
         userMessageId,
         firstMessageId: resolvedFirstMessageId,
+        commandType: options.commandType ?? 'chat',
+        ...(options.rootId === undefined ? {} : { rootId: options.rootId }),
+        ...(options.conversationRootIds === undefined
+            ? {}
+            : { conversationRootIds: options.conversationRootIds }),
         model: options.model,
         messageIds: [processingMsgId],
         currentMessageId: processingMsgId,

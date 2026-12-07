@@ -47,6 +47,7 @@ import {
 } from './model-menu-text.js';
 import {
     registerGenerationCallbacks,
+    registerInterjectionCallbacks,
     registerResponseCallbacks,
     setRetryHandler,
 } from './menus/index.js';
@@ -406,6 +407,7 @@ export const menuLoad = (bot: Bot): void => {
     registerModelCallbacks(bot);
     registerThinkingCallbacks(bot);
     registerGenerationCallbacks(bot);
+    registerInterjectionCallbacks(bot);
     registerResponseCallbacks(bot);
     setRetryHandler(handleRetryRequest);
 };

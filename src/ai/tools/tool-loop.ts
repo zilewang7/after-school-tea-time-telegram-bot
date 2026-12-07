@@ -17,7 +17,7 @@
  * send_sticker / send_file / send_widget), the workspace tools, `harness_issue`,
  * `load_skill` and `react_to_message` — then the final, tool-less round answers.
  */
-import type { AgentStats, StreamChunk } from '../types.js';
+import type { AgentStats, InterjectionHook, StreamChunk, UnifiedMessage } from '../types.js';
 import { isTimeFreeToolName } from './tool-names.js';
 import { createRoundTextSeparator, type RoundTextSeparator } from './round-text-separator.js';
 import {
@@ -59,6 +59,8 @@ export interface ToolBudgetLoopOptions<Round extends StreamedToolRound> {
     /** Defaults to TOOL_LOOP_WALL_MS */
     readonly wallMs?: number;
     readonly signal?: AbortSignal;
+    /** Optional mid-turn interjection hook drained after each tool round */
+    readonly interjection?: InterjectionHook;
     /** Log prefix, e.g. `[openai]` */
     readonly logPrefix: string;
     /**
@@ -75,11 +77,12 @@ export interface ToolBudgetLoopOptions<Round extends StreamedToolRound> {
      * (e.g. Grok only executes tools declared in the accepted round-1 candidate).
      */
     readonly filterCalls?: (round: Round, roundNumber: number, mode: 'normal' | 'free') => readonly ToolCall[];
-    /** Advance the conversation state with the completed round and its answered tool results */
+    /** Advance the conversation state with the completed round, its tool results, and any interjected messages */
     readonly appendRound: (
         round: Round,
         executedCalls: readonly ExecutedToolCall[],
-        nextMode: ToolLoopMode
+        nextMode: ToolLoopMode,
+        interjections: readonly UnifiedMessage[]
     ) => void | Promise<void>;
     /** Chunks that follow the answering round (e.g. OpenAI output images) */
     readonly answerChunks?: (round: Round) => AsyncIterable<StreamChunk>;
@@ -103,6 +106,8 @@ export interface ToolLoopOptions<Round extends CollectedToolRound> {
     /** Defaults to TOOL_LOOP_WALL_MS */
     readonly wallMs?: number;
     readonly signal?: AbortSignal;
+    /** Optional mid-turn interjection hook drained after each tool round */
+    readonly interjection?: InterjectionHook;
     /** Log prefix, e.g. `[openai]` */
     readonly logPrefix: string;
     /** Send and collect one round; `final` = the model may no longer call tools */
@@ -212,87 +217,103 @@ export async function* runToolBudgetLoop<Round extends StreamedToolRound>(
     let roundCount = 0;
     let executedCallCount = 0;
 
-    for (let roundIndex = 0; ; roundIndex++) {
-        // A stopped reply sends nothing further
-        if (signal?.aborted) {
-            yield doneChunk(undefined, tally, options.buildAgentStats);
-            return;
-        }
-
-        // Check budget before opening a normal round (covers a clock that already ran out)
-        if (mode === 'normal') {
-            const exhausted = budgetExhaustedReason(clock);
-            if (exhausted !== null) {
-                console.log(
-                    `${logPrefix} ${exhausted}, ` +
-                        (hasFreeTools ? 'no-cost tools only from here' : 'forcing final answer')
-                );
-                mode = hasFreeTools ? 'free' : 'final';
+    try {
+        for (let roundIndex = 0; ; roundIndex++) {
+            // A stopped reply sends nothing further
+            if (signal?.aborted) {
+                yield doneChunk(undefined, tally, options.buildAgentStats);
+                return;
             }
-        }
 
-        separator.startRound();
-        const round = yield* options.streamRound(roundIndex, mode, separator);
-        roundCount += 1;
-
-        // The answer: no calls, final round, or a round that cannot be continued
-        if (mode === 'final' || round.toolCalls.length === 0 || round.canContinue === false) {
-            if (options.answerChunks) {
-                yield* options.answerChunks(round);
+            // Check budget before opening a normal round (covers a clock that already ran out)
+            if (mode === 'normal') {
+                const exhausted = budgetExhaustedReason(clock);
+                if (exhausted !== null) {
+                    console.log(
+                        `${logPrefix} ${exhausted}, ` +
+                            (hasFreeTools ? 'no-cost tools only from here' : 'forcing final answer')
+                    );
+                    mode = hasFreeTools ? 'free' : 'final';
+                }
             }
-            yield doneChunk(options.rawResponseOf?.(round, roundCount), tally, options.buildAgentStats);
-            return;
-        }
 
-        const activeTools = mode === 'free' ? freeTools : tools;
-        const callsToRun = options.filterCalls ? options.filterCalls(round, roundCount, mode) : round.toolCalls;
-        const executedCalls = yield* runToolRound(activeTools, callsToRun, tally, signal);
-        executedCallCount += executedCalls.length;
+            separator.startRound();
+            const round = yield* options.streamRound(roundIndex, mode, separator);
+            roundCount += 1;
 
-        // A stopped reply sends nothing further
-        if (signal?.aborted) {
-            yield doneChunk(undefined, tally, options.buildAgentStats);
-            return;
-        }
+            // The answer: no calls, final round, or a round that cannot be continued
+            if (mode === 'final' || round.toolCalls.length === 0 || round.canContinue === false) {
+                if (options.answerChunks) {
+                    yield* options.answerChunks(round);
+                }
+                yield doneChunk(options.rawResponseOf?.(round, roundCount), tally, options.buildAgentStats);
+                return;
+            }
 
-        let nextMode: ToolLoopMode;
-        let noticeFinalRound: boolean;
-        let noticeFreeRound: boolean;
+            const activeTools = mode === 'free' ? freeTools : tools;
+            const callsToRun = options.filterCalls ? options.filterCalls(round, roundCount, mode) : round.toolCalls;
+            const executedCalls = yield* runToolRound(activeTools, callsToRun, tally, signal);
+            executedCallCount += executedCalls.length;
 
-        if (mode === 'free') {
-            freeRounds += 1;
-            const capReached = freeRounds >= FREE_TOOL_ROUNDS_MAX;
-            nextMode = capReached ? 'final' : 'free';
-            noticeFinalRound = capReached;
-            noticeFreeRound = true;
-        } else {
-            clock.toolTimeMs += toolTimeSpentMs(executedCalls);
-            // Judged after the calls ran: they may have used up the budget
-            const exhaustedAfter = budgetExhaustedReason(clock);
-            if (exhaustedAfter !== null) {
-                console.log(
-                    `${logPrefix} ${exhaustedAfter}, ` +
-                        (hasFreeTools ? 'no-cost tools only from here' : 'forcing final answer')
-                );
-                nextMode = hasFreeTools ? 'free' : 'final';
+            // A stopped reply sends nothing further
+            if (signal?.aborted) {
+                yield doneChunk(undefined, tally, options.buildAgentStats);
+                return;
+            }
+
+            let nextMode: ToolLoopMode;
+            let noticeFinalRound: boolean;
+            let noticeFreeRound: boolean;
+
+            if (mode === 'free') {
+                freeRounds += 1;
+                const capReached = freeRounds >= FREE_TOOL_ROUNDS_MAX;
+                nextMode = capReached ? 'final' : 'free';
+                noticeFinalRound = capReached;
+                noticeFreeRound = true;
             } else {
-                nextMode = 'normal';
+                clock.toolTimeMs += toolTimeSpentMs(executedCalls);
+                // Judged after the calls ran: they may have used up the budget
+                const exhaustedAfter = budgetExhaustedReason(clock);
+                if (exhaustedAfter !== null) {
+                    console.log(
+                        `${logPrefix} ${exhaustedAfter}, ` +
+                            (hasFreeTools ? 'no-cost tools only from here' : 'forcing final answer')
+                    );
+                    nextMode = hasFreeTools ? 'free' : 'final';
+                } else {
+                    nextMode = 'normal';
+                }
+                noticeFinalRound = nextMode === 'final';
+                noticeFreeRound = nextMode === 'free';
             }
-            noticeFinalRound = nextMode === 'final';
-            noticeFreeRound = nextMode === 'free';
+
+            const answeredCalls = withToolBudget(executedCalls, {
+                toolCalls: executedCallCount,
+                finalRound: noticeFinalRound,
+                freeRound: noticeFreeRound,
+                elapsedMs: Date.now() - clock.startedAt,
+                toolTimeMs: clock.toolTimeMs,
+                deadlineMs,
+            });
+
+            const interjections =
+                options.interjection === undefined
+                    ? []
+                    : await options.interjection.drainForNextRound(roundCount + 1);
+            if (signal?.aborted) {
+                yield doneChunk(undefined, tally, options.buildAgentStats);
+                return;
+            }
+
+            await options.appendRound(round, answeredCalls, nextMode, interjections);
+            if (interjections.length > 0) {
+                options.interjection?.markInjected?.();
+            }
+            mode = nextMode;
         }
-
-        const answeredCalls = withToolBudget(executedCalls, {
-            toolCalls: executedCallCount,
-            finalRound: noticeFinalRound,
-            freeRound: noticeFreeRound,
-            elapsedMs: Date.now() - clock.startedAt,
-            toolTimeMs: clock.toolTimeMs,
-            deadlineMs,
-        });
-
-        await options.appendRound(round, answeredCalls, nextMode);
-        mode = nextMode;
+    } finally {
+        options.interjection?.onLoopEnd?.();
     }
 }
 

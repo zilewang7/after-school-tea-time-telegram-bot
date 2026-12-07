@@ -3,7 +3,7 @@
  * Chat Completions) with unified live-streaming `runToolBudgetLoop`.
  */
 import { createDeepSeek, type DeepSeekProvider } from '@ai-sdk/deepseek';
-import { streamText, type ModelMessage, type ToolSet } from 'ai';
+import { streamText, type ModelMessage, type ToolSet, type UserContent } from 'ai';
 import { match } from 'ts-pattern';
 import { BasePlatform } from './base-platform.js';
 import { mergeConsecutiveMessages } from '../message-transformer.js';
@@ -24,6 +24,7 @@ import {
     openAiSdkStream,
     toAiSdkMessages,
     toAiSdkTools,
+    toAiSdkUserParts,
     toolInputToJson,
     type OpenedAiSdkStream,
 } from './ai-sdk/index.js';
@@ -37,6 +38,7 @@ import {
     type EffortWire,
 } from './thinking-effort-wire.js';
 import type {
+    InterjectionHook,
     PlatformType,
     UnifiedMessage,
     PlatformConfig,
@@ -74,7 +76,8 @@ interface DeepSeekRound {
 const buildDeepSeekToolFollowup = (
     responseMessages: readonly ModelMessage[],
     executedCalls: readonly ExecutedToolCall[],
-    supportsImageInput: boolean
+    supportsImageInput: boolean,
+    interjections: readonly UnifiedMessage[] = []
 ): ModelMessage[] => {
     const toolMessage: ModelMessage = {
         role: 'tool',
@@ -90,21 +93,30 @@ const buildDeepSeekToolFollowup = (
     };
 
     const messages: ModelMessage[] = [...responseMessages, toolMessage];
+    const trailingUserParts: Exclude<UserContent, string> = [];
     if (supportsImageInput) {
         const images = modelImagesOf(executedCalls);
         if (images.length > 0) {
-            messages.push({
-                role: 'user',
-                content: [
-                    { type: 'text', text: modelImagesIntro(images) },
-                    ...images.map((image) => ({
-                        type: 'image' as const,
-                        image: image.data,
-                        mediaType: image.mimeType,
-                    })),
-                ],
-            });
+            trailingUserParts.push(
+                { type: 'text', text: modelImagesIntro(images) },
+                ...images.map((image) => ({
+                    type: 'image' as const,
+                    image: image.data,
+                    mediaType: image.mimeType,
+                }))
+            );
         }
+    }
+    if (interjections.length > 0) {
+        // Merge tool-produced images and interjected turns into a single user message
+        // so deepseek-reasoner (requiresMessageMerge) never sees adjacent user turns.
+        trailingUserParts.push(...toAiSdkUserParts(interjections));
+    }
+    if (trailingUserParts.length > 0) {
+        messages.push({
+            role: 'user',
+            content: trailingUserParts,
+        });
     }
     return messages;
 };
@@ -219,7 +231,8 @@ export class DeepSeekPlatform extends BasePlatform {
                 maxRetries,
                 signal,
                 usageSink,
-                thinkingWire
+                thinkingWire,
+                config.interjection
             );
         }
 
@@ -341,7 +354,8 @@ export class DeepSeekPlatform extends BasePlatform {
         maxRetries: number,
         signal: AbortSignal | undefined,
         usageSink: UsageSink | undefined,
-        thinkingWire: EffortWire | null
+        thinkingWire: EffortWire | null,
+        interjection: InterjectionHook | undefined
     ): AsyncGenerator<StreamChunk, void, undefined> {
         const sdkTools = toAiSdkTools(tools.definitions);
         let currentMessages: ModelMessage[] = [...initialMessages];
@@ -370,6 +384,7 @@ export class DeepSeekPlatform extends BasePlatform {
         yield* runToolBudgetLoop<DeepSeekRound>({
             tools,
             signal,
+            interjection,
             logPrefix: '[deepseek]',
             streamRound: async function* (roundIndex, mode, separator) {
                 const opened = await openRound(mode === 'final');
@@ -380,10 +395,15 @@ export class DeepSeekPlatform extends BasePlatform {
                 }
                 return round;
             },
-            appendRound: (round, executedCalls) => {
+            appendRound: (round, executedCalls, _nextMode, interjections) => {
                 currentMessages = [
                     ...currentMessages,
-                    ...buildDeepSeekToolFollowup(round.responseMessages, executedCalls, supportsImageInput),
+                    ...buildDeepSeekToolFollowup(
+                        round.responseMessages,
+                        executedCalls,
+                        supportsImageInput,
+                        interjections
+                    ),
                 ];
             },
         });

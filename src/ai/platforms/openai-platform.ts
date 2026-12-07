@@ -387,6 +387,7 @@ export class OpenAIPlatform extends BasePlatform {
         yield* runToolBudgetLoop<ResponsesRound>({
             tools,
             signal,
+            interjection: config.interjection,
             logPrefix: '[openai]',
             streamRound: async function* (roundIndex, mode, separator) {
                 const final = mode === 'final';
@@ -402,8 +403,12 @@ export class OpenAIPlatform extends BasePlatform {
                 noteCompletedResponseUsage(round.completedResponse, usageSink);
                 return round;
             },
-            appendRound: (round, executedCalls) => {
-                currentMessages = [...currentMessages, ...buildAiSdkToolRoundMessages(round.text, executedCalls)];
+            appendRound: (round, executedCalls, _nextMode, interjections) => {
+                currentMessages = [
+                    ...currentMessages,
+                    ...buildAiSdkToolRoundMessages(round.text, executedCalls),
+                    ...(interjections.length > 0 ? toAiSdkMessages(interjections) : []),
+                ];
             },
             answerChunks,
             rawResponseOf: (round) => round.completedResponse,

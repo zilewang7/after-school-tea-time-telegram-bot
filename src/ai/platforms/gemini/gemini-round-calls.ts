@@ -10,10 +10,15 @@
  * Until every call ran without a stop the round is not over, so the round a
  * resume opens is of the same kind (normal or no-cost) and may call again.
  */
-import type { StreamChunk } from '../../types.js';
+import type { InterjectionHook, StreamChunk } from '../../types.js';
 import { runToolRound, type ExecutedToolCall, type ToolUsageTally } from '../../tools/tool-round.js';
 import type { TurnTools } from '../../tools/tool-types.js';
-import { toToolCalls, withStoppedDuringCallNote } from './gemini-round-contents.js';
+import {
+    extractInterjectionFallbackText,
+    toGeminiInterjectionParts,
+    toToolCalls,
+    withStoppedDuringCallNote,
+} from './gemini-round-contents.js';
 import {
     followExecutedRound,
     type FollowedRound,
@@ -41,6 +46,16 @@ export interface RoundCallsOptions {
     /** Reply wall time now */
     readonly elapsedMs: () => number;
     readonly handOver: HandOverCheckpoint;
+    /** Optional mid-turn interjection hook drained once all calls finish */
+    readonly interjection?: InterjectionHook;
+    /** Skip replaying foreign thought signatures on custom endpoints */
+    readonly skipStoredSignatures?: boolean;
+    /** Already downgraded to functionResponse.response.interjection after a 400 */
+    readonly preferInlineInterjectionFallback?: boolean;
+}
+
+export interface RunRoundCallsResult extends FollowedRound {
+    readonly hadInterjections: boolean;
 }
 
 /** The answer a checkpoint keeps for an executed call */
@@ -56,10 +71,28 @@ const keptAnswerOf = (executed: ExecutedToolCall, stoppedDuringCall: boolean): E
  */
 export async function* runRoundCalls(
     options: RoundCallsOptions
-): AsyncGenerator<StreamChunk, FollowedRound | null, void> {
+): AsyncGenerator<StreamChunk, RunRoundCallsResult | null, void> {
     const { state, round, limits, signal, handOver } = options;
-    const follow = (executed: readonly ExecutedToolCall[], complete: boolean): FollowedRound =>
-        followExecutedRound(state, { round, executed, elapsedMs: options.elapsedMs(), complete }, limits);
+    const follow = (
+        executed: readonly ExecutedToolCall[],
+        complete: boolean,
+        extra?: {
+            readonly interjectionParts?: ReturnType<typeof toGeminiInterjectionParts>;
+            readonly interjectionFallbackText?: string;
+            readonly inlineInterjectionFallback?: boolean;
+        }
+    ): FollowedRound =>
+        followExecutedRound(
+            state,
+            {
+                round,
+                executed,
+                elapsedMs: options.elapsedMs(),
+                complete,
+                ...extra,
+            },
+            limits
+        );
 
     // Before the stop check: a stop right after the stream completed still keeps the round
     handOver(() => follow([], false).state);
@@ -82,6 +115,30 @@ export async function* runRoundCalls(
             },
         }
     );
-    // After a stop the loop sends nothing further; its last checkpoint is the one above
-    return follow(executedCalls, true);
+    if (signal?.aborted) {
+        return { ...follow(executedCalls, true), hadInterjections: false };
+    }
+
+    const interjections =
+        options.interjection === undefined
+            ? []
+            : await options.interjection.drainForNextRound(state.roundNumber + 1);
+    if (signal?.aborted) return null;
+
+    if (interjections.length === 0) {
+        return { ...follow(executedCalls, true), hadInterjections: false };
+    }
+
+    const interjectionParts = toGeminiInterjectionParts(interjections, {
+        skipStoredSignatures: options.skipStoredSignatures,
+    });
+    const interjectionFallbackText = extractInterjectionFallbackText(interjections);
+    return {
+        ...follow(executedCalls, true, {
+            interjectionParts,
+            interjectionFallbackText,
+            inlineInterjectionFallback: options.preferInlineInterjectionFallback === true,
+        }),
+        hadInterjections: true,
+    };
 }

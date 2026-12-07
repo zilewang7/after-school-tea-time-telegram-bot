@@ -89,6 +89,12 @@ export interface CreateChatContextOptions {
     commandType?: CommandType;
     /** The chat's rich replies switch as the reply's settings snapshot has it; off when absent */
     richReplies?: boolean;
+    /** Reply-tree root id of the trigger message */
+    rootId?: number;
+    /** All reply-tree roots represented in this session's context */
+    conversationRootIds?: readonly number[];
+    /** Existing transient status message (e.g. interjection notice) to edit in place as placeholder */
+    reusePlaceholderMessageId?: number;
 }
 
 /** A refused streaming rich frame hands the reply to the entities path */
@@ -206,6 +212,9 @@ export const createChatContext = async (
     const session = await createSession(ctx, userMessageId, {
         model: options.model,
         commandType: options.commandType,
+        rootId: options.rootId,
+        conversationRootIds: options.conversationRootIds,
+        reusePlaceholderMessageId: options.reusePlaceholderMessageId,
     });
     if (!session) {
         typing.stop();

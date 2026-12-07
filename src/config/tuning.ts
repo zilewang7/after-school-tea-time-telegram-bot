@@ -22,6 +22,9 @@ export const TUNING_DEFAULTS = {
     luoxuPreviewIvSettleMs: 4_000,
     luoxuPreviewIvRecheckCooldownMs: 10_000,
     customEmojiPerMessage: 8,
+    interjectionMediaWaitMs: 6_000,
+    interjectionMaxPerSession: 10,
+    interjectionMaxPassivePerRound: 10,
 } as const;
 
 export type ComfyTimeoutEnvKey =
@@ -123,3 +126,21 @@ export const getCustomEmojiTuningInt = (
 export const getH3PromptFile = (fallback: string): string => process.env.H3_PROMPT_FILE ?? fallback;
 
 export const getGrokPromptModel = (fallback: string): string => process.env.GROK_PROMPT_MODEL ?? fallback;
+
+/** Mid-turn interjection / steering feature flag (default off: requires explicit '1'). */
+export const isInterjectionEnabled = (): boolean => process.env.INTERJECTION_ENABLE === '1';
+
+/** Bounded wait (ms) for pending media/preview/OCR on newly interjected messages. */
+export const getInterjectionMediaWaitMs = (): number =>
+    parsePositiveIntStrict(process.env.INTERJECTION_MEDIA_WAIT_MS, TUNING_DEFAULTS.interjectionMediaWaitMs);
+
+/** Maximum active trigger interjections accepted per reply session. */
+export const getInterjectionMaxPerSession = (): number =>
+    parsePositiveIntStrict(process.env.INTERJECTION_MAX_PER_SESSION, TUNING_DEFAULTS.interjectionMaxPerSession);
+
+/** Maximum passive reply-tree messages absorbed in a single tool round. */
+export const getInterjectionMaxPassivePerRound = (): number =>
+    parsePositiveIntStrict(
+        process.env.INTERJECTION_MAX_PASSIVE_PER_ROUND,
+        TUNING_DEFAULTS.interjectionMaxPassivePerRound,
+    );

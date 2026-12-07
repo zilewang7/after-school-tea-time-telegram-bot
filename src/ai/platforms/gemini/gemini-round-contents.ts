@@ -8,13 +8,19 @@
  * tool rounds of the turn, not only the latest one.
  */
 import type { Candidate, Content, FunctionCall, Part } from '@google/genai';
+import { transformToGemini } from '../../message-transformer.js';
 import type { ToolCall, ToolResult } from '../../tools/tool-types.js';
+import type { UnifiedMessage } from '../../types.js';
 
 export interface GeminiToolRound {
     /** The round's model turn exactly as streamed */
     readonly modelParts: readonly Part[];
     /** One functionResponse per function call of the round, in call order */
     readonly responseParts: readonly Part[];
+    /** Optional sibling parts carrying interjected user messages on the same user turn */
+    readonly interjectionParts?: readonly Part[];
+    /** Plain-text interjection fallback used if a gateway rejects sibling parts with 400 */
+    readonly interjectionFallbackText?: string;
 }
 
 /** The contents round 1 sent, followed by every tool round so far */
@@ -25,9 +31,67 @@ export const buildRoundContents = (
     ...firstRoundContents,
     ...toolRounds.flatMap((round): Content[] => [
         { role: 'model', parts: [...round.modelParts] },
-        { role: 'user', parts: [...round.responseParts] },
+        {
+            role: 'user',
+            parts: [...round.responseParts, ...(round.interjectionParts ?? [])],
+        },
     ]),
 ];
+
+/** Convert interjected unified messages to Gemini sibling parts for the tool-result user turn */
+export const toGeminiInterjectionParts = (
+    messages: readonly UnifiedMessage[],
+    options?: { readonly skipStoredSignatures?: boolean }
+): Part[] =>
+    transformToGemini([...messages], options).flatMap((content) => content.parts);
+
+/** Extract plain-text interjection summary for the 400 functionResponse.response.interjection fallback */
+export const extractInterjectionFallbackText = (
+    messages: readonly UnifiedMessage[]
+): string =>
+    messages
+        .flatMap((message) =>
+            message.content
+                .filter((part) => part.type === 'text' && (part.text ?? '').trim().length > 0)
+                .map((part) => (part.text ?? '').trim())
+        )
+        .join('\n')
+        .trim();
+
+/**
+ * Attach plain-text interjection onto the last functionResponse's structured
+ * `response` object (never inside `functionResponse.parts`, which rejects text
+ * with HTTP 400 on Vertex).
+ */
+export const withInterjectionInLastFunctionResponse = (
+    responseParts: readonly Part[],
+    interjectionText: string
+): Part[] => {
+    if (interjectionText.length === 0) return [...responseParts];
+    let lastFnIndex = -1;
+    for (let index = responseParts.length - 1; index >= 0; index -= 1) {
+        if (responseParts[index]?.functionResponse !== undefined) {
+            lastFnIndex = index;
+            break;
+        }
+    }
+    if (lastFnIndex === -1) return [...responseParts];
+
+    return responseParts.map((part, index) => {
+        if (index !== lastFnIndex || part.functionResponse === undefined) return part;
+        const existingResponse = part.functionResponse.response ?? {};
+        return {
+            ...part,
+            functionResponse: {
+                ...part.functionResponse,
+                response: {
+                    ...existingResponse,
+                    interjection: interjectionText,
+                },
+            },
+        };
+    });
+};
 
 /** An empty id counts as none */
 const providerIdOf = (functionCall: FunctionCall): string | undefined =>

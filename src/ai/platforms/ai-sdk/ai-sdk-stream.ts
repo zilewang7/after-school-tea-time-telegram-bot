@@ -55,7 +55,7 @@ export const toAiSdkTools = (definitions: readonly ToolDefinition[]): ToolSet =>
     return tools;
 };
 
-const toUserContentParts = (parts: readonly UnifiedContentPart[]): UserContent =>
+const toUserContentParts = (parts: readonly UnifiedContentPart[]): Exclude<UserContent, string> =>
     parts.map((part) =>
         match(part)
             .with({ type: 'text' }, (p) => ({
@@ -81,6 +81,14 @@ const toUserContentParts = (parts: readonly UnifiedContentPart[]): UserContent =
             }))
             .exhaustive()
     );
+
+/** Flatten user-role unified messages into AI SDK user content parts (for merging into one user message) */
+export const toAiSdkUserParts = (
+    messages: readonly UnifiedMessage[]
+): Exclude<UserContent, string> =>
+    messages
+        .filter((msg) => msg.role === 'user')
+        .flatMap((msg) => toUserContentParts(msg.content));
 
 export interface ToAiSdkMessagesOptions {
     /** Anthropic rejects assistant turns with empty text */

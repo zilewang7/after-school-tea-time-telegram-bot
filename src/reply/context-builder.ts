@@ -48,6 +48,7 @@ import { getRepliesInFlight, isBotReplyInFlight, setContextNumbering } from '../
 import { getGlobalDefaultModel } from '../services/chat-settings-service.js';
 import { stripPerQueryResultCitations } from '../shared/citation-markers.js';
 import { countCodePoints } from '../shared/code-points.js';
+import { neutralizeWireFormat } from '../shared/wire-neutralize.js';
 import {
     A2UI_SURFACE_PREFIX,
     FORMAT_LEGEND_ORDER,
@@ -1049,6 +1050,12 @@ export interface BuiltContext {
     contextUsers: ContextUser[];
     /** `#N` → message, for tools that take context numbers */
     contextIndex: ContextIndex;
+    /** Backing mutable map shared with contextIndex so mid-reply interjections can append #N+1 */
+    mutableContextIndex: Map<number, ContextIndexEntry>;
+    /** Context numbering snapshot (`#N` ↔ messageId) for incremental interjection numbering */
+    contextNumbering: ContextNumbering;
+    /** Message IDs already included in this context build (for interjection dedupe) */
+    includedMessageIds: Set<number>;
     /**
      * Index of the trigger message in the final `messages` array. A volatile
      * block (the workspace manifest) is appended there after the tool snapshot
@@ -1072,7 +1079,7 @@ export interface BuiltContext {
 const buildToolContextIndex = (
     numbering: ContextNumbering,
     imagesByMessageId: ReadonlyMap<number, readonly ContextImage[]>
-): ContextIndex => {
+): Map<number, ContextIndexEntry> => {
     const contextIndex = new Map<number, ContextIndexEntry>();
     for (const [messageId, number] of numbering.numberOf) {
         const images = imagesByMessageId.get(messageId) ?? [];
@@ -1309,13 +1316,148 @@ export const buildContext = async (
     // concatenated adjacent user turns, and the runtime block part survives
     // that concatenation unchanged.
     const finalMessages = applyModelCapabilities(withRuntime, modelCapabilities);
+    const mutableContextIndex = buildToolContextIndex(index, imagesByMessageId);
     return {
         messages: finalMessages,
         contextUsers,
-        contextIndex: buildToolContextIndex(index, imagesByMessageId),
+        contextIndex: mutableContextIndex,
+        mutableContextIndex,
+        contextNumbering: index,
+        includedMessageIds: new Set(contextMessageIds),
         triggerTurnIndex: findTriggerTurnIndex(finalMessages, runtimeBlock.text ?? ''),
         conversationRootIds: assembled.conversationRootIds,
         legendChars,
+    };
+};
+
+export interface BuildInterjectionTurnsInput {
+    readonly chatId: number;
+    readonly messages: readonly ContextMessage[];
+    /** Shared numbering map mutated in place to assign `#N+1`, `#N+2`, ... */
+    readonly numbering: ContextNumbering;
+    readonly exclusions: ReadonlySet<number>;
+    readonly capabilities: ModelCapabilities;
+    readonly chatTitle: string | null;
+    readonly introText: string;
+}
+
+export interface BuiltInterjectionTurns {
+    readonly messages: UnifiedMessage[];
+    readonly appendedEntries: readonly ContextIndexEntry[];
+}
+
+/**
+ * Render newly arrived reply-tree messages (active interjections + passive tree
+ * additions) using the exact same user-message renderer as `buildContext`,
+ * continuing `#N` numbering and neutralizing wire-format control tokens.
+ */
+export const buildInterjectionUserTurns = async (
+    input: BuildInterjectionTurnsInput
+): Promise<BuiltInterjectionTurns> => {
+    const { chatId, messages, numbering, exclusions, capabilities, chatTitle, introText } = input;
+    if (messages.length === 0) {
+        return { messages: [], appendedEntries: [] };
+    }
+
+    const sanitizedMessages = messages.map((message): ContextMessage => ({
+        ...message,
+        text: message.text === null ? null : neutralizeWireFormat(message.text),
+    }));
+
+    const assignedNumbers = new Map<number, number>();
+    for (const message of sanitizedMessages) {
+        numbering.byId.set(message.messageId, message);
+        const existing = numbering.numberOf.get(message.messageId);
+        const assigned = existing ?? numbering.numberOf.size + 1;
+        numbering.numberOf.set(message.messageId, assigned);
+        assignedNumbers.set(message.messageId, assigned);
+    }
+
+    const messageIds = sanitizedMessages.map((message) => message.messageId);
+    const messageLinkPlan = planTgMessageLinkPreviews(
+        chatId,
+        sanitizedMessages.map((message) => ({
+            messageId: message.messageId,
+            text: message.text,
+        }))
+    );
+    const [customEmojiPlan, storedMediaByMessageId] = await Promise.all([
+        buildCustomEmojiContextPlan(chatId, messageIds, capabilities.supportsImageInput),
+        listMessageMediaForMessages(chatId, messageIds),
+    ]);
+
+    const seenLinkPreviews = new Map<string, number>();
+    const shareExpansion = shareContextExpansionEnabled() ? createShareContextBudget() : undefined;
+    const legends = new Set<LegendKey>();
+    const turns: MediaDedupeInput[] = [];
+    const newestMessageId = sanitizedMessages.at(-1)?.messageId;
+
+    for (const message of sanitizedMessages) {
+        const contents = await loadMessageFiles(
+            message,
+            storedMediaByMessageId.get(message.messageId) ?? []
+        );
+        const built = await buildUserMessage(message, contents.parts, {
+            capabilities,
+            index: numbering,
+            exclusions,
+            customEmojiAnnotation: customEmojiPlan.annotations.get(message.messageId),
+            customEmojiAtlasParts:
+                message.messageId === newestMessageId ? customEmojiPlan.atlasParts : [],
+            messageLinkPlan: messageLinkPlan.get(message.messageId),
+            seenLinkPreviews,
+            ...(shareExpansion === undefined ? {} : { shareExpansion }),
+            widgetSurfaces: new Map(),
+            chatTitle,
+            dryRun: false,
+            legends,
+        });
+        turns.push({ messageId: message.messageId, message: built.message, images: built.images });
+    }
+
+    const deduped = dedupeContextMedia(turns, {
+        supportsImageInput: capabilities.supportsImageInput === true,
+        supportsMediaInput: capabilities.supportsMediaInput === true,
+        contextNumbers: numbering.numberOf,
+    });
+
+    const rawMessages: UnifiedMessage[] = [];
+    const imagesByMessageId = new Map<number, readonly ContextImage[]>();
+    for (const turn of deduped.turns) {
+        rawMessages.push(turn.message);
+        const previous = imagesByMessageId.get(turn.messageId);
+        imagesByMessageId.set(
+            turn.messageId,
+            previous === undefined ? turn.images : [...previous, ...turn.images]
+        );
+    }
+
+    const withIntro = rawMessages.map((turn, index) =>
+        index === 0
+            ? {
+                  ...turn,
+                  content: [{ type: 'text' as const, text: introText }, ...turn.content],
+              }
+            : turn
+    );
+
+    const appendedEntries: ContextIndexEntry[] = sanitizedMessages.map((message) => {
+        const number = assignedNumbers.get(message.messageId) ?? numbering.numberOf.get(message.messageId) ?? 0;
+        const images = imagesByMessageId.get(message.messageId) ?? [];
+        return {
+            number,
+            messageId: message.messageId,
+            fromBot: false,
+            authorUserId: message.userId,
+            authorName: message.userName,
+            images,
+            imageCount: images.length,
+        };
+    });
+
+    return {
+        messages: applyModelCapabilities(withIntro, capabilities),
+        appendedEntries,
     };
 };
 

@@ -33,6 +33,7 @@ import {
     type EffortWire,
 } from './thinking-effort-wire.js';
 import type {
+    InterjectionHook,
     PlatformType,
     UnifiedMessage,
     PlatformConfig,
@@ -90,6 +91,8 @@ interface RequestOptions {
     thinking: EffortWire | null;
     /** The reply's max_tokens; every round of the reply shares it and its downgrade */
     output: MaxTokensWire;
+    /** Optional mid-turn interjection hook */
+    interjection?: InterjectionHook;
 }
 
 export class AnthropicPlatform extends BasePlatform {
@@ -152,6 +155,7 @@ export class AnthropicPlatform extends BasePlatform {
             usageSink,
             thinking: effortWireOf(config),
             output: maxTokensWireOf(model, traits),
+            interjection: config.interjection,
         };
 
         if (tools && tools.definitions.length > 0) {
@@ -283,6 +287,7 @@ export class AnthropicPlatform extends BasePlatform {
         yield* runToolBudgetLoop<AnthropicRound>({
             tools,
             signal: options.signal,
+            interjection: options.interjection,
             logPrefix: '[anthropic]',
             streamRound: async function* (_roundIndex, mode, separator) {
                 const round = yield* runRound(mode === 'final', separator);
@@ -290,11 +295,14 @@ export class AnthropicPlatform extends BasePlatform {
                 // max_tokens cut can leave a half-written tool_use behind
                 return round.stopReason === 'tool_use' ? round : { ...round, toolCalls: [] };
             },
-            appendRound: (round, executedCalls) => {
+            appendRound: (round, executedCalls, _nextMode, interjections) => {
+                // Keep tool_result blocks strictly before any interjected user content:
+                // @ai-sdk/anthropic merges adjacent tool + user messages in order.
                 currentMessages = [
                     ...currentMessages,
                     ...round.responseMessages,
                     buildAnthropicToolResultMessage(executedCalls),
+                    ...(interjections.length > 0 ? toAiSdkMessages(interjections) : []),
                 ];
             },
         });

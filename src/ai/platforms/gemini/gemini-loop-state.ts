@@ -28,6 +28,7 @@ import {
     buildFunctionResponseParts,
     buildRoundContents,
     interruptedCallResult,
+    withInterjectionInLastFunctionResponse,
     type GeminiToolRound,
 } from './gemini-round-contents.js';
 import { hasFunctionDeclarations, type GeminiRoundRequest } from './gemini-tool-request.js';
@@ -168,7 +169,65 @@ export interface ExecutedRoundStep {
      * next round the same kind as this one.
      */
     readonly complete: boolean;
+    /** Optional sibling parts carrying interjected user content on this round's user turn */
+    readonly interjectionParts?: readonly Part[];
+    /** Plain-text fallback when a gateway rejects sibling parts alongside functionResponse */
+    readonly interjectionFallbackText?: string;
+    /** True after an earlier 400 fallback: embed text directly in the last functionResponse */
+    readonly inlineInterjectionFallback?: boolean;
 }
+
+const buildExecutedToolRound = (
+    modelParts: readonly Part[],
+    rawResponseParts: readonly Part[],
+    step: ExecutedRoundStep
+): GeminiToolRound => {
+    const fallbackText = step.interjectionFallbackText;
+    if (step.inlineInterjectionFallback === true && fallbackText !== undefined && fallbackText.length > 0) {
+        return {
+            modelParts,
+            responseParts: withInterjectionInLastFunctionResponse(rawResponseParts, fallbackText),
+        };
+    }
+    const siblingParts = step.interjectionParts ?? [];
+    return {
+        modelParts,
+        responseParts: rawResponseParts,
+        ...(siblingParts.length > 0 ? { interjectionParts: siblingParts } : {}),
+        ...(fallbackText !== undefined && fallbackText.length > 0
+            ? { interjectionFallbackText: fallbackText }
+            : {}),
+    };
+};
+
+/** Whether the most recent tool round carries sibling interjection parts that can be downgraded */
+export const latestRoundHasInterjectionParts = (state: GeminiLoopState): boolean => {
+    const latest = state.toolRounds.at(-1);
+    return latest !== undefined && (latest.interjectionParts?.length ?? 0) > 0;
+};
+
+/**
+ * Downgrade the latest tool round after a 400 rejection of sibling parts next
+ * to functionResponse: drop sibling parts and carry plain text inside the last
+ * functionResponse.response.interjection instead.
+ */
+export const afterInterjectionPartsRejected = (state: GeminiLoopState): GeminiLoopState => {
+    const latest = state.toolRounds.at(-1);
+    if (latest === undefined || (latest.interjectionParts?.length ?? 0) === 0) return state;
+
+    const rewrittenLatest: GeminiToolRound = {
+        modelParts: latest.modelParts,
+        responseParts: latest.interjectionFallbackText
+            ? withInterjectionInLastFunctionResponse(latest.responseParts, latest.interjectionFallbackText)
+            : latest.responseParts,
+    };
+    const toolRounds = [...state.toolRounds.slice(0, -1), rewrittenLatest];
+    return {
+        ...state,
+        toolRounds,
+        request: requestOn(state, toolRounds, state.request.final, state.request.tools),
+    };
+};
 
 export interface FollowedRound {
     readonly state: GeminiLoopState;
@@ -212,14 +271,15 @@ const followToolRound = (
     });
     const toolRounds = [
         ...state.toolRounds,
-        {
-            modelParts: step.round.parts,
-            responseParts: buildFunctionResponseParts(
+        buildExecutedToolRound(
+            step.round.parts,
+            buildFunctionResponseParts(
                 step.round.functionCalls,
                 answersFor(step.round.functionCalls, answered),
                 { lastToolRound: final }
             ),
-        },
+            step
+        ),
     ];
     return {
         exhausted,
@@ -261,14 +321,15 @@ const followFreeRound = (
     });
     const toolRounds = [
         ...state.toolRounds,
-        {
-            modelParts: step.round.parts,
-            responseParts: buildFunctionResponseParts(
+        buildExecutedToolRound(
+            step.round.parts,
+            buildFunctionResponseParts(
                 step.round.functionCalls,
                 answersFor(step.round.functionCalls, answered),
                 { lastToolRound: capReached && !handoffNext, handoffOffered: handoffNext }
             ),
-        },
+            step
+        ),
     ];
     return {
         exhausted: null,
@@ -311,14 +372,15 @@ const followHandoffRound = (
     });
     const toolRounds = [
         ...state.toolRounds,
-        {
-            modelParts: step.round.parts,
-            responseParts: buildFunctionResponseParts(
+        buildExecutedToolRound(
+            step.round.parts,
+            buildFunctionResponseParts(
                 step.round.functionCalls,
                 answersFor(step.round.functionCalls, answered),
                 { lastToolRound: step.complete }
             ),
-        },
+            step
+        ),
     ];
     return {
         exhausted: null,

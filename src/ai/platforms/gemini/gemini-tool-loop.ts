@@ -48,7 +48,7 @@
  */
 import { match, P } from 'ts-pattern';
 import { FinishReason, type GenerateContentResponse } from '@google/genai';
-import type { AgentToolCallRecord, AgentToolUsage, StreamChunk } from '../../types.js';
+import type { AgentToolCallRecord, AgentToolUsage, InterjectionHook, StreamChunk } from '../../types.js';
 import {
     createRoundTextSeparator,
     type RoundTextSeparatorState,
@@ -66,8 +66,10 @@ import {
     afterFailedCall,
     afterFinalCalls,
     afterFreeModeExit,
+    afterInterjectionPartsRejected,
     afterRoundStreamed,
     initialLoopState,
+    latestRoundHasInterjectionParts,
     requestOn,
     type GeminiLoopLimits,
     type GeminiLoopState,
@@ -132,6 +134,10 @@ export interface GeminiToolLoopOptions {
     readonly usageSink?: UsageSink;
     /** Gets a new checkpoint each time the next round could be sent as it is */
     readonly checkpointSink?: ToolLoopCheckpointSink;
+    /** Optional mid-turn interjection hook drained after each tool round */
+    readonly interjection?: InterjectionHook;
+    /** Skip foreign thought signatures when converting interjected parts on custom endpoints */
+    readonly skipStoredSignatures?: boolean;
 }
 
 /**
@@ -267,7 +273,18 @@ async function* runRounds(
     options: GeminiToolLoopOptions,
     journal: readonly StreamChunk[]
 ): AsyncGenerator<StreamChunk, void, undefined> {
-    const { model, tools, openRound, recovery, viaLabel, signal, usageSink, checkpointSink } = options;
+    const {
+        model,
+        tools,
+        openRound,
+        recovery,
+        viaLabel,
+        signal,
+        usageSink,
+        checkpointSink,
+        interjection,
+        skipStoredSignatures,
+    } = options;
     const freeTools = filterTurnTools(tools, (name) => isTimeFreeToolName(name));
     // The hand-off round offers the one tool the last reply may still call; the
     // turn does not offer it at all when the workspace (or the tool) is off.
@@ -320,121 +337,147 @@ async function* runRounds(
     // One downgrade per loop run: a 400 on the hand-off round ends as the
     // plain final round instead of failing the reply (design D10).
     let handoffFallbackUsed = false;
+    // Once a gateway rejects sibling parts next to functionResponse with 400,
+    // downgrade this and later rounds to functionResponse.response.interjection.
+    let interjectionFallbackUsed = false;
 
-    for (;;) {
-        separator.startRound();
-        const journalBeforeRound = journal.length;
-        if (state.handoffRound) {
-            console.log(`[handoff] round offered model=${model} round=${state.roundNumber}`);
-        }
-        let recovered: RecoveredRound;
-        try {
-            recovered = yield* runRecoverableRound({
-                model,
-                roundNumber: state.roundNumber,
-                request: state.request,
-                allowFallback: state.roundNumber === 1,
-                openRound,
-                separator,
-                thoughtSummary,
-                viaLabel,
-                signal,
-                recovery,
-                recoveryState,
-                usageSink,
-                statusOnScreen,
+    try {
+        for (;;) {
+            separator.startRound();
+            const journalBeforeRound = journal.length;
+            if (state.handoffRound) {
+                console.log(`[handoff] round offered model=${model} round=${state.roundNumber}`);
+            }
+            let recovered: RecoveredRound;
+            try {
+                recovered = yield* runRecoverableRound({
+                    model,
+                    roundNumber: state.roundNumber,
+                    request: state.request,
+                    allowFallback: state.roundNumber === 1,
+                    openRound,
+                    separator,
+                    thoughtSummary,
+                    viaLabel,
+                    signal,
+                    recovery,
+                    recoveryState,
+                    usageSink,
+                    statusOnScreen,
+                });
+            } catch (error) {
+                // Only when this round produced nothing: already shown text must
+                // not be followed by a second answer.
+                if (
+                    !interjectionFallbackUsed &&
+                    httpStatusOf(error) === 400 &&
+                    journal.length === journalBeforeRound &&
+                    latestRoundHasInterjectionParts(state)
+                ) {
+                    interjectionFallbackUsed = true;
+                    console.warn(
+                        '[gemini] sibling interjection parts rejected (400); falling back to functionResponse.response.interjection'
+                    );
+                    state = afterInterjectionPartsRejected(state);
+                    continue;
+                }
+                if (
+                    !handoffFallbackUsed &&
+                    state.handoffRound &&
+                    httpStatusOf(error) === 400 &&
+                    journal.length === journalBeforeRound
+                ) {
+                    handoffFallbackUsed = true;
+                    console.warn('[handoff] round rejected (400); falling back to the plain final round');
+                    state = {
+                        ...state,
+                        roundNumber: state.roundNumber + 1,
+                        handoffRound: false,
+                        request: requestOn(state, state.toolRounds, true),
+                    };
+                    continue;
+                }
+                throw error;
+            }
+            statusOnScreen = false;
+            const { round } = recovered;
+            recoveryState = recovered.recoveryState;
+            state = afterRoundStreamed(state, recovered.request, round.groundings);
+
+            lastChunk = round.lastChunk;
+            roundUsages.push(round.usage);
+            usageSink?.addRound(normalizeGeminiUsage(round.usage.usage), {
+                servedTier: geminiServedTier(round.usage.usage),
             });
-        } catch (error) {
-            // Only when this round produced nothing: already shown text must
-            // not be followed by a second answer.
-            if (
-                !handoffFallbackUsed &&
-                state.handoffRound &&
-                httpStatusOf(error) === 400 &&
-                journal.length === journalBeforeRound
-            ) {
-                handoffFallbackUsed = true;
-                console.warn('[handoff] round rejected (400); falling back to the plain final round');
-                state = {
-                    ...state,
-                    roundNumber: state.roundNumber + 1,
-                    handoffRound: false,
-                    request: requestOn(state, state.toolRounds, true),
-                };
+            if (round.finishReason === FinishReason.MAX_TOKENS) {
+                usageSink?.noteCapabilityEvent({ kind: 'output_truncated', reason: 'MAX_TOKENS' });
+            }
+            console.log(
+                formatGeminiUsageLine(model, round.usage, {
+                    roundNumber: state.roundNumber,
+                    callCount: round.functionCalls.length,
+                })
+            );
+
+            const outcome = roundOutcome(round, state.request, state.mayAskAgain);
+            if (outcome === 'answer') {
+                if (round.functionCalls.length > 0) {
+                    console.warn(
+                        `[gemini] round ${state.roundNumber} still asked for ${round.functionCalls.length} function call(s) after function calling was off; not run`
+                    );
+                }
+                break;
+            }
+
+            const followed = followWithoutCalls(state, outcome, round);
+            if (followed !== null) {
+                const roundState = state;
+                state = followed;
+                // Before the stop check: a stop right after the stream completed still keeps the round
+                handOver(() => followed);
+                // A stopped reply sends nothing further
+                if (signal?.aborted) break;
+                logFollowWithoutCalls(outcome, roundState.freeMode, round, roundState.roundNumber);
                 continue;
             }
-            throw error;
-        }
-        statusOnScreen = false;
-        const { round } = recovered;
-        recoveryState = recovered.recoveryState;
-        state = afterRoundStreamed(state, recovered.request, round.groundings);
 
-        lastChunk = round.lastChunk;
-        roundUsages.push(round.usage);
-        usageSink?.addRound(normalizeGeminiUsage(round.usage.usage), {
-            servedTier: geminiServedTier(round.usage.usage),
-        });
-        if (round.finishReason === FinishReason.MAX_TOKENS) {
-            usageSink?.noteCapabilityEvent({ kind: 'output_truncated', reason: 'MAX_TOKENS' });
-        }
-        console.log(
-            formatGeminiUsageLine(model, round.usage, {
-                roundNumber: state.roundNumber,
-                callCount: round.functionCalls.length,
-            })
-        );
-
-        const outcome = roundOutcome(round, state.request, state.mayAskAgain);
-        if (outcome === 'answer') {
-            if (round.functionCalls.length > 0) {
-                console.warn(
-                    `[gemini] round ${state.roundNumber} still asked for ${round.functionCalls.length} function call(s) after function calling was off; not run`
+            const { roundNumber, freeMode: freeRound } = state;
+            const afterCalls = yield* runRoundCalls({
+                state,
+                round,
+                tools: state.handoffRound ? handoffOnlyTools : freeRound ? freeTools : tools,
+                tally,
+                signal,
+                limits,
+                elapsedMs,
+                handOver,
+                interjection,
+                skipStoredSignatures,
+                preferInlineInterjectionFallback: interjectionFallbackUsed,
+            });
+            if (afterCalls === null) break;
+            state = afterCalls.state;
+            if (signal?.aborted) {
+                // The checkpoint after the last call stays the last one: it says
+                // the stop landed in that call. A stopped no-cost round goes on to
+                // the loop top, which ends it as stopped.
+                if (freeRound) continue;
+                break;
+            }
+            if (afterCalls.exhausted !== null) {
+                console.log(
+                    `[gemini] ${afterCalls.exhausted}, ` +
+                        (limits.hasFreeTools ? 'no-cost tools only from here' : 'forcing final answer') +
+                        ` (notice on the round ${roundNumber} responses)`
                 );
             }
-            break;
+            handOver(() => afterCalls.state);
+            if (afterCalls.hadInterjections) {
+                interjection?.markInjected?.();
+            }
         }
-
-        const followed = followWithoutCalls(state, outcome, round);
-        if (followed !== null) {
-            const roundState = state;
-            state = followed;
-            // Before the stop check: a stop right after the stream completed still keeps the round
-            handOver(() => followed);
-            // A stopped reply sends nothing further
-            if (signal?.aborted) break;
-            logFollowWithoutCalls(outcome, roundState.freeMode, round, roundState.roundNumber);
-            continue;
-        }
-
-        const { roundNumber, freeMode: freeRound } = state;
-        const afterCalls = yield* runRoundCalls({
-            state,
-            round,
-            tools: state.handoffRound ? handoffOnlyTools : freeRound ? freeTools : tools,
-            tally,
-            signal,
-            limits,
-            elapsedMs,
-            handOver,
-        });
-        if (afterCalls === null) break;
-        state = afterCalls.state;
-        if (signal?.aborted) {
-            // The checkpoint after the last call stays the last one: it says
-            // the stop landed in that call. A stopped no-cost round goes on to
-            // the loop top, which ends it as stopped.
-            if (freeRound) continue;
-            break;
-        }
-        if (afterCalls.exhausted !== null) {
-            console.log(
-                `[gemini] ${afterCalls.exhausted}, ` +
-                    (limits.hasFreeTools ? 'no-cost tools only from here' : 'forcing final answer') +
-                    ` (notice on the round ${roundNumber} responses)`
-            );
-        }
-        handOver(() => afterCalls.state);
+    } finally {
+        interjection?.onLoopEnd?.();
     }
 
     const thoughtSummaryLine = thoughtSummaryLogLine(model, thoughtSummary.stats());

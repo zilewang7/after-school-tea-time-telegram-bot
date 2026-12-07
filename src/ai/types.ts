@@ -359,6 +359,20 @@ export interface ThinkingEffortRequest {
     readonly value: string | null;
 }
 
+/**
+ * Hook handed to a multi-round tool loop so newly arrived messages in the same
+ * reply tree can be drained before the next round opens, marked as injected
+ * once committed, and closed atomically when the loop exits.
+ */
+export interface InterjectionHook {
+    /** Drain pending/passive tree updates for the upcoming round (1-based round number) */
+    readonly drainForNextRound: (roundNumber: number) => Promise<readonly UnifiedMessage[]>;
+    /** Mark the most recently drained entries as committed/injected into the next round */
+    readonly markInjected?: () => void;
+    /** Synchronously close the channel once no further tool round can happen */
+    readonly onLoopEnd?: () => void;
+}
+
 // Platform configuration
 export interface PlatformConfig {
     model: string;
@@ -408,6 +422,10 @@ export interface PlatformConfig {
      * the loop opens the round the checkpoint had ready.
      */
     resumeFrom?: ToolLoopCheckpoint;
+    /**
+     * Optional mid-turn interjection hook for multi-round tool loops.
+     */
+    interjection?: InterjectionHook;
 }
 
 // Model capabilities

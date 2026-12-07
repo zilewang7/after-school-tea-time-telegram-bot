@@ -161,6 +161,14 @@ declare global {
             CUSTOM_EMOJI_TELEGRAM_QUEUE?: string
             /** Sliding batch window for merging a burst of triggers (default 500ms) */
             MENTION_BATCH_WINDOW_MS?: string
+            /** '1' enables mid-reply interjection / steering during tool loops (default off) */
+            INTERJECTION_ENABLE?: string
+            /** Bounded wait (ms) for interjected media/preview/OCR (default 6000) */
+            INTERJECTION_MEDIA_WAIT_MS?: string
+            /** Max trigger interjections accepted per active reply session (default 10) */
+            INTERJECTION_MAX_PER_SESSION?: string
+            /** Max passive reply-tree messages absorbed per tool round (default 10) */
+            INTERJECTION_MAX_PASSIVE_PER_ROUND?: string
             /** Control panel HTTP port; unset = no panel server (set in compose, never in .env) */
             WEBAPP_PORT?: string
             /** Public URL of the panel, for the private-chat web_app button */
