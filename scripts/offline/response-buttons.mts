@@ -19,7 +19,7 @@ import { callbackUpdate, createFakeBot, lastToastOf, quietly, waitUntil } from '
 
 await setupOfflineDb();
 const dbIndex = await import('../../src/db/index.js');
-const { registerResponseCallbacks, setRetryHandler } = await import('../../src/cmd/menus/response-menu.js');
+const { buildResponseButtons, registerResponseCallbacks, setRetryHandler } = await import('../../src/cmd/menus/response-menu.js');
 const { updateChatSettings } = await import('../../src/services/chat-settings-service.js');
 const { PAUSED_CALLBACK_NOTICE } = await import('../../src/reply/chat-pause.js');
 const state = await import('../../src/state.js');
@@ -58,6 +58,19 @@ const answerInterlude: Transformer = async (previous, method, payload, signal) =
     return previous(method, payload, signal);
 };
 bot.api.config.use(answerInterlude);
+
+// Lets a case simulate Telegram 400 errors on editMessageReplyMarkup while still recording the call
+let nextMarkupError: Error | null = null;
+const failingMarkupEdits: Transformer = async (previous, method, payload, signal) => {
+    const result = await previous(method, payload, signal);
+    if (nextMarkupError !== null && method === 'editMessageReplyMarkup') {
+        const error = nextMarkupError;
+        nextMarkupError = null;
+        throw error;
+    }
+    return result;
+};
+bot.api.config.use(failingMarkupEdits);
 
 registerResponseCallbacks(bot);
 
@@ -448,6 +461,165 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                     decide([version({ text: 'oops' })], { hasError: true }) ===
                         ButtonState.RETRY_ONLY,
                 'single-version behavior is unchanged'
+            );
+        },
+    },
+    {
+        name: 'EDIT_DETECTED layout uses a single row normally and puts 移除 on a second row when resumable',
+        body: async () => {
+            const plain = buildResponseButtons(ButtonState.EDIT_DETECTED);
+            expect(
+                json(plain?.inline_keyboard) ===
+                    json([
+                        [
+                            { text: '已编辑，重试', callback_data: 'resp:retry' },
+                            { text: '移除', callback_data: 'resp:dismiss' },
+                        ],
+                    ]),
+                `non-resumable EDIT_DETECTED is one row (got ${json(plain?.inline_keyboard)})`
+            );
+            const resumable = buildResponseButtons(ButtonState.EDIT_DETECTED, 0, 1, { resumable: true });
+            expect(
+                json(resumable?.inline_keyboard) ===
+                    json([
+                        [
+                            { text: '继续', callback_data: 'resp:continue' },
+                            { text: '已编辑，重试', callback_data: 'resp:retry' },
+                        ],
+                        [{ text: '移除', callback_data: 'resp:dismiss' }],
+                    ]),
+                `resumable EDIT_DETECTED splits 移除 to row 2 (got ${json(resumable?.inline_keyboard)})`
+            );
+        },
+    },
+    {
+        name: 'dismiss clears EDIT_DETECTED buttons, is idempotent, tolerates benign 400s, and works in paused chats',
+        body: async () => {
+            const chatId = -1007200000006;
+            const firstMessageId = await seedReply(chatId, { buttonState: ButtonState.EDIT_DETECTED, versionCount: 1 });
+            const released = (): boolean => !state.isReplyRerunClaimed(chatId, firstMessageId);
+
+            // 1) Normal dismiss: EDIT_DETECTED -> NONE + empty keyboard
+            telegram.reset();
+            await press(chatId, firstMessageId, 'resp:dismiss');
+            await waitUntil('dismiss markup call', () => telegram.callsOf('editMessageReplyMarkup').length === 1);
+            await waitUntil('dismiss claim release', released);
+            const afterDismiss = await storedOf(chatId, firstMessageId);
+            expect(
+                lastToastOf(telegram) === '已移除' &&
+                    afterDismiss.buttonState === ButtonState.NONE &&
+                    markupOf(0) === json({ inline_keyboard: [] }),
+                `dismiss clears keyboard and resets state (got ${json({ toast: lastToastOf(telegram), state: afterDismiss.buttonState, markup: markupOf(0) })})`
+            );
+
+            // 2) Idempotent second dismiss when already NONE + benign 'message is not modified'
+            telegram.reset();
+            nextMarkupError = new Error('Bad Request: message is not modified');
+            await press(chatId, firstMessageId, 'resp:dismiss');
+            await waitUntil('idempotent dismiss markup call', () => telegram.callsOf('editMessageReplyMarkup').length === 1);
+            await waitUntil('idempotent claim release', released);
+            expect(
+                lastToastOf(telegram) === '已移除' && (await storedOf(chatId, firstMessageId)).buttonState === ButtonState.NONE,
+                'second dismiss on NONE stays idempotent'
+            );
+
+            // 3) Benign 'message to edit not found' still flips DB to NONE and releases claim
+            await dbIndex.updateBotResponseButtonState(chatId, firstMessageId, ButtonState.EDIT_DETECTED);
+            telegram.reset();
+            nextMarkupError = new Error('Bad Request: message to edit not found');
+            await press(chatId, firstMessageId, 'resp:dismiss');
+            await waitUntil('not-found dismiss markup call', () => telegram.callsOf('editMessageReplyMarkup').length === 1);
+            await waitUntil('not-found claim release', released);
+            expect(
+                lastToastOf(telegram) === '已移除' && (await storedOf(chatId, firstMessageId)).buttonState === ButtonState.NONE,
+                'message-not-found still resets buttonState to NONE'
+            );
+
+            // 4) Allowed while chat is paused (dismiss starts no generation)
+            await dbIndex.updateBotResponseButtonState(chatId, firstMessageId, ButtonState.EDIT_DETECTED);
+            await updateChatSettings({ chatId, patch: { paused: true }, actor: MEMBER });
+            try {
+                telegram.reset();
+                await press(chatId, firstMessageId, 'resp:dismiss');
+                await waitUntil('paused dismiss markup call', () => telegram.callsOf('editMessageReplyMarkup').length === 1);
+                await waitUntil('paused dismiss claim release', released);
+                expect(
+                    lastToastOf(telegram) === '已移除' &&
+                        (await storedOf(chatId, firstMessageId)).buttonState === ButtonState.NONE &&
+                        markupOf(0) === json({ inline_keyboard: [] }),
+                    'paused chat still allows dismissing edit buttons'
+                );
+            } finally {
+                await updateChatSettings({ chatId, patch: { paused: false }, actor: MEMBER });
+            }
+        },
+    },
+    {
+        name: 'dismiss respects rerun claim, self-heals drifted states, and falls back statelessly after DB expiry',
+        body: async () => {
+            const chatId = -1007200000007;
+            const claimedId = await seedReply(chatId, { buttonState: ButtonState.EDIT_DETECTED, versionCount: 1 });
+            const hold = gate();
+            retryRun = () => hold.opened;
+            retryStarts.length = 0;
+
+            // 1) Claimed by retry -> busy notice, no DB write, no edit
+            await press(chatId, claimedId, 'resp:retry');
+            await waitUntil('retry to hold claim', () => retryStarts.length === 1);
+            telegram.reset();
+            await press(chatId, claimedId, 'resp:dismiss');
+            await settle();
+            expect(
+                lastToastOf(telegram) === BUSY_NOTICE &&
+                    editsOf().length === 0 &&
+                    (await storedOf(chatId, claimedId)).buttonState === ButtonState.EDIT_DETECTED,
+                `dismiss while claimed only answers busy (got ${json({ toast: lastToastOf(telegram), edits: editsOf() })})`
+            );
+            hold.open();
+            await waitUntil('retry claim released', () => !state.isReplyRerunClaimed(chatId, claimedId));
+
+            // 2) Drifted states: PROCESSING / HAS_VERSIONS / RETRY_ONLY self-heal instead of clearing
+            const processingId = await seedReply(chatId, { buttonState: ButtonState.PROCESSING, versionCount: 1 });
+            telegram.reset();
+            await press(chatId, processingId, 'resp:dismiss');
+            expect(
+                lastToastOf(telegram) === '还在生成中' &&
+                    markupOf(0).includes('resp:stop') &&
+                    (await storedOf(chatId, processingId)).buttonState === ButtonState.PROCESSING,
+                `dismiss on PROCESSING restores stop button (got ${json({ toast: lastToastOf(telegram), markup: markupOf(0) })})`
+            );
+
+            const versionsId = await seedReply(chatId, { buttonState: ButtonState.HAS_VERSIONS, versionCount: 2, currentIndex: 1 });
+            telegram.reset();
+            await press(chatId, versionsId, 'resp:dismiss');
+            expect(
+                lastToastOf(telegram) === '按钮状态已更新，已刷新' &&
+                    markupOf(0).includes('resp:prev') &&
+                    markupOf(0).includes('resp:retry') &&
+                    (await storedOf(chatId, versionsId)).buttonState === ButtonState.HAS_VERSIONS,
+                `dismiss on HAS_VERSIONS refreshes version buttons (got ${json({ toast: lastToastOf(telegram), markup: markupOf(0) })})`
+            );
+
+            const retryOnlyId = await seedReply(chatId, { buttonState: ButtonState.RETRY_ONLY, versionCount: 1 });
+            telegram.reset();
+            await press(chatId, retryOnlyId, 'resp:dismiss');
+            expect(
+                lastToastOf(telegram) === '按钮状态已更新，已刷新' &&
+                    markupOf(0).includes('resp:retry') &&
+                    (await storedOf(chatId, retryOnlyId)).buttonState === ButtonState.RETRY_ONLY,
+                `dismiss on RETRY_ONLY refreshes retry button (got ${json({ toast: lastToastOf(telegram), markup: markupOf(0) })})`
+            );
+
+            // 3) Stateless fallback when BotResponse row was already swept (>7d retention)
+            const expiredMessageId = takeMessageId();
+            telegram.reset();
+            await press(chatId, expiredMessageId, 'resp:dismiss');
+            await waitUntil('stateless dismiss markup call', () => telegram.callsOf('editMessageReplyMarkup').length === 1);
+            expect(
+                lastToastOf(telegram) === '已移除' &&
+                    telegram.callsOf('editMessageReplyMarkup')[0]?.payload.message_id === expiredMessageId &&
+                    markupOf(0) === json({ inline_keyboard: [] }),
+                `stateless fallback clears keyboard on expired row (got ${json({ toast: lastToastOf(telegram), markup: markupOf(0) })})`
             );
         },
     },

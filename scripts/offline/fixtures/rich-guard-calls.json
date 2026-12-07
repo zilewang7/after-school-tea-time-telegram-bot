@@ -377,8 +377,12 @@
           "inline_keyboard": [
             [
               {
-                "text": "检测到用户编辑，是否重试",
+                "text": "已编辑，重试",
                 "callback_data": "resp:retry"
+              },
+              {
+                "text": "移除",
+                "callback_data": "resp:dismiss"
               }
             ]
           ]
@@ -1252,8 +1256,12 @@
           "inline_keyboard": [
             [
               {
-                "text": "检测到用户编辑，是否重试",
+                "text": "已编辑，重试",
                 "callback_data": "resp:retry"
+              },
+              {
+                "text": "移除",
+                "callback_data": "resp:dismiss"
               }
             ]
           ]

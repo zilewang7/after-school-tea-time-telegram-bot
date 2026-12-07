@@ -26,7 +26,10 @@ import {
     tryClaimReplyRerun,
 } from '../../state.js';
 import {
+    applyReplyMarkupSafe,
     buildResponseButtons,
+    EMPTY_REPLY_MARKUP,
+    isNativeWidgetVersion,
     RESPONSE_CALLBACK_PREFIX,
     type ResponseButtonOptions,
 } from '../../telegram/response-buttons.js';
@@ -44,6 +47,10 @@ const RERUN_BUSY_NOTICE = '正在处理，请稍后再点';
 const UNKNOWN_ACTION_NOTICE = '按钮已失效，已刷新';
 /** The checks of a continue click failed unexpectedly; nothing was taken */
 const CONTINUE_CHECK_FAILED_NOTICE = '暂时无法继续，请稍后再试';
+/** Edit-detected buttons were dismissed */
+const DISMISSED_NOTICE = '已移除';
+/** Dismiss clicked on a stale keyboard whose reply moved to another active button state */
+const STALE_DISMISS_NOTICE = '按钮状态已更新，已刷新';
 
 /**
  * The toast for a button pressed while the reply's claim is held (a retry or
@@ -114,14 +121,10 @@ const refreshButtonsToCurrent = async (
     const buttons = buildResponseButtons(buttonState, currentIndex, versions.length, {
         resumable: showsResumableVersion(response.chatId, response.messageId, versions, currentIndex),
     });
-    const [err] = await to(
-        ctx.api.editMessageReplyMarkup(ctx.callbackQuery!.message!.chat.id, messageId, {
-            reply_markup: buttons,
-        })
-    );
-    if (err) {
-        console.warn('[response-menu] Failed to refresh buttons:', err.message);
-    }
+    await applyReplyMarkupSafe(ctx.api, response.chatId, messageId, buttons, {
+        isNativeWidget: isNativeWidgetVersion(versions[currentIndex]),
+        logTag: '[response-menu]',
+    });
 };
 
 /**
@@ -143,10 +146,104 @@ export const registerResponseCallbacks = (bot: Bot): void => {
             .with('stop', () => handleStop(ctx))
             .with('retry', () => handleRetry(ctx))
             .with('continue', () => handleContinue(ctx))
+            .with('dismiss', () => handleDismiss(ctx))
             .with('prev', () => handleSwitch(ctx, 'prev'))
             .with('next', () => handleSwitch(ctx, 'next'))
             .otherwise(() => handleUnknownAction(ctx));
     });
+};
+
+/**
+ * Dismiss button handler for edit-detected keyboards.
+ * Clears the keyboard and returns the response to ButtonState.NONE so typo edits
+ * do not leave clutter behind; falls back to stateless clearing when the row has
+ * already been swept after the 7-day retention window.
+ */
+const handleDismiss = async (ctx: Context): Promise<void> => {
+    const msg = ctx.callbackQuery?.message;
+    if (!msg) {
+        await ctx.answerCallbackQuery({ text: '消息无效' });
+        return;
+    }
+
+    const chatId = msg.chat.id;
+    const messageId = msg.message_id;
+    const [err, response] = await to(findBotResponseByMessageId(chatId, messageId));
+    if (err) {
+        console.error('[response-menu] Dismiss lookup failed:', err);
+        await ctx.answerCallbackQuery({ text: '操作失败，请稍后再试' });
+        return;
+    }
+
+    // Stateless fallback: BotResponse rows are swept after 7 days, while Telegram
+    // still allows bots to clear stale keyboards on their own older messages.
+    if (!response) {
+        const [answerErr] = await to(ctx.answerCallbackQuery({ text: DISMISSED_NOTICE }));
+        if (answerErr) {
+            console.warn('[response-menu] Dismiss answer failed:', answerErr.message);
+        }
+        setImmediate(() => {
+            void applyReplyMarkupSafe(ctx.api, chatId, messageId, EMPTY_REPLY_MARKUP, {
+                logTag: '[response-menu]',
+            });
+        });
+        return;
+    }
+
+    // Taken right after the lookup, with no await in between: shares the claim
+    // with retry, continue and version switching so a dismiss cannot race them.
+    const firstMessageId = response.messageId;
+    if (!tryClaimReplyRerun(chatId, firstMessageId)) {
+        await ctx.answerCallbackQuery({ text: rerunNoticeOf(response) });
+        return;
+    }
+
+    let dismissDetached = false;
+    try {
+        // Dismiss never starts a generation, so paused chats remain allowed.
+        if (response.buttonState === ButtonState.PROCESSING) {
+            await ctx.answerCallbackQuery({ text: '还在生成中' });
+            await refreshButtonsToCurrent(ctx, response, messageId);
+            return;
+        }
+
+        if (
+            response.buttonState !== ButtonState.EDIT_DETECTED
+            && response.buttonState !== ButtonState.NONE
+        ) {
+            await ctx.answerCallbackQuery({ text: STALE_DISMISS_NOTICE });
+            await refreshButtonsToCurrent(ctx, response, messageId);
+            return;
+        }
+
+        if (response.buttonState === ButtonState.EDIT_DETECTED) {
+            response.buttonState = ButtonState.NONE;
+            const [saveErr] = await to(response.save());
+            if (saveErr) {
+                console.error('[response-menu] Dismiss save failed:', saveErr);
+                await to(ctx.answerCallbackQuery({ text: '操作失败，请稍后再试' }));
+                return;
+            }
+        }
+
+        const isNativeWidget = isNativeWidgetVersion(response.getCurrentVersion());
+        const [answerErr] = await to(ctx.answerCallbackQuery({ text: DISMISSED_NOTICE }));
+        if (answerErr) {
+            console.warn('[response-menu] Dismiss answer failed:', answerErr.message);
+        }
+
+        setImmediate(() => {
+            void runHoldingClaim(chatId, firstMessageId, 'Dismiss', () =>
+                applyReplyMarkupSafe(ctx.api, chatId, messageId, EMPTY_REPLY_MARKUP, {
+                    isNativeWidget,
+                    logTag: '[response-menu]',
+                })
+            );
+        });
+        dismissDetached = true;
+    } finally {
+        if (!dismissDetached) releaseReplyRerun(chatId, firstMessageId);
+    }
 };
 
 /**

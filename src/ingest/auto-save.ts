@@ -56,7 +56,11 @@ import {
     markPendingEditWhileProcessing,
     showsResumableVersion,
 } from '../state.js';
-import { buildResponseButtons } from '../telegram/response-buttons.js';
+import {
+    applyReplyMarkupSafe,
+    buildResponseButtons,
+    isNativeWidgetVersion,
+} from '../telegram/response-buttons.js';
 import { getCachedMedia, putCachedMedia } from '../services/media-cache-service.js';
 import { isGeminiSupportedMimeType } from '../ai/supported-mime.js';
 import { sniffMediaMime } from '../ai/image-generation/image-mime.js';
@@ -843,18 +847,21 @@ export const autoUpdate = (bot: Bot, options: AutoSaveOptions = {}) => {
             if (shouldAcquireOcr) addAsyncOcrTask(chatId, messageId, ocrTaskId);
             if (tgLinkShouldAcquire) addAsyncPreviewTask(chatId, messageId, tgLinkTaskId);
             let editedMediaForAcquisition: CapturedMedia | undefined;
+            let contentChanged = false;
 
             try {
                 const editResult = await withBusyRetry(
                     () => runInTransaction(async (transaction) => {
                         if (!(await claimMessageRevision(revisionToken, transaction))) {
-                            return { accepted: false, editedMedia: undefined };
+                            return { accepted: false, editedMedia: undefined, contentChanged: false };
                         }
                         let currentMessage = await Message.findOne({
                             where: { chatId, messageId },
                             transaction,
                         });
+                        let existed = true;
                         if (!currentMessage) {
+                            existed = false;
                             currentMessage = await Message.create({
                                 chatId,
                                 messageId,
@@ -887,10 +894,20 @@ export const autoUpdate = (bot: Bot, options: AutoSaveOptions = {}) => {
                             && currentMessage.fileUniqueId !== resolvedEditedMedia.fileUniqueId
                             ? resolvedEditedMedia
                             : undefined;
+                        const nextQuoteText = newQuoteText ?? currentMessage.quoteText;
+                        const nextMessageKind = editedContentKind?.kind ?? null;
+                        const nextMessageDetail = editedContentKind?.detail ?? null;
+                        // Skip edit-retry prompts for no-op edits (e.g. Telegram auto-expanding link previews)
+                        const hasMeaningfulChange = !existed
+                            || currentMessage.text !== newText
+                            || currentMessage.quoteText !== nextQuoteText
+                            || currentMessage.messageKind !== nextMessageKind
+                            || currentMessage.messageDetail !== nextMessageDetail
+                            || editedMedia !== undefined;
                         currentMessage.text = newText;
-                        currentMessage.quoteText = newQuoteText ?? currentMessage.quoteText;
-                        currentMessage.messageKind = editedContentKind?.kind ?? null;
-                        currentMessage.messageDetail = editedContentKind?.detail ?? null;
+                        currentMessage.quoteText = nextQuoteText;
+                        currentMessage.messageKind = nextMessageKind;
+                        currentMessage.messageDetail = nextMessageDetail;
                         if (shouldAcquireOcr) currentMessage.ocrText = null;
                         if (editedMedia) {
                             currentMessage.file = null;
@@ -905,7 +922,7 @@ export const autoUpdate = (bot: Bot, options: AutoSaveOptions = {}) => {
                             customEmojiOccurrences,
                             transaction
                         );
-                        return { accepted: true, editedMedia };
+                        return { accepted: true, editedMedia, contentChanged: hasMeaningfulChange };
                     }),
                     `edit ${chatId}/${messageId}`
                 );
@@ -945,6 +962,7 @@ export const autoUpdate = (bot: Bot, options: AutoSaveOptions = {}) => {
                     removeAsyncFileSaveTask(chatId, messageId, mediaTaskId);
                 }
                 editedMediaForAcquisition = editResult.editedMedia;
+                contentChanged = editResult.contentChanged;
             } catch (error) {
                 removeAsyncFileSaveTask(chatId, messageId, mediaTaskId);
                 removeAsyncFileSaveTask(chatId, messageId, emojiTaskId);
@@ -1046,17 +1064,19 @@ export const autoUpdate = (bot: Bot, options: AutoSaveOptions = {}) => {
                 })();
             }
 
-            const ownResponse = await BotResponse.findOne({
-                where: { chatId, userMessageId: messageId },
-            });
-            if (ownResponse) {
-                if (ownResponse.buttonState === ButtonState.PROCESSING) {
-                    markPendingEditWhileProcessing(chatId, messageId);
-                } else if (
-                    ownResponse.buttonState === ButtonState.NONE
-                    || ownResponse.buttonState === ButtonState.EDIT_DETECTED
-                ) {
-                    await addEditDetectedButton(ctx.api, chatId, ownResponse);
+            if (contentChanged) {
+                const ownResponse = await BotResponse.findOne({
+                    where: { chatId, userMessageId: messageId },
+                });
+                if (ownResponse) {
+                    if (ownResponse.buttonState === ButtonState.PROCESSING) {
+                        markPendingEditWhileProcessing(chatId, messageId);
+                    } else if (
+                        ownResponse.buttonState === ButtonState.NONE
+                        || ownResponse.buttonState === ButtonState.EDIT_DETECTED
+                    ) {
+                        await addEditDetectedButton(ctx.api, chatId, ownResponse);
+                    }
                 }
             }
         } catch (error) {
@@ -1073,22 +1093,21 @@ const addEditDetectedButton = async (api: Api, chatId: number, response: BotResp
     response.buttonState = ButtonState.EDIT_DETECTED;
     await response.save();
 
-    // Add retry button to the bot message; an edit does not block "继续" (D11)
-    const lastMessageId = currentVersion.messageIds.at(-1) || currentVersion.currentMessageId;
+    // Prefer currentMessageId: for multi-image album replies messageIds.at(-1)
+    // points at an album photo that cannot carry an inline keyboard.
+    const targetMessageId = currentVersion.currentMessageId || currentVersion.messageIds.at(-1);
+    if (targetMessageId === undefined) return;
     const buttons = buildResponseButtons(ButtonState.EDIT_DETECTED, 0, 1, {
         resumable: showsResumableVersion(chatId, response.messageId, response.getVersions(), response.currentVersionIndex),
     });
 
-    const [err] = await to(
-        api.editMessageReplyMarkup(chatId, lastMessageId, {
-            reply_markup: buttons,
-        })
-    );
+    const outcome = await applyReplyMarkupSafe(api, chatId, targetMessageId, buttons, {
+        isNativeWidget: isNativeWidgetVersion(currentVersion),
+        logTag: '[editMonitor]',
+    });
 
-    if (err && !err.message.includes('message is not modified')) {
-        console.error(`[editMonitor] Failed to add retry button to message ${lastMessageId}:`, err);
-    } else {
-        console.log(`[editMonitor] Added edit-detected retry button to message ${lastMessageId}`);
+    if (outcome === 'updated' || outcome === 'not_modified') {
+        console.log(`[editMonitor] Added edit-detected retry button to message ${targetMessageId}`);
     }
 };
 

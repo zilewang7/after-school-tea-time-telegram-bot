@@ -729,7 +729,7 @@ results.push(
         expect(
             buttons.length === 1 &&
                 buttons[0]?.payload.message_id === started.firstMessageId &&
-                json(labelsOf(buttons[0])) === json(['检测到用户编辑，是否重试']),
+                json(labelsOf(buttons[0])) === json(['已编辑，重试', '移除']),
             `the final buttons come through editMessageReplyMarkup (got ${json(buttons.map((call) => call.payload))})`
         );
 

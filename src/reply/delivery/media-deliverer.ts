@@ -27,8 +27,7 @@ import {
     sendReplyWidgetLinkMessage,
     sendReplyWidgetMessage,
 } from '../../telegram/reply-widget-send.js';
-import { buildResponseButtons } from '../../telegram/response-buttons.js';
-import { editWidgetReplyMarkup } from '../../telegram/widget-api.js';
+import { applyReplyMarkupSafe, buildResponseButtons } from '../../telegram/response-buttons.js';
 import {
     buildWidgetLinkMessage,
     isWidgetNotAllowedError,
@@ -88,18 +87,12 @@ export const layoutLedgerCallbacksOf = (chatContext: ChatContext) => ({
  * button autoUpdate just added. Re-check after delivery and re-apply it.
  */
 export const healEditDetectedButtons = async (chatContext: ChatContext): Promise<void> => {
-    const { ctx, chatId, session } = chatContext;
+    const { chatId, session } = chatContext;
     const response = await getBotResponse(chatId, session.firstMessageId);
     if (response?.buttonState !== ButtonState.EDIT_DETECTED) return;
     const buttons = buildResponseButtons(ButtonState.EDIT_DETECTED);
-    const [err] = await to(
-        runApiCall(chatId, () =>
-            ctx.api.editMessageReplyMarkup(chatId, session.currentMessageId, {
-                reply_markup: buttons,
-            })
-        )
-    );
-    if (!err) {
+    const applied = await editCurrentMessageButtons(chatContext, buttons, '[editMonitor]');
+    if (applied) {
         console.log('[editMonitor] Re-applied edit-detected button after final edit');
     }
 };
@@ -110,29 +103,17 @@ export const healEditDetectedButtons = async (chatContext: ChatContext): Promise
  */
 export const editCurrentMessageButtons = async (
     chatContext: ChatContext,
-    buttons: InlineKeyboardMarkup | undefined
-): Promise<void> => {
-    if (buttons === undefined) return;
+    buttons: InlineKeyboardMarkup | undefined,
+    logTag: string = '[response-handler]'
+): Promise<boolean> => {
+    if (buttons === undefined) return false;
     const { ctx, chatId, session } = chatContext;
-    const [error] = await to(
-        runApiCall(chatId, () =>
-            ctx.api.editMessageReplyMarkup(chatId, session.currentMessageId, {
-                reply_markup: buttons,
-            })
-        )
-    );
-    if (error === null) return;
-    // A link-fallback message is a normal text message: no widget client needed
-    if (session.widget === undefined || session.widgetDeliveredAs === 'link') {
-        console.error('[response-handler] Failed to add buttons to media:', error);
-        return;
-    }
-    const [widgetError] = await to(
-        editWidgetReplyMarkup(chatId, session.currentMessageId, buttons)
-    );
-    if (widgetError !== null) {
-        console.error('[response-handler] Failed to add buttons to widget:', widgetError);
-    }
+    const isNativeWidget = session.widget !== undefined && session.widgetDeliveredAs !== 'link';
+    const outcome = await applyReplyMarkupSafe(ctx.api, chatId, session.currentMessageId, buttons, {
+        isNativeWidget,
+        logTag,
+    });
+    return outcome === 'updated' || outcome === 'not_modified';
 };
 
 /**

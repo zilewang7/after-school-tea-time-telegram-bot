@@ -155,13 +155,13 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             );
             expect(
                 json(labelsOf(buildResponseButtons(ButtonState.EDIT_DETECTED, 0, 1, { resumable: true }))) ===
-                    json(['继续', '检测到用户编辑，是否重试']),
+                    json(['继续', '已编辑，重试', '移除']),
                 'an edit does not hide 继续 (D11)'
             );
             expect(
                 json(labelsOf(buildResponseButtons(ButtonState.RETRY_ONLY))) === json(['重试']) &&
                     json(labelsOf(buildResponseButtons(ButtonState.HAS_VERSIONS, 1, 2))) === json(['<', '重试']) &&
-                    json(labelsOf(buildResponseButtons(ButtonState.EDIT_DETECTED))) === json(['检测到用户编辑，是否重试']),
+                    json(labelsOf(buildResponseButtons(ButtonState.EDIT_DETECTED))) === json(['已编辑，重试', '移除']),
                 'without the flag the rows are as before'
             );
             expect(

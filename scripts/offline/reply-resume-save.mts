@@ -794,11 +794,11 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             };
             await edit(await seed(true));
             expect(
-                json(finalButtonsOf(telegram)) === json(['继续', '检测到用户编辑，是否重试']),
+                json(finalButtonsOf(telegram)) === json(['继续', '已编辑，重试', '移除']),
                 `a marked reply keeps 继续 next to the edit offer (got ${json(finalButtonsOf(telegram))})`
             );
             await edit(await seed(false));
-            expect(json(finalButtonsOf(telegram)) === json(['检测到用户编辑，是否重试']), 'an unmarked one shows the edit offer alone');
+            expect(json(finalButtonsOf(telegram)) === json(['已编辑，重试', '移除']), 'an unmarked one shows the edit offer with dismiss');
         },
     },
     {

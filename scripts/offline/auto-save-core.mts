@@ -25,7 +25,7 @@ import {
     takeMessageId,
     type CaseResult,
 } from './harness.mts';
-import { createFakeBot, groupChat, quietly, userOf, waitUntil } from './fake-telegram.mts';
+import { callbackUpdate, createFakeBot, groupChat, lastToastOf, quietly, userOf, waitUntil } from './fake-telegram.mts';
 import { startStubServer } from './support/stub-server.mts';
 
 const luoxuStub = await startStubServer();
@@ -55,6 +55,7 @@ const { BotResponse, ButtonState, createBotResponse } = await import('../../src/
 const { claimMessageRevision } = await import('../../src/db/queries/message-revision-queries.js');
 const { runInTransaction } = await import('../../src/db/transaction.js');
 const { autoSave, autoUpdate } = await import('../../src/ingest/auto-save.js');
+const { registerResponseCallbacks } = await import('../../src/cmd/menus/response-menu.js');
 const {
     consumePendingEditWhileProcessing,
     isAsyncFileSavePending,
@@ -785,6 +786,210 @@ results.push(
             expect(
                 errorLines.length === 0,
                 `message-is-not-modified stays silent (logged ${JSON.stringify(errorLines)})`
+            );
+        }
+
+        // 4) Edit -> dismiss -> edit again re-opens EDIT_DETECTED with retry + dismiss buttons
+        {
+            const { bot, telegram } = createFakeBot();
+            autoUpdate(bot);
+            registerResponseCallbacks(bot);
+            const userMsgId = takeMessageId();
+            const botMsgId = takeMessageId();
+
+            await Message.create({
+                chatId: CHAT_ID,
+                messageId: userMsgId,
+                fromBotSelf: false,
+                userId: USER_ID,
+                date: new Date(nowSec * 1000),
+                userName: 'Alice',
+                text: 'original question',
+                quoteText: null,
+                file: null,
+                fileMime: null,
+                fileUniqueId: null,
+                replyToId: null,
+                chatCommand: null,
+                modelParts: null,
+                mediaHint: null,
+                messageKind: null,
+                messageDetail: null,
+                forwardOrigin: null,
+                forwardFromId: null,
+                viaBot: null,
+                ocrText: null,
+            });
+            const response = await createBotResponse(CHAT_ID, botMsgId, userMsgId, {
+                commandType: 'chat',
+                model: 'gemini-3-flash-preview',
+                hasImage: false,
+            });
+            response.addVersion({
+                versionId: 1,
+                createdAt: new Date().toISOString(),
+                messageIds: [botMsgId],
+                currentMessageId: botMsgId,
+                text: 'answer',
+                wasStoppedByUser: false,
+            });
+            response.buttonState = ButtonState.NONE;
+            await response.save();
+
+            // First edit -> EDIT_DETECTED
+            await bot.handleUpdate({
+                update_id: (nextUpdateId += 1),
+                edited_message: {
+                    message_id: userMsgId,
+                    date: nowSec,
+                    edit_date: nowSec + 5,
+                    chat: groupChat(CHAT_ID),
+                    from: userOf(USER_ID),
+                    text: 'original question (typo fixed)',
+                },
+            });
+            expect(
+                (await BotResponse.findOne({ where: { chatId: CHAT_ID, messageId: botMsgId } }))?.buttonState === ButtonState.EDIT_DETECTED,
+                'first edit sets EDIT_DETECTED'
+            );
+
+            // Dismiss -> NONE + empty keyboard
+            telegram.reset();
+            await bot.handleUpdate(callbackUpdate({ chatId: CHAT_ID, messageId: botMsgId, userId: USER_ID, data: 'resp:dismiss' }));
+            await waitUntil('dismiss editMessageReplyMarkup', () => telegram.callsOf('editMessageReplyMarkup').length === 1);
+            expect(
+                lastToastOf(telegram) === '已移除' &&
+                    JSON.stringify(telegram.callsOf('editMessageReplyMarkup')[0]?.payload.reply_markup) === JSON.stringify({ inline_keyboard: [] }) &&
+                    (await BotResponse.findOne({ where: { chatId: CHAT_ID, messageId: botMsgId } }))?.buttonState === ButtonState.NONE,
+                'dismiss clears keyboard and resets to NONE'
+            );
+
+            // Second edit -> re-enters EDIT_DETECTED
+            telegram.reset();
+            await bot.handleUpdate({
+                update_id: (nextUpdateId += 1),
+                edited_message: {
+                    message_id: userMsgId,
+                    date: nowSec,
+                    edit_date: nowSec + 6,
+                    chat: groupChat(CHAT_ID),
+                    from: userOf(USER_ID),
+                    text: 'rewritten question',
+                },
+            });
+            expect(
+                telegram.callsOf('editMessageReplyMarkup').length === 1 &&
+                    (await BotResponse.findOne({ where: { chatId: CHAT_ID, messageId: botMsgId } }))?.buttonState === ButtonState.EDIT_DETECTED,
+                'subsequent edit after dismiss re-shows edit buttons'
+            );
+        }
+
+        // 5) No-op edit (same text/media/quote/kind, e.g. link preview expansion) does not prompt retry
+        {
+            const { bot, telegram } = createFakeBot();
+            autoUpdate(bot);
+            const userMsgId = takeMessageId();
+            const botMsgId = takeMessageId();
+
+            await Message.create({
+                chatId: CHAT_ID,
+                messageId: userMsgId,
+                fromBotSelf: false,
+                userId: USER_ID,
+                date: new Date(nowSec * 1000),
+                userName: 'Alice',
+                text: 'check https://example.com',
+                quoteText: null,
+                file: null,
+                fileMime: null,
+                fileUniqueId: null,
+                replyToId: null,
+                chatCommand: null,
+                modelParts: null,
+                mediaHint: null,
+                messageKind: null,
+                messageDetail: null,
+                forwardOrigin: null,
+                forwardFromId: null,
+                viaBot: null,
+                ocrText: null,
+            });
+            const response = await createBotResponse(CHAT_ID, botMsgId, userMsgId, {
+                commandType: 'chat',
+                model: 'gemini-3-flash-preview',
+                hasImage: false,
+            });
+            response.addVersion({
+                versionId: 1,
+                createdAt: new Date().toISOString(),
+                messageIds: [botMsgId],
+                currentMessageId: botMsgId,
+                text: 'answer',
+                wasStoppedByUser: false,
+            });
+            response.buttonState = ButtonState.NONE;
+            await response.save();
+
+            await bot.handleUpdate({
+                update_id: (nextUpdateId += 1),
+                edited_message: {
+                    message_id: userMsgId,
+                    date: nowSec,
+                    edit_date: nowSec + 7,
+                    chat: groupChat(CHAT_ID),
+                    from: userOf(USER_ID),
+                    text: 'check https://example.com',
+                },
+            });
+
+            expect(
+                telegram.callsOf('editMessageReplyMarkup').length === 0 &&
+                    (await BotResponse.findOne({ where: { chatId: CHAT_ID, messageId: botMsgId } }))?.buttonState === ButtonState.NONE,
+                'no-op edit skips edit-detected button'
+            );
+        }
+
+        // 6) Multi-image album reply targets currentMessageId (text carrier), not trailing album photo messageIds.at(-1)
+        {
+            const { bot, telegram } = createFakeBot();
+            autoUpdate(bot);
+            const userMsgId = takeMessageId();
+            const textCarrierId = takeMessageId();
+            const albumPhoto1Id = takeMessageId();
+            const albumPhoto2Id = takeMessageId();
+
+            const response = await createBotResponse(CHAT_ID, textCarrierId, userMsgId, {
+                commandType: 'chat',
+                model: 'gemini-3-flash-preview',
+                hasImage: true,
+            });
+            response.addVersion({
+                versionId: 1,
+                createdAt: new Date().toISOString(),
+                messageIds: [textCarrierId, albumPhoto1Id, albumPhoto2Id],
+                currentMessageId: textCarrierId,
+                text: 'here are your pictures',
+                wasStoppedByUser: false,
+            });
+            response.buttonState = ButtonState.NONE;
+            await response.save();
+
+            await bot.handleUpdate({
+                update_id: (nextUpdateId += 1),
+                edited_message: {
+                    message_id: userMsgId,
+                    date: nowSec,
+                    edit_date: nowSec + 8,
+                    chat: groupChat(CHAT_ID),
+                    from: userOf(USER_ID),
+                    text: 'edited prompt for album reply',
+                },
+            });
+
+            const markupCalls = telegram.callsOf('editMessageReplyMarkup');
+            expect(
+                markupCalls.length === 1 && markupCalls[0]?.payload.message_id === textCarrierId,
+                `album reply targets currentMessageId ${textCarrierId} (got ${String(markupCalls[0]?.payload.message_id)})`
             );
         }
     })
