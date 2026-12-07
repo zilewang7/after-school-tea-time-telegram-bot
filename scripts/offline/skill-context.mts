@@ -105,7 +105,7 @@ cases.push(
         });
 
         const skills = getSkillRegistry();
-        expect(skills.length === 6, `repo ships 6 skills (got ${skills.length})`);
+        expect(skills.length === 7, `repo ships 7 skills (got ${skills.length})`);
         const messages: UnifiedMessage[] = [{ role: 'user', content: [{ type: 'text', text: '[system] 运行时信息' }] }];
         const state = createWorkspaceState({
             chatId: GROUP_ENABLED,
