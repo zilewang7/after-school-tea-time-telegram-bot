@@ -351,6 +351,13 @@ const renderChatCommandAnnotation = (
     const pulledInPart = targetNumber !== undefined && targetNumber > 1;
     const hasWords = Boolean(msg.text?.trim());
 
+    if (stored.mode === 'add') {
+        if (pulledInPart) {
+            return `[added the messages after #${targetNumber} to the context]`;
+        }
+        return hasWords ? null : '[added messages to the context]';
+    }
+
     if (pulledInPart) {
         // Without words of their own the annotation is the whole message, so it
         // has to say what the user wants, not just what they did
@@ -406,6 +413,11 @@ const headerAnnotationsOf = (
     legends?: Set<LegendKey>
 ): string[] => {
     const annotations: string[] = [];
+    if (msg.fromBotSelf) {
+        // Only reached when a historical bot reply is injected inside a user
+        // turn (e.g. `/add <link>` or `/add N` mid-reply interjection).
+        annotations.push('[your earlier reply]');
+    }
     if (msg.deletedAt) {
         annotations.push('[deleted]');
     }
@@ -1450,7 +1462,7 @@ export const buildInterjectionUserTurns = async (
         return {
             number,
             messageId: message.messageId,
-            fromBot: false,
+            fromBot: message.fromBotSelf,
             authorUserId: message.userId,
             authorName: message.userName,
             images,

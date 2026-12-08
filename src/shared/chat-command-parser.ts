@@ -1,5 +1,5 @@
 /**
- * `/chat` syntax, parsed in exactly one place.
+ * `/chat` and `/add` syntax, parsed in exactly one place.
  *
  * Three call sites used to carry their own copy of one big regex — autoSave (to
  * strip the command off the stored text), the command handler (to read the
@@ -10,6 +10,9 @@
 import { match, P } from 'ts-pattern';
 import { getBotUserNameRaw } from '../config/bot-identity.js';
 import { parseTelegramMessageLink, type TelegramMessageLink } from './telegram-message-link.js';
+
+/** Context-attaching slash commands sharing the same selection syntax */
+export type ChatCommandName = 'chat' | 'add';
 
 /** How many people's messages to pull in */
 export type UserScope =
@@ -33,6 +36,8 @@ export type MessageSelection =
 export type SequentialSelection = Extract<MessageSelection, { type: 'count' | 'all' }>;
 
 export interface ChatCommandSpec {
+    /** Which command was invoked (`/chat` or `/add`); defaults to `'chat'` for legacy callers */
+    command?: ChatCommandName;
     selection: MessageSelection;
     userScope: UserScope;
     /** What the user wrote for the model after the parameters; null if nothing */
@@ -40,19 +45,20 @@ export interface ChatCommandSpec {
 }
 
 export type ChatCommandParse =
-    /** Not a `/chat` command at all */
+    /** Not a `/chat` or `/add` command at all */
     | { type: 'none' }
-    /** A `/chat` whose parameters are missing or malformed → show the help */
-    | { type: 'invalid' }
+    /** A `/chat` or `/add` whose parameters are missing or malformed → show the help */
+    | { type: 'invalid'; command: ChatCommandName }
     | { type: 'valid'; spec: ChatCommandSpec };
 
 /**
- * `/chat`, optionally addressed as `/chat@BotName`, then the parameters. Kept
- * deliberately loose: any first token is captured here and validated below, so
- * `/chat 5a` shows the help instead of silently becoming `NaN`.
+ * `/chat` or `/add`, optionally addressed as `/<cmd>@BotName`, then the
+ * parameters. Kept deliberately loose: any first token is captured here and
+ * validated below, so `/chat 5a` or `/add 5a` shows the help instead of
+ * silently becoming `NaN`.
  */
 const COMMAND_PATTERN =
-    /^\/chat(?:@(\S+))?(?=\s|$)(?:\s+(\S+))?(?:\s+(-\S+))?\s*([\s\S]*)$/;
+    /^\/(chat|add)(?:@(\S+))?(?=\s|$)(?:\s+(\S+))?(?:\s+(-\S+))?\s*([\s\S]*)$/;
 
 const NO_USER_SCOPE: UserScope = { type: 'anyone', limit: Infinity };
 
@@ -68,9 +74,18 @@ const isAddressedToUs = (mention: string | undefined): boolean => {
     return mention.toLowerCase() === ownUserName.toLowerCase();
 };
 
-/** Bare `/chat` prefix test, for callers that only need "is this the command?" */
+/** Bare `/chat` or `/add` prefix test, for callers that only need "is this the command?" */
 export const isChatCommandText = (rawText: string | undefined): boolean =>
     parseChatCommand(rawText).type !== 'none';
+
+/** Bare `/add` prefix test, addressed to us */
+export const isAddCommandText = (rawText: string | undefined): boolean => {
+    const parsed = parseChatCommand(rawText);
+    return (
+        (parsed.type === 'invalid' && parsed.command === 'add') ||
+        (parsed.type === 'valid' && parsed.spec.command === 'add')
+    );
+};
 
 /** `a` / `all` → everything after the target; `r` / `recent` → the recent burst; else a positive integer */
 const parseSelectionToken = (token: string | undefined): MessageSelection | null =>
@@ -124,7 +139,7 @@ const parseLinkSelection = (
 };
 
 /**
- * Parse a `/chat` command out of a message's text or caption.
+ * Parse a `/chat` or `/add` command out of a message's text or caption.
  *
  * `targetAuthor` is the first name of the replied-to message's author; pass an
  * empty string when unknown (the handler rejects a missing target before the
@@ -137,23 +152,25 @@ export const parseChatCommand = (
     const matched = rawText?.match(COMMAND_PATTERN);
     if (!matched) return { type: 'none' };
 
-    const [, mention, firstToken, scopeToken, trailing = ''] = matched;
+    const [, rawCommand, mention, firstToken, scopeToken, trailing = ''] = matched;
     if (!isAddressedToUs(mention)) return { type: 'none' };
 
+    const command: ChatCommandName = rawCommand === 'add' ? 'add' : 'chat';
     const firstLink = firstToken === undefined ? null : parseTelegramMessageLink(firstToken);
     if (firstLink !== null) {
         // A user filter makes no sense for splicing whole conversations
-        if (scopeToken !== undefined) return { type: 'invalid' };
+        if (scopeToken !== undefined) return { type: 'invalid', command };
         const { selection, prompt } = parseLinkSelection(firstLink, trailing);
-        return { type: 'valid', spec: { selection, userScope: NO_USER_SCOPE, prompt } };
+        return { type: 'valid', spec: { command, selection, userScope: NO_USER_SCOPE, prompt } };
     }
 
     const selection = parseSelectionToken(firstToken);
-    if (selection === null) return { type: 'invalid' };
+    if (selection === null) return { type: 'invalid', command };
 
     return {
         type: 'valid',
         spec: {
+            command,
             selection,
             userScope: parseUserScope(scopeToken, targetAuthor),
             prompt: trailing.trim() || null,
@@ -163,19 +180,22 @@ export const parseChatCommand = (
 
 /**
  * The spec as stored on the message row (`telegram_messages.chatCommand`), which
- * is what marks the message as a `/chat` summon at context-build time. The
- * prompt is left out — it is the message's own text.
+ * is what marks the message as a `/chat` or `/add` command at context-build
+ * time. The prompt is left out — it is the message's own text.
  */
-export const serializeChatCommand = (spec: ChatCommandSpec): string =>
-    match(spec.selection)
+export const serializeChatCommand = (spec: ChatCommandSpec): string => {
+    const command: ChatCommandName = spec.command ?? 'chat';
+    return match(spec.selection)
         .with({ type: 'link' }, (selection) =>
             JSON.stringify({
                 mode: 'link',
+                ...(command === 'add' ? { command: 'add' } : {}),
                 linkedMessageIds: selection.links.map((link) => link.messageId),
             })
         )
         .with({ type: P.union('count', 'all', 'recent') }, (selection) =>
             JSON.stringify({
+                ...(command === 'add' ? { mode: 'add', command: 'add' } : {}),
                 // JSON has no Infinity: `a` and `r` are stored as their letters
                 messageCount: match(selection)
                     .with({ type: 'count' }, (counted) => counted.count)
@@ -186,26 +206,35 @@ export const serializeChatCommand = (spec: ChatCommandSpec): string =>
                     spec.userScope.type === 'named'
                         ? spec.userScope
                         : {
-                            type: 'anyone',
-                            limit: spec.userScope.limit === Infinity ? 'a' : spec.userScope.limit,
-                        },
+                              type: 'anyone',
+                              limit: spec.userScope.limit === Infinity ? 'a' : spec.userScope.limit,
+                          },
             })
         )
         .exhaustive();
+};
 
-/** What the context builder needs to know about a stored `/chat` row */
+/** What the context builder needs to know about a stored `/chat` or `/add` row */
 export type StoredChatCommand =
     /**
-     * Pulled messages in and summoned a reply (count / all / recent, and every
-     * row stored before link mode existed)
+     * Pulled messages in and summoned a reply (count / all / recent via `/chat`,
+     * and every row stored before link mode or `/add` existed)
      */
     | {
           mode: 'summon';
+          command: 'chat';
           /** `/chat r`: the recent burst, whose video media is never included */
           recentBurst: boolean;
       }
+    /** Pulled messages into the context via `/add` without summoning a new reply */
+    | {
+          mode: 'add';
+          command: 'add';
+          /** `/add r`: the recent burst, whose video media is never included */
+          recentBurst: boolean;
+      }
     /** Spliced other conversations in; no reply was asked for */
-    | { mode: 'link'; linkedMessageIds: number[] };
+    | { mode: 'link'; command: ChatCommandName; linkedMessageIds: number[] };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
     typeof value === 'object' && value !== null;
@@ -216,24 +245,32 @@ export const readStoredChatCommand = (stored: string): StoredChatCommand => {
         return match(parsed)
             .with({ mode: 'link', linkedMessageIds: P.array(P.number) }, (link) => ({
                 mode: 'link' as const,
+                command: isRecord(parsed) && parsed.command === 'add' ? ('add' as const) : ('chat' as const),
                 linkedMessageIds: link.linkedMessageIds,
+            }))
+            .with({ mode: 'add' }, () => ({
+                mode: 'add' as const,
+                command: 'add' as const,
+                recentBurst: isRecord(parsed) && parsed.messageCount === 'r',
             }))
             .otherwise(() => ({
                 mode: 'summon' as const,
+                command: 'chat' as const,
                 // `a` and `r` are stored as their letters (JSON has no Infinity)
                 recentBurst: isRecord(parsed) && parsed.messageCount === 'r',
             }));
     } catch {
-        return { mode: 'summon', recentBurst: false };
+        return { mode: 'summon', command: 'chat', recentBurst: false };
     }
 };
 
 /**
- * `/chat r` is the one summon whose video media stays out of the context: the
- * user asked for the recent conversation, not for the videos in it.
+ * `/chat r` and `/add r` are the recent-burst pulls whose video media stays out
+ * of the context: the user asked for the recent conversation, not for the videos
+ * in it.
  */
 export const isRecentSummonCommand = (stored: string | null | undefined): boolean => {
     if (!stored) return false;
     const parsed = readStoredChatCommand(stored);
-    return parsed.mode === 'summon' && parsed.recentBurst;
+    return (parsed.mode === 'summon' || parsed.mode === 'add') && parsed.recentBurst;
 };

@@ -10,6 +10,7 @@ export {
     markClaimedInterjectionsInjected,
     openInterjectionChannel,
     takeFallbackInterjections,
+    takeMissedContextOnlyInterjections,
     tryEnqueueInterjection,
     tryPromoteInterjectionToStandalone,
     type ChannelPhase,
@@ -34,6 +35,7 @@ export {
     INTERJECTION_WAITING_TEXT,
     setStandaloneReplyRunner,
     tryRouteAndEnqueueInterjection,
+    type RouteInterjectionOptions,
     type StandaloneReplyOptions,
     type StandaloneReplyRunner,
 } from './interjection-ui.js';

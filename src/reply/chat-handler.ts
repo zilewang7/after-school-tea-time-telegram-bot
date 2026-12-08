@@ -43,12 +43,12 @@ import { findCatalogRow } from '../services/model-catalog-service.js';
 import { formatMediaFailureForUser, isFailedMediaHint } from './media-hint.js';
 import { stopIfChatPaused } from './chat-pause.js';
 
-/** A `/chat <link>` splice only gets a reaction back, never a message */
+/** A `/chat <link>` splice or idle `/add` only gets a reaction back, never a reply */
 const acknowledgeSilently = async (ctx: Context): Promise<void> => {
     try {
         await ctx.react('👌');
     } catch (error) {
-        console.error('[chat-handler] reaction on /chat link command failed:', error);
+        console.error('[chat-handler] reaction on context command failed:', error);
     }
 };
 
@@ -435,7 +435,7 @@ export const registerChatHandler = (bot: Bot): void => {
                 if (!tryMarkUserMessageHandling(ctx.chat.id, ctx.message.message_id)) return;
 
                 // A paused chat generates nothing on any path below (replies,
-                // /chat summons and splices, /pic, /vid, /picbanana, /picgpt, /picgrok)
+                // /chat summons and splices, /add, /pic, /vid, /picbanana, /picgpt, /picgrok)
                 if (await stopIfChatPaused(ctx)) return;
 
                 const text = ctx.message.text ?? ctx.message.caption ?? '';
@@ -485,9 +485,9 @@ export const registerChatHandler = (bot: Bot): void => {
                     return;
                 }
 
-                // /chat extends the context tree (writes message_links); run it
-                // BEFORE the wait (which happens inside handleReply, before
-                // buildContext) so the wait covers the messages /chat pulls in.
+                // /chat and /add extend the context tree (write message_links);
+                // run them BEFORE any media wait or interjection routing so the
+                // links are already persisted for both handleReply and tool rounds.
                 const outcome = await dealChatCommand(ctx);
                 if (
                     outcome.type === 'help-shown' ||
@@ -498,6 +498,19 @@ export const registerChatHandler = (bot: Bot): void => {
                 }
                 if (outcome.type === 'linked') {
                     // Splicing conversations is not a summon: acknowledge and stop
+                    await acknowledgeSilently(ctx);
+                    return;
+                }
+                if (outcome.type === 'added') {
+                    // `/add` never starts a new AI reply: inject into an active
+                    // reply in the same context when one is running, else react 👌.
+                    if (
+                        await tryRouteAndEnqueueInterjection(ctx, [], {
+                            allowStandaloneFallback: false,
+                        })
+                    ) {
+                        return;
+                    }
                     await acknowledgeSilently(ctx);
                     return;
                 }

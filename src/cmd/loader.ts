@@ -20,6 +20,7 @@ const COMMANDS: BotCommand[] = [
     { command: "start", description: "开始使用与核心功能速览" },
     { command: "help", description: "对话机制与常用指令说明" },
     { command: "chat", description: "拼接连续消息或跨会话链接到上下文" },
+    { command: "add", description: "把消息加入上下文（不触发新回复；回复中则插话）" },
     { command: "model", description: "查看或切换当前聊天的模型与思考等级" },
     { command: "pic", description: "生成或编辑图片（文生图 / 回复图生图）" },
     { command: "vid", description: "生成视频（Grok 分镜 + 出片）" },

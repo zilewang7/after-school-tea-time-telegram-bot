@@ -17,11 +17,14 @@ import {
 } from '../../config/tuning.js';
 import {
     findChildMessageIds,
+    findChildMessages,
     getContextMessage,
     loadContextExclusions,
     type ContextMessage,
 } from '../../db/queries/context-queries.js';
 import { getRepliesHistory } from '../../services/context-history-service.js';
+import { isRecentSummonCommand } from '../../shared/chat-command-parser.js';
+import { isVideoMediaHint } from '../../shared/media-hint.js';
 import {
     getRepliesInFlight,
     isAsyncFileSavePending,
@@ -115,7 +118,7 @@ const collectPassiveTreeMessages = async (
     return sorted.length > maxPassive ? sorted.slice(-maxPassive) : sorted;
 };
 
-/** Collect all message IDs owned by the claimed active trigger entries */
+/** Collect all message IDs owned by the claimed active entries */
 const messageIdsOfEntries = (entries: readonly InterjectionEntry[]): number[] => {
     const ids = new Set<number>();
     for (const entry of entries) {
@@ -125,6 +128,93 @@ const messageIdsOfEntries = (entries: readonly InterjectionEntry[]): number[] =>
         ids.add(entry.anchorMessageId);
     }
     return [...ids];
+};
+
+interface ActiveExpansion {
+    /** All active message ids (anchors, earlier burst members, and linked subtrees) */
+    readonly ids: Set<number>;
+    /** Linked messages pulled by `/chat r` or `/add r` whose video media stays omitted */
+    readonly recentOmittedVideoIds: Set<number>;
+}
+
+/**
+ * Expand claimed active entries across their outgoing `message_links` and child
+ * subtrees so `/add N`, `/add a`, `/add r`, and `/add <link>` deliver every
+ * attached message even when replying directly to an unpersisted streaming bot
+ * message or when more than `maxPassivePerRound` messages were attached.
+ */
+const expandActiveEntrySubtrees = async (
+    channel: InterjectionChannel,
+    seedIds: readonly number[],
+    exclusions: ReadonlySet<number>
+): Promise<ActiveExpansion> => {
+    const ids = new Set<number>();
+    const recentLinkedIds = new Set<number>();
+    const recentOmittedVideoIds = new Set<number>();
+    if (seedIds.length === 0) return { ids, recentOmittedVideoIds };
+
+    const visited = new Set<number>();
+    const commandByMessageId = new Map<number, string | null>();
+    let level: number[] = [];
+
+    for (const seedId of seedIds) {
+        if (visited.has(seedId) || seedId === channel.firstMessageId) continue;
+        visited.add(seedId);
+        const seedRow = await getContextMessage(channel.chatId, seedId);
+        if (seedRow !== null) {
+            commandByMessageId.set(seedId, seedRow.chatCommand);
+            if (!channel.includedMessageIds.has(seedId) && !exclusions.has(seedId)) {
+                ids.add(seedId);
+            }
+            // Keep the command's reply target in the active set if it has not
+            // entered the context yet (so passive caps cannot drop `/add N`'s anchor).
+            if (
+                seedRow.chatCommand !== null &&
+                seedRow.replyToId !== null &&
+                seedRow.replyToId !== channel.firstMessageId &&
+                !channel.includedMessageIds.has(seedRow.replyToId) &&
+                !exclusions.has(seedRow.replyToId)
+            ) {
+                const targetRow = await getContextMessage(channel.chatId, seedRow.replyToId);
+                if (targetRow !== null && !isSubImage(targetRow)) {
+                    ids.add(targetRow.messageId);
+                    if (
+                        isRecentSummonCommand(seedRow.chatCommand) &&
+                        isVideoMediaHint(targetRow.mediaHint)
+                    ) {
+                        recentOmittedVideoIds.add(targetRow.messageId);
+                    }
+                }
+            }
+            level.push(seedId);
+        }
+    }
+
+    while (level.length > 0) {
+        const children = await findChildMessages(channel.chatId, level, commandByMessageId);
+        for (const recentId of children.recentLinkedIds) {
+            recentLinkedIds.add(recentId);
+        }
+
+        const nextLevel: number[] = [];
+        for (const childId of children.ids) {
+            if (visited.has(childId) || childId === channel.firstMessageId) continue;
+            visited.add(childId);
+            const childRow = await getContextMessage(channel.chatId, childId);
+            if (childRow === null) continue;
+            commandByMessageId.set(childId, childRow.chatCommand);
+            if (!channel.includedMessageIds.has(childId) && !exclusions.has(childId)) {
+                ids.add(childId);
+            }
+            if (recentLinkedIds.has(childId) && isVideoMediaHint(childRow.mediaHint)) {
+                recentOmittedVideoIds.add(childId);
+            }
+            nextLevel.push(childId);
+        }
+        level = nextLevel;
+    }
+
+    return { ids, recentOmittedVideoIds };
 };
 
 /**
@@ -139,40 +229,52 @@ export const drainInterjectionsForNextRound = async (
 
     // Synchronous CAS: claims all currently pending trigger entries
     const claimedEntries = claimPendingInterjections(channel, roundNumber);
-    const activeIds = messageIdsOfEntries(claimedEntries);
-    const activeIdSet = new Set(activeIds);
+    const seedActiveIds = messageIdsOfEntries(claimedEntries);
 
     const exclusions = await loadContextExclusions(channel.chatId);
-    const passiveMessages = await collectPassiveTreeMessages(channel, exclusions, activeIdSet);
+    const activeExpansion = await expandActiveEntrySubtrees(channel, seedActiveIds, exclusions);
+    const passiveMessages = await collectPassiveTreeMessages(
+        channel,
+        exclusions,
+        activeExpansion.ids
+    );
 
-    const candidateIds = new Set<number>();
-    for (const id of activeIds) {
-        if (!channel.includedMessageIds.has(id) && !exclusions.has(id)) {
-            candidateIds.add(id);
-        }
-    }
+    const candidateIds = new Set<number>(activeExpansion.ids);
+    const recentOmittedIds = new Set<number>(activeExpansion.recentOmittedVideoIds);
     for (const passive of passiveMessages) {
         candidateIds.add(passive.messageId);
+        if (passive.mediaOmitted) {
+            recentOmittedIds.add(passive.messageId);
+        }
     }
 
     if (candidateIds.size === 0) return [];
 
     const orderedIds = [...candidateIds].sort((left, right) => left - right);
 
-    // Bounded wait for freshly arrived media/preview/OCR before reading rows
+    // Bounded wait for freshly arrived media/preview/OCR before reading rows;
+    // skip messages whose video media is omitted (`/add r` / `/chat r`).
+    const mediaWaitIds = orderedIds.filter((id) => !recentOmittedIds.has(id));
     await awaitBoundedInterjectionMedia(
         channel.chatId,
-        orderedIds,
+        mediaWaitIds,
         channel.signal,
         !channel.capabilities.supportsImageInput
     );
     if (channel.signal.aborted) return [];
 
-    // Re-read fresh rows from DB so edits and newly downloaded media are visible
+    // Re-read fresh rows from DB so edits and newly downloaded media are visible.
+    // Passive messages never include bot rows; explicitly attached active subtrees
+    // (e.g. `/add <link>`) may include historical bot turns from the spliced thread.
     const freshMessages: ContextMessage[] = [];
     for (const messageId of orderedIds) {
         const fresh = await getContextMessage(channel.chatId, messageId);
-        if (fresh === null || fresh.fromBotSelf || isSubImage(fresh)) continue;
+        if (fresh === null || isSubImage(fresh)) continue;
+        if (fresh.fromBotSelf && !activeExpansion.ids.has(messageId)) continue;
+        if (fresh.messageId === channel.firstMessageId) continue;
+        if (recentOmittedIds.has(messageId) && isVideoMediaHint(fresh.mediaHint)) {
+            fresh.mediaOmitted = true;
+        }
         freshMessages.push(fresh);
     }
     if (freshMessages.length === 0) return [];

@@ -14,6 +14,8 @@
  * use it. The token list mirrors `MessageKind` in `src/db/message-kind.ts`;
  * that module is a higher layer, so it cannot be imported here.
  */
+import { readStoredChatCommand } from './chat-command-parser.js';
+
 const KIND_CATEGORY_LABELS: Readonly<Record<string, string>> = {
     poll: '投票',
     quiz: '测验',
@@ -56,7 +58,9 @@ export interface MessageSummaryFields {
 export const messageSummaryTextOf = (message: MessageSummaryFields): string => {
     const words = message.text?.trim() ?? '';
     if (words !== '') return words;
-    if (message.chatCommand) return '[/chat]';
+    if (message.chatCommand) {
+        return readStoredChatCommand(message.chatCommand).command === 'add' ? '[/add]' : '[/chat]';
+    }
     const category = messageKindCategoryLabelOf(message.messageKind ?? null);
     if (category !== null) return `[${category}]`;
     if (message.mediaHint) return `[${message.mediaHint}]`;

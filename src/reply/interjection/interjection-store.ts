@@ -33,6 +33,11 @@ export interface InterjectionEntry {
     readonly earlierMessageIds: readonly number[];
     readonly senderUserId: number;
     readonly enqueuedAt: number;
+    /**
+     * When false (e.g. `/add`), the entry steers the live reply if another tool
+     * round runs, but never spawns a new standalone AI reply on channel close.
+     */
+    readonly allowStandaloneFallback: boolean;
     status: InterjectionEntryStatus;
     /** Transient status message id (never written to DB) */
     noticeMessageId: number | null;
@@ -69,6 +74,8 @@ export interface InterjectionChannel {
     phase: ChannelPhase;
     entries: InterjectionEntry[];
     fallbackQueue: InterjectionEntry[];
+    /** Context-only entries (`/add`) that missed the final round and need notice cleanup + 👌 */
+    missedContextOnlyQueue: InterjectionEntry[];
     acceptedTriggerCount: number;
     lastClaimedEntries: InterjectionEntry[];
 }
@@ -95,6 +102,8 @@ export interface EnqueueInterjectionInput {
     readonly anchorMessageId: number;
     readonly earlierMessageIds: readonly number[];
     readonly senderUserId: number;
+    /** Defaults to true; pass false for context-only commands like `/add` */
+    readonly allowStandaloneFallback?: boolean;
     readonly startNoticeSend: (entryId: string) => Promise<number | null>;
 }
 
@@ -161,6 +170,7 @@ export const openInterjectionChannel = (input: OpenInterjectionChannelInput): In
         phase: 'accepting',
         entries: [],
         fallbackQueue: [],
+        missedContextOnlyQueue: [],
         acceptedTriggerCount: 0,
         lastClaimedEntries: [],
     };
@@ -212,6 +222,7 @@ export const tryEnqueueInterjection = (
         earlierMessageIds: [...input.earlierMessageIds],
         senderUserId: input.senderUserId,
         enqueuedAt: Date.now(),
+        allowStandaloneFallback: input.allowStandaloneFallback ?? true,
         status: 'pending',
         noticeMessageId: null,
         noticeReady: Promise.resolve(null),
@@ -285,6 +296,9 @@ export const tryPromoteInterjectionToStandalone = (
     }
 
     const { channel, entry } = record;
+    if (!entry.allowStandaloneFallback) {
+        return { kind: 'expired' };
+    }
     if (isGroup && clickerUserId !== entry.senderUserId && !isOwner) {
         return { kind: 'forbidden' };
     }
@@ -320,8 +334,13 @@ export const closeInterjectionChannel = (channel: InterjectionChannel): void => 
 
     for (const entry of channel.entries) {
         if (entry.status === 'pending' || entry.status === 'claimed') {
-            entry.status = 'fallback_standalone';
-            channel.fallbackQueue.push(entry);
+            if (entry.allowStandaloneFallback) {
+                entry.status = 'fallback_standalone';
+                channel.fallbackQueue.push(entry);
+            } else {
+                entry.status = 'cancelled';
+                channel.missedContextOnlyQueue.push(entry);
+            }
         }
     }
     channel.lastClaimedEntries = [];
@@ -332,6 +351,16 @@ export const takeFallbackInterjections = (channel: InterjectionChannel): Interje
     if (channel.fallbackQueue.length === 0) return [];
     const items = channel.fallbackQueue;
     channel.fallbackQueue = [];
+    return items;
+};
+
+/** Synchronously drain context-only entries (`/add`) that missed the last round */
+export const takeMissedContextOnlyInterjections = (
+    channel: InterjectionChannel
+): InterjectionEntry[] => {
+    if (channel.missedContextOnlyQueue.length === 0) return [];
+    const items = channel.missedContextOnlyQueue;
+    channel.missedContextOnlyQueue = [];
     return items;
 };
 

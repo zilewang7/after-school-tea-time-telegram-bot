@@ -1,16 +1,15 @@
 /**
- * `/chat` command handler.
+ * `/chat` and `/add` command handler.
  *
- * Records which bystander messages the user pulled into the context; the reply
- * itself is produced by the normal path afterwards. The selected ids go into
- * `message_links` (one insert-only row each, owned by this command message) —
- * never onto the reply target, which is why a `/chat` aimed at a reply the bot
- * is still streaming now works.
+ * Records which bystander messages the user pulled into the context. The
+ * selected ids go into `message_links` (one insert-only row each, owned by this
+ * command message) — never onto the reply target, which is why a `/chat` or
+ * `/add` aimed at a reply the bot is still streaming works.
  *
- * Three selection modes, dispatched below: count/all walk forward from the
- * target (this file), `r` walks back through the recent burst
- * (chat-command-recent), a message link splices another conversation in and
- * asks for no reply (chat-command-link).
+ * `/chat` follows count/all/recent with an AI reply (`ready`), whereas `/add`
+ * attaches messages to the context tree without starting a new reply (`added` —
+ * handled by chat-handler as an interjection if a reply is running in the same
+ * context, or a lightweight 👌 reaction otherwise).
  */
 import type { Context } from 'grammy';
 import { match, P } from 'ts-pattern';
@@ -20,6 +19,7 @@ import { saveMessageLinks } from '../../db/queries/context-queries.js';
 import { attachLinkedConversations, describeLinkProblems } from './chat-command-link.js';
 import {
     parseChatCommand,
+    type ChatCommandName,
     type SequentialSelection,
     type UserScope,
 } from './chat-command-parser.js';
@@ -44,7 +44,7 @@ const MAX_SCANNED_ROWS = 500;
 
 /** What the caller (chat-handler) needs to know afterwards */
 export type ChatCommandOutcome =
-    /** Not a `/chat` message — fall back to the normal mention check */
+    /** Not a `/chat` or `/add` message — fall back to the normal mention check */
     | { type: 'not-a-command' }
     /** Help was sent (missing reply target or malformed parameters) */
     | { type: 'help-shown' }
@@ -52,12 +52,14 @@ export type ChatCommandOutcome =
     | { type: 'too-many'; matched: number }
     /** Nothing could be attached; the user was told why, no reply follows */
     | { type: 'declined' }
-    /** Links recorded (possibly none) — the bot should reply */
+    /** Links recorded (possibly none) for `/chat` — the bot should reply */
     | { type: 'ready'; attached: number }
-    /** Other conversations were spliced in — acknowledge, but do not reply */
-    | { type: 'linked'; attached: number };
+    /** Other conversations were spliced in via `/chat <link>` — acknowledge, but do not reply */
+    | { type: 'linked'; attached: number }
+    /** Context updated via `/add` — interject if a reply is running, else acknowledge silently */
+    | { type: 'added'; attached: number };
 
-const HELP_TEXT = `\`/chat\` 仅在需要添加上下文时使用，如无此需求请直接回复或者 @${getBotUserNameRaw()} 发送消息
+const buildChatHelpText = (): string => `\`/chat\` 仅在需要添加上下文时使用，如无此需求请直接回复或者 @${getBotUserNameRaw()} 发送消息
 
 用法:
 在回复消息时添加参数, 最后可以加上你要告诉 ai 的内容
@@ -68,6 +70,7 @@ const HELP_TEXT = `\`/chat\` 仅在需要添加上下文时使用，如无此需
     \`[数字]\` 加到上下文的用户人数，从被回复的人往下查找递增
     \`[firstName]\` 除被回复人外还要加到上下文的用户的前半部分名字，如果有多个用 \`/\` 分隔
 \`/chat <消息链接> [<消息链接>…]\` 回复某条消息，把链接所指消息**所在的整串对话**拼进被回复的对话（长按消息 → 复制链接；只接受本群链接）。只做拼接、不触发回复，bot 用 👌 确认；之后照常回复/@ 即可看到拼接后的上下文
+如果只想把消息加入上下文、不触发新回复（或在当前回复进行中插话），请使用 \`/add\`
 
 用例:
 \`/chat 5 他们在说什么\` 将被回复的消息及后面的 4 条消息添加到上下文中
@@ -77,6 +80,22 @@ const HELP_TEXT = `\`/chat\` 仅在需要添加上下文时使用，如无此需
 \`/chat a -s 总结一下他说的\` 将被回复消息的回复人的下面所有消息添加到上下文中
 \`/chat r 刚才在吵什么\` 将最近一波聊天添加到上下文中
 \`/chat https://t.me/c/1234567890/5678\` 将那条消息所在的对话拼到被回复的对话里`;
+
+const buildAddHelpText = (): string => `\`/add\` 用法与 \`/chat\` 相同，用于把消息链接/挂载到当前上下文树中，但**不会开启新的 AI 回复**（正常情况下 bot 仅用 👌 确认）。
+如果当前上下文中**已有正在运行的回复**，\`/add\` 会作为插话直接注入正在进行的回复中。
+
+用法:
+在回复消息时添加参数，最后可选附上说明或媒体（也可写在图片/视频说明中）
+\`/add [数字|a]\` 将被回复的消息及后面的\`[数字]\`条消息加入上下文，\`a\`（或 \`all\`）加入后面的全部消息（最多 ${MAX_ATTACHED_MESSAGES} 条）
+\`/add r\` 收集最近一波聊天：从被回复的消息往上（不回复任何消息时从最新一条往上），相邻两条消息间隔超过 20 分钟停止，最多 ${MAX_ATTACHED_MESSAGES} 条（其中视频与圆形视频只留标注、不带画面）
+\`/add [数字|a|r]\` -[可选参数] 筛选用户，不影响最终条数：\`-s\`（仅被回复人）、\`-[数字]\`（最多人数）、\`-[名字/名字]\`（指定成员）
+\`/add <消息链接> [<消息链接>…]\` 回复某条消息，把本群链接所指消息**所在的整串对话**拼入当前上下文
+
+用例:
+\`/add 5\` 将被回复的消息及后面的 4 条消息加入上下文，不触发回复
+\`/add 1 补充一下背景\` 回复正在生成的消息或上下文树，仅补充说明（回复中则直接插话）
+\`/add r -s\` 将被回复人最近一波发言加入上下文
+\`/add https://t.me/c/1234567890/5678\` 将另一段对话拼入当前上下文（回复中则直接插话注入）`;
 
 /**
  * Rows that may be attached: what sits between the target and the command.
@@ -110,14 +129,15 @@ const findCandidates = async (
     return rows;
 };
 
-/** `/chat 5` / `/chat a`: the messages after the target, in order */
+/** `/chat 5` / `/chat a` / `/add 5` / `/add a`: the messages after the target, in order */
 const handleSequentialSelection = async (
     ctx: Context,
     chatId: number,
     commandMessageId: number,
     targetMessageId: number,
     selection: SequentialSelection,
-    userScope: UserScope
+    userScope: UserScope,
+    command: ChatCommandName
 ): Promise<ChatCommandOutcome> => {
     const candidates = await findCandidates(chatId, targetMessageId, commandMessageId, userScope);
     const selected = selectAttachedMessageIds(candidates, selection, userScope, commandMessageId);
@@ -127,33 +147,39 @@ const handleSequentialSelection = async (
         return { type: 'too-many', matched: selected.length };
     }
 
-    // No rows to write for a pure summon (`/chat 1`): the message row's own
-    // chatCommand marker is what tells the context builder this was a /chat.
+    // No rows to write for a pure 1-message command (`/chat 1` / `/add 1`): the
+    // message row's own chatCommand marker is what tells the context builder.
     await saveMessageLinks(chatId, commandMessageId, selected);
-    return { type: 'ready', attached: selected.length };
+    return command === 'add'
+        ? { type: 'added', attached: selected.length }
+        : { type: 'ready', attached: selected.length };
 };
 
-/** `/chat <link>`: splice other conversations in, tell the user about any that failed */
+/** `/chat <link>` / `/add <link>`: splice other conversations in, tell the user about any that failed */
 const handleLinkSelection = async (
     ctx: Context,
     chat: { id: number; username?: string },
     commandMessageId: number,
     targetMessageId: number,
-    links: TelegramMessageLink[]
+    links: TelegramMessageLink[],
+    command: ChatCommandName
 ): Promise<ChatCommandOutcome> => {
     const result = await attachLinkedConversations(chat, commandMessageId, targetMessageId, links);
     const problems = describeLinkProblems(result);
     if (problems !== null) {
         await sendBotNotice(ctx, problems);
     }
-    return result.attachedRoots > 0
-        ? { type: 'linked', attached: result.attachedRoots }
-        : { type: 'declined' };
+    if (result.attachedRoots <= 0) {
+        return { type: 'declined' };
+    }
+    return command === 'add'
+        ? { type: 'added', attached: result.attachedRoots }
+        : { type: 'linked', attached: result.attachedRoots };
 };
 
 /**
- * Handle `/chat`. Returns what happened so the caller can decide whether the
- * bot should reply at all.
+ * Handle `/chat` and `/add`. Returns what happened so the caller can decide
+ * whether to reply, interject, or acknowledge silently.
  */
 export const dealChatCommand = async (ctx: Context): Promise<ChatCommandOutcome> => {
     if (!ctx.message || !ctx.chat) return { type: 'not-a-command' };
@@ -167,12 +193,14 @@ export const dealChatCommand = async (ctx: Context): Promise<ChatCommandOutcome>
     const parsed = parseChatCommand(rawText, targetAuthor);
     if (parsed.type === 'none') return { type: 'not-a-command' };
 
-    const showHelp = async (): Promise<ChatCommandOutcome> => {
-        await sendBotNotice(ctx, HELP_TEXT, { parse_mode: 'Markdown' });
+    const showHelp = async (command: ChatCommandName): Promise<ChatCommandOutcome> => {
+        const text = command === 'add' ? buildAddHelpText() : buildChatHelpText();
+        await sendBotNotice(ctx, text, { parse_mode: 'Markdown' });
         return { type: 'help-shown' };
     };
-    if (parsed.type === 'invalid') return showHelp();
+    if (parsed.type === 'invalid') return showHelp(parsed.command);
 
+    const command: ChatCommandName = parsed.spec.command ?? 'chat';
     const { selection, userScope } = parsed.spec;
     const commandMessageId = ctx.message.message_id;
 
@@ -187,24 +215,27 @@ export const dealChatCommand = async (ctx: Context): Promise<ChatCommandOutcome>
                 maxMessages: MAX_ATTACHED_MESSAGES,
                 maxScannedRows: MAX_SCANNED_ROWS,
             });
-            return { type: 'ready' as const, attached };
+            return command === 'add'
+                ? { type: 'added' as const, attached }
+                : { type: 'ready' as const, attached };
         })
         .with({ type: 'link' }, async (linkSelection) =>
             targetMessageId === undefined
-                ? showHelp()
-                : handleLinkSelection(ctx, chat, commandMessageId, targetMessageId, linkSelection.links)
+                ? showHelp(command)
+                : handleLinkSelection(ctx, chat, commandMessageId, targetMessageId, linkSelection.links, command)
         )
         .with({ type: P.union('count', 'all') }, async (sequential) =>
             targetMessageId === undefined
-                ? showHelp()
+                ? showHelp(command)
                 : handleSequentialSelection(
-                    ctx,
-                    chat.id,
-                    commandMessageId,
-                    targetMessageId,
-                    sequential,
-                    userScope
-                )
+                      ctx,
+                      chat.id,
+                      commandMessageId,
+                      targetMessageId,
+                      sequential,
+                      userScope,
+                      command
+                  )
         )
         .exhaustive();
 };

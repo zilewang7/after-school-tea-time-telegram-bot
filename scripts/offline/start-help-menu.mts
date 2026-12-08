@@ -38,7 +38,7 @@ interface MenuEntry {
 const CHAT_ID = -1009700000001;
 const USER_ID = 71_001;
 
-const CORE_MENU_COMMANDS = ['start', 'help', 'chat', 'model', 'pic', 'vid', 'panel', 'web', 'tasks'] as const;
+const CORE_MENU_COMMANDS = ['start', 'help', 'chat', 'add', 'model', 'pic', 'vid', 'panel', 'web', 'tasks'] as const;
 const HIDDEN_COMMANDS = [
     'apply',
     'react',
@@ -109,7 +109,7 @@ const sendCommand = async (
 const results: CaseResult[] = [];
 
 results.push(
-    await runCase('cmdLoad menu with share disabled exposes only the 9 core commands', async () => {
+    await runCase('cmdLoad menu with share disabled exposes only the 10 core commands', async () => {
         await withEnv(
             {
                 TEST_INSTANCE: undefined,
@@ -126,7 +126,7 @@ results.push(
                 const names = menu.map((entry) => entry.command);
                 expect(
                     JSON.stringify(names) === JSON.stringify([...CORE_MENU_COMMANDS]),
-                    `menu contains exact 9 core commands (got ${JSON.stringify(names)})`
+                    `menu contains exact 10 core commands (got ${JSON.stringify(names)})`
                 );
                 for (const hidden of [...HIDDEN_COMMANDS, 'share', 'shareone']) {
                     expect(!names.includes(hidden), `hidden command /${hidden} is excluded from menu`);
@@ -229,7 +229,7 @@ results.push(
             expect(text !== 'Welcome', 'no longer sends bare Welcome');
             expect(text.includes('@AfterSchoolTeatimeBot'), 'includes configured bot mention');
             expect(text.includes('群聊') && text.includes('私聊'), 'explains group and private chat triggers');
-            for (const cmd of ['/pic', '/vid', '/model', '/chat', '/panel', '/help']) {
+            for (const cmd of ['/pic', '/vid', '/model', '/chat', '/add', '/panel', '/help']) {
                 expect(text.includes(cmd), `/start mentions ${cmd}`);
             }
         });
@@ -268,7 +268,7 @@ results.push(
                 expect(text.includes('@AfterSchoolTeatimeBot'), '/help includes configured bot mention');
                 expect(text.includes('回复树') && text.includes('上下文'), '/help preserves reply-tree context guidance');
                 expect(text.includes('可视化会话树'), '/help points to /panel visual conversation tree');
-                for (const cmd of ['/chat', '/model', '/pic', '/vid', '/panel', '/web']) {
+                for (const cmd of ['/chat', '/add', '/model', '/pic', '/vid', '/panel', '/web']) {
                     expect(text.includes(cmd), `/help includes ${cmd}`);
                 }
                 expect(!text.includes('/context'), '/help no longer recommends /context');

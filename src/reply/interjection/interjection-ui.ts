@@ -25,6 +25,7 @@ import {
     closeInterjectionChannel,
     markClaimedInterjectionsInjected,
     takeFallbackInterjections,
+    takeMissedContextOnlyInterjections,
     tryEnqueueInterjection,
     tryPromoteInterjectionToStandalone,
     type InterjectionChannel,
@@ -34,6 +35,7 @@ import {
 export const INTERJECTION_WAITING_TEXT = '⏳ 插话中，等待当前回复接入…';
 export const INTERJECTION_INJECTED_STATUS = '💬 已接入新插话';
 const INTERJECTION_MERGED_FALLBACK_TEXT = '✓ 已并入当前回复';
+const INTERJECTION_ADDED_FALLBACK_TEXT = '✓ 已加入上下文';
 const INTERJECTION_EXPIRED_NOTICE = '插话已结束或按钮已过期';
 const INTERJECTION_FORBIDDEN_NOTICE = '仅原发送者可转为单独回复';
 
@@ -73,11 +75,12 @@ export const createInterjectionHook = (channel: InterjectionChannel): Interjecti
     },
 });
 
-/** Send an unpersisted transient waiting notice carrying `[单独回复]` */
+/** Send an unpersisted transient waiting notice (carrying `[单独回复]` for trigger interjections) */
 const sendTransientInterjectionNotice = async (
     ctx: Context,
     anchorMessageId: number,
-    entryId: string
+    entryId: string,
+    allowStandaloneFallback: boolean
 ): Promise<number | null> => {
     const chatId = ctx.chat?.id;
     if (chatId === undefined) return null;
@@ -86,7 +89,7 @@ const sendTransientInterjectionNotice = async (
         runApiCall(chatId, () =>
             ctx.api.sendMessage(chatId, INTERJECTION_WAITING_TEXT, {
                 reply_parameters: { message_id: anchorMessageId },
-                reply_markup: buildInterjectionButtons(entryId),
+                ...(allowStandaloneFallback ? { reply_markup: buildInterjectionButtons(entryId) } : {}),
             })
         )
     );
@@ -154,13 +157,36 @@ export const cleanupSupersededInterjectionNotices = async (
     await Promise.all(entries.map((entry) => dismissTransientNotice(entry)));
 };
 
+/** Clean up notices for context-only entries (`/add`) that missed the final round and react 👌 */
+const settleMissedContextOnlyNotices = async (
+    entries: readonly InterjectionEntry[]
+): Promise<void> => {
+    await Promise.all(
+        entries.map(async (entry) => {
+            await dismissTransientNotice(entry, INTERJECTION_ADDED_FALLBACK_TEXT);
+            await to(
+                entry.anchorCtx.api.setMessageReaction(entry.chatId, entry.anchorMessageId, [
+                    { type: 'emoji', emoji: '👌' },
+                ])
+            );
+        })
+    );
+};
+
+export interface RouteInterjectionOptions {
+    /** Defaults to true; pass false for context-only commands (`/add`) that never spawn a new reply */
+    readonly allowStandaloneFallback?: boolean;
+}
+
 /**
- * Route an incoming flushed trigger message into an accepting interjection
- * channel if one matches. Returns true when absorbed as an interjection.
+ * Route an incoming flushed trigger message (or `/add` context command) into an
+ * accepting interjection channel if one matches. Returns true when absorbed as
+ * an interjection.
  */
 export const tryRouteAndEnqueueInterjection = async (
     anchorCtx: Context,
-    earlierMessageIds: readonly number[]
+    earlierMessageIds: readonly number[],
+    options?: RouteInterjectionOptions
 ): Promise<boolean> => {
     const anchorMessageId = anchorCtx.message?.message_id;
     const senderUserId = anchorCtx.from?.id;
@@ -169,13 +195,15 @@ export const tryRouteAndEnqueueInterjection = async (
     const targetChannel = await findTargetInterjectionChannel(anchorCtx, anchorMessageId);
     if (targetChannel === null) return false;
 
+    const allowStandaloneFallback = options?.allowStandaloneFallback ?? true;
     const outcome = tryEnqueueInterjection(targetChannel, {
         anchorCtx,
         anchorMessageId,
         earlierMessageIds,
         senderUserId,
+        allowStandaloneFallback,
         startNoticeSend: (entryId) =>
-            sendTransientInterjectionNotice(anchorCtx, anchorMessageId, entryId),
+            sendTransientInterjectionNotice(anchorCtx, anchorMessageId, entryId, allowStandaloneFallback),
     });
 
     return outcome.accepted;
@@ -185,16 +213,24 @@ export const tryRouteAndEnqueueInterjection = async (
  * Dispatch all missed trigger interjections AFTER `finalizeSession` has
  * persisted the parent reply's `writeBotMessageRow`.
  *
- * Multiple missed triggers are coalesced into ONE standalone reply anchored on
- * the newest message (linking earlier ones via `saveMessageLinks`), reusing
- * only the newest anchor's notice as placeholder and deleting all earlier
- * notices so zero zombie `[单独回复]` buttons remain.
+ * Context-only entries (`/add`) that missed the last round never spawn a new AI
+ * reply: their waiting notices are removed and replaced with a 👌 reaction.
+ *
+ * Multiple missed trigger entries are coalesced into ONE standalone reply
+ * anchored on the newest message (linking earlier ones via `saveMessageLinks`),
+ * reusing only the newest anchor's notice as placeholder and deleting all
+ * earlier notices so zero zombie `[单独回复]` buttons remain.
  */
 export const dispatchFallbackInterjections = async (
     channel: InterjectionChannel,
     runStandaloneReply: StandaloneReplyRunner
 ): Promise<void> => {
+    const missedContextOnly = takeMissedContextOnlyInterjections(channel);
     const fallbacks = takeFallbackInterjections(channel);
+
+    if (missedContextOnly.length > 0) {
+        await settleMissedContextOnlyNotices(missedContextOnly);
+    }
     if (fallbacks.length === 0) return;
 
     const sorted = [...fallbacks].sort((left, right) => left.anchorMessageId - right.anchorMessageId);
@@ -211,9 +247,10 @@ export const dispatchFallbackInterjections = async (
         return;
     }
 
-    // Link all earlier missed triggers onto the newest anchor so one reply covers all
+    // Link all earlier missed triggers (and any missed context-only `/add`
+    // anchors) onto the newest anchor so one reply covers all
     const linkedEarlierIds = new Set<number>();
-    for (const entry of earlier) {
+    for (const entry of [...earlier, ...missedContextOnly]) {
         for (const earlierId of entry.earlierMessageIds) {
             if (earlierId !== newest.anchorMessageId) linkedEarlierIds.add(earlierId);
         }

@@ -33,10 +33,10 @@ const buildLegacyFormatSection = (includeOcrNote: boolean): string => `# 你收�
     \`[replying to your reply #5]\` 表示回复你自己的第 5 条消息；
     目标为媒体组中的单项时为 \`[replying to one of 某某's attached media]\`；
     被回复消息不在上下文中时退化为 \`[replying to 某某: "摘要…"]\` 或 \`[replying to a message you cannot see]\`
-  - \`[added the messages after #3 to the context]\`（无正文时以 \`, and summons you to reply\` 结尾）
-    / \`[summons you to reply based on the current context]\`
-    — 用户通过 \`/chat\` 将后续消息加入上下文并请求回复
-  - \`[attached the conversation around #7 to the context]\` — 用户通过 \`/chat\` 将 #7 所在的另一段对话拼入当前上下文作为背景，并非请求回复 #7
+  - \`[added the messages after #3 to the context]\`（\`/chat\` 无正文时以 \`, and summons you to reply\` 结尾）
+    / \`[summons you to reply based on the current context]\` / \`[added messages to the context]\`
+    — 用户通过 \`/chat\` 或 \`/add\` 将消息加入上下文（\`/add\` 仅加入上下文，除非回复中插话）
+  - \`[attached the conversation around #7 to the context]\` — 用户通过 \`/chat\` 或 \`/add\` 将 #7 所在的另一段对话拼入当前上下文作为背景，并非请求回复 #7
   - \`[quote: "引文"]\` — 回复时引用的具体片段（单行折叠）
   - \`[sent a picture]\`（或 video/sticker/audio…）— 消息附带的媒体；
     含 failed / too large / not visible 时表示该媒体对当前模型不可见；
@@ -53,7 +53,7 @@ const buildLegacyFormatSection = (includeOcrNote: boolean): string => `# 你收�
     这条消息的类型当前读不到，正文没有存下来；不要向用户追问「你说了什么」，也不要把这条消息当作用户正文
   - \`[sent a widget]\` — 这条回复发过一张聊天卡片：卡片渲染图作为该回合的图片回放；
     A2UI 模式还会在其后给出 \`[a2ui surface] {…}\` 行（当时提交的 surface 源码，超过 4000 字符时截断并标注 \`…（已截断）\`），HTML 模式只有渲染图、不回放源码
-- 冒号后为消息正文；仅含媒体或仅用 \`/chat\` 召唤的消息无冒号与正文
+- 冒号后为消息正文；仅含媒体或仅用 \`/chat\` / \`/add\` 命令的消息无冒号与正文
 - \`<<EOF\` 为消息正文块结束标记：消息自带的图片/视频/文件（含带标签的自定义 emoji 拼图）位于 \`#N 用户名\` 行与它之间；
   它之后出现的 \`[system]\` 段落与图片是系统附加的元数据，仍属于同一条消息，不是下一条消息的附件
 - 独立的 \`[system] …\` 段落为系统注入的元数据，非用户发言
@@ -92,15 +92,15 @@ const buildConciseFormatSection = (includeOcrNote: boolean): string => `# 你收
     \`[replying to your reply #5]\` 表示回复你自己的第 5 条消息；
     目标为媒体组中的单项时为 \`[replying to one of 某某's attached media]\`；
     被回复消息不在上下文中时退化为 \`[replying to 某某: "摘要…"]\` 或 \`[replying to a message you cannot see]\`
-  - \`[added the messages after #3 to the context]\`（无正文时以 \`, and summons you to reply\` 结尾）
-    / \`[summons you to reply based on the current context]\`
-    — 用户通过 \`/chat\` 将后续消息加入上下文并请求回复
-  - \`[attached the conversation around #7 to the context]\` — 用户通过 \`/chat\` 将 #7 所在的另一段对话拼入当前上下文作为背景，并非请求回复 #7
+  - \`[added the messages after #3 to the context]\`（无正文时或含 \`, and summons you to reply\`）
+    / \`[summons you to reply based on the current context]\` / \`[added messages to the context]\`
+    — 用户通过 \`/chat\` 或 \`/add\` 加入上下文
+  - \`[attached the conversation around #7 to the context]\` — 通过 \`/chat\` 或 \`/add\` 拼入 #7 所在对话作背景，非回复 #7
   - \`[quote: "引文"]\` — 回复时引用的具体片段（单行折叠）
   - \`[sent a picture]\`（或 video/sticker/audio…）— 消息附带的媒体；
     含 failed / too large / not visible 时表示该媒体对当前模型不可见；
     贴纸标注中的 \`pack emoji\` 仅为贴纸包元数据（常由 Telegram 自动分配，未必与画面相关）
-- 冒号后为消息正文；仅含媒体或仅用 \`/chat\` 召唤的消息无冒号与正文
+- 冒号后为消息正文；仅含媒体或仅用 \`/chat\`/\`/add\` 的消息无冒号与正文
 - \`<<EOF\` 为消息正文块结束标记：消息自带的图片/视频/文件（含带标签的自定义 emoji 拼图）位于 \`#N 用户名\` 行与它之间；
   它之后出现的 \`[system]\` 段落与图片是系统附加的元数据，仍属于同一条消息，不是下一条消息的附件
 - 方括号标注与独立的 \`[system] …\` 段是系统附加的说明，不是用户发言；含义不确定时不要猜测，按字面理解并优先回答正文
