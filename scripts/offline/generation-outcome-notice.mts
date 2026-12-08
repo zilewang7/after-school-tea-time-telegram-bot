@@ -40,6 +40,7 @@ process.env.GROK_API_URL = comfy.url;
 const db = await setupOfflineDb();
 const { Message } = db;
 const { runGeneration } = await import('../../src/reply/commands/generation-runner.js');
+const { handlePicCommand } = await import('../../src/reply/commands/pic-command.js');
 const { handleVidCommand } = await import('../../src/reply/commands/vid-command.js');
 const { cancelJob } = await import('../../src/reply/commands/generation-job-store.js');
 type GenerationRun = import('../../src/reply/commands/generation-runner.js').GenerationRun;
@@ -496,8 +497,42 @@ cases.push(
     })
 );
 
+const hasEntityType = (call: TelegramCall | undefined, entityType: string): boolean => {
+    const entities = call?.payload.entities;
+    if (!Array.isArray(entities)) return false;
+    return entities.some(
+        (entity) =>
+            typeof entity === 'object' &&
+            entity !== null &&
+            Reflect.get(entity, 'type') === entityType
+    );
+};
+
 cases.push(
-    await caseResult('/vid help is guidance, not an outcome: not recorded', async () => {
+    await caseResult('/pic help uses entities with expandable details and is not recorded', async () => {
+        const chatId = takeChatId();
+        const commandId = takeMessageId();
+        installComfy();
+        const telegram = createFakeTelegram();
+        const ctx = contextOf(
+            messageUpdate({ chatId, messageId: commandId, userId: ALICE.id, text: '/pic' }),
+            telegram
+        );
+
+        await quietly(() => handlePicCommand(ctx));
+
+        const sent = telegram.callsOf('sendMessage');
+        expect(sent.length === 1, `the help is posted (got ${sent.length} messages)`);
+        expect(sent[0]?.payload.parse_mode === undefined, '/pic help sends without legacy parse_mode');
+        expect(textOf(sent[0]).includes('生图用法'), 'with the usage header');
+        expect(hasEntityType(sent[0], 'expandable_blockquote'), 'flags & workflows are folded');
+        expect(textOf(sent[0]).includes('z-image-turbo'), 'dynamic image workflows are listed');
+        expect((await botRows(chatId)).length === 0, 'usage help is not recorded as context');
+    })
+);
+
+cases.push(
+    await caseResult('/vid help is guidance, uses expandable entities, and is not recorded', async () => {
         const chatId = takeChatId();
         const commandId = takeMessageId();
         installComfy();
@@ -511,13 +546,15 @@ cases.push(
 
         const sent = telegram.callsOf('sendMessage');
         expect(sent.length === 1, `the help is posted (got ${sent.length} messages)`);
+        expect(sent[0]?.payload.parse_mode === undefined, '/vid help sends without legacy parse_mode');
         expect(textOf(sent[0]).includes('生成视频用法'), 'with the usage header');
+        expect(hasEntityType(sent[0], 'expandable_blockquote'), 'flags & workflows are folded');
         expect((await botRows(chatId)).length === 0, 'but it is not recorded as context');
     })
 );
 
 cases.push(
-    await caseResult('/vid reports a bad flag as a recorded outcome', async () => {
+    await caseResult('/vid reports a bad flag as a recorded outcome without legacy parse_mode', async () => {
         const chatId = takeChatId();
         const commandId = takeMessageId();
         installComfy();
@@ -531,7 +568,9 @@ cases.push(
 
         const sent = telegram.callsOf('sendMessage');
         expect(sent.length === 1, `the error is posted (got ${sent.length} messages)`);
-        expect(textOf(sent[0]).includes('参数 `-d=99` 不合法'), `naming the bad flag (got ${textOf(sent[0])})`);
+        expect(sent[0]?.payload.parse_mode === undefined, 'bad-flag notice uses entities, not parse_mode');
+        expect(textOf(sent[0]).includes('参数 -d=99 不合法'), `naming the bad flag (got ${textOf(sent[0])})`);
+        expect(hasEntityType(sent[0], 'code'), 'highlights /vid hint as inline code');
 
         const rows = await botRows(chatId);
         expect(rows.length === 1, `the usage error is recorded (got ${rows.length})`);
@@ -578,7 +617,7 @@ cases.push(
 );
 
 cases.push(
-    await caseResult('/vid does not record the HTML storyboard', async () => {
+    await caseResult('/vid renders storyboard with expandable_blockquote entities and does not record it', async () => {
         const chatId = takeChatId();
         const commandId = takeMessageId();
         installComfy({ health: ['ok', 'down'], storyboard: 'ok' });
@@ -597,15 +636,16 @@ cases.push(
 
         const storyboardEdit = telegram
             .callsOf('editMessageText')
-            .find((call) => textOf(call).includes('<blockquote expandable>'));
-        expect(storyboardEdit !== undefined, 'the storyboard is edited into the notice message');
+            .find((call) => textOf(call).startsWith('🎬 分镜\n') && hasEntityType(call, 'expandable_blockquote'));
+        expect(storyboardEdit !== undefined, 'the storyboard is edited into the notice with expandable_blockquote entities');
+        expect(storyboardEdit?.payload.parse_mode === undefined, 'storyboard sends without parse_mode: HTML');
         const storyboardId = messageIdOf(storyboardEdit);
         expect(storyboardId !== undefined, 'the storyboard edit targets the notice');
 
         const rows = await botRows(chatId);
         expect(rows.length === 1, `only the health failure is recorded (got ${rows.length})`);
         expect(rows[0]?.text === '生成服务未启动', 'and it is the run outcome');
-        expect(rows.every((row) => row.messageId !== storyboardId), 'the HTML storyboard itself has no row');
+        expect(rows.every((row) => row.messageId !== storyboardId), 'the storyboard itself has no row');
     })
 );
 

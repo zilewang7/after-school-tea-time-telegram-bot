@@ -48,7 +48,7 @@ export const checkPicbananaCommand = async (
     const prompt = matchResult[2]?.trim() || '';
 
     if (!prompt) {
-        await sendBotNotice(ctx, '请提供图片描述');
+        await sendBotNotice(ctx, '请提供图片描述，用法：/picbanana <图片描述>');
         return [false];
     }
 

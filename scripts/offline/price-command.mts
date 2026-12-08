@@ -150,7 +150,20 @@ results.push(
         refreshService.setCatalogRefreshFetcher(driftCatalogs);
 
         await quietly(() => sendPrivateCommand('/pricing dry'));
+        const dryCall = telegram.callsOf('sendMessage').at(-1);
         const dryReply = repliesOf().at(-1) ?? '';
+        const dryEntities = Array.isArray(dryCall?.payload.entities) ? dryCall.payload.entities : [];
+        expect(dryCall?.payload.parse_mode === undefined, 'dry-run uses entities, not parse_mode');
+        expect(
+            dryEntities.some(
+                (entity) =>
+                    typeof entity === 'object' &&
+                    entity !== null &&
+                    'type' in entity &&
+                    entity.type === 'expandable_blockquote'
+            ),
+            'dry-run folds diff details into expandable_blockquote'
+        );
         expect(dryReply.includes('预览结果（未写入）'), `dry-run reply header (got ${dryReply})`);
         expect(dryReply.includes('预计更新价格 1 条') && dryReply.includes('预计更新能力 1 个模型'), `dry-run counts (got ${dryReply})`);
         expect(pricingConfig.findModelPrice('gpt-6-luna')?.inputPerM === 0.1, 'dry-run did not mutate prices');
@@ -258,7 +271,13 @@ results.push(
 
         await quietly(() => sendPrivateCommand('/pricing status'));
         expect(fetchedUrls.length === 0, 'status never touches the network');
+        const statusCall = telegram.callsOf('sendMessage').at(-1);
         const reply = repliesOf().at(-1) ?? '';
+        expect(statusCall?.payload.parse_mode === undefined, '/pricing status uses entities');
+        expect(
+            Array.isArray(statusCall?.payload.entities) && statusCall.payload.entities.length > 0,
+            '/pricing status carries entity formatting'
+        );
         expect(reply.includes('价目版本：'), `includes price version (got ${reply})`);
         expect(reply.includes('目录版本：'), `includes catalog version (got ${reply})`);
         expect(reply.includes('unpriced-custom-model'), `lists unpriced model (got ${reply})`);
@@ -272,7 +291,33 @@ results.push(
         await resetState();
         await sendPrivateCommand('/pricing bogus');
         expect(fetchedUrls.length === 0, 'unknown subcommand does not fetch');
+        const usageCall = telegram.callsOf('sendMessage').at(-1);
+        expect(usageCall?.payload.parse_mode === undefined, 'usage uses entities');
+        expect(
+            Array.isArray(usageCall?.payload.entities) && usageCall.payload.entities.length > 0,
+            'usage carries bold/code entities'
+        );
         expect((repliesOf().at(-1) ?? '').includes('用法：'), 'usage text returned');
+
+        // Warnings in refresh summary fold into expandable_blockquote
+        const withWarnings = refreshService.formatRefreshSummaryMessage({
+            outcome: 'ok',
+            dryRun: true,
+            priceTableVersion: 'v1',
+            catalogVersion: 'v1',
+            pricesApplied: 0,
+            pricesSkipped: 0,
+            capabilitiesApplied: 0,
+            capabilitiesSkipped: 0,
+            priceChanges: [],
+            capabilityChanges: [],
+            warnings: ['上游字段缺失 A', '上游字段缺失 B'],
+            errors: [],
+        });
+        expect(
+            withWarnings.entities.some((entity) => entity.type === 'expandable_blockquote'),
+            'refresh warnings fold into expandable_blockquote'
+        );
     })
 );
 

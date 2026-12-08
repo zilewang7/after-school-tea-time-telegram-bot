@@ -79,8 +79,10 @@ export interface ThinkingSwitchView {
 
 const FOOTER: RenderedMessage = concatMessages(
     plainText('\n\n只对本聊天生效。点击下方按钮选择模型或思考等级，也可用 '),
-    codeText('/model '),
-    plainText('+模型名 手动指定')
+    codeText('/model <模型名>'),
+    plainText(' 手动指定，或 '),
+    codeText('/model default'),
+    plainText(' 恢复全局默认')
 );
 
 const sourceNoteOf = (source: ModelSource): string =>

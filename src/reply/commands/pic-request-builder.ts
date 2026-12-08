@@ -83,7 +83,7 @@ export const buildGenerationRequest = (input: BuildInput): BuildResult => {
     if (workflow.input_image_required && !reference) {
         return {
             ok: false,
-            reason: `\`${workflow.id}\` 是图生图工作流，需要一张参考图：回复一张图片，或者发图片时把命令写在图片说明里`,
+            reason: `${workflow.id} 是图生图工作流，需要一张参考图：回复一张图片，或者发图片时把命令写在图片说明里`,
         };
     }
     if (reference && decodedSizeOf(reference) > MAX_INPUT_IMAGE_BYTES) {

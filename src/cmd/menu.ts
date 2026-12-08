@@ -32,9 +32,13 @@ import {
     updateChatSettings,
     type ChatSettingsErrorCode,
 } from '../services/chat-settings-service.js';
-import { toApiEntities } from '../telegram/api-entities.js';
 import { to } from '../shared/result.js';
-import { sendBotNotice, updateBotNotice } from '../services/bot-notice-service.js';
+import {
+    editMarkdownNotice,
+    sendBotNotice,
+    sendMarkdownNotice,
+} from '../services/bot-notice-service.js';
+import { editMarkdown } from '../telegram/markdown-message.js';
 import {
     codePolicyDefaultEffortOf,
     formatActionTime,
@@ -263,10 +267,28 @@ const thinkingValueOf = (action: string): ThinkingEffortValue | null | undefined
 };
 
 const replyWithModelText = async (ctx: Context, text: RenderedMessage): Promise<void> => {
-    await sendBotNotice(ctx, text.text, {
-        entities: toApiEntities(text.entities),
+    await sendMarkdownNotice(ctx, text, {
         reply_markup: buildDefaultMenuKeyboard(),
     });
+};
+
+const editMenuText = async (ctx: Context, text: RenderedMessage, label: string): Promise<void> => {
+    const menuMessageId = ctx.callbackQuery?.message?.message_id;
+    if (menuMessageId !== undefined) {
+        // Keeps the stored bot notice in step so later contexts see the updated model/thinking state
+        await editMarkdownNotice(ctx, menuMessageId, text, {
+            reply_markup: buildDefaultMenuKeyboard(),
+        });
+        return;
+    }
+    const [editError] = await to(
+        editMarkdown(ctx, text, {
+            reply_markup: buildDefaultMenuKeyboard(),
+        })
+    );
+    if (editError) {
+        console.warn(`[menu] ${label} edit failed:`, editError.message);
+    }
 };
 
 export const sendModelMsg = async (ctx: Context): Promise<void> => {
@@ -296,22 +318,7 @@ const handleModelButton = async (ctx: Context, requested: string): Promise<void>
         return;
     }
 
-    const [editError] = await to(
-        ctx.editMessageText(outcome.text.text, {
-            entities: toApiEntities(outcome.text.entities),
-            reply_markup: buildDefaultMenuKeyboard(),
-        })
-    );
-    if (editError) {
-        console.warn('[menu] model menu edit failed:', editError.message);
-    } else {
-        // The menu message itself is the record of the switch: keep its stored
-        // text in step, or a context would quote the model state from before
-        const menuMessageId = ctx.callbackQuery?.message?.message_id;
-        if (menuMessageId !== undefined) {
-            await updateBotNotice(ctx, menuMessageId, outcome.text.text);
-        }
-    }
+    await editMenuText(ctx, outcome.text, 'model menu');
     await ctx.answerCallbackQuery({ text: outcome.toast });
 };
 
@@ -346,20 +353,7 @@ const handleThinkingButton = async (ctx: Context, action: string): Promise<void>
         return;
     }
 
-    const [editError] = await to(
-        ctx.editMessageText(outcome.text.text, {
-            entities: toApiEntities(outcome.text.entities),
-            reply_markup: buildDefaultMenuKeyboard(),
-        })
-    );
-    if (editError) {
-        console.warn('[menu] thinking menu edit failed:', editError.message);
-    } else {
-        const menuMessageId = ctx.callbackQuery?.message?.message_id;
-        if (menuMessageId !== undefined) {
-            await updateBotNotice(ctx, menuMessageId, outcome.text.text);
-        }
-    }
+    await editMenuText(ctx, outcome.text, 'thinking menu');
     await ctx.answerCallbackQuery({ text: outcome.toast });
 };
 

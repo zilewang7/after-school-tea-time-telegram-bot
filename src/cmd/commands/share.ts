@@ -9,6 +9,7 @@
  * /chat context or in a shared conversation page.
  */
 import type { Bot, CommandContext, Context } from 'grammy';
+import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
 import { match } from 'ts-pattern';
 import { getBotUserIdNumber } from '../../config/bot-identity.js';
 import { shareCommandEnabled } from '../../config/share-command.js';
@@ -19,6 +20,8 @@ import { isPanelRunning } from '../../panel/panel-state.js';
 import { createUserShare } from '../../panel/share/share-link-service.js';
 import type { ShareCreateFailure } from '../../panel/share/share-types.js';
 import { plainExcerptOf } from '../../panel/views/excerpt.js';
+import { boldText, italicText, plainText } from '../../telegram/formatters/entity-text.js';
+import { renderTelegramMarkdown, replyMarkdown } from '../../telegram/markdown-message.js';
 
 /** Which target a command asks for: the whole conversation, or the single reply */
 export type ShareCommandKind = 'conversation' | 'reply';
@@ -42,14 +45,21 @@ const RATE_WINDOWS = [
 /** Above this many tracked users, finished windows are swept */
 const SWEEP_THRESHOLD = 5_000;
 
-export const USAGE_TEXT = `/share 与 /shareone 都需要回复一条消息：
-/share = 分享这条消息所在的整个会话
-/shareone = 只分享被回复的那条 bot 回复
-链接公开，拿到链接的人都能查看。`;
+const USAGE_MESSAGE: RenderedMessage = renderTelegramMarkdown(
+    [
+        '**分享用法**（需回复一条消息）',
+        '- /share — 分享这条消息所在的整个会话（含 `/chat`、`/add` 拼入的同群消息）',
+        '- /shareone — 只分享被回复的那条 bot 回复',
+        '',
+        '链接公开，拿到链接的人都能查看；创建者可在 /panel 撤销。',
+    ].join('\n')
+);
+
+export const USAGE_TEXT = USAGE_MESSAGE.text;
 
 export const OFF_TEXT = '分享功能未启用。';
 
-export const PERSONAL_ACCOUNT_TEXT = '请用个人账号发送 /share。';
+export const PERSONAL_ACCOUNT_TEXT = '请用个人账号发送 /share 或 /shareone。';
 
 export const shareCommandFailureText = (reason: ShareCommandFailure): string =>
     match(reason)
@@ -187,14 +197,29 @@ const shareCreatedLine = (input: FormatShareCommandReplyInput): string =>
 const reuseOwnerHint = (createdBy: number, senderId: number): string =>
     createdBy === senderId ? '（你创建的链接，可在面板撤销）' : '（由其他成员或系统创建；撤销请联系创建者或机主）';
 
-export const formatShareCommandReply = (input: FormatShareCommandReplyInput): string => {
+export const formatShareCommandReplyMessage = (
+    input: FormatShareCommandReplyInput
+): RenderedMessage => {
     if (input.created) {
-        const headline = '🔗 公开分享链接（拿到链接的人都能查看）：';
-        return `${headline}\n${input.url}\n\n${shareCreatedLine(input)}`;
+        return concatMessages(
+            boldText('🔗 公开分享链接'),
+            plainText('（拿到链接的人都能查看）：\n'),
+            plainText(input.url),
+            plainText('\n\n'),
+            plainText(shareCreatedLine(input))
+        );
     }
-    const headline = '🔗 分享链接（这个内容之前已分享过，链接相同）：';
-    return `${headline}\n${input.url}\n\n${reuseOwnerHint(input.createdBy, input.senderId)}`;
+    return concatMessages(
+        boldText('🔗 分享链接'),
+        plainText('（这个内容之前已分享过，链接相同）：\n'),
+        plainText(input.url),
+        plainText('\n\n'),
+        italicText(reuseOwnerHint(input.createdBy, input.senderId))
+    );
 };
+
+export const formatShareCommandReply = (input: FormatShareCommandReplyInput): string =>
+    formatShareCommandReplyMessage(input).text;
 
 const runShareCommand = async (ctx: CommandContext<Context>, kind: ShareCommandKind): Promise<void> => {
     const startedAt = Date.now();
@@ -208,7 +233,7 @@ const runShareCommand = async (ctx: CommandContext<Context>, kind: ShareCommandK
         const chat = ctx.chat;
         const sender = ctx.from;
         if (replied === undefined || chat === undefined || sender === undefined) {
-            await ctx.reply(USAGE_TEXT);
+            await replyMarkdown(ctx, USAGE_MESSAGE);
             return;
         }
         // A channel post has no reply-chain context a member could share, and
@@ -221,7 +246,7 @@ const runShareCommand = async (ctx: CommandContext<Context>, kind: ShareCommandK
         }
         // Independent commands: no arguments, anything after the command is usage
         if (ctx.match.trim() !== '') {
-            await ctx.reply(USAGE_TEXT);
+            await replyMarkdown(ctx, USAGE_MESSAGE);
             return;
         }
 
@@ -267,14 +292,19 @@ const runShareCommand = async (ctx: CommandContext<Context>, kind: ShareCommandK
         }
 
         const share = result.share;
-        await ctx.reply(formatShareCommandReply({
-            kind: share.kind,
-            url: share.url,
-            rootSummary: target.kind === 'conversation' ? target.rootSummary : null,
-            created: result.created,
-            createdBy: share.createdBy,
-            senderId: sender.id,
-        }));
+        await replyMarkdown(
+            ctx,
+            formatShareCommandReplyMessage({
+                kind: share.kind,
+                url: share.url,
+                rootSummary: target.kind === 'conversation' ? target.rootSummary : null,
+                created: result.created,
+                createdBy: share.createdBy,
+                senderId: sender.id,
+            }),
+            // Keep link preview enabled so Telegram renders the share page's OG card
+            { link_preview_options: { is_disabled: false } }
+        );
         const targetId = target.kind === 'reply' ? target.firstMessageId : target.rootId;
         console.log(
             `[share-command] chat=${chat.id} user=${sender.id} kind=${share.kind} target=${targetId} created=${result.created} token=${share.token} ms=${Date.now() - startedAt}`

@@ -197,25 +197,82 @@ cases.push(
 );
 
 cases.push(
-    await runCase('the /chat help is recorded, so a later context can quote it', async () => {
+    await runCase('the /chat help is recorded as clean entity-rendered text with expandable details', async () => {
+        const chatId = takeChatId();
+        const telegram = createFakeTelegram();
+        const commandId = takeMessageId();
+        const previousUserName = process.env.BOT_USER_NAME;
+        // Underscore in bot username must never break rendering
+        process.env.BOT_USER_NAME = 'k_on_test_bot';
+        try {
+            const ctx = contextOf(
+                messageUpdate({ chatId, messageId: commandId, userId: ALICE.id, text: '/chat' }),
+                telegram
+            );
+
+            const outcome = await quietly(() => dealChatCommand(ctx));
+            expect(outcome.type === 'help-shown', `bare /chat shows the help (got ${outcome.type})`);
+
+            const call = telegram.callsOf('sendMessage').at(-1);
+            expect(call?.payload.parse_mode === undefined, 'sends with entities, not legacy parse_mode');
+            const entities = Array.isArray(call?.payload.entities) ? call.payload.entities : [];
+            expect(
+                entities.some(
+                    (entity) =>
+                        typeof entity === 'object' &&
+                        entity !== null &&
+                        Reflect.get(entity, 'type') === 'expandable_blockquote'
+                ),
+                'long parameter guide and examples are collapsed into an expandable_blockquote'
+            );
+
+            const row = await Message.findOne({ where: { chatId, fromBotSelf: true } });
+            expect(row !== null, 'the help message was recorded');
+            expect(
+                (row?.text ?? '').startsWith('/chat 仅在需要添加上下文时使用'),
+                `with clean rendered help text (got ${JSON.stringify(row?.text?.slice(0, 40))})`
+            );
+            expect(
+                (row?.text ?? '').includes('@k_on_test_bot') && !(row?.text ?? '').includes('**'),
+                'bot mention is preserved verbatim and no raw ** markdown remains'
+            );
+            expect(row?.replyToId === commandId, 'answering the /chat command');
+        } finally {
+            process.env.BOT_USER_NAME = previousUserName;
+        }
+    })
+);
+
+cases.push(
+    await runCase('the /add help uses entities with expandable details and no legacy parse_mode', async () => {
         const chatId = takeChatId();
         const telegram = createFakeTelegram();
         const commandId = takeMessageId();
         const ctx = contextOf(
-            messageUpdate({ chatId, messageId: commandId, userId: ALICE.id, text: '/chat' }),
+            messageUpdate({ chatId, messageId: commandId, userId: ALICE.id, text: '/add' }),
             telegram
         );
 
         const outcome = await quietly(() => dealChatCommand(ctx));
-        expect(outcome.type === 'help-shown', `bare /chat shows the help (got ${outcome.type})`);
+        expect(outcome.type === 'help-shown', `bare /add shows the help (got ${outcome.type})`);
 
-        const row = await Message.findOne({ where: { chatId, fromBotSelf: true } });
-        expect(row !== null, 'the help message was recorded');
+        const call = telegram.callsOf('sendMessage').at(-1);
+        expect(call?.payload.parse_mode === undefined, '/add help sends with entities, not parse_mode');
+        const entities = Array.isArray(call?.payload.entities) ? call.payload.entities : [];
         expect(
-            (row?.text ?? '').startsWith('`/chat` 仅在需要添加上下文时使用'),
-            'with the help text'
+            entities.some(
+                (entity) =>
+                    typeof entity === 'object' &&
+                    entity !== null &&
+                    Reflect.get(entity, 'type') === 'expandable_blockquote'
+            ),
+            '/add help collapses details into an expandable_blockquote'
         );
-        expect(row?.replyToId === commandId, 'answering the /chat command');
+        const sentText = typeof call?.payload.text === 'string' ? call.payload.text : '';
+        expect(
+            sentText.startsWith('/add 语法与 /chat 相同') && !sentText.includes('**'),
+            `clean rendered /add help (got ${JSON.stringify(sentText.slice(0, 40))})`
+        );
     })
 );
 

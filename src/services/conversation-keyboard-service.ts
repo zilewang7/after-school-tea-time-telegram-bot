@@ -8,6 +8,7 @@
  * Callers fire and forget.
  */
 import type { Api } from 'grammy';
+import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
 import { match } from 'ts-pattern';
 import { getTimeZone } from '../config/runtime.js';
 import { findRootMessage } from './context-history-service.js';
@@ -16,6 +17,8 @@ import {
     dropConversationKeyboardMessage,
     hasConversationKeyboardMessages,
 } from '../state.js';
+import { plainText } from '../telegram/formatters/entity-text.js';
+import { editMarkdownVia } from '../telegram/markdown-message.js';
 
 const NOT_MODIFIED = 'message is not modified';
 const MESSAGE_NOT_FOUND = 'message to edit not found';
@@ -35,21 +38,23 @@ const lineOf = (text: string, now: number): string => `· ${text}（${clockOf(no
 
 const describeError = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
-/** The message text after appending one operation line */
-const textWith = (baseText: string, ops: readonly string[]): string => `${baseText}\n${ops.join('\n')}`;
+/** The rendered receipt after appending the tracked operation lines */
+const messageWithOps = (baseMessage: RenderedMessage, ops: readonly string[]): RenderedMessage =>
+    concatMessages(baseMessage, plainText(`\n${ops.join('\n')}`));
 
 const editReceipt = async (botApi: Api, chatId: number, rootId: number, line: string, now: number): Promise<void> => {
     const entry = appendConversationKeyboardOperation(chatId, rootId, line, now);
     if (entry === undefined) return;
     try {
         // Telegram replaces the message: a keyboard the edit does not repeat is
-        // dropped, so the buttons are sent again with every line
-        // The base text is HTML (the /panel browser link): the same parse mode
-        // the command sent it with must be repeated here, or the tags show raw
-        await botApi.editMessageText(entry.chatId, entry.messageId, textWith(entry.baseText, entry.ops), {
-            reply_markup: entry.replyMarkup,
-            parse_mode: 'HTML',
-        });
+        // dropped, so the buttons and entities are sent again with every line
+        await editMarkdownVia(
+            botApi,
+            entry.chatId,
+            entry.messageId,
+            messageWithOps(entry.baseMessage, entry.ops),
+            { reply_markup: entry.replyMarkup }
+        );
     } catch (error) {
         const message = describeError(error);
         if (message.includes(MESSAGE_NOT_FOUND)) {

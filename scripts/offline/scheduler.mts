@@ -15,7 +15,9 @@
  * Run: OFFLINE_DEBUG_HANDLES=1 pnpm test:offline scheduler
  */
 import { GrammyError, type Api } from 'grammy';
-import { expect, reportResults, runCase, setupOfflineDb, type CaseResult } from './harness.mts';
+import type { Update } from 'grammy/types';
+import { expect, reportResults, runCase, setupOfflineDb, takeMessageId, type CaseResult } from './harness.mts';
+import { createFakeBot, groupChat, messageUpdate, userOf } from './fake-telegram.mts';
 
 process.env.TOOL_CHAT_IDS = '-100100,-100200';
 process.env.EDIT_COORDINATOR_TIME_SCALE = '0.01';
@@ -63,6 +65,8 @@ const { buildStaticPromptOptions } = await import('../../src/reply/static-prompt
 const {
     canUserCancelTaskInTelegram,
     parseTaskIdFromCancelCallback,
+    registerScheduleCommand,
+    renderTasksListMessage,
 } = await import('../../src/cmd/commands/schedule.js');
 const { canCancelTaskInPanel } = await import('../../src/panel/routes/scheduled-tasks.js');
 const { createUnusedApi } = await import('./fake-telegram.mts');
@@ -774,6 +778,127 @@ await run('30-day terminal cleanup preserves active tasks and deletes stale term
     if (active.ok) {
         const stillThere = await getScheduledTask(-100100, active.value.task.id);
         expect(stillThere !== null && stillThere.status === 'pending', 'active pending task untouched');
+    }
+});
+
+await run('/tasks Markdown entities, expandable folding on >5 tasks, usage fold & inline cancel text refresh', async () => {
+    await clearAllScheduledTasks();
+    const nowMs = Date.parse('2026-12-07T18:00:00Z');
+    const cfg = readToolConfig({ TOOL_CHAT_IDS: '-100100' });
+    const chatId = -100100;
+    const creatorId = 1001;
+
+    const specialTitle = '提醒 *加粗* _下划线_ `代码` ~删除~';
+    const t1 = await createScheduledTask({
+        chatId,
+        creatorUserId: creatorId,
+        delaySeconds: 600,
+        title: specialTitle,
+        payloadText: specialTitle,
+        now: new Date(nowMs),
+        config: cfg,
+    });
+    const t2 = await createScheduledTask({
+        chatId,
+        creatorUserId: creatorId,
+        delaySeconds: 1200,
+        title: '第二条任务',
+        payloadText: '第二条任务',
+        now: new Date(nowMs),
+        config: cfg,
+    });
+    expect(t1.ok && t2.ok, 'created 2 tasks for /tasks formatting test');
+
+    const { bot, telegram } = createFakeBot();
+    registerScheduleCommand(bot);
+
+    // 1) /tasks list sends entities with no raw backticks or parse_mode, keeping special title verbatim
+    await bot.handleUpdate(
+        messageUpdate({ chatId, messageId: takeMessageId(), userId: creatorId, text: '/tasks' })
+    );
+    const listCall = telegram.callsOf('sendMessage').at(-1);
+    const listText = typeof listCall?.payload.text === 'string' ? listCall.payload.text : '';
+    const listEntities = Array.isArray(listCall?.payload.entities) ? listCall.payload.entities : [];
+    expect(listCall?.payload.parse_mode === undefined, '/tasks uses entities, not parse_mode');
+    expect(listEntities.length > 0, '/tasks sends entities');
+    expect(!listText.includes('`/tasks cancel'), 'no raw literal backticks around /tasks cancel');
+    expect(listText.includes('/tasks cancel <ID>'), 'includes clean /tasks cancel <ID> hint');
+    expect(listText.includes(specialTitle), 'special Markdown characters in task title stay literal');
+
+    // 2) /tasks invalid subcommand sends Markdown usage with expandable_blockquote
+    telegram.reset();
+    await bot.handleUpdate(
+        messageUpdate({ chatId, messageId: takeMessageId(), userId: creatorId, text: '/tasks bogus' })
+    );
+    const usageCall = telegram.callsOf('sendMessage').at(-1);
+    const usageText = typeof usageCall?.payload.text === 'string' ? usageCall.payload.text : '';
+    const usageEntities = Array.isArray(usageCall?.payload.entities) ? usageCall.payload.entities : [];
+    expect(usageCall?.payload.parse_mode === undefined, '/tasks usage uses entities');
+    expect(usageText.includes('/tasks list') && usageText.includes('/tasks cancel <ID>'), 'usage documents list & cancel');
+    expect(
+        usageEntities.some(
+            (entity) => typeof entity === 'object' && entity !== null && 'type' in entity && entity.type === 'expandable_blockquote'
+        ),
+        '/tasks usage folds details into expandable_blockquote'
+    );
+
+    // 3) Inline cancel button refreshes BOTH list text and keyboard in place
+    if (t1.ok && t2.ok) {
+        telegram.reset();
+        const menuMsgId = takeMessageId();
+        const cancelCb: Update = {
+            update_id: takeMessageId(),
+            callback_query: {
+                id: 'sched-cancel-cb-1',
+                from: userOf(creatorId),
+                chat_instance: 'offline',
+                data: `sched:cancel:${t1.value.task.id}`,
+                message: {
+                    message_id: menuMsgId,
+                    date: 0,
+                    chat: groupChat(chatId),
+                    from: userOf(7777),
+                    text: listText,
+                },
+            },
+        };
+        await bot.handleUpdate(cancelCb);
+        const editCall = telegram.callsOf('editMessageText').at(-1);
+        const editedText = typeof editCall?.payload.text === 'string' ? editCall.payload.text : '';
+        expect(editCall !== undefined, 'inline cancel edits message text in place');
+        expect(editCall?.payload.parse_mode === undefined, 'inline cancel edit uses entities');
+        expect(
+            !editedText.includes(`#${t1.value.task.id} ·`) && editedText.includes(`#${t2.value.task.id}`),
+            'cancelled task removed and remaining task kept in refreshed text'
+        );
+    }
+
+    // 4) >5 active tasks keeps all active IDs visible outside and folds schedule metadata into expandable_blockquote
+    const manyTasks = [];
+    for (let idx = 0; idx < 6; idx += 1) {
+        const created = await createScheduledTask({
+            chatId,
+            creatorUserId: creatorId + 100 + idx,
+            delaySeconds: 1800 + idx * 300,
+            title: `批量任务 ${idx + 1}`,
+            payloadText: `批量任务 ${idx + 1}`,
+            now: new Date(nowMs),
+            config: cfg,
+        });
+        if (created.ok) manyTasks.push(created.value.task);
+    }
+    expect(manyTasks.length === 6, `created 6 active tasks for compact view (got ${manyTasks.length})`);
+    const compactView = renderTasksListMessage(manyTasks, nowMs);
+    const quoteEntity = compactView.message.entities.find((entity) => entity.type === 'expandable_blockquote');
+    expect(quoteEntity !== undefined, '>5 tasks folds schedule details into expandable_blockquote');
+    if (quoteEntity !== undefined) {
+        const outsideBeforeQuote = compactView.text.slice(0, quoteEntity.offset);
+        for (const task of manyTasks) {
+            expect(
+                outsideBeforeQuote.includes(`#${task.id}`),
+                `task #${task.id} stays visible outside expandable_blockquote`
+            );
+        }
     }
 });
 

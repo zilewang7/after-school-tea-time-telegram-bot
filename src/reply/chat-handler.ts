@@ -3,6 +3,8 @@
  * Handles incoming messages and coordinates AI responses
  */
 import type { Bot, Context } from 'grammy';
+import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
+import { getTimeZone } from '../config/runtime.js';
 import { to, isErr } from '../shared/result.js';
 import { getMessage, rewriteMessageText } from '../db/index.js';
 import {
@@ -10,6 +12,12 @@ import {
     type ContextMessage,
 } from '../db/queries/context-queries.js';
 import { getRepliesHistory } from '../services/context-history-service.js';
+import { boldText, codeText, plainText } from '../telegram/formatters/entity-text.js';
+import {
+    renderExpandableBlock,
+    replyMarkdown,
+    type MarkdownContent,
+} from '../telegram/markdown-message.js';
 import {
     getMediaGroupIdTemp,
     isAsyncFileSavePending,
@@ -334,15 +342,27 @@ export const handleReply = async (
     });
 };
 
-const JB_USAGE_TEXT =
-    '用法：\n' +
-    '/jb [policy:<名称>] [model:<模型>] <提示词> — 把这条消息所在的会话树切成破甲会话\n' +
-    '/jb off — 在当前树内撤销\n' +
-    '/jb list — 列出本聊天里还在生效的破甲会话';
+const JB_USAGE_MARKDOWN = [
+    '**破甲会话用法**',
+    '- `/jb [policy:<名称>] [model:<模型>] <提示词>` — 把当前消息所在的会话树切为破甲会话',
+    '- `/jb off` — 在当前会话树内撤销破甲策略',
+    '- `/jb list` — 列出本聊天里生效中的破甲会话',
+].join('\n');
+
+const JB_LIST_COLLAPSE_THRESHOLD = 5;
 
 const replyToTrigger = async (ctx: Context, text: string): Promise<void> => {
     const messageId = ctx.message?.message_id;
     await ctx.reply(text, messageId === undefined ? {} : { reply_parameters: { message_id: messageId } });
+};
+
+const replyMarkdownToTrigger = async (ctx: Context, content: MarkdownContent): Promise<void> => {
+    const messageId = ctx.message?.message_id;
+    await replyMarkdown(
+        ctx,
+        content,
+        messageId === undefined ? {} : { reply_parameters: { message_id: messageId } }
+    );
 };
 
 /** `/jb …`: register (or clear) this message's tree and, for a start, run the reply */
@@ -356,12 +376,12 @@ export const handleJbCommand = async (ctx: Context, command: JbCommand): Promise
     const rootId = await resolveContextRoot(chatId, messageId);
 
     if (command.kind === 'help') {
-        await replyToTrigger(ctx, JB_USAGE_TEXT);
+        await replyMarkdownToTrigger(ctx, JB_USAGE_MARKDOWN);
         return;
     }
     if (command.kind === 'off') {
         const removed = await clearJailbreakSession(chatId, rootId);
-        await replyToTrigger(ctx, removed ? '已撤销这棵树的破甲策略。' : '这条消息不是破甲会话的根。');
+        await replyToTrigger(ctx, removed ? '已撤销这棵树的破甲策略。' : '当前会话树没有生效中的破甲策略。');
         return;
     }
     if (command.kind === 'list') {
@@ -370,11 +390,29 @@ export const handleJbCommand = async (ctx: Context, command: JbCommand): Promise
             await replyToTrigger(ctx, '本聊天没有生效中的破甲会话。');
             return;
         }
-        const lines = sessions.map((session) => {
-            const expires = new Date(session.expiresAt).toLocaleString('zh-CN', { hour12: false });
-            return `#${session.rootMessageId} · 策略 ${session.profileId}${session.model ? ` · ${session.model}` : ''} · 到期 ${expires}`;
-        });
-        await replyToTrigger(ctx, lines.join('\n'));
+        const timeZone = getTimeZone();
+        const sessionLines: RenderedMessage = concatMessages(
+            ...sessions.flatMap((session, index) => {
+                const expires = new Date(session.expiresAt).toLocaleString('zh-CN', {
+                    hour12: false,
+                    timeZone,
+                });
+                return [
+                    ...(index > 0 ? ['\n'] : []),
+                    plainText('• '),
+                    codeText(`#${session.rootMessageId}`),
+                    plainText(` · 策略 ${session.profileId}`),
+                    ...(session.model ? [plainText(' · '), codeText(session.model)] : []),
+                    plainText(` · 到期 ${expires}`),
+                ];
+            })
+        );
+        const header = boldText(`生效中的破甲会话（${sessions.length}）`);
+        const listMessage: RenderedMessage =
+            sessions.length > JB_LIST_COLLAPSE_THRESHOLD
+                ? concatMessages(header, '\n', renderExpandableBlock(sessionLines))
+                : concatMessages(header, '\n', sessionLines);
+        await replyMarkdownToTrigger(ctx, listMessage);
         return;
     }
 

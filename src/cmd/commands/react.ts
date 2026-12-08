@@ -1,5 +1,6 @@
 import type { Bot } from "grammy";
 import { recordBotReaction } from "../../db/queries/reaction-queries.js";
+import { to } from "../../shared/result.js";
 import { matchFirstEmoji } from "../../util.js";
 
 export const registerReactCommand = (bot: Bot) => {
@@ -9,24 +10,26 @@ export const registerReactCommand = (bot: Bot) => {
         const chatId = ctx.message?.chat.id;
 
         if (!firstEmoji) {
-            ctx.reply("请提供要回应的表情符号");
+            await ctx.reply("请提供要回应的表情符号");
             return;
         }
 
         if (!replyId || !chatId) {
-            ctx.reply("请回复一条消息后再使用此命令");
+            await ctx.reply("请回复一条消息后再使用此命令");
             return;
         }
 
-        try {
-            await ctx.api.setMessageReaction(chatId, replyId, [
+        const [reactionError] = await to(
+            ctx.api.setMessageReaction(chatId, replyId, [
                 {
                     type: "emoji",
                     emoji: firstEmoji,
                 },
-            ]);
-        } catch (error) {
-            console.warn('[react] failed to set the reaction:', error instanceof Error ? error.message : error);
+            ])
+        );
+        if (reactionError !== null) {
+            console.warn('[react] failed to set the reaction:', reactionError.message);
+            await to(ctx.reply("回应失败，该表情可能不支持或缺少权限"));
             return;
         }
         // Recorded locally: the Bot API never reports the bot's own reaction as

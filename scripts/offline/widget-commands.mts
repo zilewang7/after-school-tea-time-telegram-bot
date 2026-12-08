@@ -177,7 +177,20 @@ results.push(
             },
             async () => {
                 await sendCommand(bot, OWNER_ID, '/widget_status');
+                const statusCall = telegram.callsOf('sendMessage').at(-1);
                 const text = lastSentText(telegram);
+                expect(statusCall?.payload.parse_mode === undefined, '/widget_status uses entities, not parse_mode');
+                expect(
+                    Array.isArray(statusCall?.payload.entities) &&
+                        statusCall.payload.entities.some(
+                            (entity) =>
+                                typeof entity === 'object' &&
+                                entity !== null &&
+                                'type' in entity &&
+                                entity.type === 'pre'
+                        ),
+                    '/widget_status renders diagnostic output as a pre block'
+                );
                 expect(text.includes(`WIDGET_API_ROOT=${cloudStub.url}`), 'reports WIDGET_API_ROOT');
                 expect(text.includes('TOOL_CHAT_IDS=-100111,42,-100222'), 'reports TOOL_CHAT_IDS');
                 expect(text.includes('cloud methods: available (Bad Request: chat not found)'), 'cloud 400 chat not found counts as available');
@@ -317,9 +330,21 @@ results.push(
 
         await withEnv({ OWNER_USER_ID: String(OWNER_ID), BOT_TOKEN: '0:offline-widget-token' }, async () => {
             await sendCommand(bot, OWNER_ID, '/widget_probe abc');
+            const probeUsageCall = telegram.callsOf('sendMessage').at(-1);
             expect(
                 lastSentText(telegram) === '用法：/widget_probe <chat_id>（省略则探当前聊天）',
                 `invalid arg returns usage hint (got ${JSON.stringify(lastSentText(telegram))})`
+            );
+            expect(
+                Array.isArray(probeUsageCall?.payload.entities) &&
+                    probeUsageCall.payload.entities.some(
+                        (entity) =>
+                            typeof entity === 'object' &&
+                            entity !== null &&
+                            'type' in entity &&
+                            entity.type === 'code'
+                    ),
+                '/widget_probe usage highlights syntax with inline code entity'
             );
             expect(recordedMethods.length === 0, 'invalid arg does not hit widget API');
 

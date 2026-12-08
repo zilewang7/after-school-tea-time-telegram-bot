@@ -256,8 +256,10 @@ results.push(
         const emptyResult = await checkPicgrokCommand(empty);
         expect(emptyResult[0] === false && emptyResult[1] === undefined, 'an empty prompt is not a generation');
         expect(
-            callsOf(telegram, 'sendMessage').some((call) => textOf(call) === '请输入图片描述'),
-            `it answers 请输入图片描述 (got ${json(callsOf(telegram, 'sendMessage').map(textOf))})`
+            callsOf(telegram, 'sendMessage').some(
+                (call) => textOf(call) === '请提供图片描述，用法：/picgrok <图片描述>'
+            ),
+            `it answers 请提供图片描述，用法：/picgrok <图片描述> (got ${json(callsOf(telegram, 'sendMessage').map(textOf))})`
         );
 
         const otherId = takeMessageId();

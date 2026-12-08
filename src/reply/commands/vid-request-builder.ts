@@ -208,30 +208,30 @@ export const planVideoGeneration = (input: VideoPlanInput): VideoPlanResult => {
     // to the server, which knows its real range.
     const steps = spec.options.steps;
     if (isTurboSampling(workflow) && typeof steps === 'number' && (steps < 4 || steps > 8)) {
-        return { ok: false, reason: `\`${workflow.id}\` 的 \`-steps=\` 只能是 4-8（Turbo LoRA 的范围）` };
+        return { ok: false, reason: `${workflow.id} 的 -steps= 只能是 4-8（Turbo LoRA 的范围）` };
     }
 
     const mode = resolveVidMode(spec.mode, workflow, referenceImages.length);
     if (isFrameAnchored(mode) && !workflowAccepts(workflow, 'first_frame')) {
         return {
             ok: false,
-            reason: `\`${workflow.id}\` 不支持首帧锁定，换 \`-mode=ref2va\` 或者别指定 \`-w=\``,
+            reason: `${workflow.id} 不支持首帧锁定，换 -mode=ref2va 或者别指定 -w=`,
         };
     }
 
     const usable = referenceImages.slice(0, imageCapacityOf(workflow, mode));
     if (isFrameAnchored(mode) && usable.length === 0) {
-        return { ok: false, reason: `\`-mode=${mode}\` 需要一张作为首帧的图片` };
+        return { ok: false, reason: `-mode=${mode} 需要一张作为首帧的图片` };
     }
     if (mode === 'fl2va' && usable.length < MAX_FRAME_IMAGES) {
         // Grok would otherwise write an instruction line about a <Picture 2>
         // that was never uploaded
-        return { ok: false, reason: '`-mode=fl2va` 需要两张图：第一张锁首帧，第二张锁尾帧' };
+        return { ok: false, reason: '-mode=fl2va 需要两张图：第一张锁首帧，第二张锁尾帧' };
     }
     if (workflow.input_image_required && usable.length === 0) {
         return {
             ok: false,
-            reason: `\`${workflow.id}\` 需要一张参考图：回复一张图片，或者发图片时把命令写在图片说明里`,
+            reason: `${workflow.id} 需要一张参考图：回复一张图片，或者发图片时把命令写在图片说明里`,
         };
     }
 

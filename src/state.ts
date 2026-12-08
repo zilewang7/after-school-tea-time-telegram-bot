@@ -3,6 +3,7 @@
  * Replaces global variables with a typed state object
  */
 import type { InlineKeyboard } from 'grammy';
+import type { RenderedMessage } from 'telegram-md-entities';
 
 interface MediaGroupIdTemp {
     chatId: number;
@@ -60,8 +61,8 @@ export interface ConversationKeyboardMessage {
     readonly chatId: number;
     readonly rootId: number;
     readonly messageId: number;
-    /** The message text the operation lines are appended to */
-    readonly baseText: string;
+    /** The rendered base message the operation lines are appended to */
+    readonly baseMessage: RenderedMessage;
     /**
      * The message's inline keyboard, sent again with every edit: Telegram
      * replaces the message, so a keyboard the edit leaves out is dropped.
@@ -560,17 +561,18 @@ const MAX_CONVERSATION_KEYBOARD_MESSAGES = 200;
 /** How many operation lines one receipt keeps (the oldest dropped) */
 export const MAX_CONVERSATION_KEYBOARD_OPERATIONS = 5;
 
-export interface ConversationKeyboardInput {
+export type ConversationKeyboardInput = {
     chatId: number;
     rootId: number;
     messageId: number;
-    /** The message text the operation lines are appended to */
-    baseText: string;
     /** The inline keyboard the message was sent with, repeated on every edit */
     replyMarkup: InlineKeyboard;
     /** Epoch ms; defaults to Date.now() */
     now?: number;
-}
+} & (
+    | { /** The rendered message the operation lines are appended to */ baseMessage: RenderedMessage; baseText?: never }
+    | { /** Plain-text shorthand for callers/tests without entities */ baseText: string; baseMessage?: never }
+);
 
 /** Remember the newest /panel message of a conversation, replacing an older one */
 export const registerConversationKeyboardMessage = (input: ConversationKeyboardInput): void => {
@@ -588,7 +590,17 @@ export const registerConversationKeyboardMessage = (input: ConversationKeyboardI
         }
         if (oldestKey !== undefined) messages.delete(oldestKey);
     }
-    messages.set(key, { ...input, ops: [], updatedAt: input.now ?? Date.now() });
+    const baseMessage: RenderedMessage =
+        input.baseMessage ?? { text: input.baseText, entities: [] };
+    messages.set(key, {
+        chatId: input.chatId,
+        rootId: input.rootId,
+        messageId: input.messageId,
+        baseMessage,
+        replyMarkup: input.replyMarkup,
+        ops: [],
+        updatedAt: input.now ?? Date.now(),
+    });
 };
 
 /** The receipt message of one conversation, when one was registered */

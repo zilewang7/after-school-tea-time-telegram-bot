@@ -110,7 +110,8 @@ const lastEditText = (): string => {
     return typeof text === 'string' ? text : '';
 };
 
-const FOOTER = '\n\n只对本聊天生效。点击下方按钮选择模型或思考等级，也可用 /model +模型名 手动指定';
+const FOOTER =
+    '\n\n只对本聊天生效。点击下方按钮选择模型或思考等级，也可用 /model <模型名> 手动指定，或 /model default 恢复全局默认';
 
 /** The buttons the last in-place text edit showed (the change record's keyboard) */
 const lastEditedKeyboardRows = (): MenuButton[][] =>
@@ -196,6 +197,12 @@ const cases: { name: string; body: () => Promise<void> }[] = [
 
             const chatId = -7001;
             await sendText(chatId, MEMBER.id, '/model');
+            const overviewCall = telegram.callsOf('sendMessage').at(-1);
+            expect(overviewCall?.payload.parse_mode === undefined, '/model overview uses entities, not parse_mode');
+            expect(
+                sentText().includes('/model <模型名>') && sentText().includes('/model default'),
+                `/model overview footer documents both /model <模型名> and /model default (got ${json(sentText())})`
+            );
             await press(chatId, MEMBER.id, 'mdl:expand');
             const rows = lastKeyboardRows();
             const buttons = rows.flat();

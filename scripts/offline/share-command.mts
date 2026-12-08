@@ -278,9 +278,15 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const sender = takeUserId();
 
             await drive(bot, messageUpdate({ chatId, messageId: takeMessageId(), userId: sender, text: '/share' }));
+            const shareUsageCall = telegram.callsOf('sendMessage').at(-1);
             expect(
                 lastReplyText(telegram) === USAGE_TEXT,
                 `bare /share answers USAGE_TEXT (got ${JSON.stringify(lastReplyText(telegram))})`
+            );
+            expect(shareUsageCall?.payload.parse_mode === undefined, 'usage sends entities, not parse_mode');
+            expect(
+                Array.isArray(shareUsageCall?.payload.entities) && shareUsageCall.payload.entities.length > 0,
+                'usage carries telegram-md-entities formatting'
             );
             expect((await countShareRows(chatId)) === 0, 'no share row is created');
 
@@ -360,7 +366,21 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 })
             );
 
+            const shareCall = telegram.callsOf('sendMessage').at(-1);
             const text = lastReplyText(telegram);
+            expect(shareCall?.payload.parse_mode === undefined, 'share reply uses entities, not parse_mode');
+            expect(
+                Array.isArray(shareCall?.payload.entities) && shareCall.payload.entities.length > 0,
+                'share reply carries entity formatting'
+            );
+            const sharePreview = shareCall?.payload.link_preview_options;
+            expect(
+                typeof sharePreview === 'object' &&
+                    sharePreview !== null &&
+                    'is_disabled' in sharePreview &&
+                    sharePreview.is_disabled === false,
+                'share reply keeps link preview enabled for Telegram OG card'
+            );
             expect(text.includes('已分享会话'), `the reply says the conversation was shared (got ${JSON.stringify(text)})`);
             const token = expectShareUrl(text, 'conversation share');
             expect(telegram.callsOf('sendMessage').length === 1, 'the command answers exactly once');
@@ -656,6 +676,10 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             };
 
             expect(
+                PERSONAL_ACCOUNT_TEXT.includes('/share') && PERSONAL_ACCOUNT_TEXT.includes('/shareone'),
+                `PERSONAL_ACCOUNT_TEXT names both commands (got ${JSON.stringify(PERSONAL_ACCOUNT_TEXT)})`
+            );
+            expect(
                 (await sendAs({ sender: ANONYMOUS_ADMIN, userId: ANONYMOUS_ADMIN.id })) === PERSONAL_ACCOUNT_TEXT,
                 'an anonymous admin is asked to use a personal account'
             );
@@ -663,6 +687,22 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect(
                 (await sendAs({ sender: OTHER_BOT, userId: OTHER_BOT.id })) === PERSONAL_ACCOUNT_TEXT,
                 'another bot is asked to use a personal account'
+            );
+            telegram.reset();
+            await drive(
+                bot,
+                replyUpdate({
+                    chatId,
+                    messageId: takeMessageId(),
+                    userId: ANONYMOUS_ADMIN.id,
+                    text: '/shareone',
+                    replyToMessageId: fixture.continuationId,
+                    sender: ANONYMOUS_ADMIN,
+                })
+            );
+            expect(
+                lastReplyText(telegram) === PERSONAL_ACCOUNT_TEXT,
+                'anonymous admin on /shareone gets accurate personal-account notice'
             );
             expect((await sendAs({ dropSender: true, userId: 1 })) === USAGE_TEXT, 'a channel identity gets the usage text');
             expect((await countShareRows(chatId)) === 0, 'non-human senders create no link');

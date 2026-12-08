@@ -12,6 +12,7 @@
  * arriving in the same update is still downloading when the update lands.
  */
 import type { Api, Context } from 'grammy';
+import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
 import { formatErrorForUser } from '../../shared/errors.js';
 import { to } from '../../shared/result.js';
 import {
@@ -25,53 +26,82 @@ import {
     isH3EnhancerConfigured,
     H3PromptError,
 } from '../../services/h3-prompt-service.js';
+import {
+    sendBotNoticeVia,
+    sendMarkdownNoticeVia,
+    updateBotNoticeVia,
+} from '../../services/bot-notice-service.js';
+import { boldText, codeText, plainText } from '../../telegram/formatters/entity-text.js';
+import {
+    editMarkdownVia,
+    renderExpandableBlock,
+    renderTelegramMarkdown,
+    sendMarkdownVia,
+    type MarkdownContent,
+} from '../../telegram/markdown-message.js';
 import { collectReferenceImages } from './reference-images.js';
 import { parseVidCommand, type VidCommandSpec } from './vid-command-parser.js';
 import { buildVideoRequest, planVideoGeneration, type VideoPlan } from './vid-request-builder.js';
 import { runGeneration } from './generation-runner.js';
 import { rememberAction } from './generation-actions.js';
 import { buildRetryButton, buildRewriteButton } from './generation-buttons.js';
-import { sendBotNoticeVia, updateBotNoticeVia } from '../../services/bot-notice-service.js';
 
-/** Telegram caps a message at 4096; leave room for the header and the tags */
+/** Telegram caps a message at 4096; leave room for the header and entities */
 const MAX_STORYBOARD_DISPLAY = 3500;
 
-const HELP_HEADER = [
-    '🎬 生成视频用法',
+const HELP_SUMMARY_MARKDOWN = [
+    '🎬 **生成视频用法**',
+    '- `/vid <想法>` — Grok 扩写分镜后交由 H3 出片；`/vidunsafe` 出片不打遮罩',
+    '- 回复图片或写在图片说明里即可附带参考图（`ref2va` 最多 9 张，`fl2va` 两张锁首尾帧）',
+    '- 例：`/vid -d=8 -ar=9:16 雨夜的香港街头，红色电车驶过`',
+    '- 例：回复一张图 `/vid -mode=i2va 镜头缓缓推进，她转头看向窗外`',
+].join('\n');
+
+const HELP_FLAGS_MARKDOWN = [
+    '可选参数写在想法前、中、后都行（`-名=值`，等号两边不能有空格）：',
+    '- `-d=` / `-dur=` 秒数（1-15，默认 5）　`-ar=16:9`（1:4 到 4:1，支持小数如 `5:4`、`2.39:1`）',
+    '- `-size=608x352`（64-4096 且为 32 的倍数）　`-mp=` 像素量（0.1-4）',
+    '- `-steps=` 步数（Turbo 4-8，Base 1-100）　`-seed=` 种子　`-lora=` 强度（0-2）',
+    '- `-ref=match|max`（参考图处理，max 更慢但更像）　`-sampler=`（仅 Base）　`-lowvram=1`',
+    '- `-shots=` 分镜数（1-5）　`-raw=1` 我自己写好了 H3 提示词，跳过 Grok 扩写',
     '',
-    '`/vid 想法` — 说一句想要什么，Grok 会把它写成分镜再交给 H3 出片',
-    '回复一张图片再 `/vid 想法` — 那张图作为人物/画风参考',
-    '`/vidunsafe` 与 `/vid` 完全一样，只是出片不打遮罩',
-    '',
-    '可选参数写在想法前面或后面都行，但必须是 `-名字=值`，等号两边不能有空格：',
-    '`-d=` 秒数(1-15，默认 5)　`-ar=16:9`　`-size=608x352`(32 的倍数)　`-mp=` 像素量',
-    '`-steps=` 步数(Turbo 只能 4-8，Base 随意)　`-seed=` 种子　`-lora=` 强度　`-lowvram=1`',
-    '`-ref=match|max`(参考图处理，max 更慢但更像)　`-sampler=`(仅 Base)',
-    '`-shots=` 分镜数(1-5)　`-raw=1` 我自己写好了 H3 提示词，别改',
-    '',
-    '两个正交的开关：',
-    '`-w=` 采样方案 —— 不写用 Turbo(6 步，快)，`-w=base` 用 24 步质量模式',
-    '`-mode=` 参考方式 —— `ref2va` 图片只管人物/画风(默认)，`i2va` 图片锁成第一帧，',
-    '　　　　`fl2va` 两张图锁首尾帧，`t2va` 纯文本',
-    '',
-    '`-ar` 写的是 宽:高 —— 竖屏是 `9:16`，`21:9` 是比 16:9 更宽的横屏。',
-    '1:4 到 4:1 之间的任意比例都行，小数也行：`5:4`、`16:10`、`2.39:1`。',
-    '只有一张参考图又没写 `-ar` 时，画幅直接跟那张图走。',
-    '',
-    '例：`/vid -d=8 -ar=9:16 雨夜的香港街头，红色电车驶过`',
-    '例：回复一张图 `/vid -mode=i2va 镜头缓缓推进，她转头看向窗外`',
+    '**两个正交开关**',
+    '- `-w=` 采样方案：默认 Turbo（6 步，快），`-w=base` 用 24 步质量模式',
+    '- `-mode=` 参考方式：`ref2va` 人物/画风参考（默认，最多 9 张）、`i2va` 锁第一帧、`fl2va` 两张图锁首尾帧、`t2va` 纯文本',
+    '- `-ar` 写的是 宽:高（竖屏 `9:16`，超宽横屏 `21:9`）；仅 1 张参考图且未写 `-ar` / `-size` 时，画幅直接跟那张图走',
 ].join('\n');
 
 /** The help ends with what the server currently offers, not a hardcoded list */
-const buildHelpText = async (): Promise<string> => {
+const buildHelpMessage = async (): Promise<RenderedMessage> => {
     const workflows = await listWorkflows();
     const videoWorkflows = workflows.filter(
         (workflow) => mediaKindOfWorkflow(workflow.kind) === 'video'
     );
-    if (videoWorkflows.length === 0) return `${HELP_HEADER}\n\n（服务端当前没有出视频的工作流）`;
+    const workflowSection: RenderedMessage =
+        videoWorkflows.length === 0
+            ? plainText('（服务端当前没有出视频的工作流）')
+            : concatMessages(
+                  boldText('当前可用工作流'),
+                  '\n',
+                  ...videoWorkflows.flatMap((workflow, index) => [
+                      ...(index > 0 ? ['\n'] : []),
+                      plainText('• '),
+                      codeText(workflow.id),
+                      plainText(` — ${workflow.name}`),
+                  ])
+              );
 
-    const lines = videoWorkflows.map((workflow) => `· \`${workflow.id}\` — ${workflow.name}`);
-    return `${HELP_HEADER}\n\n当前可用工作流：\n${lines.join('\n')}`;
+    const detailsBody = concatMessages(
+        renderTelegramMarkdown(HELP_FLAGS_MARKDOWN),
+        '\n\n',
+        workflowSection
+    );
+
+    return concatMessages(
+        renderTelegramMarkdown(HELP_SUMMARY_MARKDOWN),
+        '\n\n',
+        renderExpandableBlock(detailsBody, '可选参数、模式与工作流')
+    );
 };
 
 interface RunTarget {
@@ -86,14 +116,23 @@ interface RunTarget {
 }
 
 /**
- * Send a recorded outcome: an error or failure the user will read as this
- * command's answer. It stays in the chat, so a later context must be able to
- * quote it and a reaction on it must resolve.
+ * Send a recorded plain-text outcome: an error or failure the user will read as
+ * this command's answer. It stays in the chat, so a later context must be able
+ * to quote it and a reaction on it must resolve.
  */
 const replyWithOutcome = async (target: RunTarget, text: string): Promise<void> => {
     await sendBotNoticeVia(target.api, target.chatId, target.userMessageId, text, {
         reply_parameters: { message_id: target.userMessageId },
-        parse_mode: 'Markdown',
+    });
+};
+
+/** Recorded entity-rendered outcome (e.g. bad flag + `/vid` inline-code hint) */
+const replyWithMarkdownOutcome = async (
+    target: RunTarget,
+    content: MarkdownContent
+): Promise<void> => {
+    await sendMarkdownNoticeVia(target.api, target.chatId, target.userMessageId, content, {
+        reply_parameters: { message_id: target.userMessageId },
     });
 };
 
@@ -102,11 +141,10 @@ const replyWithOutcome = async (target: RunTarget, text: string): Promise<void> 
  * not an outcome — deliberately not recorded (design §6.3/§6.4 spirit: only
  * text a user could take as the command's answer becomes context).
  */
-const replyWithHint = async (target: RunTarget, text: string): Promise<void> => {
+const replyWithHint = async (target: RunTarget, content: MarkdownContent): Promise<void> => {
     await to(
-        target.api.sendMessage(target.chatId, text, {
+        sendMarkdownVia(target.api, target.chatId, content, {
             reply_parameters: { message_id: target.userMessageId },
-            parse_mode: 'Markdown',
         })
     );
 };
@@ -115,20 +153,18 @@ const replyWithHint = async (target: RunTarget, text: string): Promise<void> => 
 export const checkVidCommand = (ctx: Context): boolean =>
     parseVidCommand(ctx.message?.text ?? ctx.message?.caption).type !== 'none';
 
-const escapeHtml = (text: string): string =>
-    text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
 /**
- * The storyboard, folded away. It is 400 words of English prose that most of
- * the group does not want to scroll past, but the person who asked for the
- * video does want to be able to read, correct and re-use with `-raw=1`.
+ * The storyboard, folded away via Telegram `expandable_blockquote` entities.
+ * It is 400 words of English prose that most of the group does not want to
+ * scroll past, but the person who asked for the video does want to be able to
+ * read, correct and re-use with `-raw=1`.
  */
-const storyboardMessage = (storyboard: string): string => {
+const storyboardMessage = (storyboard: string): RenderedMessage => {
     const shown =
         storyboard.length > MAX_STORYBOARD_DISPLAY
             ? `${storyboard.slice(0, MAX_STORYBOARD_DISPLAY)}…`
             : storyboard;
-    return `🎬 分镜<blockquote expandable>${escapeHtml(shown)}</blockquote>`;
+    return concatMessages(boldText('🎬 分镜'), '\n', renderExpandableBlock(plainText(shown)));
 };
 
 interface Storyboard {
@@ -198,21 +234,19 @@ const writeStoryboard = async (
         return { prompt: spec.brief, degradedReason: reason };
     }
 
-    // The HTML storyboard is deliberately NOT recorded: it is mid-flow rich
-    // content, and storing its markup would put HTML source into later contexts
-    const text = storyboardMessage(storyboard);
+    // The storyboard is deliberately NOT recorded: it is mid-flow content, not
+    // an outcome the user replies to as the command's answer
+    const message = storyboardMessage(storyboard);
     if (noticeId === undefined) {
         await to(
-            target.api.sendMessage(target.chatId, text, {
+            sendMarkdownVia(target.api, target.chatId, message, {
                 reply_parameters: { message_id: target.userMessageId },
-                parse_mode: 'HTML',
                 reply_markup: rewriteMarkup,
             })
         );
     } else {
         await to(
-            target.api.editMessageText(target.chatId, noticeId, text, {
-                parse_mode: 'HTML',
+            editMarkdownVia(target.api, target.chatId, noticeId, message, {
                 reply_markup: rewriteMarkup,
             })
         );
@@ -236,13 +270,20 @@ const startRun = async (target: RunTarget, spec: VidCommandSpec): Promise<void> 
     const { plan } = planned;
 
     if (spec.negativeIgnored) {
-        await replyWithHint(target, 'H3 不吃负面提示词，`-:` 后面的内容已经忽略');
+        await replyWithHint(
+            target,
+            concatMessages(plainText('H3 不吃负面提示词，'), codeText('-:'), plainText(' 后面的内容已经忽略'))
+        );
     }
     if (plan.extraReferenceImages > 0) {
         const total = plan.extraReferenceImages + plan.referenceImages.length;
         await replyWithHint(
             target,
-            `这条消息里有 ${total} 张图，\`${plan.workflow.id}\` 只吃前 ${plan.referenceImages.length} 张`
+            concatMessages(
+                plainText(`这条消息里有 ${total} 张图，`),
+                codeText(plan.workflow.id),
+                plainText(` 只吃前 ${plan.referenceImages.length} 张`)
+            )
         );
     }
 
@@ -253,7 +294,14 @@ const startRun = async (target: RunTarget, spec: VidCommandSpec): Promise<void> 
     let storyboard: Storyboard = { prompt: spec.brief };
     if (!spec.raw) {
         if (!isH3EnhancerConfigured()) {
-            await replyWithHint(target, '没有配置 Grok，直接用你的原话生成（想自己写分镜可以加 `-raw=1`）');
+            await replyWithHint(
+                target,
+                concatMessages(
+                    plainText('没有配置 Grok，直接用你的原话生成（想自己写分镜可以加 '),
+                    codeText('-raw=1'),
+                    plainText('）')
+                )
+            );
         } else {
             // Check the box is up BEFORE spending a minute on a storyboard for
             // a video that cannot be made
@@ -327,13 +375,16 @@ export const handleVidCommand = async (ctx: Context): Promise<void> => {
 
     // One wrong parameter used to bury the answer under the whole help text
     if (parsed.type === 'invalid') {
-        await replyWithOutcome(target, `${parsed.reason}\n\n完整用法：单独发一条 \`/vid\``);
+        await replyWithMarkdownOutcome(
+            target,
+            concatMessages(plainText(parsed.reason), '\n\n完整用法：单独发一条 ', codeText('/vid'))
+        );
         return;
     }
 
     if (!parsed.spec.brief) {
         // The usage help answers "how do I use this", not what became of a run
-        await replyWithHint(target, await buildHelpText());
+        await replyWithHint(target, await buildHelpMessage());
         return;
     }
 

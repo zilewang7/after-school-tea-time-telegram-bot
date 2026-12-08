@@ -65,7 +65,7 @@ const parseFlag = (key: string, raw: string): FlagResult =>
         .with('size', () => {
             const entries = asSize(raw);
             return entries === null
-                ? badFlag(key, raw, '要写成 `-size=1024x1024`，长宽都在 64-4096 之间')
+                ? badFlag(key, raw, '要写成 -size=1024x1024，长宽都在 64-4096 之间')
                 : { ok: true as const, entries };
         })
         .with('ar', () =>
@@ -79,7 +79,7 @@ const parseFlag = (key: string, raw: string): FlagResult =>
         .otherwise(() => ({
             ok: false as const,
             unknownKey: true as const,
-            reason: `不认识的参数 \`-${key}=\``,
+            reason: `不认识的参数 -${key}=`,
         }));
 
 /**

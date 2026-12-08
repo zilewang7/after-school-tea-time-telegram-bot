@@ -1,15 +1,9 @@
 import type { Bot } from "grammy";
+import { concatMessages, type RenderedMessage } from "telegram-md-entities";
 import { getRepliesHistory } from "../../reply/index.js";
 import { messageSummaryTextOf } from "../../shared/message-kind-category.js";
-
-/**
- * Text that goes inside a MarkdownV2 code span: a backtick would end the span
- * early and a backslash escapes the next character, so both are replaced. The
- * bot's own notices quote command syntax (`/chat`, `/model`), which made this
- * path break as soon as a notice joined the tree.
- */
-const codeSpanSafe = (text: string): string =>
-    text.replace(/[`\\]/g, (char) => (char === "`" ? "'" : "/"));
+import { boldText, codeText, linkText, plainText } from "../../telegram/formatters/entity-text.js";
+import { renderExpandableBlock, replyMarkdown } from "../../telegram/markdown-message.js";
 
 export const registerContextCommand = (bot: Bot) => {
     bot.command("context", async (ctx) => {
@@ -19,7 +13,7 @@ export const registerContextCommand = (bot: Bot) => {
             }
 
             if (!ctx.message.reply_to_message) {
-                ctx.reply("请回复要查看的消息");
+                await ctx.reply("请回复要查看的消息");
                 return;
             }
 
@@ -29,18 +23,19 @@ export const registerContextCommand = (bot: Bot) => {
                 { excludeSelf: false }
             );
 
-            if (originalMessages[0]) {
+            const firstMsg = originalMessages[0];
+            if (firstMsg) {
                 const isSupergroup = ctx.chat.type === "supergroup";
-                const firstMsg = originalMessages[0];
+                const headerParts: Array<RenderedMessage | string> = [boldText("当前会话上下文：")];
+                if (isSupergroup) {
+                    const firstChatPart = String(firstMsg.chatId).slice(4);
+                    headerParts.push(
+                        plainText(" "),
+                        linkText("初始消息", `https://t.me/c/${firstChatPart}/${firstMsg.messageId}`)
+                    );
+                }
 
-                let replyText =
-                    "*当前会话上下文:*" +
-                    (isSupergroup
-                        ? ` [初始消息](https://t.me/c/${String(firstMsg.chatId).slice(4)}/${firstMsg.messageId
-                        })`
-                        : "") +
-                    "\n\n**";
-
+                const bodyParts: Array<RenderedMessage | string> = [];
                 originalMessages.forEach((msg, index) => {
                     // A /chat summon, a media-only message and a non-text
                     // Telegram type carry no words of their own; show what they
@@ -56,33 +51,33 @@ export const registerContextCommand = (bot: Bot) => {
                         shortMsg = Array.from(shortMsg).slice(0, 10).join("") + "...";
                     }
 
-                    const chatId = isSupergroup
-                        ? String(msg.chatId).slice(4)
-                        : msg.chatId;
-
-                    replyText +=
-                        ">" +
-                        `\\>\`${codeSpanSafe(msg.userName)}:${codeSpanSafe(shortMsg)}\`` +
-                        (isSupergroup
-                            ? `[前往](https://t.me/c/${chatId}/${msg.messageId})`
-                            : "");
-
-                    if (index < originalMessages.length - 1) {
-                        replyText += "\n";
+                    if (index > 0) {
+                        bodyParts.push(plainText("\n"));
+                    }
+                    // Entity-built code spans keep backticks and backslashes verbatim
+                    bodyParts.push(codeText(`${msg.userName}:${shortMsg}`));
+                    if (isSupergroup) {
+                        const chatId = String(msg.chatId).slice(4);
+                        bodyParts.push(
+                            plainText(" "),
+                            linkText("前往", `https://t.me/c/${chatId}/${msg.messageId}`)
+                        );
                     }
                 });
 
-                replyText += "||";
+                const replyMessage = concatMessages(
+                    ...headerParts,
+                    plainText("\n\n"),
+                    renderExpandableBlock(concatMessages(...bodyParts))
+                );
 
-                await ctx.reply(replyText, {
-                    parse_mode: "MarkdownV2",
-                });
+                await replyMarkdown(ctx, replyMessage);
             } else {
-                ctx.reply("没有找到上下文");
+                await ctx.reply("没有找到上下文");
             }
         } catch (error) {
             console.error(error);
-            ctx.reply("获取上下文失败，请稍后重试");
+            await ctx.reply("获取上下文失败，请稍后重试");
         }
     });
 };

@@ -124,8 +124,8 @@ if (!isTestInstance()) {
     bot.api.setMyShortDescription("为群组内聊天优化的大语言模型聊天机器人\nhttps://github.com/zilewang7/after-school-tea-time-telegram-bot", {
         language_code: "zh"
     });
-    bot.api.setMyDescription("Directly send a message to start a context conversation, reply to the bot's message to continue in the current context conversation");
-    bot.api.setMyDescription("直接发送消息以开启一个上下文会话，回复机器人的消息以继续在当前上下文会话, /help 以查看更多帮助", {
+    bot.api.setMyDescription("Send a message in private chat, or @mention / reply to me in a group to chat with reply-tree context. Send /help for more.");
+    bot.api.setMyDescription("私聊直接发消息、群内 @我 或回复我的消息即可按回复链上下文对话，发送 /help 查看详细说明。", {
         language_code: "zh"
     });
 }

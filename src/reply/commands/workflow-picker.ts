@@ -16,9 +16,9 @@ export type WorkflowMatch =
     | { ok: true; workflow: ComfyWorkflow }
     | { ok: false; reason: string };
 
-/** `` `a`、`b`、`c` `` — for "now on offer:" lines */
+/** `a、b、c` — for "now on offer:" lines */
 export const describeWorkflows = (workflows: ComfyWorkflow[]): string =>
-    workflows.map((workflow) => `\`${workflow.id}\``).join('、');
+    workflows.map((workflow) => workflow.id).join('、');
 
 /**
  * Exact id wins, then a unique prefix — `-w=flux2` should not need the whole
@@ -39,7 +39,7 @@ export const matchWorkflowByQuery = (
     if (prefixed.length > 1) {
         return {
             ok: false,
-            reason: `\`-w=${query}\` 能对上好几个工作流：${describeWorkflows(prefixed)}`,
+            reason: `-w=${query} 能对上好几个工作流：${describeWorkflows(prefixed)}`,
         };
     }
 
@@ -50,21 +50,21 @@ export const matchWorkflowByQuery = (
     if (contained.length > 1) {
         return {
             ok: false,
-            reason: `\`-w=${query}\` 能对上好几个工作流：${describeWorkflows(contained)}`,
+            reason: `-w=${query} 能对上好几个工作流：${describeWorkflows(contained)}`,
         };
     }
 
     return {
         ok: false,
-        reason: `没有叫 \`${query}\` 的工作流。现在有：${describeWorkflows(workflows)}`,
+        reason: `没有叫 ${query} 的工作流。现在有：${describeWorkflows(workflows)}`,
     };
 };
 
 /** "that one belongs to the other command" — worth saying instead of "not found" */
 const wrongKindReason = (workflow: ComfyWorkflow, wanted: GenerationMediaKind): string =>
     match(wanted)
-        .with('video', () => `\`${workflow.id}\` 是出图的工作流，出图请用 /pic`)
-        .with('image', () => `\`${workflow.id}\` 是出视频的工作流，出视频请用 /vid`)
+        .with('video', () => `${workflow.id} 是出图的工作流，出图请用 /pic`)
+        .with('image', () => `${workflow.id} 是出视频的工作流，出视频请用 /vid`)
         .exhaustive();
 
 /**

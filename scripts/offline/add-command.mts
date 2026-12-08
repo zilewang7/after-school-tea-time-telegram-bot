@@ -592,8 +592,21 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             );
             const helpCall = telegram.callsOf('sendMessage')[0];
             const helpText = String(helpCall?.payload.text ?? '');
+            const helpEntities = Array.isArray(helpCall?.payload.entities)
+                ? helpCall.payload.entities
+                : [];
             expect(
-                helpText.includes('/add') && helpText.includes('不会开启新的 AI 回复'),
+                helpCall?.payload.parse_mode === undefined &&
+                    helpEntities.some(
+                        (entity) =>
+                            typeof entity === 'object' &&
+                            entity !== null &&
+                            Reflect.get(entity, 'type') === 'expandable_blockquote'
+                    ),
+                'bare /add help uses entities with expandable_blockquote and no legacy parse_mode'
+            );
+            expect(
+                helpText.includes('/add') && helpText.includes('不会触发新回复'),
                 `bare /add sends /add help copy (got ${helpText.slice(0, 80)})`
             );
             expect(

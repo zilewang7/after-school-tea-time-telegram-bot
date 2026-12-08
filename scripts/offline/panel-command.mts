@@ -53,15 +53,15 @@ const CONVERSATION_PANEL_TEXT = '这条会话的控制面板：';
 
 /**
  * The second line the command appends: the browser entry of the panel (the
- * /web login) as a labelled link, never a raw URL. It targets the same place
- * the Mini App button opens.
+ * /web login) as a labelled text_link entity, never a raw URL. It targets the
+ * same place the Mini App button opens.
  */
-const browserJumpLine = (url: string): string => `网页版：<a href="${url}">在浏览器打开</a>`;
-const textWithBrowserJump = (headline: string, url: string): string => `${headline}\n${browserJumpLine(url)}`;
-const chatPanelText = (chatId: number): string => textWithBrowserJump(CHAT_PANEL_TEXT, `${WEBAPP_URL}/c/${chatId}`);
-const conversationPanelText = (chatId: number, rootId: number): string =>
-    textWithBrowserJump(CONVERSATION_PANEL_TEXT, `${WEBAPP_URL}/c/${chatId}/conv/${rootId}`);
-const privatePanelText = (): string => textWithBrowserJump(PRIVATE_PANEL_TEXT, WEBAPP_URL);
+const BROWSER_JUMP_LINE = '网页版：在浏览器打开';
+const textWithBrowserJump = (headline: string): string => `${headline}\n${BROWSER_JUMP_LINE}`;
+const chatPanelText = (_chatId: number): string => textWithBrowserJump(CHAT_PANEL_TEXT);
+const conversationPanelText = (_chatId: number, _rootId: number): string =>
+    textWithBrowserJump(CONVERSATION_PANEL_TEXT);
+const privatePanelText = (): string => textWithBrowserJump(PRIVATE_PANEL_TEXT);
 const OPEN_PANEL_LABEL = '打开面板';
 const OPEN_CONVERSATION_LABEL = '打开这条会话';
 const DISABLED_TEXT = '面板未启用';
@@ -297,6 +297,25 @@ const expectWebAppButton = (telegram: FakeTelegram, input: { label: string; url:
     expect(buttons[0]?.url === null, 'a web_app button, not a URL button');
 };
 
+const expectBrowserLinkEntity = (telegram: FakeTelegram, expectedUrl: string): void => {
+    const payload = lastSentPayload(telegram);
+    expect(
+        payload.parse_mode === undefined,
+        `browser link uses entities, never legacy parse_mode (got ${JSON.stringify(payload.parse_mode)})`
+    );
+    const text = typeof payload.text === 'string' ? payload.text : '';
+    const entities = Array.isArray(payload.entities) ? payload.entities : [];
+    const matched = entities.some(
+        (entity) =>
+            typeof entity === 'object' &&
+            entity !== null &&
+            Reflect.get(entity, 'type') === 'text_link' &&
+            Reflect.get(entity, 'url') === expectedUrl &&
+            text.slice(Number(Reflect.get(entity, 'offset')), Number(Reflect.get(entity, 'offset')) + Number(Reflect.get(entity, 'length'))) === '在浏览器打开'
+    );
+    expect(matched, `entities contain text_link for ${expectedUrl} (got ${JSON.stringify(entities)})`);
+};
+
 const cases: { name: string; body: () => Promise<void> }[] = [
     {
         name: 'a bare /panel in a group keeps the chat-level Direct Link (regression)',
@@ -315,10 +334,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 `the chat-level text and its browser link (got ${JSON.stringify(lastReplyText(telegram))})`
             );
             expectUrlButton(telegram, { label: OPEN_PANEL_LABEL, url: directLink(`c${chatId}`) });
-            expect(
-                lastSentPayload(telegram).parse_mode === 'HTML',
-                `the browser link is sent as HTML (got ${JSON.stringify(lastSentPayload(telegram).parse_mode)})`
-            );
+            expectBrowserLinkEntity(telegram, `${WEBAPP_URL}/c/${chatId}`);
             expect((await findChat(chatId)) !== null, 'the chat is still registered in the panel');
         },
     },
@@ -344,6 +360,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 lastReplyText(telegram) === conversationPanelText(chatId, fixture.rootId),
                 `the conversation text and its browser link (got ${JSON.stringify(lastReplyText(telegram))})`
             );
+            expectBrowserLinkEntity(telegram, `${WEBAPP_URL}/c/${chatId}/conv/${fixture.rootId}`);
             expectUrlButton(telegram, {
                 label: OPEN_CONVERSATION_LABEL,
                 url: directLink(`c${chatId}_${fixture.rootId}`),
@@ -571,6 +588,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 lastReplyText(telegram) === privatePanelText(),
                 `the private-chat text and its browser link (got ${JSON.stringify(lastReplyText(telegram))})`
             );
+            expectBrowserLinkEntity(telegram, WEBAPP_URL);
             expectWebAppButton(telegram, { label: OPEN_PANEL_LABEL, url: WEBAPP_URL });
             expect((await findChat(userId)) !== null, 'the private chat is registered in the panel');
         },

@@ -250,7 +250,11 @@ const describeStatus = (status: number, detail: string): string =>
         .with(404, () => '任务已经不在服务端了（可能重启过），请重新发一次命令')
         .with(413, () => '参考图太大了，换一张小一点的')
         .with(422, () => `模型拒绝了这组参数：${detail}`)
-        .with(500, 502, () => `生成失败（多半是显存不够）：${detail}\n可以试试 -n=1 或更小的 -size=`)
+        .with(
+            500,
+            502,
+            () => `生成失败（多半是显存不够）：${detail}\n可以试试减少数量（-n=1）、开启低显存（-lowvram=1）或更小的 -size=`
+        )
         .with(503, () => '生成服务未启动')
         .with(504, () => '生成超时')
         .otherwise(() => `生成服务返回了 HTTP ${status}：${detail}`);

@@ -86,10 +86,31 @@ const readLastMenu = (telegram: FakeTelegram): MenuEntry[] => {
     return raw.filter(isMenuEntry);
 };
 
+const lastSentCall = (telegram: FakeTelegram) => telegram.callsOf('sendMessage').at(-1);
+
 const lastSentText = (telegram: FakeTelegram): string => {
-    const calls = telegram.callsOf('sendMessage');
-    const text = calls[calls.length - 1]?.payload.text;
+    const text = lastSentCall(telegram)?.payload.text;
     return typeof text === 'string' ? text : '';
+};
+
+interface EntityLike {
+    type: string;
+    offset: number;
+    length: number;
+    url?: string;
+}
+
+const isEntityLike = (value: unknown): value is EntityLike => {
+    if (typeof value !== 'object' || value === null) return false;
+    const type = Reflect.get(value, 'type');
+    const offset = Reflect.get(value, 'offset');
+    const length = Reflect.get(value, 'length');
+    return typeof type === 'string' && typeof offset === 'number' && typeof length === 'number';
+};
+
+const lastSentEntities = (telegram: FakeTelegram): EntityLike[] => {
+    const raw = lastSentCall(telegram)?.payload.entities;
+    return Array.isArray(raw) ? raw.filter(isEntityLike) : [];
 };
 
 const sendCommand = async (
@@ -225,13 +246,26 @@ results.push(
 
         await withEnv({ BOT_USER_NAME: 'AfterSchoolTeatimeBot' }, async () => {
             await sendCommand(bot, '/start');
+            const call = lastSentCall(telegram);
             const text = lastSentText(telegram);
+            const entities = lastSentEntities(telegram);
+            expect(call?.payload.parse_mode === undefined, '/start uses entities, not legacy parse_mode');
+            expect(entities.some((entity) => entity.type === 'bold'), '/start formats headers as bold entities');
             expect(text !== 'Welcome', 'no longer sends bare Welcome');
             expect(text.includes('@AfterSchoolTeatimeBot'), 'includes configured bot mention');
             expect(text.includes('群聊') && text.includes('私聊'), 'explains group and private chat triggers');
-            for (const cmd of ['/pic', '/vid', '/model', '/chat', '/add', '/panel', '/help']) {
+            for (const cmd of ['/pic', '/vid', '/model', '/chat', '/add', '/panel', '/tasks', '/help']) {
                 expect(text.includes(cmd), `/start mentions ${cmd}`);
             }
+        });
+
+        await withEnv({ BOT_USER_NAME: 'k_on_test_bot' }, async () => {
+            telegram.reset();
+            await sendCommand(bot, '/start');
+            const text = lastSentText(telegram);
+            const entities = lastSentEntities(telegram);
+            expect(text.includes('@k_on_test_bot'), 'bot username with underscores stays verbatim');
+            expect(!entities.some((entity) => entity.type === 'italic'), 'underscores in bot username never become italic');
         });
 
         await withEnv({ BOT_USER_NAME: undefined }, async () => {
@@ -264,11 +298,19 @@ results.push(
             },
             async () => {
                 await sendCommand(bot, '/help');
+                const call = lastSentCall(telegram);
                 const text = lastSentText(telegram);
+                const entities = lastSentEntities(telegram);
+                expect(call?.payload.parse_mode === undefined, '/help uses entities, not legacy parse_mode');
+                expect(
+                    entities.some((entity) => entity.type === 'expandable_blockquote'),
+                    '/help folds context details into an expandable_blockquote'
+                );
+                expect(entities.some((entity) => entity.type === 'bold'), '/help uses bold entities for section headings');
                 expect(text.includes('@AfterSchoolTeatimeBot'), '/help includes configured bot mention');
                 expect(text.includes('回复树') && text.includes('上下文'), '/help preserves reply-tree context guidance');
                 expect(text.includes('可视化会话树'), '/help points to /panel visual conversation tree');
-                for (const cmd of ['/chat', '/add', '/model', '/pic', '/vid', '/panel', '/web']) {
+                for (const cmd of ['/chat', '/add', '/model', '/pic', '/vid', '/panel', '/web', '/tasks']) {
                     expect(text.includes(cmd), `/help includes ${cmd}`);
                 }
                 expect(!text.includes('/context'), '/help no longer recommends /context');
@@ -288,6 +330,7 @@ results.push(
                 await sendCommand(bot, '/help');
                 const text = lastSentText(telegram);
                 expect(text.includes('/share') && text.includes('/shareone'), '/help includes /share and /shareone when enabled');
+                expect(text.includes('/chat、/add'), '/help /share entry mentions both /chat and /add');
                 expect(!text.includes('/context'), '/help still omits /context when share is enabled');
             }
         );
@@ -356,7 +399,7 @@ const contextReplyUpdate = (input: {
 });
 
 results.push(
-    await runCase('/context renders supergroup links, escapes codeSpanSafe chars, truncates >12 chars and handles errors', async () => {
+    await runCase('/context renders entities with expandable_blockquote, preserves backticks/backslashes verbatim, truncates >12 chars and handles errors', async () => {
         const supergroupChatId = -1001234567890;
         const linkChatPart = String(supergroupChatId).slice(4);
         const rootMsgId = takeMessageId();
@@ -384,7 +427,7 @@ results.push(
         const { bot, telegram } = createFakeBot();
         registerContextCommand(bot);
 
-        // 1) Supergroup links + codeSpanSafe escaping + >12 char truncation (safe across surrogate pairs)
+        // 1) Supergroup links + verbatim backticks/backslashes + >12 char truncation (safe across surrogate pairs)
         await bot.handleUpdate(
             contextReplyUpdate({
                 chatId: supergroupChatId,
@@ -392,27 +435,38 @@ results.push(
                 replyToMessageId: childMsgId,
             })
         );
-        const sentCall = telegram.callsOf('sendMessage').at(-1);
+        const sentCall = lastSentCall(telegram);
         const text = lastSentText(telegram);
-        expect(sentCall?.payload.parse_mode === 'MarkdownV2', '/context sends MarkdownV2');
+        const entities = lastSentEntities(telegram);
+        expect(sentCall?.payload.parse_mode === undefined, '/context sends entities without legacy MarkdownV2');
+        expect(entities.some((entity) => entity.type === 'bold'), '/context header is bold');
+        expect(entities.some((entity) => entity.type === 'expandable_blockquote'), '/context body uses expandable_blockquote');
+        const linkUrls = entities
+            .filter((entity) => entity.type === 'text_link' && typeof entity.url === 'string')
+            .map((entity) => ({
+                label: text.slice(entity.offset, entity.offset + entity.length),
+                url: entity.url,
+            }));
         expect(
-            text.includes(`[初始消息](https://t.me/c/${linkChatPart}/${rootMsgId})`),
-            `supergroup header links to first message (got ${JSON.stringify(text)})`
+            linkUrls.some((item) => item.label === '初始消息' && item.url === `https://t.me/c/${linkChatPart}/${rootMsgId}`),
+            `supergroup header links to first message (got ${JSON.stringify(linkUrls)})`
         );
         expect(
-            text.includes(`[前往](https://t.me/c/${linkChatPart}/${rootMsgId})`) &&
-                text.includes(`[前往](https://t.me/c/${linkChatPart}/${childMsgId})`),
-            'each line in supergroup carries a 前往 link'
+            linkUrls.some((item) => item.label === '前往' && item.url === `https://t.me/c/${linkChatPart}/${rootMsgId}`) &&
+                linkUrls.some((item) => item.label === '前往' && item.url === `https://t.me/c/${linkChatPart}/${childMsgId}`),
+            `each line in supergroup carries a 前往 link (got ${JSON.stringify(linkUrls)})`
+        );
+        const codeSpans = entities
+            .filter((entity) => entity.type === 'code')
+            .map((entity) => text.slice(entity.offset, entity.offset + entity.length));
+        expect(
+            codeSpans.includes('Al`ice\\1:use `/chat...'),
+            `entity code spans keep backticks and backslashes verbatim and truncate >12 chars (got ${JSON.stringify(codeSpans)})`
         );
         expect(
-            text.includes("`Al'ice/1:use '/chat...`"),
-            `codeSpanSafe escapes backticks and backslashes and truncates >12 chars (got ${JSON.stringify(text)})`
+            codeSpans.includes('Bob:😀😁😂😃😄😅😆😉😊😋...'),
+            `>12 char truncation slices by Unicode code points without splitting emojis (got ${JSON.stringify(codeSpans)})`
         );
-        expect(
-            text.includes('`Bob:😀😁😂😃😄😅😆😉😊😋...`'),
-            `>12 char truncation slices by Unicode code points without splitting emojis (got ${JSON.stringify(text)})`
-        );
-        expect(text.endsWith('||'), 'expandable quote closes with ||');
 
         // 2) Private chat omits https://t.me/c/... links
         const privateChatId = 71_999;
@@ -434,8 +488,12 @@ results.push(
             })
         );
         const privText = lastSentText(telegram);
-        expect(!privText.includes('https://t.me/c/'), 'private chat omits supergroup message links');
-        expect(privText.includes("`Priv:a/b 'c'`"), `short message kept verbatim with escaping (got ${JSON.stringify(privText)})`);
+        const privEntities = lastSentEntities(telegram);
+        expect(!privEntities.some((entity) => entity.type === 'text_link'), 'private chat omits supergroup message links');
+        expect(
+            privText.includes('Priv:a\\b `c`'),
+            `short message kept verbatim without mangling (got ${JSON.stringify(privText)})`
+        );
 
         // 3) Missing context message -> 没有找到上下文
         telegram.reset();
@@ -451,13 +509,13 @@ results.push(
             `unknown reply target says 没有找到上下文 (got ${JSON.stringify(lastSentText(telegram))})`
         );
 
-        // 4) Error fallback when reply throws -> 获取上下文失败，请稍后重试
-        let refusedMarkdownV2 = false;
+        // 4) Error fallback when reply throws persistently -> 获取上下文失败，请稍后重试
+        let refusedCalls = 0;
         const failing = createFakeBot({
             refuse: (call) => {
-                if (call.method === 'sendMessage' && call.payload.parse_mode === 'MarkdownV2' && !refusedMarkdownV2) {
-                    refusedMarkdownV2 = true;
-                    return { error_code: 400, description: 'Bad Request: can not parse entities' };
+                if (call.method === 'sendMessage' && refusedCalls < 1) {
+                    refusedCalls += 1;
+                    return { error_code: 500, description: 'Internal Server Error' };
                 }
                 return null;
             },

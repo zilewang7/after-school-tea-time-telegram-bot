@@ -4,12 +4,15 @@
  *
  * Run: npx tsx scripts/offline/jailbreak-session.mts
  */
-import { expect, reportResults, runCase, setupOfflineDb, type CaseResult } from './harness.mts';
+import { expect, reportResults, runCase, setupOfflineDb, takeMessageId, type CaseResult } from './harness.mts';
+import { contextOf, createFakeTelegram, messageUpdate, quietly } from './fake-telegram.mts';
 
 process.env.OWNER_USER_ID = '4242';
+process.env.TZ = 'Asia/Shanghai';
 
 await setupOfflineDb();
 const { parseJbCommand, isJbCommandText } = await import('../../src/reply/commands/jb-command.js');
+const { handleJbCommand } = await import('../../src/reply/chat-handler.js');
 const {
     JAILBREAK_SESSION_TTL_MS,
     clearJailbreakSession,
@@ -156,6 +159,77 @@ results.push(
         const original = full?.expiresAt.getTime() ?? 0;
         const again = await readJailbreakSession(CHAT, 601);
         expect(again?.expiresAt.getTime() === original, 'a fresh window is not rewritten');
+    })
+);
+
+results.push(
+    await runCase('/jb help, off, and list render accurately via entities and configured timezone', async () => {
+        const uiChat = -1002000000099;
+        const telegram = createFakeTelegram();
+
+        // /jb help uses entities without legacy parse_mode
+        const helpId = takeMessageId();
+        await quietly(() =>
+            handleJbCommand(
+                contextOf(messageUpdate({ chatId: uiChat, messageId: helpId, userId: 4242, text: '/jb' }), telegram),
+                { kind: 'help' }
+            )
+        );
+        const helpCall = telegram.callsOf('sendMessage').at(-1);
+        expect(helpCall?.payload.parse_mode === undefined, '/jb help sends without parse_mode');
+        expect(
+            Array.isArray(helpCall?.payload.entities) && helpCall.payload.entities.length > 0,
+            '/jb help carries Telegram entities'
+        );
+        expect(
+            typeof helpCall?.payload.text === 'string' && helpCall.payload.text.includes('破甲会话用法'),
+            '/jb help shows usage title'
+        );
+
+        // /jb off when no active session uses accurate tree wording
+        const offId = takeMessageId();
+        await quietly(() =>
+            handleJbCommand(
+                contextOf(messageUpdate({ chatId: uiChat, messageId: offId, userId: 4242, text: '/jb off' }), telegram),
+                { kind: 'off' }
+            )
+        );
+        const offCall = telegram.callsOf('sendMessage').at(-1);
+        expect(
+            offCall?.payload.text === '当前会话树没有生效中的破甲策略。',
+            `/jb off uses accurate tree wording (got ${String(offCall?.payload.text)})`
+        );
+
+        // /jb list renders with entities and configured time zone
+        const rootId = takeMessageId();
+        await seedRoot(uiChat, rootId);
+        const session = await registerJailbreakSession({
+            chatId: uiChat,
+            rootMessageId: rootId,
+            profileId: 12,
+            model: 'gemini-4-argon',
+            createdBy: 4242,
+        });
+        const expectedTime = new Date(session.expiresAt).toLocaleString('zh-CN', {
+            hour12: false,
+            timeZone: 'Asia/Shanghai',
+        });
+        const listId = takeMessageId();
+        await quietly(() =>
+            handleJbCommand(
+                contextOf(messageUpdate({ chatId: uiChat, messageId: listId, userId: 4242, text: '/jb list' }), telegram),
+                { kind: 'list' }
+            )
+        );
+        const listCall = telegram.callsOf('sendMessage').at(-1);
+        expect(listCall?.payload.parse_mode === undefined, '/jb list sends without parse_mode');
+        const listText = typeof listCall?.payload.text === 'string' ? listCall.payload.text : '';
+        expect(
+            listText.includes(`#${rootId}`) &&
+                listText.includes('gemini-4-argon') &&
+                listText.includes(expectedTime),
+            `/jb list formats session with configured timezone (got ${listText})`
+        );
     })
 );
 

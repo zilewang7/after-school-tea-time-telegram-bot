@@ -7,29 +7,38 @@
  * replay it into the model.
  */
 import type { Bot } from 'grammy';
+import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
 import { webLoginBotChatLink, webLoginEnabled, webLoginMiniAppLink, webLoginPublicUrl } from '../../config/web-login.js';
 import { isPanelRunning } from '../../panel/panel-state.js';
 import { getWebAuthRuntime } from '../../panel/auth/web-auth-runtime.js';
 import { formatWebLoginCode } from '../../panel/auth/web-login-code.js';
+import { boldText, codeText, plainText } from '../../telegram/formatters/entity-text.js';
+import { disabledLinkPreview } from '../../telegram/link-preview.js';
+import { replyMarkdown } from '../../telegram/markdown-message.js';
 
 const CODE_TTL_MINUTES = 5;
 
-const loginText = (code: string): string => {
+const loginMessage = (code: string): RenderedMessage => {
     const publicUrl = webLoginPublicUrl();
     const miniAppUrl = webLoginMiniAppLink();
-    return [
-        `网页版身份码：\`${formatWebLoginCode(code)}\`（${CODE_TTL_MINUTES} 分钟内有效，一次性）`,
-        '',
-        `浏览器打开 ${publicUrl === '' ? '控制面板' : publicUrl} 输入它即可登录。`,
-        ...(miniAppUrl === null ? [] : ['', `也可以直接在 Telegram 里打开面板：${miniAppUrl}`]),
-    ].join('\n');
+    const parts: Array<RenderedMessage | string> = [
+        boldText('网页版登录码：'),
+        codeText(formatWebLoginCode(code)),
+        plainText(`（${CODE_TTL_MINUTES} 分钟内有效，一次性）\n\n浏览器打开 `),
+        plainText(publicUrl === '' ? '控制面板' : publicUrl),
+        plainText(' 输入它即可登录。'),
+    ];
+    if (miniAppUrl !== null) {
+        parts.push(plainText(`\n\n也可以直接在 Telegram 里打开面板：${miniAppUrl}`));
+    }
+    return concatMessages(...parts);
 };
 
 const groupText = (): string => {
     const botChatLink = webLoginBotChatLink();
     return botChatLink === null
-        ? '身份码只能在和我的私聊里获取。'
-        : `身份码只能在私聊里获取：${botChatLink}`;
+        ? '登录码只能在和我的私聊里获取。'
+        : `登录码只能在私聊里获取：${botChatLink}`;
 };
 
 export const registerWebCommand = (bot: Bot) => {
@@ -39,7 +48,7 @@ export const registerWebCommand = (bot: Bot) => {
             return;
         }
         if (context.chat.type !== 'private') {
-            await context.reply(groupText());
+            await context.reply(groupText(), { link_preview_options: disabledLinkPreview });
             return;
         }
         const userId = context.from?.id;
@@ -53,6 +62,6 @@ export const registerWebCommand = (bot: Bot) => {
             return;
         }
         console.log(`[web-login] code issued user=${userId}`);
-        await context.reply(loginText(issued.code), { parse_mode: 'Markdown' });
+        await replyMarkdown(context, loginMessage(issued.code));
     });
 };

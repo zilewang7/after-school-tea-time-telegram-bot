@@ -27,11 +27,10 @@ const BOT_USER_ID = 7777;
 const ALICE: InitDataUserInput = { id: 5001, first_name: 'Alice' };
 const BASE_TEXT = '这条会话的控制面板：';
 
-/** The browser entry the command appends; the receipt edits keep it (HTML parse mode) */
-const browserJumpLine = (chatId: number, rootId: number): string =>
-    `网页版：<a href="https://miniapp.test/c/${chatId}/conv/${rootId}">在浏览器打开</a>`;
-const baseTextOf = (chatId: number, rootId: number): string =>
-    `${BASE_TEXT}\n${browserJumpLine(chatId, rootId)}`;
+/** The browser entry the command appends; the receipt edits preserve its text_link entity */
+const BROWSER_JUMP_LINE = '网页版：在浏览器打开';
+const baseTextOf = (): string => `${BASE_TEXT}\n${BROWSER_JUMP_LINE}`;
+const browserUrlOf = (chatId: number, rootId: number): string => `https://miniapp.test/c/${chatId}/conv/${rootId}`;
 
 process.env.OWNER_USER_ID = String(OWNER_ID);
 process.env.BOT_USER_ID = String(BOT_USER_ID);
@@ -221,7 +220,7 @@ results.push(
         const conversation = await seedConversation(chatId);
         const drive = await drivePanel(chatId, conversation.childId);
         expect(
-            drive.text === baseTextOf(chatId, conversation.rootId),
+            drive.text === baseTextOf(),
             `the reply says what it is and links the browser entry (got ${JSON.stringify(drive.text)})`
         );
         expect(
@@ -231,8 +230,12 @@ results.push(
         const entry = state.latestConversationKeyboardMessage(chatId, conversation.rootId);
         expect(entry !== undefined, 'the sent message was registered for its conversation');
         expect(
-            entry?.baseText === baseTextOf(chatId, conversation.rootId) && entry?.ops.length === 0,
-            'registered with the base text (browser link included) and no lines'
+            entry?.baseMessage.text === baseTextOf() &&
+                entry.baseMessage.entities.some(
+                    (entity) => entity.type === 'text_link' && entity.url === browserUrlOf(chatId, conversation.rootId)
+                ) &&
+                entry.ops.length === 0,
+            'registered with the rendered base message (text_link included) and no lines'
         );
         // A later operation edits the very message the handler sent
         const telegram = createFakeTelegram();
@@ -241,13 +244,22 @@ results.push(
         const response = await request(app, 'PUT', `/api/chats/${chatId}/messages/${messageId}/exclusion`);
         expect(response.status === 200, `the exclusion goes through (got ${response.status})`);
         await waitUntil('the receipt edit', () => editCalls(telegram).length > 0);
-        expect(editCalls(telegram).at(-1)?.payload.message_id === entry?.messageId, 'the /panel message is the one edited');
+        const lastEdit = editCalls(telegram).at(-1)?.payload ?? {};
+        expect(lastEdit.message_id === entry?.messageId, 'the /panel message is the one edited');
+        expect(lastEdit.parse_mode === undefined, 'the edit uses entities, never legacy HTML parse_mode');
+        const editEntities = Array.isArray(lastEdit.entities) ? lastEdit.entities : [];
         expect(
-            editCalls(telegram).at(-1)?.payload.parse_mode === 'HTML',
-            'the edit repeats the HTML parse mode the link needs'
+            editEntities.some(
+                (entity) =>
+                    typeof entity === 'object' &&
+                    entity !== null &&
+                    Reflect.get(entity, 'type') === 'text_link' &&
+                    Reflect.get(entity, 'url') === browserUrlOf(chatId, conversation.rootId)
+            ),
+            `the edit preserves the browser text_link entity (got ${JSON.stringify(editEntities)})`
         );
         expect(
-            drive.url !== null && urlOf(editCalls(telegram).at(-1)?.payload.reply_markup) === drive.url,
+            drive.url !== null && urlOf(lastEdit.reply_markup) === drive.url,
             'the edit repeats the button the /panel message was sent with'
         );
     })

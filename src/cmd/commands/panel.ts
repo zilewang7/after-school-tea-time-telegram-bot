@@ -1,5 +1,6 @@
 import type { Bot, InlineKeyboard } from "grammy";
 import type { Chat } from "grammy/types";
+import { concatMessages, type RenderedMessage } from "telegram-md-entities";
 import { match } from "ts-pattern";
 import { webLoginEnabled } from "../../config/web-login.js";
 import { findConversationRootId } from "../../services/context-history-service.js";
@@ -8,6 +9,8 @@ import { isPanelRunning } from "../../panel/panel-state.js";
 import { encodeStartParam } from "../../shared/contracts/start-param.js";
 import { webappPublicUrl } from "../../shared/public-url.js";
 import { registerConversationKeyboardMessage } from "../../state.js";
+import { linkText, plainText } from "../../telegram/formatters/entity-text.js";
+import { replyMarkdown } from "../../telegram/markdown-message.js";
 import { miniAppConversationKeyboardForChat, miniAppDirectLink, miniAppKeyboardForChat } from "./mini-app-link.js";
 
 const OPEN_PANEL_LABEL = "打开面板";
@@ -16,18 +19,11 @@ const BROWSER_OPEN_LABEL = "在浏览器打开";
 
 type PanelReply =
     | { kind: 'text'; text: string }
-    | { kind: 'button'; text: string; keyboard: InlineKeyboard; receiptRootId?: number };
+    | { kind: 'button'; message: RenderedMessage; keyboard: InlineKeyboard; receiptRootId?: number };
 
 const disabledReply: PanelReply = { kind: 'text', text: "面板未启用" };
 
 const unsupportedReply: PanelReply = { kind: 'text', text: "这里不支持控制面板" };
-
-/** `&`, `<`, `>` escaped for the HTML parse mode */
-const escapeHtmlText = (text: string): string =>
-    text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-
-/** plus `"` for an attribute value */
-const escapeHtmlAttribute = (text: string): string => escapeHtmlText(text).replace(/"/g, '&quot;');
 
 /**
  * The browser entry of the panel (the /web login), at the same target the Mini
@@ -44,14 +40,14 @@ const browserPanelUrlOf = (chat: Chat, rootId: number | null): string | null => 
 };
 
 /**
- * The reply text: today's headline, then the browser entry as a labelled link.
- * A raw URL is deliberately not shown: the link label is what the chat needs,
- * and the Mini App button above stays the in-Telegram entry.
+ * The reply message: today's headline, then the browser entry as a labelled
+ * text_link entity. A raw URL is deliberately not shown: the link label is
+ * what the chat needs, and the Mini App button above stays the in-Telegram entry.
  */
-const panelTextOf = (headline: string, url: string | null): string =>
+const panelMessageOf = (headline: string, url: string | null): RenderedMessage =>
     url === null
-        ? headline
-        : `${escapeHtmlText(headline)}\n网页版：<a href="${escapeHtmlAttribute(url)}">${BROWSER_OPEN_LABEL}</a>`;
+        ? plainText(headline)
+        : concatMessages(plainText(`${headline}\n网页版：`), linkText(BROWSER_OPEN_LABEL, url));
 
 /**
  * Private chats open the Mini App in place; groups cannot carry web_app buttons,
@@ -67,7 +63,7 @@ const chatPanelReplyFor = (chat: Chat): PanelReply => {
     if (keyboard === null) return disabledReply;
     return {
         kind: 'button',
-        text: panelTextOf(
+        message: panelMessageOf(
             chat.type === 'private' ? "控制面板：" : "本聊天的控制面板：",
             browserPanelUrlOf(chat, null)
         ),
@@ -92,7 +88,7 @@ const conversationPanelReplyFor = async (chat: Chat, repliedMessageId: number): 
     // The panel appends its operations to this message (design §4.7): remember it
     return {
         kind: 'button',
-        text: panelTextOf("这条会话的控制面板：", browserPanelUrlOf(chat, rootId)),
+        message: panelMessageOf("这条会话的控制面板：", browserPanelUrlOf(chat, rootId)),
         keyboard,
         receiptRootId: rootId,
     };
@@ -126,19 +122,19 @@ export const registerPanelCommand = (bot: Bot) => {
         await match(reply)
             .with({ kind: 'text' }, (textReply) => ctx.reply(textReply.text))
             .with({ kind: 'button' }, async (buttonReply) => {
-                // HTML for the browser link; the receipt edits keep the same parse mode
-                const sent = await ctx.reply(buttonReply.text, {
+                // Entities carry the browser link; receipt edits compose on baseMessage
+                const delivered = await replyMarkdown(ctx, buttonReply.message, {
                     reply_markup: buttonReply.keyboard,
-                    parse_mode: 'HTML',
                 });
+                const sent = delivered.messages[0];
                 // The panel appends what it did to this message: the chat keeps a
                 // readable receipt of the operations (design 2026-1119-2016 §4.7)
-                if (buttonReply.receiptRootId !== undefined) {
+                if (buttonReply.receiptRootId !== undefined && sent !== undefined) {
                     registerConversationKeyboardMessage({
                         chatId: ctx.chat.id,
                         rootId: buttonReply.receiptRootId,
                         messageId: sent.message_id,
-                        baseText: buttonReply.text,
+                        baseMessage: buttonReply.message,
                         replyMarkup: buttonReply.keyboard,
                     });
                 }

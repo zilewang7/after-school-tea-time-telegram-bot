@@ -10,20 +10,28 @@
  *   unpriced models, and code-vs-data reconciliation summary
  */
 import type { Bot, Context } from 'grammy';
+import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
 import { match } from 'ts-pattern';
 import { reconcileCatalogTraits, type CatalogTraitsReconciliation } from '../../ai/model-traits.js';
 import { isOwnerUser } from '../../config/owner.js';
-import { sendBotNotice } from '../../services/bot-notice-service.js';
+import { sendBotNotice, sendMarkdownNotice } from '../../services/bot-notice-service.js';
 import {
-    formatPricingStatusText,
-    formatRefreshSummaryText,
+    formatPricingStatusMessage,
+    formatRefreshSummaryMessage,
     refreshCatalogAndPrices,
 } from '../../services/catalog-refresh-service.js';
+import { codeText, plainText } from '../../telegram/formatters/entity-text.js';
+import { renderExpandableBlock } from '../../telegram/markdown-message.js';
 
 /** Two manual runs closer together than this would only repeat the fetch */
 const MANUAL_RUN_DEBOUNCE_MS = 2 * 60 * 1000;
 
-const USAGE_TEXT = '用法：/pricing 拉取并刷新价格与能力；/pricing dry 仅预览变更；/pricing status 查看状态';
+const USAGE_MARKDOWN = [
+    '**用法：**',
+    '- /pricing — 拉取并刷新价格与能力',
+    '- `/pricing dry` — 仅预览上游变更（不写入）',
+    '- `/pricing status` — 查看版本、时效与对账状态',
+].join('\n');
 const RUN_FAILED_TEXT = '刷新失败，详见日志。';
 const STATUS_FAILED_TEXT = '读取价目状态失败，见日志。';
 
@@ -55,7 +63,7 @@ const runRefresh = async (ctx: Context, actorId: number, dryRun: boolean): Promi
         if (!dryRun && (result.outcome === 'busy' || result.outcome === 'failed')) {
             lastManualRunAt = previous;
         }
-        await reply(ctx, formatRefreshSummaryText(result));
+        await sendMarkdownNotice(ctx, formatRefreshSummaryMessage(result));
     } catch (error: unknown) {
         if (!dryRun) lastManualRunAt = previous;
         console.error('[pricing] manual refresh failed:', error);
@@ -65,31 +73,48 @@ const runRefresh = async (ctx: Context, actorId: number, dryRun: boolean): Promi
 
 const MAX_RECONCILIATION_LINES = 5;
 
-/** One concise summary of the code-vs-data reconciliation table for `/pricing status` */
-export const formatReconciliationSummary = (reconciliation: CatalogTraitsReconciliation): string => {
+const joinRenderedLines = (lines: readonly RenderedMessage[]): RenderedMessage =>
+    concatMessages(...lines.flatMap((line, index) => (index > 0 ? ['\n', line] : [line])));
+
+/** Rich reconciliation summary for `/pricing status`, folding per-model diffs into an expandable quote */
+export const formatReconciliationSummaryMessage = (
+    reconciliation: CatalogTraitsReconciliation
+): RenderedMessage => {
     if (reconciliation.totalDiffs === 0) {
-        return `对账表（${reconciliation.catalogVersion}）：${reconciliation.rows.length} 个模型目录与代码完全一致（0 项差异）`;
+        return concatMessages(
+            plainText('对账表（'),
+            codeText(reconciliation.catalogVersion),
+            plainText(`）：${reconciliation.rows.length} 个模型目录与代码完全一致（0 项差异）`)
+        );
     }
     const differing = reconciliation.rows.filter((row) => row.diffCount > 0);
-    const details = differing
+    const detailLines: RenderedMessage[] = differing
         .slice(0, MAX_RECONCILIATION_LINES)
         .map((row) => {
             const fields = row.entries.filter((entry) => entry.differs).map((entry) => entry.field);
-            return `· ${row.model}：${fields.join('、')}`;
+            return concatMessages(plainText('· '), codeText(row.model), plainText(`：${fields.join('、')}`));
         });
-    const more =
-        differing.length > details.length ? `\n…还有 ${differing.length - details.length} 个模型存在差异` : '';
-    return (
-        `对账表（${reconciliation.catalogVersion}）：${differing.length} 个模型共 ${reconciliation.totalDiffs} 项差异：\n` +
-        `${details.join('\n')}${more}`
+    if (differing.length > detailLines.length) {
+        detailLines.push(plainText(`…还有 ${differing.length - detailLines.length} 个模型存在差异`));
+    }
+    return concatMessages(
+        plainText('对账表（'),
+        codeText(reconciliation.catalogVersion),
+        plainText(`）：${differing.length} 个模型共 ${reconciliation.totalDiffs} 项差异`),
+        '\n',
+        renderExpandableBlock(joinRenderedLines(detailLines), '对账差异明细')
     );
 };
 
+/** One concise summary of the code-vs-data reconciliation table for `/pricing status` */
+export const formatReconciliationSummary = (reconciliation: CatalogTraitsReconciliation): string =>
+    formatReconciliationSummaryMessage(reconciliation).text;
+
 const showStatus = async (ctx: Context): Promise<void> => {
     try {
-        const baseStatus = await formatPricingStatusText();
-        const reconciliationText = formatReconciliationSummary(reconcileCatalogTraits());
-        await reply(ctx, `${baseStatus}\n${reconciliationText}`);
+        const baseStatus = await formatPricingStatusMessage();
+        const reconciliation = formatReconciliationSummaryMessage(reconcileCatalogTraits());
+        await sendMarkdownNotice(ctx, concatMessages(baseStatus, '\n', reconciliation));
     } catch (error: unknown) {
         console.error('[pricing] reading the price status failed:', error);
         await reply(ctx, STATUS_FAILED_TEXT);
@@ -108,7 +133,7 @@ const handlePricing = async (ctx: Context): Promise<void> => {
         .with('', () => runRefresh(ctx, userId, false))
         .with('dry', () => runRefresh(ctx, userId, true))
         .with('status', () => showStatus(ctx))
-        .otherwise(() => reply(ctx, USAGE_TEXT));
+        .otherwise(() => sendMarkdownNotice(ctx, USAGE_MARKDOWN));
 };
 
 /** Registered as a handler only: the command stays out of `setMyCommands` */

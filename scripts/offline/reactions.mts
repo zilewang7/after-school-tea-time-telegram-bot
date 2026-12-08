@@ -701,6 +701,46 @@ results.push(await runCase('/react: the bot reaction is recorded after Telegram 
     );
 }));
 
+results.push(await runCase('/react: gives concise feedback and records nothing when Telegram refuses the reaction', async () => {
+    const trigger = await seedUserMessage(CHAT, USER);
+    const replyId = await seedBotReply({ chatId: CHAT, userMessageId: trigger, messageIds: [takeMessageId()] });
+    const { bot, telegram } = createFakeBot({
+        refuse: (call) =>
+            call.method === 'setMessageReaction'
+                ? { error_code: 400, description: 'Bad Request: REACTION_INVALID' }
+                : null,
+    });
+    registerReactCommand(bot);
+
+    const update: Update = {
+        update_id: 2,
+        message: {
+            message_id: takeMessageId(),
+            date: Math.floor(Date.now() / 1000),
+            chat: groupChat(CHAT),
+            from: userOf(USER),
+            text: '/react 🦄',
+            entities: [{ type: 'bot_command', offset: 0, length: 6 }],
+            reply_to_message: {
+                message_id: replyId,
+                date: 0,
+                chat: groupChat(CHAT),
+                from: userOf(7777),
+                text: 'the bot reply',
+                reply_to_message: undefined,
+            },
+        },
+    };
+    await quietly(() => bot.handleUpdate(update));
+
+    const reply = telegram.callsOf('sendMessage').at(-1)?.payload.text;
+    expect(reply === '回应失败，该表情可能不支持或缺少权限', `failure reply shown (got ${JSON.stringify(reply)})`);
+    expect(
+        !(await rowsOf(CHAT, replyId)).some((row) => row.fromBotSelf && row.emoji === '🦄'),
+        'refused reaction is not recorded'
+    );
+}));
+
 results.push(await runCase('allowed_updates: the default set plus message_reaction', async () => {
     const expected = [...API_CONSTANTS.DEFAULT_UPDATE_TYPES, 'message_reaction'];
     expect(

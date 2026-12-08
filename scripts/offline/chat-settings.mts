@@ -175,7 +175,8 @@ const lastKeyboardRows = (): string[][] => {
     return rows.map((row) => (Array.isArray(row) ? row : []).map((button) => String(fieldsOf(button).callback_data)));
 };
 
-const FOOTER = '\n\n只对本聊天生效。点击下方按钮选择模型或思考等级，也可用 /model +模型名 手动指定';
+const FOOTER =
+    '\n\n只对本聊天生效。点击下方按钮选择模型或思考等级，也可用 /model <模型名> 手动指定，或 /model default 恢复全局默认';
 const LOCKED_NOTICE = '本聊天的设置已被机主锁定';
 const PAUSED_NOTICE = '本聊天已暂停';
 
@@ -1113,12 +1114,13 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect(!switched.hasParseMode, 'no legacy Markdown');
             expect(switched.text.includes('切换为'), 'the e2e substring 切换为 is there');
             expect(
-                switched.codeSpans.length === 4 &&
+                switched.codeSpans.length === 5 &&
                     switched.codeSpans[0] === odd &&
                     switched.codeSpans[1] === globalModel &&
                     /^\d{2}:\d{2}:\d{2} \S+$/.test(switched.codeSpans[2] ?? '') &&
-                    switched.codeSpans[3] === '/model ',
-                `code entities wrap the new id, the old id, the time and /model (got ${JSON.stringify(switched.codeSpans)})`
+                    switched.codeSpans[3] === '/model <模型名>' &&
+                    switched.codeSpans[4] === '/model default',
+                `code entities wrap the new id, the old id, the time and footer commands (got ${JSON.stringify(switched.codeSpans)})`
             );
 
             await sendText(chatId, MEMBER.userId, '/model');
@@ -1128,7 +1130,8 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 `the overview marks a chat's own model (got ${JSON.stringify(own.text)})`
             );
             expect(
-                JSON.stringify(own.codeSpans) === JSON.stringify([odd, '/model ']) && own.hasKeyboard,
+                JSON.stringify(own.codeSpans) === JSON.stringify([odd, '/model <模型名>', '/model default']) &&
+                    own.hasKeyboard,
                 `code entities and the collapsed keyboard (got ${JSON.stringify(own.codeSpans)})`
             );
 

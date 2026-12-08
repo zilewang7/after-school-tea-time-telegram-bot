@@ -12,6 +12,15 @@
 import type { Api, Context } from 'grammy';
 import { getBotResponse, getMessage, writeBotMessageRow } from '../db/index.js';
 import { to } from '../shared/result.js';
+import {
+    editMarkdownVia,
+    replyMarkdown,
+    sendMarkdownVia,
+    type MarkdownContent,
+    type MarkdownEditOptions,
+    type MarkdownReplyOptions,
+    type MarkdownSendOptions,
+} from '../telegram/markdown-message.js';
 
 /** Options `ctx.reply` accepts; chat_id/text are supplied by the helper */
 type CtxReplyOptions = NonNullable<Parameters<Context['reply']>[1]>;
@@ -157,4 +166,110 @@ export const updateBotNotice = async (
 ): Promise<void> => {
     if (!ctx.chat) return;
     await updateBotNoticeVia(ctx.api, ctx.chat.id, messageId, text, replyToMessageId);
+};
+
+/** Options for editing a Markdown notice in place and updating its DB row */
+export type MarkdownEditNoticeOptions = MarkdownEditOptions & {
+    readonly replyToMessageId?: number;
+};
+
+/**
+ * Send a Markdown notice (or pre-built RenderedMessage) through `ctx.reply`
+ * with Telegram entities and record its clean plain text as the bot's own row.
+ * Never throws; returns whether the message went out.
+ */
+export const sendMarkdownNotice = async (
+    ctx: Context,
+    content: MarkdownContent,
+    options?: MarkdownReplyOptions
+): Promise<boolean> => {
+    if (!ctx.chat) return false;
+
+    const [sendError, delivered] = await to(replyMarkdown(ctx, content, options));
+    if (sendError) {
+        console.error('[bot-notice] send failed:', sendError.message);
+        return false;
+    }
+
+    const first = delivered.messages[0];
+    if (first !== undefined) {
+        await recordNotice(
+            ctx.chat.id,
+            first.message_id,
+            ctx.message?.message_id ?? null,
+            delivered.text,
+            dateOfSent(first.date)
+        );
+    }
+    return true;
+};
+
+/**
+ * Send a Markdown notice from an Api-only caller and record its clean plain
+ * text as answering `replyToMessageId`. Never throws; returns whether it sent.
+ */
+export const sendMarkdownNoticeVia = async (
+    api: Api,
+    chatId: number,
+    replyToMessageId: number,
+    content: MarkdownContent,
+    options?: MarkdownSendOptions
+): Promise<boolean> => {
+    const [sendError, delivered] = await to(sendMarkdownVia(api, chatId, content, options));
+    if (sendError) {
+        console.error('[bot-notice] send failed:', sendError.message);
+        return false;
+    }
+
+    const first = delivered.messages[0];
+    if (first !== undefined) {
+        await recordNotice(
+            chatId,
+            first.message_id,
+            replyToMessageId,
+            delivered.text,
+            dateOfSent(first.date)
+        );
+    }
+    return true;
+};
+
+/**
+ * Edit an existing notice via `Api` with Markdown entities and sync its clean
+ * plain text into `telegram_messages`. Never throws; returns whether the edit
+ * succeeded.
+ */
+export const editMarkdownNoticeVia = async (
+    api: Api,
+    chatId: number,
+    messageId: number,
+    content: MarkdownContent,
+    options?: MarkdownEditNoticeOptions
+): Promise<boolean> => {
+    const { replyToMessageId, ...editOptions } = options ?? {};
+    const [editError, rendered] = await to(
+        editMarkdownVia(api, chatId, messageId, content, editOptions)
+    );
+    if (editError) {
+        console.warn('[bot-notice] edit failed:', editError.message);
+        return false;
+    }
+
+    await updateBotNoticeVia(api, chatId, messageId, rendered.text, replyToMessageId);
+    return true;
+};
+
+/**
+ * Edit an existing notice in `ctx.chat` with Markdown entities and sync its
+ * clean plain text into `telegram_messages`. Never throws; returns whether the
+ * edit succeeded.
+ */
+export const editMarkdownNotice = async (
+    ctx: Context,
+    messageId: number,
+    content: MarkdownContent,
+    options?: MarkdownEditNoticeOptions
+): Promise<boolean> => {
+    if (!ctx.chat) return false;
+    return editMarkdownNoticeVia(ctx.api, ctx.chat.id, messageId, content, options);
 };

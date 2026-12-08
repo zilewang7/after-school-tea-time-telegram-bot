@@ -136,7 +136,7 @@ export const scanFlags = (
                 options,
                 meta,
                 rest: (kept + body.slice(cursor)).trim(),
-                reason: `参数 \`-${key}\` 少了值，要写成 \`-${key}=…\`，等号两边不能有空格`,
+                reason: `参数 -${key} 少了值，要写成 -${key}=…，等号两边不能有空格`,
             };
         }
 
@@ -172,7 +172,7 @@ export const scanFlags = (
 /** Shared shape of a "one flag was wrong" failure */
 export const badFlag = (key: string, raw: string, expected: string): FlagResult => ({
     ok: false,
-    reason: `参数 \`-${key}=${raw}\` 不合法，${expected}`,
+    reason: `参数 -${key}=${raw} 不合法，${expected}`,
 });
 
 /** Shared shape of "this flag maps to exactly one option" */

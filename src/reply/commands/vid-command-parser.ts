@@ -81,7 +81,7 @@ const parseFlag = (key: string, raw: string): FlagResult =>
         .with('raw', () => {
             const value = asBoolean(raw);
             return value === null
-                ? badFlag(key, raw, '要写成 `-raw=1`')
+                ? badFlag(key, raw, '要写成 -raw=1')
                 : { ok: true as const, entries: [], meta: { raw: value ? '1' : '0' } };
         })
         .with('shots', () => {
@@ -112,26 +112,26 @@ const parseFlag = (key: string, raw: string): FlagResult =>
         .with('lowvram', () => {
             const value = asBoolean(raw);
             return value === null
-                ? badFlag(key, raw, '要写成 `-lowvram=1`')
+                ? badFlag(key, raw, '要写成 -lowvram=1')
                 : { ok: true as const, entries: [['low_vram', value] as const] };
         })
         // Any 宽:高 the server accepts, not a fixed list (API 2.3.1)
         .with('ar', () => {
             const ratio = parseAspectRatio(raw);
             return ratio === null
-                ? badFlag(key, raw, '要写成 `宽:高`，比例在 1:4 到 4:1 之间，例如 `9:16` `5:4` `2.39:1`')
+                ? badFlag(key, raw, '要写成 宽:高，比例在 1:4 到 4:1 之间，例如 9:16、5:4、2.39:1')
                 : { ok: true as const, entries: [['aspect_ratio', ratio.text] as const] };
         })
         .with('size', () => {
             const entries = asSize(raw, SIZE_GRID);
             return entries === null
-                ? badFlag(key, raw, '要写成 `-size=608x352`，长宽在 64-4096 之间且都是 32 的倍数')
+                ? badFlag(key, raw, '要写成 -size=608x352，长宽在 64-4096 之间且都是 32 的倍数')
                 : { ok: true as const, entries };
         })
         .otherwise(() => ({
             ok: false as const,
             unknownKey: true as const,
-            reason: `不认识的参数 \`-${key}=\``,
+            reason: `不认识的参数 -${key}=`,
         }));
 
 export const parseVidCommand = (rawText: string | undefined): VidCommandParse => {

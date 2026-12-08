@@ -8,9 +8,14 @@
  *   creator / owner only without crashing or hanging.
  */
 import { InlineKeyboard, type Bot, type Context } from 'grammy';
+import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
 import { match } from 'ts-pattern';
 import { isOwnerUser } from '../../config/owner.js';
-import { sendBotNotice } from '../../services/bot-notice-service.js';
+import {
+    editMarkdownNoticeVia,
+    sendBotNotice,
+    sendMarkdownNotice,
+} from '../../services/bot-notice-service.js';
 import {
     formatRelativeDelay,
     formatScheduledTimeLocal,
@@ -22,10 +27,28 @@ import {
     type ScheduledTask,
 } from '../../services/scheduler-service.js';
 import { to } from '../../shared/result.js';
-import { applyReplyMarkupSafe } from '../../telegram/response-buttons.js';
+import { boldText, codeText, plainText } from '../../telegram/formatters/entity-text.js';
+import {
+    renderExpandableBlock,
+    type MarkdownReplyOptions,
+} from '../../telegram/markdown-message.js';
 
 export const SCHEDULE_CANCEL_CALLBACK_PREFIX = 'sched:cancel:';
 const TASKS_DISPLAY_LIMIT = 15;
+/** Lists above this many active tasks collapse full schedule details into an expandable quote */
+const COMPACT_TASKS_THRESHOLD = 5;
+
+const TASKS_USAGE_MARKDOWN = [
+    '**定时任务用法**',
+    '- /tasks 或 `/tasks list` — 查看本聊天待执行定时任务',
+    '- `/tasks cancel <ID>` — 取消指定定时任务（`ID` 前的 `#` 可省略）',
+    '',
+    '<details>',
+    '**取消权限与示例**',
+    '- 示例：`/tasks cancel 12` 或 `/tasks cancel #12`',
+    '- 权限：任务创建者、群管理员或机主可取消；也可直接点击列表下方按钮取消',
+    '</details>',
+].join('\n');
 
 export interface CancelPermissionCheckDeps {
     readonly isOwner?: (userId: number | undefined) => boolean;
@@ -95,24 +118,77 @@ const kindBadgeOf = (task: ScheduledTask): string =>
         .with('cron', () => `cron:${task.cronExpr ?? ''}`)
         .exhaustive();
 
+const joinRenderedLines = (lines: readonly RenderedMessage[]): RenderedMessage =>
+    concatMessages(...lines.flatMap((line, index) => (index > 0 ? ['\n', line] : [line])));
+
+const renderFullTaskItem = (task: ScheduledTask, nowMs: number): RenderedMessage => {
+    const localTime = formatScheduledTimeLocal(task.nextRunAt, task.timezone);
+    const rel = formatRelativeDelay(task.nextRunAt.getTime(), nowMs);
+    return concatMessages(
+        codeText(`#${task.id}`),
+        plainText(` · [${modeBadgeOf(task.mode)} · ${kindBadgeOf(task)}] ${localTime}（${rel}）\n  ${task.title}`)
+    );
+};
+
+const renderCompactTaskItem = (task: ScheduledTask, nowMs: number): RenderedMessage => {
+    const rel = formatRelativeDelay(task.nextRunAt.getTime(), nowMs);
+    return concatMessages(codeText(`#${task.id}`), plainText(` · ${task.title}（${rel}）`));
+};
+
+const renderTaskScheduleDetail = (task: ScheduledTask, nowMs: number): RenderedMessage => {
+    const localTime = formatScheduledTimeLocal(task.nextRunAt, task.timezone);
+    const rel = formatRelativeDelay(task.nextRunAt.getTime(), nowMs);
+    return concatMessages(
+        codeText(`#${task.id}`),
+        plainText(` · [${modeBadgeOf(task.mode)} · ${kindBadgeOf(task)}] ${localTime}（${rel}）`)
+    );
+};
+
+const TASKS_FOOTER: RenderedMessage = concatMessages(
+    plainText('使用 '),
+    codeText('/tasks cancel <ID>'),
+    plainText(' 或点击下方按钮取消。')
+);
+
 export const renderTasksListMessage = (
     tasks: readonly ScheduledTask[],
     nowMs: number
-): { readonly text: string; readonly keyboard: InlineKeyboard | undefined } => {
+): {
+    readonly text: string;
+    readonly message: RenderedMessage;
+    readonly keyboard: InlineKeyboard | undefined;
+} => {
     if (tasks.length === 0) {
-        return { text: '本聊天当前没有待执行的定时任务。', keyboard: undefined };
+        const empty = plainText('本聊天当前没有待执行的定时任务。');
+        return { text: empty.text, message: empty, keyboard: undefined };
     }
     const shown = tasks.slice(0, TASKS_DISPLAY_LIMIT);
-    const lines = [
-        `⏰ 本聊天待执行定时任务（共 ${tasks.length} 条${tasks.length > shown.length ? `，显示前 ${shown.length} 条` : ''}）：`,
-        ...shown.map((task) => {
-            const localTime = formatScheduledTimeLocal(task.nextRunAt, task.timezone);
-            const rel = formatRelativeDelay(task.nextRunAt.getTime(), nowMs);
-            return `#${task.id} · [${modeBadgeOf(task.mode)} · ${kindBadgeOf(task)}] ${localTime}（${rel}）\n  ${task.title}`;
-        }),
-        '',
-        '使用 `/tasks cancel <ID>` 或点击下方按钮取消。',
-    ];
+    const header = boldText(
+        `⏰ 本聊天待执行定时任务（共 ${tasks.length} 条${tasks.length > shown.length ? `，显示前 ${shown.length} 条` : ''}）：`
+    );
+
+    const body =
+        shown.length <= COMPACT_TASKS_THRESHOLD
+            ? concatMessages(
+                  header,
+                  '\n',
+                  joinRenderedLines(shown.map((task) => renderFullTaskItem(task, nowMs))),
+                  '\n\n',
+                  TASKS_FOOTER
+              )
+            : concatMessages(
+                  header,
+                  '\n',
+                  joinRenderedLines(shown.map((task) => renderCompactTaskItem(task, nowMs))),
+                  '\n\n',
+                  renderExpandableBlock(
+                      joinRenderedLines(shown.map((task) => renderTaskScheduleDetail(task, nowMs))),
+                      '详细执行时间与模式'
+                  ),
+                  '\n\n',
+                  TASKS_FOOTER
+              );
+
     const keyboard = new InlineKeyboard();
     shown.forEach((task, index) => {
         keyboard.text(`取消 #${task.id}`, `${SCHEDULE_CANCEL_CALLBACK_PREFIX}${task.id}`);
@@ -120,7 +196,7 @@ export const renderTasksListMessage = (
             keyboard.row();
         }
     });
-    return { text: lines.join('\n'), keyboard };
+    return { text: body.text, message: body, keyboard };
 };
 
 export const parseTaskIdFromCancelCallback = (data: string): number | null => {
@@ -135,7 +211,7 @@ const replyWithTasksList = async (ctx: Context): Promise<void> => {
     if (!ctx.chat) return;
     const tasks = await listScheduledTasks(ctx.chat.id, { filter: 'active', limit: 30 });
     const rendered = renderTasksListMessage(tasks, Date.now());
-    await sendBotNotice(ctx, rendered.text, {
+    await sendMarkdownNotice(ctx, rendered.message, {
         ...(ctx.message?.message_id === undefined
             ? {}
             : { reply_parameters: { message_id: ctx.message.message_id } }),
@@ -143,9 +219,7 @@ const replyWithTasksList = async (ctx: Context): Promise<void> => {
     });
 };
 
-const replyOptionsOf = (
-    ctx: Context
-): Parameters<typeof sendBotNotice>[2] =>
+const replyOptionsOf = (ctx: Context): MarkdownReplyOptions | undefined =>
     ctx.message?.message_id === undefined
         ? undefined
         : { reply_parameters: { message_id: ctx.message.message_id } };
@@ -193,11 +267,7 @@ export const registerScheduleCommand = (bot: Bot): void => {
             return;
         }
 
-        await sendBotNotice(
-            ctx,
-            '用法：\n/tasks — 查看本聊天待执行定时任务\n/tasks cancel <ID> — 取消指定定时任务',
-            replyOptions
-        );
+        await sendMarkdownNotice(ctx, TASKS_USAGE_MARKDOWN, replyOptions);
     });
 
     bot.on('callback_query:data', async (ctx, next) => {
@@ -241,11 +311,15 @@ export const registerScheduleCommand = (bot: Bot): void => {
             : `任务 #${taskId} 已为终态（${cancelled.value.task.status}）`;
         await to(ctx.answerCallbackQuery({ text: toast }));
 
-        // Refresh the inline keyboard in place using the shared L2 safe markup helper
+        // Refresh both the list text and inline keyboard in place
         const remaining = await listScheduledTasks(chatId, { filter: 'active', limit: 30 });
         const nextView = renderTasksListMessage(remaining, Date.now());
-        await applyReplyMarkupSafe(ctx.api, chatId, message.message_id, nextView.keyboard, {
-            logTag: '[tasks]',
-        });
+        await editMarkdownNoticeVia(
+            ctx.api,
+            chatId,
+            message.message_id,
+            nextView.message,
+            nextView.keyboard === undefined ? undefined : { reply_markup: nextView.keyboard }
+        );
     });
 };
