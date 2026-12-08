@@ -216,6 +216,7 @@ export async function* runToolBudgetLoop<Round extends StreamedToolRound>(
     let freeRounds = 0;
     let roundCount = 0;
     let executedCallCount = 0;
+    let loopFailed = false;
 
     try {
         for (let roundIndex = 0; ; roundIndex++) {
@@ -312,8 +313,11 @@ export async function* runToolBudgetLoop<Round extends StreamedToolRound>(
             }
             mode = nextMode;
         }
+    } catch (error) {
+        loopFailed = true;
+        throw error;
     } finally {
-        options.interjection?.onLoopEnd?.();
+        options.interjection?.onLoopEnd?.(loopFailed ? { failed: true } : undefined);
     }
 }
 

@@ -122,23 +122,26 @@ export const runStreamedAttempt = async (
     markRequestStarted(chatContext.session.metrics);
     const streamResult = await to(sendMessage(request.messages, request.config));
     if (isErr(streamResult)) {
-        request.config.interjection?.onLoopEnd?.();
+        request.config.interjection?.onLoopEnd?.({ failed: true });
         console.error(`[${request.logTag}] Failed to send message:`, streamResult[0]);
         await handleResponseError(chatContext, toError(streamResult[0]));
         return;
     }
 
     const processResult = await to(processStream(streamResult[1], chatContext));
-    // Close the interjection window synchronously before finalizeSession starts
-    request.config.interjection?.onLoopEnd?.();
     if (isErr(processResult)) {
+        // Close (or revoke recently-absorbed records if tool loop already closed) before error handling
+        request.config.interjection?.onLoopEnd?.({ failed: true });
         console.error(`[${request.logTag}] Failed to process stream:`, processResult[0]);
         await handleResponseError(chatContext, toError(processResult[0]));
         return;
     }
+    // Close the interjection window synchronously before finalizeSession starts
+    request.config.interjection?.onLoopEnd?.();
 
     const sendResult = await to(sendFinalResponse(chatContext, processResult[1]));
     if (isErr(sendResult)) {
+        request.config.interjection?.onLoopEnd?.({ failed: true });
         console.error(`[${request.logTag}] Failed to send final response:`, sendResult[0]);
     }
 };
@@ -494,7 +497,7 @@ export const executeReplyTurn = async (input: ReplyTurnInput): Promise<void> => 
         });
     } catch (error) {
         if (channelRef.current !== null) {
-            closeInterjectionChannel(channelRef.current);
+            closeInterjectionChannel(channelRef.current, { failed: true });
         }
         const failure = toError(error);
         if (!chatContext.isFinalized) {

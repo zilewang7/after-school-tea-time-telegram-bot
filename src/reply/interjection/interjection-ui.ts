@@ -22,6 +22,7 @@ import { isCallbackChatPaused, PAUSED_CALLBACK_NOTICE, stopIfChatPaused } from '
 import { drainInterjectionsForNextRound } from './interjection-delta.js';
 import { findTargetInterjectionChannel } from './interjection-router.js';
 import {
+    areMessagesRecentlyAbsorbed,
     closeInterjectionChannel,
     markClaimedInterjectionsInjected,
     takeFallbackInterjections,
@@ -60,7 +61,19 @@ export const getStandaloneReplyRunner = (): StandaloneReplyRunner | null => regi
 
 /** Build the L2 InterjectionHook backed by an open L3 InterjectionChannel */
 export const createInterjectionHook = (channel: InterjectionChannel): InterjectionHook => ({
-    drainForNextRound: (roundNumber) => drainInterjectionsForNextRound(channel, roundNumber),
+    drainForNextRound: (roundNumber) =>
+        drainInterjectionsForNextRound(channel, roundNumber, {
+            onEntriesAlreadyIncluded: (entries) => {
+                void cleanupInjectedInterjectionNotices(entries).catch((error: unknown) => {
+                    console.warn('[interjection] failed to clean already-included notices:', error);
+                });
+            },
+            onEntriesCancelled: (entries) => {
+                void cleanupSupersededInterjectionNotices(entries).catch((error: unknown) => {
+                    console.warn('[interjection] failed to clean cancelled notices:', error);
+                });
+            },
+        }),
     markInjected: () => {
         const injected = markClaimedInterjectionsInjected(channel);
         if (injected.length > 0) {
@@ -70,8 +83,8 @@ export const createInterjectionHook = (channel: InterjectionChannel): Interjecti
             });
         }
     },
-    onLoopEnd: () => {
-        closeInterjectionChannel(channel);
+    onLoopEnd: (outcome) => {
+        closeInterjectionChannel(channel, outcome);
     },
 });
 
@@ -130,6 +143,17 @@ const dismissTransientNotice = async (
     });
 };
 
+/** Give a lightweight 👀 reaction on an absorbed user trigger message */
+const reactSeenOnAnchor = async (
+    ctx: Context,
+    chatId: number,
+    anchorMessageId: number
+): Promise<void> => {
+    await to(
+        ctx.api.setMessageReaction(chatId, anchorMessageId, [{ type: 'emoji', emoji: '👀' }])
+    );
+};
+
 /**
  * Clean up UI for entries that were just injected into the next tool round:
  * delete their transient notices (or strip buttons if delete fails) and give
@@ -141,11 +165,7 @@ export const cleanupInjectedInterjectionNotices = async (
     await Promise.all(
         entries.map(async (entry) => {
             await dismissTransientNotice(entry, INTERJECTION_MERGED_FALLBACK_TEXT);
-            await to(
-                entry.anchorCtx.api.setMessageReaction(entry.chatId, entry.anchorMessageId, [
-                    { type: 'emoji', emoji: '👀' },
-                ])
-            );
+            await reactSeenOnAnchor(entry.anchorCtx, entry.chatId, entry.anchorMessageId);
         })
     );
 };
@@ -190,12 +210,34 @@ export const tryRouteAndEnqueueInterjection = async (
 ): Promise<boolean> => {
     const anchorMessageId = anchorCtx.message?.message_id;
     const senderUserId = anchorCtx.from?.id;
-    if (anchorMessageId === undefined || senderUserId === undefined) return false;
-
-    const targetChannel = await findTargetInterjectionChannel(anchorCtx, anchorMessageId);
-    if (targetChannel === null) return false;
+    const chatId = anchorCtx.chat?.id;
+    if (anchorMessageId === undefined || senderUserId === undefined || chatId === undefined) return false;
 
     const allowStandaloneFallback = options?.allowStandaloneFallback ?? true;
+
+    // If a recently completed channel already committed and answered every
+    // message in this trigger burst before mention-batcher flushed, treat it as
+    // absorbed without spawning a duplicate standalone reply.
+    if (
+        allowStandaloneFallback &&
+        areMessagesRecentlyAbsorbed(chatId, anchorMessageId, earlierMessageIds)
+    ) {
+        await reactSeenOnAnchor(anchorCtx, chatId, anchorMessageId);
+        return true;
+    }
+
+    const targetChannel = await findTargetInterjectionChannel(anchorCtx, anchorMessageId);
+    if (targetChannel === null) {
+        if (
+            allowStandaloneFallback &&
+            areMessagesRecentlyAbsorbed(chatId, anchorMessageId, earlierMessageIds)
+        ) {
+            await reactSeenOnAnchor(anchorCtx, chatId, anchorMessageId);
+            return true;
+        }
+        return false;
+    }
+
     const outcome = tryEnqueueInterjection(targetChannel, {
         anchorCtx,
         anchorMessageId,
@@ -206,7 +248,25 @@ export const tryRouteAndEnqueueInterjection = async (
             sendTransientInterjectionNotice(anchorCtx, anchorMessageId, entryId, allowStandaloneFallback),
     });
 
-    return outcome.accepted;
+    if (outcome.accepted) {
+        if (outcome.alreadyIncluded) {
+            await reactSeenOnAnchor(anchorCtx, chatId, anchorMessageId);
+        }
+        return true;
+    }
+
+    // Channel may have closed normally during `await findTargetInterjectionChannel`
+    // right after committing these messages.
+    if (
+        outcome.reason === 'closed' &&
+        allowStandaloneFallback &&
+        areMessagesRecentlyAbsorbed(chatId, anchorMessageId, earlierMessageIds)
+    ) {
+        await reactSeenOnAnchor(anchorCtx, chatId, anchorMessageId);
+        return true;
+    }
+
+    return false;
 };
 
 /**

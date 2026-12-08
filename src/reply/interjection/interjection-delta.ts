@@ -35,10 +35,20 @@ import {
 import { isSubImage } from '../context-assembly.js';
 import { buildInterjectionUserTurns } from '../context-builder.js';
 import {
+    allMessageIdsIncluded,
     claimPendingInterjections,
+    recordDrainedMessagesAndClaimCovered,
+    settleClaimedInterjections,
     type InterjectionChannel,
     type InterjectionEntry,
 } from './interjection-store.js';
+
+export interface DrainInterjectionCallbacks {
+    /** Called when claimed entries are settled as already-included (`injected`) during drain */
+    readonly onEntriesAlreadyIncluded?: (entries: readonly InterjectionEntry[]) => void;
+    /** Called when claimed entries have no deliverable messages (deleted/excluded -> `cancelled`) */
+    readonly onEntriesCancelled?: (entries: readonly InterjectionEntry[]) => void;
+}
 
 const MEDIA_POLL_INTERVAL_MS = 100;
 
@@ -118,16 +128,54 @@ const collectPassiveTreeMessages = async (
     return sorted.length > maxPassive ? sorted.slice(-maxPassive) : sorted;
 };
 
-/** Collect all message IDs owned by the claimed active entries */
-const messageIdsOfEntries = (entries: readonly InterjectionEntry[]): number[] => {
-    const ids = new Set<number>();
-    for (const entry of entries) {
-        for (const earlierId of entry.earlierMessageIds) {
-            ids.add(earlierId);
-        }
-        ids.add(entry.anchorMessageId);
-    }
+/** Collect all message IDs owned by one claimed active entry */
+const messageIdsOfEntry = (entry: InterjectionEntry): number[] => {
+    const ids = new Set<number>(entry.earlierMessageIds);
+    ids.add(entry.anchorMessageId);
     return [...ids];
+};
+
+/**
+ * Synchronously settle claimed entries that contributed zero unincluded
+ * messages to the upcoming round so they never linger in `claimed` and trigger
+ * duplicate fallback replies on channel close.
+ */
+const settleEmptyClaimedEntries = (
+    channel: InterjectionChannel,
+    entries: readonly InterjectionEntry[],
+    callbacks: DrainInterjectionCallbacks | undefined
+): void => {
+    if (entries.length === 0 || channel.signal.aborted || channel.phase !== 'accepting') return;
+
+    const alreadyIncluded: InterjectionEntry[] = [];
+    const undeliverable: InterjectionEntry[] = [];
+    for (const entry of entries) {
+        if (entry.status !== 'claimed') continue;
+        if (
+            allMessageIdsIncluded(
+                channel.includedMessageIds,
+                entry.anchorMessageId,
+                entry.earlierMessageIds
+            )
+        ) {
+            alreadyIncluded.push(entry);
+        } else {
+            undeliverable.push(entry);
+        }
+    }
+
+    if (alreadyIncluded.length > 0) {
+        const settled = settleClaimedInterjections(channel, alreadyIncluded, 'injected');
+        if (settled.length > 0) {
+            callbacks?.onEntriesAlreadyIncluded?.(settled);
+        }
+    }
+    if (undeliverable.length > 0) {
+        const settled = settleClaimedInterjections(channel, undeliverable, 'cancelled');
+        if (settled.length > 0) {
+            callbacks?.onEntriesCancelled?.(settled);
+        }
+    }
 };
 
 interface ActiveExpansion {
@@ -223,24 +271,46 @@ const expandActiveEntrySubtrees = async (
  */
 export const drainInterjectionsForNextRound = async (
     channel: InterjectionChannel,
-    roundNumber: number
+    roundNumber: number,
+    callbacks?: DrainInterjectionCallbacks
 ): Promise<readonly UnifiedMessage[]> => {
-    if (channel.signal.aborted) return [];
+    if (channel.signal.aborted || channel.phase !== 'accepting') return [];
 
     // Synchronous CAS: claims all currently pending trigger entries
     const claimedEntries = claimPendingInterjections(channel, roundNumber);
-    const seedActiveIds = messageIdsOfEntries(claimedEntries);
 
     const exclusions = await loadContextExclusions(channel.chatId);
-    const activeExpansion = await expandActiveEntrySubtrees(channel, seedActiveIds, exclusions);
-    const passiveMessages = await collectPassiveTreeMessages(
-        channel,
-        exclusions,
-        activeExpansion.ids
-    );
+    const activeIds = new Set<number>();
+    const activeRecentOmittedVideoIds = new Set<number>();
+    const contributedIdsByEntry = new Map<InterjectionEntry, ReadonlySet<number>>();
+    const emptyClaimedEntries: InterjectionEntry[] = [];
 
-    const candidateIds = new Set<number>(activeExpansion.ids);
-    const recentOmittedIds = new Set<number>(activeExpansion.recentOmittedVideoIds);
+    for (const entry of claimedEntries) {
+        const expansion = await expandActiveEntrySubtrees(channel, messageIdsOfEntry(entry), exclusions);
+        contributedIdsByEntry.set(entry, expansion.ids);
+        if (expansion.ids.size === 0) {
+            emptyClaimedEntries.push(entry);
+            continue;
+        }
+        for (const id of expansion.ids) {
+            activeIds.add(id);
+        }
+        for (const omittedId of expansion.recentOmittedVideoIds) {
+            activeRecentOmittedVideoIds.add(omittedId);
+        }
+    }
+
+    if (channel.signal.aborted || channel.phase !== 'accepting') return [];
+
+    // Settle already-included / undeliverable entries before waiting on media
+    // so they never stay stranded in `claimed` if drain returns `[]` or a later
+    // round aborts.
+    settleEmptyClaimedEntries(channel, emptyClaimedEntries, callbacks);
+
+    const passiveMessages = await collectPassiveTreeMessages(channel, exclusions, activeIds);
+
+    const candidateIds = new Set<number>(activeIds);
+    const recentOmittedIds = new Set<number>(activeRecentOmittedVideoIds);
     for (const passive of passiveMessages) {
         candidateIds.add(passive.messageId);
         if (passive.mediaOmitted) {
@@ -261,27 +331,38 @@ export const drainInterjectionsForNextRound = async (
         channel.signal,
         !channel.capabilities.supportsImageInput
     );
-    if (channel.signal.aborted) return [];
+    if (channel.signal.aborted || channel.phase !== 'accepting') return [];
 
     // Re-read fresh rows from DB so edits and newly downloaded media are visible.
-    // Passive messages never include bot rows; explicitly attached active subtrees
-    // (e.g. `/add <link>`) may include historical bot turns from the spliced thread.
+    // Passive messages never include bot rows or messages promoted to standalone
+    // during the media wait; explicitly attached active subtrees (e.g. `/add <link>`)
+    // may include historical bot turns from the spliced thread.
     const freshMessages: ContextMessage[] = [];
     for (const messageId of orderedIds) {
+        if (!activeIds.has(messageId) && channel.excludedFromPassiveScan.has(messageId)) continue;
         const fresh = await getContextMessage(channel.chatId, messageId);
         if (fresh === null || isSubImage(fresh)) continue;
-        if (fresh.fromBotSelf && !activeExpansion.ids.has(messageId)) continue;
+        if (fresh.fromBotSelf && !activeIds.has(messageId)) continue;
         if (fresh.messageId === channel.firstMessageId) continue;
         if (recentOmittedIds.has(messageId) && isVideoMediaHint(fresh.mediaHint)) {
             fresh.mediaOmitted = true;
         }
         freshMessages.push(fresh);
     }
-    if (freshMessages.length === 0) return [];
+    if (channel.signal.aborted || channel.phase !== 'accepting') return [];
 
-    for (const message of freshMessages) {
-        channel.includedMessageIds.add(message.messageId);
-    }
+    const freshIdSet = new Set(freshMessages.map((message) => message.messageId));
+    const emptiedAfterRead = claimedEntries.filter((entry) => {
+        if (entry.status !== 'claimed') return false;
+        const contributed = contributedIdsByEntry.get(entry);
+        if (contributed === undefined || contributed.size === 0) return true;
+        for (const id of contributed) {
+            if (freshIdSet.has(id)) return false;
+        }
+        return true;
+    });
+    settleEmptyClaimedEntries(channel, emptiedAfterRead, callbacks);
+    if (freshMessages.length === 0) return [];
 
     const built = await buildInterjectionUserTurns({
         chatId: channel.chatId,
@@ -292,6 +373,19 @@ export const drainInterjectionsForNextRound = async (
         chatTitle: channel.chatTitle,
         introText: INTERJECTION_INTRO_HEADER,
     });
+    if (channel.signal.aborted || channel.phase !== 'accepting') return [];
+    if (built.messages.length === 0) {
+        settleEmptyClaimedEntries(channel, claimedEntries, callbacks);
+        return [];
+    }
+
+    // Commit drained IDs and reconcile any pending trigger entries that flushed
+    // from mention-batcher while this drain was awaiting media/build.
+    recordDrainedMessagesAndClaimCovered(
+        channel,
+        freshMessages.map((message) => message.messageId),
+        roundNumber
+    );
 
     // Update shared contextIndex and published `#N -> messageId` links in place
     for (const entry of built.appendedEntries) {

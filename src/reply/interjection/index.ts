@@ -2,6 +2,8 @@
  * Mid-reply interjection subsystem re-exports (no logic in index.ts).
  */
 export {
+    allMessageIdsIncluded,
+    areMessagesRecentlyAbsorbed,
     claimPendingInterjections,
     clearInterjectionStoreForTests,
     closeInterjectionChannel,
@@ -9,11 +11,14 @@ export {
     listAcceptingChannels,
     markClaimedInterjectionsInjected,
     openInterjectionChannel,
+    recordDrainedMessagesAndClaimCovered,
+    settleClaimedInterjections,
     takeFallbackInterjections,
     takeMissedContextOnlyInterjections,
     tryEnqueueInterjection,
     tryPromoteInterjectionToStandalone,
     type ChannelPhase,
+    type CloseInterjectionChannelOptions,
     type EnqueueInterjectionInput,
     type EnqueueInterjectionResult,
     type InterjectionChannel,
@@ -23,7 +28,10 @@ export {
     type PromoteInterjectionResult,
 } from './interjection-store.js';
 export { findTargetInterjectionChannel } from './interjection-router.js';
-export { drainInterjectionsForNextRound } from './interjection-delta.js';
+export {
+    drainInterjectionsForNextRound,
+    type DrainInterjectionCallbacks,
+} from './interjection-delta.js';
 export {
     cleanupInjectedInterjectionNotices,
     cleanupSupersededInterjectionNotices,

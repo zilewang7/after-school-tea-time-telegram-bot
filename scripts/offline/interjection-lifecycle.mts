@@ -95,7 +95,7 @@ const { loadChatSettingsCache, updateChatSettings } = await import(
     '../../src/services/chat-settings-service.js'
 );
 const { excludeMessage } = await import('../../src/db/queries/context-exclusions.js');
-const { getLinkedMessageIds } = await import('../../src/db/queries/context-queries.js');
+const { getLinkedMessageIds, saveMessageLinks } = await import('../../src/db/queries/context-queries.js');
 const {
     addAsyncFileSaveTask,
     getContextNumbering,
@@ -108,6 +108,7 @@ const {
 const { clearContextRootCache } = await import('../../src/reply/context-root.js');
 const { getMessage } = await import('../../src/db/index.js');
 const { executeReplyTurn } = await import('../../src/reply/execute-reply-turn.js');
+const { submitToMentionBatch } = await import('../../src/reply/mention-batcher.js');
 const {
     claimPendingInterjections,
     clearInterjectionStoreForTests,
@@ -179,6 +180,20 @@ const TEXT_VISION_CAPABILITIES = {
     supportsMediaInput: false,
     supportsClientTools: true,
 };
+
+const reactionsForMessage = (telegram: FakeTelegram, messageId: number): string[] =>
+    telegram
+        .callsOf('setMessageReaction')
+        .filter((call) => Number(call.payload.message_id) === messageId)
+        .flatMap((call) => {
+            const list = call.payload.reaction;
+            if (!Array.isArray(list)) return [];
+            return list
+                .map((item) =>
+                    typeof item === 'object' && item !== null ? Reflect.get(item, 'emoji') : null
+                )
+                .filter((emoji): emoji is string => typeof emoji === 'string');
+        });
 
 const openTestChannel = (input: {
     readonly chatId: number;
@@ -882,15 +897,16 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
 
             try {
                 const toolRoot = await seedMessage({ text: '带工具提问' });
-                lateInterjectionId = await seedMessage({
-                    text: '错过最后一轮的插话',
-                    replyToId: toolRoot,
-                });
 
                 scriptedDsReply = async () => {
                     const accepting = listAcceptingChannels(OFFLINE_CHAT_ID);
                     expect(accepting.length === 1, 'tool-capable chat session opened InterjectionChannel');
                     parentFirstMessageId = accepting[0]?.firstMessageId ?? null;
+                    // Message arrives while the final pure-text round is streaming (after buildContext)
+                    lateInterjectionId = await seedMessage({
+                        text: '错过最后一轮的插话',
+                        replyToId: toolRoot,
+                    });
                     // Enqueue an interjection right while the final pure-text round is streaming
                     const accepted = await tryRouteAndEnqueueInterjection(
                         makeUserMessageCtx(telegram, {
@@ -940,6 +956,681 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                     patch: { toolOverrides: null },
                     actor: { userId: 9001, isOwner: true },
                 });
+            }
+        },
+    },
+    {
+        name: 'passive scan absorbs trigger before mention-batcher flushes (full overlap -> no waiting notice, 👀 reaction, ignores cap)',
+        body: async () => {
+            clearInterjectionStoreForTests();
+            clearContextRootCache();
+            process.env.MENTION_BATCH_WINDOW_MS = '300';
+            process.env.INTERJECTION_MAX_PER_SESSION = '1';
+            const telegram = createFakeTelegram();
+
+            const rootId = await seedMessage({ text: '主回复问题' });
+            const channel = openTestChannel({
+                chatId: OFFLINE_CHAT_ID,
+                firstMessageId: takeMessageId(),
+                userMessageId: rootId,
+                rootId,
+            });
+            const hook = createInterjectionHook(channel);
+
+            try {
+                // Fill the session cap (cap = 1) with an earlier unrelated trigger
+                const fillerId = await seedMessage({ text: '占满配额的插话', replyToId: rootId });
+                expect(
+                    await tryRouteAndEnqueueInterjection(
+                        makeUserMessageCtx(telegram, {
+                            chatId: OFFLINE_CHAT_ID,
+                            messageId: fillerId,
+                            userId: 601,
+                            text: '占满配额的插话',
+                            replyToMessageId: rootId,
+                        }),
+                        []
+                    ),
+                    'filler trigger accepted at cap=1'
+                );
+                const fillerNotice = await channel.entries[0]?.noticeReady;
+                expect(fillerNotice !== null && fillerNotice !== undefined, 'filler waiting notice sent');
+                const fillerTurns = await hook.drainForNextRound(2);
+                expect(fillerTurns.length > 0, 'filler drained');
+                hook.markInjected?.();
+                await waitUntil('filler notice cleaned', () =>
+                    telegram
+                        .callsOf('deleteMessage')
+                        .some((call) => Number(call.payload.message_id) === fillerNotice)
+                );
+
+                // Now trigger M enters mention-batcher (80ms debounce), while passive scan absorbs M first
+                const absorbedId = await seedMessage({ text: '@bot 顺便查一下天气', replyToId: rootId });
+                let batchFlushed = false;
+                let batchAccepted = false;
+                let fallbackStarted = false;
+                const absorbedCtx = makeUserMessageCtx(telegram, {
+                    chatId: OFFLINE_CHAT_ID,
+                    messageId: absorbedId,
+                    userId: 602,
+                    text: '@bot 顺便查一下天气',
+                    replyToMessageId: rootId,
+                });
+
+                submitToMentionBatch(absorbedCtx, {
+                    contextKey: rootId,
+                    onFlush: async (anchorCtx, earlierIds) => {
+                        batchAccepted = await tryRouteAndEnqueueInterjection(anchorCtx, earlierIds);
+                        if (!batchAccepted) {
+                            fallbackStarted = true;
+                        }
+                        batchFlushed = true;
+                    },
+                });
+
+                // Tool round runs during the debounce window -> passive scan absorbs M before batcher flushes
+                const passiveTurns = await hook.drainForNextRound(3);
+                expect(!batchFlushed, 'passive scan completed before mention-batcher debounce elapsed');
+                expect(passiveTurns.length > 0, 'passive scan picked up M before batcher flushed');
+                expect(channel.includedMessageIds.has(absorbedId), 'M recorded in includedMessageIds');
+                hook.markInjected?.();
+
+                const noticesBeforeFlush = telegram
+                    .callsOf('sendMessage')
+                    .filter((call) => call.payload.text === INTERJECTION_WAITING_TEXT).length;
+
+                await waitUntil('mention-batcher flushed M', () => batchFlushed, 2000);
+                expect(batchAccepted, 'flushed M recognized as already absorbed even when session is at cap');
+                expect(!fallbackStarted, 'M did NOT spawn a duplicate standalone reply');
+                expect(
+                    channel.entries.length === 1 && channel.acceptedTriggerCount === 1,
+                    'already-included M did NOT enqueue a new entry or consume session cap'
+                );
+                const noticesAfterFlush = telegram
+                    .callsOf('sendMessage')
+                    .filter((call) => call.payload.text === INTERJECTION_WAITING_TEXT).length;
+                expect(noticesAfterFlush === noticesBeforeFlush, 'no waiting notice sent for already-included M');
+                expect(
+                    reactionsForMessage(telegram, absorbedId).includes('👀'),
+                    '👀 reaction sent on already-included trigger M'
+                );
+
+                // Multi-message burst where BOTH earlier and anchor are already in includedMessageIds
+                const burst1 = await seedMessage({ text: '突发第一条', replyToId: rootId });
+                const burst2 = await seedMessage({ text: '突发第二条', replyToId: rootId });
+                const burstTurns = await hook.drainForNextRound(4);
+                expect(burstTurns.length > 0, 'passive scan absorbed both burst messages');
+                hook.markInjected?.();
+
+                const burstAccepted = await tryRouteAndEnqueueInterjection(
+                    makeUserMessageCtx(telegram, {
+                        chatId: OFFLINE_CHAT_ID,
+                        messageId: burst2,
+                        userId: 602,
+                        text: '突发第二条',
+                        replyToMessageId: rootId,
+                    }),
+                    [burst1]
+                );
+                expect(burstAccepted, 'fully included burst returns true');
+                expect(
+                    telegram
+                        .callsOf('sendMessage')
+                        .filter((call) => call.payload.text === INTERJECTION_WAITING_TEXT).length === noticesAfterFlush,
+                    'fully included burst sends no waiting notice'
+                );
+                expect(
+                    reactionsForMessage(telegram, burst2).includes('👀'),
+                    'fully included burst reacts 👀 on anchor'
+                );
+            } finally {
+                hook.onLoopEnd?.();
+                await Promise.all(channel.entries.map((entry) => entry.noticeReady));
+                delete process.env.MENTION_BATCH_WINDOW_MS;
+                delete process.env.INTERJECTION_MAX_PER_SESSION;
+            }
+        },
+    },
+    {
+        name: 'partial overlap (earlier-included + anchor-new AND anchor-included + earlier-new) delivers only missing messages without drop',
+        body: async () => {
+            clearInterjectionStoreForTests();
+            clearContextRootCache();
+            const telegram = createFakeTelegram();
+
+            const rootId = await seedMessage({ text: '局部重叠根消息' });
+            const channel = openTestChannel({
+                chatId: OFFLINE_CHAT_ID,
+                firstMessageId: takeMessageId(),
+                userMessageId: rootId,
+                rootId,
+            });
+            const hook = createInterjectionHook(channel);
+
+            try {
+                // Direction 1: earlier message already included, anchor message is new
+                const earlier1 = await seedMessage({ text: '方向1-已吸收的前置消息', replyToId: rootId });
+                const anchor1 = await seedMessage({ text: '方向1-尚未吸收的锚点消息', replyToId: rootId });
+                channel.includedMessageIds.add(earlier1);
+                await saveMessageLinks(OFFLINE_CHAT_ID, anchor1, [earlier1]);
+
+                expect(
+                    await tryRouteAndEnqueueInterjection(
+                        makeUserMessageCtx(telegram, {
+                            chatId: OFFLINE_CHAT_ID,
+                            messageId: anchor1,
+                            userId: 611,
+                            text: '方向1-尚未吸收的锚点消息',
+                            replyToMessageId: rootId,
+                        }),
+                        [earlier1]
+                    ),
+                    'direction 1 partial overlap enqueued'
+                );
+                const entry1 = channel.entries[0];
+                expect(entry1 !== undefined && entry1.status === 'pending', 'direction 1 created pending entry');
+                const notice1 = entry1 ? await entry1.noticeReady : null;
+
+                const turns1 = await hook.drainForNextRound(2);
+                const text1 = turns1.flatMap((turn) => turn.content.map((part) => part.text ?? '')).join('\n');
+                expect(text1.includes('方向1-尚未吸收的锚点消息'), 'direction 1 delivered missing anchor');
+                expect(!text1.includes('方向1-已吸收的前置消息'), 'direction 1 did NOT duplicate already-included earlier');
+                hook.markInjected?.();
+                expect(entry1?.status === 'injected', 'direction 1 entry marked injected');
+                await waitUntil('direction 1 notice deleted and 👀 reacted', () =>
+                    (notice1 === null ||
+                        telegram
+                            .callsOf('deleteMessage')
+                            .some((call) => Number(call.payload.message_id) === notice1)) &&
+                    reactionsForMessage(telegram, anchor1).includes('👀')
+                );
+
+                // Direction 2: anchor already included (e.g. passive cap kept newest), earlier message is NOT yet included
+                const earlier2 = await seedMessage({ text: '方向2-未吸收的前置消息' });
+                const anchor2 = await seedMessage({ text: '方向2-已吸收的锚点消息', replyToId: rootId });
+                channel.includedMessageIds.add(anchor2);
+                await saveMessageLinks(OFFLINE_CHAT_ID, anchor2, [earlier2]);
+
+                expect(
+                    await tryRouteAndEnqueueInterjection(
+                        makeUserMessageCtx(telegram, {
+                            chatId: OFFLINE_CHAT_ID,
+                            messageId: anchor2,
+                            userId: 612,
+                            text: '方向2-已吸收的锚点消息',
+                            replyToMessageId: rootId,
+                        }),
+                        [earlier2]
+                    ),
+                    'direction 2 partial overlap enqueued instead of dropping earlier2'
+                );
+                const entry2 = channel.entries[1];
+                expect(entry2 !== undefined && entry2.status === 'pending', 'direction 2 created pending entry');
+                const notice2 = entry2 ? await entry2.noticeReady : null;
+
+                const turns2 = await hook.drainForNextRound(3);
+                const text2 = turns2.flatMap((turn) => turn.content.map((part) => part.text ?? '')).join('\n');
+                expect(text2.includes('方向2-未吸收的前置消息'), 'direction 2 delivered missing earlier message');
+                expect(!text2.includes('方向2-已吸收的锚点消息'), 'direction 2 did NOT duplicate already-included anchor');
+                hook.markInjected?.();
+                expect(entry2?.status === 'injected', 'direction 2 entry marked injected');
+                await waitUntil('direction 2 notice deleted and 👀 reacted', () =>
+                    (notice2 === null ||
+                        telegram
+                            .callsOf('deleteMessage')
+                            .some((call) => Number(call.payload.message_id) === notice2)) &&
+                    reactionsForMessage(telegram, anchor2).includes('👀')
+                );
+
+                hook.onLoopEnd?.();
+                let fallbackCount = 0;
+                await dispatchFallbackInterjections(channel, async () => {
+                    fallbackCount += 1;
+                });
+                expect(fallbackCount === 0, 'no fallback replies after partial overlaps settled');
+            } finally {
+                hook.onLoopEnd?.();
+                await Promise.all(channel.entries.map((entry) => entry.noticeReady));
+            }
+        },
+    },
+    {
+        name: 'claimed entries all deduplicated during drain settle to injected/cancelled (notice cleaned, 👀 on included, 0 fallback)',
+        body: async () => {
+            clearInterjectionStoreForTests();
+            clearContextRootCache();
+            const telegram = createFakeTelegram();
+
+            const rootId = await seedMessage({ text: '消费端去重根消息' });
+            const channel = openTestChannel({
+                chatId: OFFLINE_CHAT_ID,
+                firstMessageId: takeMessageId(),
+                userMessageId: rootId,
+                rootId,
+            });
+            const hook = createInterjectionHook(channel);
+
+            try {
+                const dupMsg = await seedMessage({ text: '稍后变成已包含的插话', replyToId: rootId });
+                const exclMsg = await seedMessage({ text: '稍后被面板排除的插话', replyToId: rootId });
+
+                expect(
+                    await tryRouteAndEnqueueInterjection(
+                        makeUserMessageCtx(telegram, {
+                            chatId: OFFLINE_CHAT_ID,
+                            messageId: dupMsg,
+                            userId: 621,
+                            text: '稍后变成已包含的插话',
+                            replyToMessageId: rootId,
+                        }),
+                        []
+                    ),
+                    'dupMsg enqueued'
+                );
+                expect(
+                    await tryRouteAndEnqueueInterjection(
+                        makeUserMessageCtx(telegram, {
+                            chatId: OFFLINE_CHAT_ID,
+                            messageId: exclMsg,
+                            userId: 622,
+                            text: '稍后被面板排除的插话',
+                            replyToMessageId: rootId,
+                        }),
+                        []
+                    ),
+                    'exclMsg enqueued'
+                );
+
+                const entryDup = channel.entries[0];
+                const entryExcl = channel.entries[1];
+                expect(entryDup !== undefined && entryExcl !== undefined, 'both entries registered');
+                if (entryDup === undefined || entryExcl === undefined) return;
+
+                const noticeDup = await entryDup.noticeReady;
+                const noticeExcl = await entryExcl.noticeReady;
+                expect(noticeDup !== null && noticeExcl !== null, 'both waiting notices sent');
+                if (noticeDup === null || noticeExcl === null) return;
+
+                // Simulate dupMsg already entering includedMessageIds and exclMsg being excluded in panel
+                channel.includedMessageIds.add(dupMsg);
+                await excludeMessage({
+                    chatId: OFFLINE_CHAT_ID,
+                    messageId: exclMsg,
+                    actorId: 9001,
+                });
+
+                // Drain returns [] — callers (tool-loop / gemini-tool-loop) skip markInjected()!
+                const turns = await hook.drainForNextRound(2);
+                expect(turns.length === 0, 'drain returns [] when all claimed entries yield zero new messages');
+                expect(entryDup.status === 'injected', `dupMsg settled to injected, got ${entryDup.status}`);
+                expect(entryExcl.status === 'cancelled', `exclMsg settled to cancelled, got ${entryExcl.status}`);
+                expect(channel.lastClaimedEntries.length === 0, 'lastClaimedEntries pruned cleanly');
+
+                await waitUntil('both notices deleted and dupMsg reacted 👀', () => {
+                    const deletedIds = telegram
+                        .callsOf('deleteMessage')
+                        .map((call) => Number(call.payload.message_id));
+                    return (
+                        deletedIds.includes(noticeDup) &&
+                        deletedIds.includes(noticeExcl) &&
+                        reactionsForMessage(telegram, dupMsg).includes('👀')
+                    );
+                });
+                expect(
+                    !reactionsForMessage(telegram, exclMsg).includes('👀'),
+                    'cancelled/excluded entry does NOT receive 👀 reaction'
+                );
+
+                // Late [单独回复] clicks on settled entries are rejected cleanly with zero standalone reply
+                let soloCalled = false;
+                const soloRunner = async (): Promise<void> => {
+                    soloCalled = true;
+                };
+                await handleInterjectionSoloClick(
+                    contextOf(
+                        callbackUpdate({
+                            chatId: OFFLINE_CHAT_ID,
+                            messageId: noticeDup,
+                            userId: 621,
+                            data: `itj:solo:${entryDup.id}`,
+                        }),
+                        telegram
+                    ),
+                    entryDup.id,
+                    soloRunner
+                );
+                expect(lastToastOf(telegram) === '已并入当前回复，无法拆出', 'late solo click on settled injected rejected');
+
+                await handleInterjectionSoloClick(
+                    contextOf(
+                        callbackUpdate({
+                            chatId: OFFLINE_CHAT_ID,
+                            messageId: noticeExcl,
+                            userId: 622,
+                            data: `itj:solo:${entryExcl.id}`,
+                        }),
+                        telegram
+                    ),
+                    entryExcl.id,
+                    soloRunner
+                );
+                expect(lastToastOf(telegram) === '插话已取消', 'late solo click on settled cancelled rejected');
+                expect(!soloCalled, 'no standalone reply started from late clicks');
+
+                // Closing channel + dispatching fallbacks must NOT produce duplicate replies
+                hook.onLoopEnd?.();
+                let fallbackCount = 0;
+                await dispatchFallbackInterjections(channel, async () => {
+                    fallbackCount += 1;
+                });
+                expect(fallbackCount === 0, '0 fallback replies after empty-drain settlement');
+            } finally {
+                hook.onLoopEnd?.();
+                await Promise.all(channel.entries.map((entry) => entry.noticeReady));
+            }
+        },
+    },
+    {
+        name: 'mid-drain async gap (Race B): flushes during media wait reconcile into lastClaimedEntries, and mid-wait [单独回复] skips passive injection',
+        body: async () => {
+            clearInterjectionStoreForTests();
+            clearContextRootCache();
+            process.env.INTERJECTION_MEDIA_WAIT_MS = '1000';
+            const telegram = createFakeTelegram();
+
+            const rootId = await seedMessage({ text: '媒体等待竞态根消息' });
+            const channel = openTestChannel({
+                chatId: OFFLINE_CHAT_ID,
+                firstMessageId: takeMessageId(),
+                userMessageId: rootId,
+                rootId,
+            });
+            const hook = createInterjectionHook(channel);
+
+            try {
+                // Sub-test 1: passive scan picks up mWait, then mWait flushes during awaitBoundedInterjectionMedia
+                const waitMsg = await seedMessage({ text: '媒体等待期间flush的插话', replyToId: rootId });
+                addAsyncFileSaveTask(OFFLINE_CHAT_ID, waitMsg, 'race-b-wait:0:1');
+                try {
+                    const drainPromise = hook.drainForNextRound(2);
+                    await new Promise((resolve) => setTimeout(resolve, 40));
+
+                    // Flush while drain is parked inside awaitBoundedInterjectionMedia (includedMessageIds lacks waitMsg)
+                    expect(
+                        await tryRouteAndEnqueueInterjection(
+                            makeUserMessageCtx(telegram, {
+                                chatId: OFFLINE_CHAT_ID,
+                                messageId: waitMsg,
+                                userId: 631,
+                                text: '媒体等待期间flush的插话',
+                                replyToMessageId: rootId,
+                            }),
+                            []
+                        ),
+                        'waitMsg enqueued while drain awaited media'
+                    );
+                    const waitEntry = channel.entries[0];
+                    expect(waitEntry !== undefined && waitEntry.status === 'pending', 'waitMsg started as pending');
+                    const waitNotice = waitEntry ? await waitEntry.noticeReady : null;
+
+                    // Release media wait so drain completes and reconciles pending waitEntry
+                    removeAsyncFileSaveTask(OFFLINE_CHAT_ID, waitMsg, 'race-b-wait:0:1');
+                    const turns = await drainPromise;
+                    expect(turns.length > 0, 'drain returned turns containing waitMsg');
+                    expect(waitEntry?.status === 'claimed', 'covered pending entry reconciled to claimed');
+
+                    hook.markInjected?.();
+                    expect(waitEntry?.status === 'injected', 'reconciled entry marked injected on commit');
+                    await waitUntil('reconciled waitMsg notice deleted and 👀 reacted', () =>
+                        (waitNotice === null ||
+                            telegram
+                                .callsOf('deleteMessage')
+                                .some((call) => Number(call.payload.message_id) === waitNotice)) &&
+                        reactionsForMessage(telegram, waitMsg).includes('👀')
+                    );
+                } finally {
+                    removeAsyncFileSaveTask(OFFLINE_CHAT_ID, waitMsg, 'race-b-wait:0:1');
+                }
+
+                // Sub-test 2: passive scan picks up promoMsg, then during media wait it flushes AND user clicks [单独回复]
+                const promoMsg = await seedMessage({ text: '媒体等待期间被单独拆出的插话', replyToId: rootId });
+                addAsyncFileSaveTask(OFFLINE_CHAT_ID, promoMsg, 'race-b-promo:0:1');
+                let promotedStandaloneAnchor = -1;
+                try {
+                    const drainPromise = hook.drainForNextRound(3);
+                    await new Promise((resolve) => setTimeout(resolve, 40));
+
+                    await tryRouteAndEnqueueInterjection(
+                        makeUserMessageCtx(telegram, {
+                            chatId: OFFLINE_CHAT_ID,
+                            messageId: promoMsg,
+                            userId: 632,
+                            text: '媒体等待期间被单独拆出的插话',
+                            replyToMessageId: rootId,
+                        }),
+                        []
+                    );
+                    const promoEntry = channel.entries.at(-1);
+                    const promoNotice = promoEntry ? await promoEntry.noticeReady : null;
+                    expect(promoEntry !== undefined && promoNotice !== null, 'promoMsg enqueued with notice');
+                    if (promoEntry !== undefined && promoNotice !== null) {
+                        await handleInterjectionSoloClick(
+                            contextOf(
+                                callbackUpdate({
+                                    chatId: OFFLINE_CHAT_ID,
+                                    messageId: promoNotice,
+                                    userId: 632,
+                                    data: `itj:solo:${promoEntry.id}`,
+                                }),
+                                telegram
+                            ),
+                            promoEntry.id,
+                            async (targetCtx) => {
+                                promotedStandaloneAnchor = targetCtx.message?.message_id ?? -1;
+                            }
+                        );
+                    }
+
+                    removeAsyncFileSaveTask(OFFLINE_CHAT_ID, promoMsg, 'race-b-promo:0:1');
+                    const promoTurns = await drainPromise;
+                    expect(
+                        promoTurns.length === 0,
+                        'promoted message is skipped from passive injection after media wait'
+                    );
+                    await waitUntil('promoted standalone runner fired', () => promotedStandaloneAnchor === promoMsg);
+                } finally {
+                    removeAsyncFileSaveTask(OFFLINE_CHAT_ID, promoMsg, 'race-b-promo:0:1');
+                }
+
+                hook.onLoopEnd?.();
+                let fallbackCount = 0;
+                await dispatchFallbackInterjections(channel, async () => {
+                    fallbackCount += 1;
+                });
+                expect(fallbackCount === 0, '0 fallback replies after Race B reconciliation and promotion');
+            } finally {
+                hook.onLoopEnd?.();
+                await Promise.all(channel.entries.map((entry) => entry.noticeReady));
+                delete process.env.INTERJECTION_MEDIA_WAIT_MS;
+            }
+        },
+    },
+    {
+        name: 'post-close race (Race A): normal close suppresses late flush with 👀, while aborted/failed close does NOT suppress',
+        body: async () => {
+            clearInterjectionStoreForTests();
+            clearContextRootCache();
+            const telegram = createFakeTelegram();
+
+            // 1. Normal completion: passive scan absorbs mDone -> markInjected -> close -> late flush suppressed
+            const rootDone = await seedMessage({ text: '正常结束根消息' });
+            const chDone = openTestChannel({
+                chatId: OFFLINE_CHAT_ID,
+                firstMessageId: takeMessageId(),
+                userMessageId: rootDone,
+                rootId: rootDone,
+            });
+            const hookDone = createInterjectionHook(chDone);
+            const mDone = await seedMessage({ text: '关闭前被被动吸收的触发消息', replyToId: rootDone });
+
+            const doneTurns = await hookDone.drainForNextRound(2);
+            expect(doneTurns.length > 0, 'mDone passively drained');
+            hookDone.markInjected?.();
+            hookDone.onLoopEnd?.();
+
+            const lateAccepted = await tryRouteAndEnqueueInterjection(
+                makeUserMessageCtx(telegram, {
+                    chatId: OFFLINE_CHAT_ID,
+                    messageId: mDone,
+                    userId: 641,
+                    text: '关闭前被被动吸收的触发消息',
+                    replyToMessageId: rootDone,
+                }),
+                []
+            );
+            expect(lateAccepted, 'late flush after normal close recognized as recently absorbed');
+            expect(reactionsForMessage(telegram, mDone).includes('👀'), 'late flush after normal close gets 👀');
+            expect(
+                telegram
+                    .callsOf('sendMessage')
+                    .filter((call) => call.payload.text === INTERJECTION_WAITING_TEXT).length === 0,
+                'late flush after normal close sends no waiting notice'
+            );
+
+            // Partial burst containing mDone + a brand-new message must NOT be suppressed
+            const mBrandNew = await seedMessage({ text: '全新消息不能被吞', replyToId: rootDone });
+            const partialAfterClose = await tryRouteAndEnqueueInterjection(
+                makeUserMessageCtx(telegram, {
+                    chatId: OFFLINE_CHAT_ID,
+                    messageId: mBrandNew,
+                    userId: 641,
+                    text: '全新消息不能被吞',
+                    replyToMessageId: rootDone,
+                }),
+                [mDone]
+            );
+            expect(!partialAfterClose, 'partial burst with unabsorbed message is NOT suppressed after close');
+
+            // 2. Aborted channel: must NOT suppress late flush
+            const rootAbort = await seedMessage({ text: '被中止根消息' });
+            const abortController = new AbortController();
+            const chAbort = openTestChannel({
+                chatId: OFFLINE_CHAT_ID,
+                firstMessageId: takeMessageId(),
+                userMessageId: rootAbort,
+                rootId: rootAbort,
+                signal: abortController.signal,
+            });
+            const hookAbort = createInterjectionHook(chAbort);
+            const mAbort = await seedMessage({ text: '中止前被吸收但未答完的消息', replyToId: rootAbort });
+
+            expect((await hookAbort.drainForNextRound(2)).length > 0, 'mAbort drained before abort');
+            hookAbort.markInjected?.();
+            abortController.abort();
+            hookAbort.onLoopEnd?.();
+
+            const abortSuppressed = await tryRouteAndEnqueueInterjection(
+                makeUserMessageCtx(telegram, {
+                    chatId: OFFLINE_CHAT_ID,
+                    messageId: mAbort,
+                    userId: 642,
+                    text: '中止前被吸收但未答完的消息',
+                    replyToMessageId: rootAbort,
+                }),
+                []
+            );
+            expect(!abortSuppressed, 'aborted channel close must NOT suppress late flush');
+
+            // 3. Failed channel: `{ failed: true }` revokes suppression even if initial close already ran
+            const rootFail = await seedMessage({ text: '报错根消息' });
+            const chFail = openTestChannel({
+                chatId: OFFLINE_CHAT_ID,
+                firstMessageId: takeMessageId(),
+                userMessageId: rootFail,
+                rootId: rootFail,
+            });
+            const hookFail = createInterjectionHook(chFail);
+            const mFail = await seedMessage({ text: '报错轮次吸收的消息', replyToId: rootFail });
+
+            expect((await hookFail.drainForNextRound(2)).length > 0, 'mFail drained');
+            hookFail.markInjected?.();
+            // Tool loop finally closes first, then runStreamedAttempt marks failed on error
+            hookFail.onLoopEnd?.();
+            hookFail.onLoopEnd?.({ failed: true });
+
+            const failSuppressed = await tryRouteAndEnqueueInterjection(
+                makeUserMessageCtx(telegram, {
+                    chatId: OFFLINE_CHAT_ID,
+                    messageId: mFail,
+                    userId: 643,
+                    text: '报错轮次吸收的消息',
+                    replyToMessageId: rootFail,
+                }),
+                []
+            );
+            expect(!failSuppressed, 'failed channel close revokes recently-absorbed suppression');
+        },
+    },
+    {
+        name: '/add (allowStandaloneFallback: false) still enqueues and expands message_links when bare /add row is already in includedMessageIds',
+        body: async () => {
+            clearInterjectionStoreForTests();
+            clearContextRootCache();
+            const telegram = createFakeTelegram();
+
+            const rootId = await seedMessage({ text: '主话题问题' });
+            const otherMsg = await seedMessage({ text: '被 /add 链接引入的外部参考消息' });
+            const addMsg = await seedMessage({ text: '/add 外部参考', replyToId: rootId });
+
+            const channel = openTestChannel({
+                chatId: OFFLINE_CHAT_ID,
+                firstMessageId: takeMessageId(),
+                userMessageId: rootId,
+                rootId,
+            });
+            const hook = createInterjectionHook(channel);
+
+            try {
+                // Simulate passive scan grabbing the bare `/add` row BEFORE dealChatCommand persisted its links
+                channel.includedMessageIds.add(addMsg);
+                await saveMessageLinks(OFFLINE_CHAT_ID, addMsg, [otherMsg]);
+
+                const accepted = await tryRouteAndEnqueueInterjection(
+                    makeUserMessageCtx(telegram, {
+                        chatId: OFFLINE_CHAT_ID,
+                        messageId: addMsg,
+                        userId: 651,
+                        text: '/add 外部参考',
+                        replyToMessageId: rootId,
+                    }),
+                    [],
+                    { allowStandaloneFallback: false }
+                );
+                expect(accepted, '/add accepted into channel');
+                expect(
+                    channel.entries.length === 1 && channel.entries[0]?.status === 'pending',
+                    '/add did NOT short-circuit enqueue even though bare addMsg was in includedMessageIds'
+                );
+                const addNotice = await channel.entries[0]?.noticeReady;
+
+                const turns = await hook.drainForNextRound(2);
+                const joined = turns.flatMap((turn) => turn.content.map((part) => part.text ?? '')).join('\n');
+                expect(joined.includes('被 /add 链接引入的外部参考消息'), '/add expanded and delivered linked message');
+                expect(!joined.includes('/add 外部参考'), 'already-included bare /add row was not duplicated');
+
+                hook.markInjected?.();
+                expect(channel.entries[0]?.status === 'injected', '/add entry settled to injected');
+                await waitUntil('/add waiting notice cleaned and 👀 reacted', () =>
+                    (addNotice === null ||
+                        addNotice === undefined ||
+                        telegram
+                            .callsOf('deleteMessage')
+                            .some((call) => Number(call.payload.message_id) === addNotice)) &&
+                    reactionsForMessage(telegram, addMsg).includes('👀')
+                );
+            } finally {
+                hook.onLoopEnd?.();
+                await Promise.all(channel.entries.map((entry) => entry.noticeReady));
             }
         },
     },

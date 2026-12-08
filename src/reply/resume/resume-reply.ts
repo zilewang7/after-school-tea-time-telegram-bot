@@ -263,10 +263,11 @@ export const resumeReply = async (
         const [flowErr] = await to(continueFromCheckpoint(ctx, chatContext, entry, plan, channelRef));
         // Something the flow did not expect: still end the version, keeping the checkpoint
         if (flowErr && !chatContext.isFinalized) {
-            if (channelRef.current !== null) closeInterjectionChannel(channelRef.current);
+            if (channelRef.current !== null) closeInterjectionChannel(channelRef.current, { failed: true });
             console.error('[resume] Resumed reply failed unexpectedly:', flowErr);
             await handleResponseError(chatContext, flowErr);
         } else if (flowErr) {
+            if (channelRef.current !== null) closeInterjectionChannel(channelRef.current, { failed: true });
             console.error('[resume] Resumed reply failed after its final delivery:', flowErr);
         }
     } finally {

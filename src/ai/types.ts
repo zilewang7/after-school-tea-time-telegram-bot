@@ -370,7 +370,7 @@ export interface InterjectionHook {
     /** Mark the most recently drained entries as committed/injected into the next round */
     readonly markInjected?: () => void;
     /** Synchronously close the channel once no further tool round can happen */
-    readonly onLoopEnd?: () => void;
+    readonly onLoopEnd?: (outcome?: { readonly failed?: boolean }) => void;
 }
 
 // Platform configuration

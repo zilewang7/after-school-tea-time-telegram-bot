@@ -59,6 +59,10 @@ export interface InterjectionChannel {
     readonly signal: AbortSignal;
     /** Messages already included in the active reply context (prevents double injection) */
     readonly includedMessageIds: Set<number>;
+    /** Messages committed to at least one model round (initial context + marked-injected drains) */
+    readonly committedMessageIds: Set<number>;
+    /** Messages added by the latest drain, awaiting round commit via `markClaimedInterjectionsInjected` */
+    readonly pendingDrainedMessageIds: Set<number>;
     /** Messages explicitly promoted out via `单独回复` (excluded from passive tree scan) */
     readonly excludedFromPassiveScan: Set<number>;
     /** Context numbering mutated in place as `#N+1` entries are appended */
@@ -108,8 +112,14 @@ export interface EnqueueInterjectionInput {
 }
 
 export type EnqueueInterjectionResult =
-    | { readonly accepted: true; readonly entry: InterjectionEntry }
+    | { readonly accepted: true; readonly alreadyIncluded: false; readonly entry: InterjectionEntry }
+    | { readonly accepted: true; readonly alreadyIncluded: true }
     | { readonly accepted: false; readonly reason: 'closed' | 'limit' };
+
+export interface CloseInterjectionChannelOptions {
+    /** When true, the reply ended via error/abort and must not suppress late flushes */
+    readonly failed?: boolean;
+}
 
 export type PromoteInterjectionResult =
     | { readonly kind: 'promoted'; readonly entry: InterjectionEntry; readonly channel: InterjectionChannel }
@@ -123,11 +133,85 @@ export type PromoteInterjectionResult =
 
 /** Bounded recent entry table so rapid repeat clicks still see an accurate status toast */
 const MAX_TRACKED_ENTRIES = 500;
+/** Keep recently committed message IDs briefly so late mention-batcher flushes after normal close do not duplicate */
+const RECENTLY_ABSORBED_TTL_MS = 30_000;
+const MAX_RECENTLY_ABSORBED = 500;
+
+interface RecentlyAbsorbedRecord {
+    readonly sessionKey: string;
+    readonly expiresAt: number;
+}
 
 const channelsBySessionKey = new Map<string, InterjectionChannel>();
 const entriesById = new Map<string, { readonly channel: InterjectionChannel; readonly entry: InterjectionEntry }>();
+const recentlyAbsorbedByKey = new Map<string, RecentlyAbsorbedRecord>();
 
 const sessionKeyOf = (chatId: number, firstMessageId: number): string => `${chatId}:${firstMessageId}`;
+const messageKeyOf = (chatId: number, messageId: number): string => `${chatId}:${messageId}`;
+
+/** Check whether every message in a trigger burst is already in `included` */
+export const allMessageIdsIncluded = (
+    included: ReadonlySet<number>,
+    anchorMessageId: number,
+    earlierMessageIds: readonly number[]
+): boolean => included.has(anchorMessageId) && earlierMessageIds.every((id) => included.has(id));
+
+const pruneExpiredRecentlyAbsorbed = (now: number): void => {
+    for (const [key, record] of recentlyAbsorbedByKey) {
+        if (record.expiresAt <= now) {
+            recentlyAbsorbedByKey.delete(key);
+        }
+    }
+};
+
+const recordRecentlyAbsorbed = (channel: InterjectionChannel): void => {
+    if (channel.committedMessageIds.size === 0) return;
+    const now = Date.now();
+    pruneExpiredRecentlyAbsorbed(now);
+    const expiresAt = now + RECENTLY_ABSORBED_TTL_MS;
+    for (const messageId of channel.committedMessageIds) {
+        const key = messageKeyOf(channel.chatId, messageId);
+        // Refresh insertion order so eviction always drops the stalest entries first
+        recentlyAbsorbedByKey.delete(key);
+        recentlyAbsorbedByKey.set(key, { sessionKey: channel.sessionKey, expiresAt });
+    }
+    while (recentlyAbsorbedByKey.size > MAX_RECENTLY_ABSORBED) {
+        const oldestKey = recentlyAbsorbedByKey.keys().next().value;
+        if (oldestKey === undefined) break;
+        recentlyAbsorbedByKey.delete(oldestKey);
+    }
+};
+
+const revokeRecentlyAbsorbed = (sessionKey: string): void => {
+    for (const [key, record] of recentlyAbsorbedByKey) {
+        if (record.sessionKey === sessionKey) {
+            recentlyAbsorbedByKey.delete(key);
+        }
+    }
+};
+
+/**
+ * Return true when every message in `[anchorMessageId, ...earlierMessageIds]` was
+ * committed by a recently completed, non-aborted channel in this chat.
+ */
+export const areMessagesRecentlyAbsorbed = (
+    chatId: number,
+    anchorMessageId: number,
+    earlierMessageIds: readonly number[]
+): boolean => {
+    const now = Date.now();
+    const isAbsorbed = (messageId: number): boolean => {
+        const key = messageKeyOf(chatId, messageId);
+        const record = recentlyAbsorbedByKey.get(key);
+        if (record === undefined) return false;
+        if (record.expiresAt <= now) {
+            recentlyAbsorbedByKey.delete(key);
+            return false;
+        }
+        return true;
+    };
+    return isAbsorbed(anchorMessageId) && earlierMessageIds.every(isAbsorbed);
+};
 
 /** 10 hex chars = 40 bits of entropy; `itj:solo:<10>` is 19 bytes (well under 64B limit) */
 const generateEntryId = (): string => randomBytes(5).toString('hex');
@@ -161,6 +245,8 @@ export const openInterjectionChannel = (input: OpenInterjectionChannelInput): In
         chatTitle: input.chatTitle,
         signal: input.signal,
         includedMessageIds: input.includedMessageIds,
+        committedMessageIds: new Set(input.includedMessageIds),
+        pendingDrainedMessageIds: new Set(),
         excludedFromPassiveScan: new Set(),
         contextNumbering: input.contextNumbering,
         mutableContextIndex: input.mutableContextIndex,
@@ -200,6 +286,9 @@ export const listAcceptingChannels = (chatId: number): InterjectionChannel[] => 
 
 /**
  * Synchronously enqueue a trigger interjection into an accepting channel.
+ * Returns `{ accepted: true, alreadyIncluded: true }` when every message in a
+ * normal trigger burst was already absorbed into `channel.includedMessageIds`
+ * (checked before the session cap so capped sessions never duplicate-reply).
  * Returns `{ accepted: false }` when the channel already closed or hit its cap.
  */
 export const tryEnqueueInterjection = (
@@ -209,7 +298,28 @@ export const tryEnqueueInterjection = (
     if (channel.phase !== 'accepting') {
         return { accepted: false, reason: 'closed' };
     }
+
+    const allowStandaloneFallback = input.allowStandaloneFallback ?? true;
+
+    // Short-circuit only for normal triggers (`allowStandaloneFallback: true`):
+    // `/add` rows may have been scanned passively before `dealChatCommand` wrote
+    // their `message_links`, so they must still reach `expandActiveEntrySubtrees`.
+    if (
+        allowStandaloneFallback &&
+        allMessageIdsIncluded(channel.includedMessageIds, input.anchorMessageId, input.earlierMessageIds)
+    ) {
+        return { accepted: true, alreadyIncluded: true };
+    }
+
     if (channel.acceptedTriggerCount >= getInterjectionMaxPerSession()) {
+        // Rejected normal triggers fall through to a standalone reply; exclude
+        // them from this channel's passive scan so the two replies don't collide.
+        if (allowStandaloneFallback) {
+            channel.excludedFromPassiveScan.add(input.anchorMessageId);
+            for (const earlierId of input.earlierMessageIds) {
+                channel.excludedFromPassiveScan.add(earlierId);
+            }
+        }
         return { accepted: false, reason: 'limit' };
     }
 
@@ -222,7 +332,7 @@ export const tryEnqueueInterjection = (
         earlierMessageIds: [...input.earlierMessageIds],
         senderUserId: input.senderUserId,
         enqueuedAt: Date.now(),
-        allowStandaloneFallback: input.allowStandaloneFallback ?? true,
+        allowStandaloneFallback,
         status: 'pending',
         noticeMessageId: null,
         noticeReady: Promise.resolve(null),
@@ -241,7 +351,7 @@ export const tryEnqueueInterjection = (
         })
         .catch(() => null);
 
-    return { accepted: true, entry };
+    return { accepted: true, alreadyIncluded: false, entry };
 };
 
 /**
@@ -252,6 +362,7 @@ export const claimPendingInterjections = (
     channel: InterjectionChannel,
     roundNumber: number
 ): InterjectionEntry[] => {
+    if (channel.phase !== 'accepting') return [];
     const claimed: InterjectionEntry[] = [];
     for (const entry of channel.entries) {
         if (entry.status !== 'pending') continue;
@@ -264,8 +375,73 @@ export const claimPendingInterjections = (
 };
 
 /**
+ * Synchronously settle claimed entries that contributed zero new messages to
+ * the upcoming round (`injected` when already in `includedMessageIds`, or
+ * `cancelled` when deleted/excluded) and prune them from `lastClaimedEntries`.
+ */
+export const settleClaimedInterjections = (
+    channel: InterjectionChannel,
+    entries: readonly InterjectionEntry[],
+    targetStatus: 'injected' | 'cancelled'
+): InterjectionEntry[] => {
+    const settled: InterjectionEntry[] = [];
+    const settledIds = new Set<string>();
+    for (const entry of entries) {
+        if (entry.status !== 'claimed') continue;
+        entry.status = targetStatus;
+        settled.push(entry);
+        settledIds.add(entry.id);
+    }
+    if (settledIds.size > 0) {
+        channel.lastClaimedEntries = channel.lastClaimedEntries.filter(
+            (entry) => !settledIds.has(entry.id)
+        );
+    }
+    return settled;
+};
+
+/**
+ * Synchronously record newly drained message IDs as included (pending round
+ * commit via `markClaimedInterjectionsInjected`) and claim any `pending`
+ * trigger entries that arrived during the async drain wait and are now fully
+ * covered by `channel.includedMessageIds`.
+ */
+export const recordDrainedMessagesAndClaimCovered = (
+    channel: InterjectionChannel,
+    messageIds: readonly number[],
+    roundNumber: number
+): InterjectionEntry[] => {
+    for (const messageId of messageIds) {
+        channel.includedMessageIds.add(messageId);
+        channel.pendingDrainedMessageIds.add(messageId);
+    }
+    if (channel.phase !== 'accepting') return [];
+
+    const newlyClaimed: InterjectionEntry[] = [];
+    for (const entry of channel.entries) {
+        if (entry.status !== 'pending') continue;
+        // Never auto-claim `/add` entries without walking their `message_links`
+        if (!entry.allowStandaloneFallback) continue;
+        if (
+            allMessageIdsIncluded(
+                channel.includedMessageIds,
+                entry.anchorMessageId,
+                entry.earlierMessageIds
+            )
+        ) {
+            entry.status = 'claimed';
+            entry.claimedAtRound = roundNumber;
+            channel.lastClaimedEntries.push(entry);
+            newlyClaimed.push(entry);
+        }
+    }
+    return newlyClaimed;
+};
+
+/**
  * Synchronously mark the most recently claimed entries as `injected` once
- * committed into the next round request. Returns the transitioned entries.
+ * committed into the next round request, and promote drained message IDs into
+ * `committedMessageIds`. Returns the transitioned entries.
  */
 export const markClaimedInterjectionsInjected = (
     channel: InterjectionChannel
@@ -277,6 +453,10 @@ export const markClaimedInterjectionsInjected = (
         injected.push(entry);
     }
     channel.lastClaimedEntries = [];
+    for (const messageId of channel.pendingDrainedMessageIds) {
+        channel.committedMessageIds.add(messageId);
+    }
+    channel.pendingDrainedMessageIds.clear();
     return injected;
 };
 
@@ -327,10 +507,21 @@ export const tryPromoteInterjectionToStandalone = (
  * `injected`) is atomically moved to `fallback_standalone` so no trigger is
  * ever swallowed. Idempotent.
  */
-export const closeInterjectionChannel = (channel: InterjectionChannel): void => {
+export const closeInterjectionChannel = (
+    channel: InterjectionChannel,
+    options?: CloseInterjectionChannelOptions
+): void => {
+    const failed = options?.failed === true || channel.signal.aborted;
+    if (failed) {
+        revokeRecentlyAbsorbed(channel.sessionKey);
+    }
     if (channel.phase === 'closed') return;
     channel.phase = 'closed';
     channelsBySessionKey.delete(channel.sessionKey);
+
+    if (!failed) {
+        recordRecentlyAbsorbed(channel);
+    }
 
     for (const entry of channel.entries) {
         if (entry.status === 'pending' || entry.status === 'claimed') {
@@ -344,6 +535,7 @@ export const closeInterjectionChannel = (channel: InterjectionChannel): void => 
         }
     }
     channel.lastClaimedEntries = [];
+    channel.pendingDrainedMessageIds.clear();
 };
 
 /** Synchronously drain the entries that missed the last round for fallback dispatch */
@@ -368,4 +560,5 @@ export const takeMissedContextOnlyInterjections = (
 export const clearInterjectionStoreForTests = (): void => {
     channelsBySessionKey.clear();
     entriesById.clear();
+    recentlyAbsorbedByKey.clear();
 };

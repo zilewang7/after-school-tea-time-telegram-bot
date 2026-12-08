@@ -340,6 +340,7 @@ async function* runRounds(
     // Once a gateway rejects sibling parts next to functionResponse with 400,
     // downgrade this and later rounds to functionResponse.response.interjection.
     let interjectionFallbackUsed = false;
+    let loopFailed = false;
 
     try {
         for (;;) {
@@ -476,8 +477,11 @@ async function* runRounds(
                 interjection?.markInjected?.();
             }
         }
+    } catch (error) {
+        loopFailed = true;
+        throw error;
     } finally {
-        interjection?.onLoopEnd?.();
+        interjection?.onLoopEnd?.(loopFailed ? { failed: true } : undefined);
     }
 
     const thoughtSummaryLine = thoughtSummaryLogLine(model, thoughtSummary.stats());
