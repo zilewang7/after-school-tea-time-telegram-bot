@@ -34,6 +34,7 @@ const ChatIssuesPage = lazyNamed(() => import('../features/issues'), (mod) => mo
 const IssueNewPage = lazyNamed(() => import('../features/issues'), (mod) => mod.IssueNewPage);
 const IssueDetailPage = lazyNamed(() => import('../features/issues'), (mod) => mod.IssueDetailPage);
 const ChatConfigPage = lazyNamed(() => import('../features/chat-config'), (mod) => mod.ChatConfigPage);
+const ChatStatsPage = lazyNamed(() => import('../features/chat-config'), (mod) => mod.ChatStatsPage);
 const ConversationsPage = lazyNamed(() => import('../features/conversations'), (mod) => mod.ConversationsPage);
 const TasksPage = lazyNamed(() => import('../features/tasks'), (mod) => mod.TasksPage);
 const NotepadPage = lazyNamed(() => import('../features/notepad'), (mod) => mod.NotepadPage);
@@ -102,7 +103,7 @@ export const createV2RouteObjects = (options: V2RouterOptions = {}): RouteObject
                 { path: '/c/:chatId/replies/:firstMessageId', element: renderLazyRoute(ConversationsPage) },
                 { path: '/c/:chatId/jailbreak', element: renderLazyRoute(ConversationsPage) },
                 { path: '/c/:chatId/hub', element: renderLazyRoute(ChatHubPage) },
-                { path: '/c/:chatId/stats', element: renderLazyRoute(HomePage) },
+                { path: '/c/:chatId/stats', element: renderLazyRoute(ChatStatsPage) },
                 { path: '/c/:chatId/issues', element: renderLazyRoute(ChatIssuesPage) },
                 { path: '/c/:chatId/issues/new', element: renderLazyRoute(IssueNewPage) },
                 { path: '/c/:chatId/settings', element: renderLazyRoute(ChatConfigPage) },
