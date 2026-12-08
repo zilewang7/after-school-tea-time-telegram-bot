@@ -59,6 +59,12 @@ export interface HostCapabilities {
 export type ThemePreference = 'system' | 'light' | 'dark';
 export type ThemeSource = 'telegram' | 'media-query' | 'user-override';
 
+/**
+ * Telegram Bot API >= 7.10 bottom bar chrome color.
+ * Semantic keys follow Telegram themeParams; hex values (`#RRGGBB`) are validated before applying.
+ */
+export type BottomBarColor = 'bg_color' | 'secondary_bg_color' | 'bottom_bar_bg_color' | `#${string}`;
+
 export const THEME_PREFERENCE_STORAGE_KEY = 'kob:theme-preference' as const;
 export const WIDGET_THEME_MESSAGE_TYPE = 'k-on-bot:widget-theme' as const;
 export const WIDGET_READY_MESSAGE_TYPE = 'k-on-bot:widget-ready' as const;
@@ -208,6 +214,18 @@ export type HomeScreenStatus = 'unsupported' | 'unknown' | 'added' | 'missed';
 export type HapticNotificationType = 'success' | 'warning' | 'error';
 export type HapticImpactStyle = 'light' | 'medium' | 'heavy' | 'rigid' | 'soft';
 
+/**
+ * Semantic HapticFeedback facade (Telegram Bot API >= 6.1; silent no-op in browser / < 6.1).
+ *
+ * Site-wide usage tiers (Part 3 §4.2):
+ * - `selection()`            : tab switches, chip/filter selection, toggles, version switching
+ * - `impact('light')`        : copy, expand/collapse, opening sheets, manual refresh
+ * - `impact('medium')`       : form submit, entering multi-select, starting generation
+ * - `impact('heavy')`        : confirming L3 high-risk / irreversible actions
+ * - `notify('success')`      : save/apply/create/abort succeeded
+ * - `notify('warning')`      : L2/L3 confirm opened, quota/limit reached, offline banner
+ * - `notify('error')`        : write failure (409/403/429/network) or validation error
+ */
 export interface HostHaptics {
     readonly notify: (type: HapticNotificationType) => void;
     readonly impact: (style: HapticImpactStyle) => void;
@@ -241,6 +259,16 @@ export interface HostThemeBridge {
     readonly startSync: () => () => void;
     /** Browser /web supports 'system' | 'light' | 'dark' override; Telegram is no-op */
     readonly setPreference: (preference: ThemePreference) => void;
+    /**
+     * Sets the base bottom bar chrome color (Telegram Bot API >= 7.10 `setBottomBarColor`;
+     * graceful no-op in older Telegram clients and standalone browsers).
+     */
+    readonly setBottomBarColor: (color: BottomBarColor) => void;
+    /**
+     * Scoped LIFO bottom bar color override (e.g. while a dark toolbar or sheet is mounted).
+     * Calling the returned release function restores the previous bottom bar color.
+     */
+    readonly holdBottomBarColor: (color: BottomBarColor) => () => void;
     readonly applyToDocument: (doc?: Document) => void;
     /** Posts `{ type: 'k-on-bot:widget-theme', theme, themeVars }` to a Widget iframe */
     readonly syncWidgetFrame: (iframe: WidgetFrameTarget | null, targetOrigin?: string) => boolean;
@@ -253,11 +281,18 @@ export interface HostNavigationBridge {
     readonly triggerBack: () => boolean;
     readonly getBackSnapshot: () => BackButtonSnapshot;
     readonly subscribeBack: (listener: () => void) => () => void;
+    /** Sets Telegram SettingsButton (>= 7.0) or browser header settings trigger; pass null to hide. */
     readonly setSettingsHandler: (handler: (() => void) | null) => void;
+    /** Sets Telegram SettingsButton (>= 7.0) with explicit visibility spec or handler. */
     readonly setSettingsButton: (spec: SettingsButtonSpec | (() => void) | null) => void;
     readonly getSettingsSnapshot: () => SettingsButtonSnapshot;
     readonly subscribeSettings: (listener: () => void) => () => void;
-    /** Auto-routes t.me/ & tg:// to openTelegramLink, https:// to openLink / window.open */
+    /**
+     * Unified external URL router replacing raw `<a target="_blank">` site-wide:
+     * - `t.me/` / `telegram.me/` / `tg://` -> `openTelegramLink` (TG >= 6.1), fallback `openLink` -> `window.open`
+     * - `http(s)://` -> `openLink(url, { try_instant_view })` (TG >= 6.0) / `window.open(..., '_blank', 'noopener,noreferrer')`
+     * - Unsafe schemes (`javascript:`, `data:`, etc.) -> `'blocked'`
+     */
     readonly openUrl: (url: string, options?: OpenUrlOptions) => OpenUrlResult;
 }
 

@@ -9,6 +9,11 @@ import type {
     SettingsButtonSpec,
 } from './types';
 
+const LEGACY_TELEGRAM_WEB_URL_PATTERN = /^https?:\/\/(?:www\.)?telegram\.me(?:\/|\?|$)/i;
+
+const isAnyTelegramUrl = (url: string): boolean =>
+    isTelegramUrl(url) || LEGACY_TELEGRAM_WEB_URL_PATTERN.test(url);
+
 interface BackStackEntry {
     readonly id: symbol;
     readonly interceptor: BackInterceptor;
@@ -125,7 +130,7 @@ export const createNavigationController = (hooks: NavigationControllerHooks): Ho
         const trimmed = url.trim();
         if (trimmed === '') return 'blocked';
 
-        if (isTelegramUrl(trimmed)) {
+        if (isAnyTelegramUrl(trimmed)) {
             if (hooks.openTelegramUrl !== undefined && hooks.openTelegramUrl(trimmed)) {
                 return 'telegram';
             }

@@ -1,12 +1,26 @@
 import { isSafeCssColor, isSafeThemeCssVarName } from '../shared';
 import {
     WIDGET_THEME_MESSAGE_TYPE,
+    type BottomBarColor,
     type ColorScheme,
     type ThemePreference,
     type ThemeSnapshot,
     type WidgetFrameTarget,
     type WidgetThemeMessage,
 } from './types';
+
+const SEMANTIC_BOTTOM_BAR_COLORS: ReadonlySet<string> = new Set([
+    'bg_color',
+    'secondary_bg_color',
+    'bottom_bar_bg_color',
+]);
+
+/** Validates semantic Telegram bottom bar color keys or safe hex color strings. */
+export const isSafeBottomBarColor = (value: string): value is BottomBarColor => {
+    const trimmed = value.trim();
+    if (SEMANTIC_BOTTOM_BAR_COLORS.has(trimmed)) return true;
+    return trimmed.startsWith('#') && isSafeCssColor(trimmed);
+};
 
 /** Default Telegram-compatible CSS theme variables per color scheme (aligned with widget-page.ts). */
 export const DEFAULT_THEME_VARS: Readonly<Record<ColorScheme, Readonly<Record<string, string>>>> = {
@@ -24,6 +38,7 @@ export const DEFAULT_THEME_VARS: Readonly<Record<ColorScheme, Readonly<Record<st
         '--tg-theme-section-header-text-color': '#707579',
         '--tg-theme-subtitle-text-color': '#707579',
         '--tg-theme-destructive-text-color': '#e53935',
+        '--tg-theme-bottom-bar-bg-color': '#f1f1f1',
     },
     dark: {
         '--tg-theme-bg-color': '#17212b',
@@ -39,6 +54,7 @@ export const DEFAULT_THEME_VARS: Readonly<Record<ColorScheme, Readonly<Record<st
         '--tg-theme-section-header-text-color': '#708499',
         '--tg-theme-subtitle-text-color': '#708499',
         '--tg-theme-destructive-text-color': '#ff6b6b',
+        '--tg-theme-bottom-bar-bg-color': '#232e3c',
     },
 };
 

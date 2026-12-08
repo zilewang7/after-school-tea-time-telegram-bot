@@ -218,6 +218,10 @@ export const createBrowserHostBridge = (options: HostBridgeOptions = {}): HostBr
                 localOps.write(THEME_PREFERENCE_STORAGE_KEY, validated);
                 refreshThemeSnapshot(true);
             },
+            setBottomBarColor: () => {
+                // Standalone browsers manage their own bottom bar styling via CSS tokens
+            },
+            holdBottomBarColor: () => () => undefined,
             applyToDocument: (targetDoc?: Document) => {
                 applyThemeSnapshotToDocument(themeSnapshot, targetDoc ?? doc, appliedThemeKeys);
             },

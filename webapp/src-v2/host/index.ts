@@ -3,10 +3,17 @@ export { createHostBridge } from './create-host-bridge';
 export {
     HostProvider,
     useHost,
+    useHostActionButtons,
     useHostActions,
     useHostBackButton,
+    useHostBottomBarColor,
+    useHostClosingConfirmation,
+    useHostHaptics,
+    useHostOpenUrl,
+    useHostSettingsAction,
     useHostSettingsButton,
     useHostTheme,
+    useHostVerticalSwipeLock,
     type HostProviderProps,
 } from './host-context';
 export {
@@ -21,6 +28,7 @@ export { createTelegramHostBridge } from './telegram-bridge';
 export {
     buildWidgetThemeMessage,
     DEFAULT_THEME_VARS,
+    isSafeBottomBarColor,
     normalizeTelegramThemeParams,
     parseThemePreference,
     sanitizeThemeVars,
@@ -35,6 +43,7 @@ export {
     type ActionButtonSpec,
     type BackButtonSnapshot,
     type BackInterceptor,
+    type BottomBarColor,
     type ColorScheme,
     type ConfirmDialogRenderer,
     type ConfirmIntent,

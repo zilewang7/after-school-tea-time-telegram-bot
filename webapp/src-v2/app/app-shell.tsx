@@ -144,6 +144,37 @@ export const AppShell = ({
         };
     }, [host, logicalBackTarget, navigate]);
 
+    // Sync Telegram bottom bar chrome color (>= 7.10) with whether the mobile TabBar is shown
+    useEffect(() => {
+        host.theme.setBottomBarColor(mobileTabs.length > 0 ? 'bottom_bar_bg_color' : 'bg_color');
+    }, [host, mobileTabs.length]);
+
+    // Wire site-wide Telegram SettingsButton (>= 7.0) outside /ops/* (OpsOwnerGuard owns /ops/*)
+    const shellSettingsTarget = useMemo((): string | null => {
+        if (domain === 'ops' || domain === 'public') return null;
+        if (domain === 'chat' && chatId !== null) {
+            return pathname.startsWith(`/c/${chatId}/settings`) ? null : `/c/${chatId}/settings`;
+        }
+        return pathname === '/account' || pathname.startsWith('/account/') ? null : '/account';
+    }, [chatId, domain, pathname]);
+
+    useEffect(() => {
+        if (domain === 'ops') return undefined;
+        if (shellSettingsTarget === null) {
+            host.navigation.setSettingsButton(null);
+            return undefined;
+        }
+        host.navigation.setSettingsButton({
+            visible: true,
+            onClick: () => {
+                void navigate(shellSettingsTarget);
+            },
+        });
+        return () => {
+            host.navigation.setSettingsButton(null);
+        };
+    }, [domain, host, navigate, shellSettingsTarget]);
+
     const handleToggleSidebarCollapsed = useCallback(() => {
         setSidebarCollapsed((prev) => !prev);
     }, []);

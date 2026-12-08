@@ -1,9 +1,24 @@
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+    createContext,
+    useCallback,
+    useContext,
+    useEffect,
+    useRef,
+    useState,
+    useSyncExternalStore,
+    type ReactNode,
+} from 'react';
 import { createHostBridge } from './create-host-bridge';
 import type {
     ActionBarSnapshot,
+    ActionButtonHandle,
+    ActionButtonSpec,
     BackButtonSnapshot,
+    BottomBarColor,
     HostBridge,
+    HostHaptics,
+    OpenUrlOptions,
+    OpenUrlResult,
     SettingsButtonSnapshot,
     ThemeSnapshot,
 } from './types';
@@ -82,4 +97,168 @@ export const useHostSettingsButton = (): SettingsButtonSnapshot => {
 export const useHostActions = (): ActionBarSnapshot => {
     const host = useHost();
     return useSyncExternalStore(host.actions.subscribe, host.actions.getSnapshot, host.actions.getSnapshot);
+};
+
+/** Applies a scoped Telegram bottom bar color override (>= 7.10) while mounted. */
+export const useHostBottomBarColor = (color: BottomBarColor | null): void => {
+    const host = useHost();
+    useEffect(() => {
+        if (color === null) return undefined;
+        return host.theme.holdBottomBarColor(color);
+    }, [color, host]);
+};
+
+/** Returns the host HapticFeedback facade (Telegram >= 6.1, no-op in browser). */
+export const useHostHaptics = (): HostHaptics => {
+    const host = useHost();
+    return host.ui.haptic;
+};
+
+/** Returns a stable URL opener routing Telegram links natively and external links safely. */
+export const useHostOpenUrl = (): ((url: string, options?: OpenUrlOptions) => OpenUrlResult) => {
+    const host = useHost();
+    return useCallback(
+        (url: string, options?: OpenUrlOptions): OpenUrlResult => host.navigation.openUrl(url, options),
+        [host]
+    );
+};
+
+/** Acquires a ref-counted closing confirmation guard while `active` is true. */
+export const useHostClosingConfirmation = (active: boolean): void => {
+    const host = useHost();
+    useEffect(() => {
+        if (!active) return undefined;
+        return host.lifecycle.holdClosingConfirmation();
+    }, [active, host]);
+};
+
+/** Acquires a ref-counted vertical swipe lock (TG >= 7.7) while `active` is true. */
+export const useHostVerticalSwipeLock = (active: boolean): void => {
+    const host = useHost();
+    useEffect(() => {
+        if (!active) return undefined;
+        return host.lifecycle.holdVerticalSwipeLock();
+    }, [active, host]);
+};
+
+/** Binds Telegram SettingsButton (>= 7.0) or browser settings action while mounted. */
+export const useHostSettingsAction = (onClick: (() => void) | null): void => {
+    const host = useHost();
+    const active = onClick !== null;
+    const handlerRef = useRef<(() => void) | null>(onClick);
+
+    useEffect(() => {
+        handlerRef.current = onClick;
+    }, [onClick]);
+
+    useEffect(() => {
+        if (!active) {
+            host.navigation.setSettingsButton(null);
+            return undefined;
+        }
+        host.navigation.setSettingsButton({
+            visible: true,
+            onClick: () => {
+                handlerRef.current?.();
+            },
+        });
+        return () => {
+            host.navigation.setSettingsButton(null);
+        };
+    }, [active, host]);
+};
+
+/**
+ * Coordinates a paired MainButton (primary) and optional SecondaryButton (TG >= 7.10)
+ * on the single-stack action arbitrator without re-pushing handles on inline callback changes.
+ */
+export const useHostActionButtons = (
+    primary: ActionButtonSpec | null,
+    secondary: ActionButtonSpec | null = null
+): void => {
+    const host = useHost();
+    const primaryClickRef = useRef<(() => void) | null>(primary?.onClick ?? null);
+    const secondaryClickRef = useRef<(() => void) | null>(secondary?.onClick ?? null);
+    const primaryHandleRef = useRef<ActionButtonHandle | null>(null);
+    const secondaryHandleRef = useRef<ActionButtonHandle | null>(null);
+
+    const primaryText = primary?.text ?? null;
+    const primaryEnabled = primary?.enabled;
+    const primaryLoading = primary?.loading;
+    const primaryTone = primary?.tone;
+    const primaryPosition = primary?.position;
+
+    // SecondaryButton is always paired with a visible Primary button (Part 3 §4.1 #3)
+    const effectiveSecondary = primary !== null ? secondary : null;
+    const secondaryText = effectiveSecondary?.text ?? null;
+    const secondaryEnabled = effectiveSecondary?.enabled;
+    const secondaryLoading = effectiveSecondary?.loading;
+    const secondaryTone = effectiveSecondary?.tone;
+    const secondaryPosition = effectiveSecondary?.position;
+
+    useEffect(() => {
+        primaryClickRef.current = primary?.onClick ?? null;
+    }, [primary?.onClick]);
+
+    useEffect(() => {
+        secondaryClickRef.current = effectiveSecondary?.onClick ?? null;
+    }, [effectiveSecondary?.onClick]);
+
+    useEffect(() => {
+        if (primaryText === null) {
+            primaryHandleRef.current?.pop();
+            primaryHandleRef.current = null;
+            return undefined;
+        }
+        const spec: ActionButtonSpec = {
+            text: primaryText,
+            enabled: primaryEnabled,
+            loading: primaryLoading,
+            tone: primaryTone,
+            position: primaryPosition,
+            onClick: () => {
+                primaryClickRef.current?.();
+            },
+        };
+        if (primaryHandleRef.current === null) {
+            primaryHandleRef.current = host.actions.pushPrimary(spec);
+        } else {
+            primaryHandleRef.current.update(spec);
+        }
+        return undefined;
+    }, [host, primaryEnabled, primaryLoading, primaryPosition, primaryText, primaryTone]);
+
+    useEffect(() => {
+        if (secondaryText === null) {
+            secondaryHandleRef.current?.pop();
+            secondaryHandleRef.current = null;
+            return undefined;
+        }
+        const spec: ActionButtonSpec = {
+            text: secondaryText,
+            enabled: secondaryEnabled,
+            loading: secondaryLoading,
+            tone: secondaryTone,
+            position: secondaryPosition,
+            onClick: () => {
+                secondaryClickRef.current?.();
+            },
+        };
+        if (secondaryHandleRef.current === null) {
+            secondaryHandleRef.current = host.actions.pushSecondary(spec);
+        } else {
+            secondaryHandleRef.current.update(spec);
+        }
+        return undefined;
+    }, [host, secondaryEnabled, secondaryLoading, secondaryPosition, secondaryText, secondaryTone]);
+
+    useEffect(
+        () => () => {
+            secondaryHandleRef.current?.pop();
+            secondaryHandleRef.current = null;
+            primaryHandleRef.current?.pop();
+            primaryHandleRef.current = null;
+        },
+        []
+    );
 };

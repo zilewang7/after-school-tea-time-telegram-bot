@@ -33,12 +33,14 @@ import {
 } from './telegram-raw';
 import {
     applyThemeSnapshotToDocument,
+    isSafeBottomBarColor,
     isThemeSnapshotEqual,
     normalizeTelegramThemeParams,
     postWidgetThemeMessage,
 } from './theme-helpers';
 import type {
     ActionButtonSpec,
+    BottomBarColor,
     ConfirmIntent,
     ConfirmRequest,
     ConfirmResult,
@@ -77,20 +79,32 @@ const createTelegramButtonSync = (
         const themeVars = getThemeSnapshot().themeVars;
         const destructiveColor = themeVars['--tg-theme-destructive-text-color'] ?? '#e53935';
         const defaultButtonColor = themeVars['--tg-theme-button-color'];
+        const defaultButtonTextColor = themeVars['--tg-theme-button-text-color'];
+        const secondaryBgColor = themeVars['--tg-theme-secondary-bg-color'];
 
         button.setText(spec.text);
         if (kind === 'secondary') {
-            // Long secondary labels (>6 chars) stack below primary to avoid cramped horizontal split
-            const resolvedPosition = spec.position ?? (spec.text.length > 6 ? 'bottom' : 'left');
+            // Long secondary labels (>6 code points) stack below primary to avoid cramped horizontal split
+            const labelLength = Array.from(spec.text).length;
+            const resolvedPosition = spec.position ?? (labelLength > 6 ? 'bottom' : 'left');
             button.setParams({
                 text: spec.text,
                 position: resolvedPosition,
-                ...(spec.tone === 'destructive' ? { color: destructiveColor } : {}),
+                ...(spec.tone === 'destructive'
+                    ? { color: destructiveColor, text_color: '#ffffff' }
+                    : {
+                          ...(secondaryBgColor !== undefined ? { color: secondaryBgColor } : {}),
+                          ...(defaultButtonColor !== undefined ? { text_color: defaultButtonColor } : {}),
+                      }),
             });
         } else if (spec.tone === 'destructive') {
-            button.setParams({ text: spec.text, color: destructiveColor });
+            button.setParams({ text: spec.text, color: destructiveColor, text_color: '#ffffff' });
         } else if (defaultButtonColor !== undefined) {
-            button.setParams({ text: spec.text, color: defaultButtonColor });
+            button.setParams({
+                text: spec.text,
+                color: defaultButtonColor,
+                ...(defaultButtonTextColor !== undefined ? { text_color: defaultButtonTextColor } : {}),
+            });
         }
 
         if (spec.enabled === false) {
@@ -158,6 +172,22 @@ export const createTelegramHostBridge = (
     };
 
     let themeSnapshot: ThemeSnapshot = buildThemeSnapshot();
+    let baseBottomBarColor: BottomBarColor = 'secondary_bg_color';
+    const bottomBarColorStack: { readonly id: symbol; readonly color: BottomBarColor }[] = [];
+
+    const activeBottomBarColor = (): BottomBarColor => {
+        const top = bottomBarColorStack[bottomBarColorStack.length - 1];
+        return top === undefined ? baseBottomBarColor : top.color;
+    };
+
+    const applyBottomBarColor = (color: BottomBarColor): void => {
+        if (!capabilities.bottomBarColor || !isSafeBottomBarColor(color)) return;
+        try {
+            webApp.setBottomBarColor(color);
+        } catch {
+            // Ignore unsupported client warnings on legacy builds
+        }
+    };
 
     const syncTelegramChromeColors = (): void => {
         if (webApp.isVersionAtLeast('6.1')) {
@@ -166,10 +196,35 @@ export const createTelegramHostBridge = (
         if (webApp.isVersionAtLeast('6.9') || webApp.hasMethod('setBackgroundColor')) {
             webApp.setBackgroundColor('secondary_bg_color');
         }
-        if (capabilities.bottomBarColor) {
-            webApp.setBottomBarColor('secondary_bg_color');
+        applyBottomBarColor(activeBottomBarColor());
+    };
+
+    const setBottomBarColor = (color: BottomBarColor): void => {
+        if (!isSafeBottomBarColor(color)) return;
+        baseBottomBarColor = color;
+        if (bottomBarColorStack.length === 0) {
+            applyBottomBarColor(color);
         }
     };
+
+    const holdBottomBarColor = (color: BottomBarColor): (() => void) => {
+        if (!isSafeBottomBarColor(color)) return () => undefined;
+        const entry = { id: Symbol('bottom-bar-color'), color };
+        bottomBarColorStack.push(entry);
+        applyBottomBarColor(color);
+        let released = false;
+        return () => {
+            if (released) return;
+            released = true;
+            const index = bottomBarColorStack.findIndex((item) => item.id === entry.id);
+            if (index !== -1) {
+                bottomBarColorStack.splice(index, 1);
+                applyBottomBarColor(activeBottomBarColor());
+            }
+        };
+    };
+
+    let resyncNativeActions: (() => void) | null = null;
 
     const handleThemeChanged = (): void => {
         const next = buildThemeSnapshot();
@@ -179,6 +234,7 @@ export const createTelegramHostBridge = (
         }
         applyThemeSnapshotToDocument(themeSnapshot, doc, appliedThemeKeys);
         syncTelegramChromeColors();
+        resyncNativeActions?.();
         if (changed) {
             for (const listener of themeListeners) listener();
         }
@@ -250,16 +306,50 @@ export const createTelegramHostBridge = (
         syncSecondary: syncSecondaryNative,
     });
 
+    // Keep native MainButton / SecondaryButton colors synchronized after themeChanged
+    resyncNativeActions = () => {
+        const current = actions.getSnapshot();
+        if (current.primary !== null) {
+            try {
+                syncPrimaryNative?.(current.primary);
+            } catch {
+                // Ignore host SDK errors during theme re-sync
+            }
+        }
+        if (current.secondary !== null) {
+            try {
+                syncSecondaryNative?.(current.secondary);
+            } catch {
+                // Ignore host SDK errors during theme re-sync
+            }
+        }
+    };
+
     // 5. UI: version-gated haptics + strict Fail-Closed native/in-app confirm
     const haptic: HostHaptics = {
         notify: (type) => {
-            if (capabilities.haptics) webApp.hapticNotify(type);
+            if (!capabilities.haptics) return;
+            try {
+                webApp.hapticNotify(type);
+            } catch {
+                // Ignore unsupported haptic calls on desktop/older clients
+            }
         },
         impact: (style) => {
-            if (capabilities.haptics) webApp.hapticImpact(style);
+            if (!capabilities.haptics) return;
+            try {
+                webApp.hapticImpact(style);
+            } catch {
+                // Ignore unsupported haptic calls on desktop/older clients
+            }
         },
         selection: () => {
-            if (capabilities.haptics) webApp.hapticSelection();
+            if (!capabilities.haptics) return;
+            try {
+                webApp.hapticSelection();
+            } catch {
+                // Ignore unsupported haptic calls on desktop/older clients
+            }
         },
     };
 
@@ -536,6 +626,8 @@ export const createTelegramHostBridge = (
             setPreference: () => {
                 // Telegram theme follows the host client; override is intentionally a no-op
             },
+            setBottomBarColor,
+            holdBottomBarColor,
             applyToDocument: (targetDoc?: Document) => {
                 applyThemeSnapshotToDocument(themeSnapshot, targetDoc ?? doc, appliedThemeKeys);
             },
