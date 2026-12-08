@@ -7,6 +7,7 @@
 import type { MediaAttachment, VisibleChatAccess } from '../core/common.js';
 import type { AppliedPromptTemplate } from './prompt-templates.js';
 import type { ReplySummary } from './replies.js';
+import type { WorkspaceSummaryHint } from './workspace.js';
 
 export type TreeEdge = 'reply' | 'link' | 'reply-target';
 
@@ -73,6 +74,7 @@ export interface ConversationTreeResponse {
     triggerId: number;
     generating: boolean;
     nodes: TreeNode[];
+    workspaceSummary?: WorkspaceSummaryHint | null;
 }
 
 export interface ObserverUserRoot {

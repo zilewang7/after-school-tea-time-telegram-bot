@@ -4,6 +4,7 @@ import {
     type ChatActiveRepliesResponse,
     type ConversationListResponse,
     type ConversationTreeResponse,
+    type ConversationWorkspaceResponse,
     type ExcludedMessageResponse,
     type ExclusionBatchAction,
     type ExclusionBatchResponse,
@@ -17,6 +18,8 @@ import {
     type ShareResponse,
     type ShareRevokeResponse,
     type StatsResponse,
+    type WorkspaceFileDeleteResponse,
+    type WorkspaceFilePreviewResponse,
 } from '../../contracts';
 import {
     describeReadError,
@@ -54,6 +57,10 @@ export const conversationQueryKeys = {
         ['panel', 'chats', chatId, 'conversations', rootId, 'stats'] as const,
     modelView: (chatId: number, rootId: number, query: ModelViewQuery) =>
         ['panel', 'chats', chatId, 'conversations', rootId, 'model-view', query] as const,
+    workspace: (chatId: number, rootId: number) =>
+        ['panel', 'chats', chatId, 'conversations', rootId, 'workspace'] as const,
+    workspaceFile: (chatId: number, rootId: number, path: string) =>
+        ['panel', 'chats', chatId, 'conversations', rootId, 'workspace', 'file', path] as const,
     share: (query: ShareQuery) => ['panel', 'shares', query] as const,
 } as const;
 
@@ -229,6 +236,48 @@ export const revokeShareLink = (
         path: `/api/shares/${encodeURIComponent(token)}/revoke`,
         signal,
     });
+
+export const fetchConversationWorkspace = (
+    api: PanelApiClient,
+    chatId: number,
+    rootId: number,
+    signal?: AbortSignal
+): Promise<ConversationWorkspaceResponse> =>
+    api.requestJson<ConversationWorkspaceResponse>({
+        method: 'GET',
+        path: `/api/chats/${chatId}/conversations/${rootId}/workspace`,
+        signal,
+    });
+
+export const fetchWorkspaceFilePreview = (
+    api: PanelApiClient,
+    chatId: number,
+    rootId: number,
+    path: string,
+    signal?: AbortSignal
+): Promise<WorkspaceFilePreviewResponse> => {
+    const params = new URLSearchParams({ path });
+    return api.requestJson<WorkspaceFilePreviewResponse>({
+        method: 'GET',
+        path: `/api/chats/${chatId}/conversations/${rootId}/workspace/file?${params.toString()}`,
+        signal,
+    });
+};
+
+export const deleteConversationWorkspaceFile = (
+    api: PanelApiClient,
+    chatId: number,
+    rootId: number,
+    path: string,
+    signal?: AbortSignal
+): Promise<WorkspaceFileDeleteResponse> => {
+    const params = new URLSearchParams({ path });
+    return api.requestJson<WorkspaceFileDeleteResponse>({
+        method: 'DELETE',
+        path: `/api/chats/${chatId}/conversations/${rootId}/workspace/file?${params.toString()}`,
+        signal,
+    });
+};
 
 export const describeReadFailureMessage = (error: unknown): string => {
     if (isPanelApiError(error)) return describeReadError(error);

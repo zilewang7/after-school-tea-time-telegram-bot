@@ -11,3 +11,4 @@ export { ConversationsPage, type ConversationsPageProps } from './conversations-
 export { ReplyDetailPage, type ReplyDetailPageProps } from './reply-detail-page';
 export { WidgetView, type WidgetViewProps } from './widget-view';
 export { ReplyMetricsPanel, type ReplyMetricsPanelProps } from './reply-metrics-panel';
+export { WorkspacePanel, type WorkspacePanelProps } from './workspace-panel';

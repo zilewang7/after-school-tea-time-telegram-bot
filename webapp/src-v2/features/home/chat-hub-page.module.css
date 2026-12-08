@@ -94,11 +94,35 @@
         box-shadow: var(--kob-focus-ring);
     }
 
+    .cardTile {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+    }
+
+    .cardTileDisabled {
+        opacity: 0.78;
+    }
+
     .cardInner {
         display: flex;
         flex-direction: column;
         gap: var(--kob-space-2);
         height: 100%;
+    }
+
+    .cardToolShortcut {
+        display: inline-flex;
+        align-items: center;
+        margin-top: var(--kob-space-1);
+        font-size: var(--kob-text-xs);
+        font-weight: 500;
+        color: var(--kob-accent);
+        text-decoration: none;
+    }
+
+    .cardToolShortcut:hover {
+        text-decoration: underline;
     }
 
     .cardHeader {

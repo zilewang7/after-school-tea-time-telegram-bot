@@ -13,6 +13,7 @@
 import { Api } from 'grammy';
 import { Hono, type Context } from 'hono';
 import { getToolConfig } from '../config/tool-config.js';
+import type { HistoryService } from '../services/luoxu-history-service.js';
 import { isStartParamToken } from '../shared/contracts/start-param.js';
 import { searchLinkEnabled } from '../shared/search-page.js';
 import { toolLogLinkEnabled } from '../shared/tool-log-page.js';
@@ -45,6 +46,7 @@ import { registerConversationExportRoute } from './routes/conversation-export.js
 import { registerConversationLinksRoute } from './routes/conversation-links.js';
 import { registerConversationRoutes } from './routes/conversations.js';
 import { registerExclusionRoutes } from './routes/exclusions.js';
+import { registerHistoryRoutes } from './routes/history.js';
 import { registerModelCatalogRoute } from './routes/model-catalog.js';
 import { registerModelViewRoute } from './routes/model-view.js';
 import { registerReplyRoute } from './routes/replies.js';
@@ -52,6 +54,7 @@ import { registerScheduledTaskRoutes } from './routes/scheduled-tasks.js';
 import { registerShareRoutes } from './routes/shares.js';
 import { registerStatsRoute } from './routes/stats.js';
 import { registerStatusRoute } from './routes/status.js';
+import { registerWorkspaceRoutes } from './routes/workspace.js';
 import { registerPublicShareApiRoutes } from './share/public-api.js';
 import { getWebAuthRuntime, type WebAuthRuntime } from './auth/web-auth-runtime.js';
 import { registerPublicWebAuthRoutes, registerWebLogoutRoute } from './routes/web-auth.js';
@@ -120,6 +123,12 @@ export interface PanelAppOptions {
      * fast page exists (design 2026-1119-1835 §13.2). Default: the env.
      */
     toolLogEnabled?: boolean;
+    /** Optional injected Luoxu history service (offline tests pass a stub-backed service) */
+    historyService?: HistoryService;
+    /** Override Luoxu history read sub-rate-limit (default 20 per 60s) */
+    historyRateLimit?: { limit: number; windowMs: number };
+    /** Override Luoxu history SQL sub-rate-limit (default 10 per 60s) */
+    historySqlRateLimit?: { limit: number; windowMs: number };
 }
 
 const BODY_LIMIT_BYTES = 32 * 1024;
@@ -205,9 +214,18 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
         botApi: options.botApi ?? null,
     };
     registerConversationRoutes(app, conversationDeps);
+    registerWorkspaceRoutes(app);
     registerModelViewRoute(app, conversationDeps);
     registerConversationExportRoute(app, conversationDeps);
     registerConversationLinksRoute(app, conversationDeps);
+    registerHistoryRoutes(app, {
+        now,
+        ...(options.historyService !== undefined ? { historyService: options.historyService } : {}),
+        ...(options.historyRateLimit !== undefined ? { rateLimit: options.historyRateLimit } : {}),
+        ...(options.historySqlRateLimit !== undefined
+            ? { sqlRateLimit: options.historySqlRateLimit }
+            : {}),
+    });
     registerReplyRoute(app, { signer: widgetSigner, mediaSigner });
     registerScheduledTaskRoutes(app);
     registerExclusionRoutes(app, { botApi: options.botApi ?? null });

@@ -1,7 +1,9 @@
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
+import type { HistoryStatsResponse } from '../../contracts';
 import { panelQueryKeys, usePanelApi } from '../../query';
+import { joinClassNames } from '../../shared';
 import { Badge, Card, SectionHeader, type BadgeTone } from '../../ui';
 import {
     cardDescription,
@@ -9,7 +11,10 @@ import {
     cardInner,
     cardLink,
     cardMetric,
+    cardTile,
+    cardTileDisabled,
     cardTitle,
+    cardToolShortcut,
     grid,
     hubContainer,
     quickLinkPill,
@@ -40,13 +45,25 @@ interface HubCapabilityCardView {
     readonly tone: BadgeTone;
     readonly metricText: string | null;
     readonly to: string;
+    readonly disabled: boolean;
+    readonly enableToolsLink: boolean;
 }
 
-/** Chat capability hub (/c/:chatId/hub) with live summary counts and 2-column capability matrix (Decision 5A). */
-export const ChatHubPage = () => {
+export interface ChatHubPageProps {
+    readonly chatId?: number;
+}
+
+/**
+ * Chat capability hub (`/c/:chatId/hub`) with live summary strip, 6-card
+ * Phase 2/3 capability matrix (Decision 5A), and direct workbench shortcuts.
+ */
+export const ChatHubPage = ({ chatId: chatIdProp }: ChatHubPageProps = {}) => {
     const { chatId: rawChatId } = useParams();
-    const resolvedChatId = rawChatId ?? 'unknown';
-    const numericChatId = useMemo(() => parseChatId(rawChatId), [rawChatId]);
+    const numericChatId = useMemo(
+        () => chatIdProp ?? parseChatId(rawChatId),
+        [chatIdProp, rawChatId]
+    );
+    const resolvedChatId = numericChatId !== null ? String(numericChatId) : (rawChatId ?? 'unknown');
     const api = usePanelApi();
 
     const safeChatId = numericChatId ?? 0;
@@ -99,20 +116,41 @@ export const ChatHubPage = () => {
         return map;
     }, [detail]);
 
+    const isMember = detail?.chat.access === 'member';
+    const historyToolEnabled = toolEnabledByKey.get('history') === true;
+
+    const historyStatsQuery = useQuery({
+        queryKey: ['panel', 'chats', safeChatId, 'history', 'stats'] as const,
+        queryFn: ({ signal }) =>
+            api.requestJson<HistoryStatsResponse>({
+                method: 'GET',
+                path: `/api/chats/${safeChatId}/history/stats`,
+                signal,
+            }),
+        enabled: numericChatId !== null && isMember && historyToolEnabled,
+        retry: false,
+    });
+
+    const historyStats = historyStatsQuery.data;
+
     const enabledToolsCount = useMemo(
         () => (detail === undefined ? null : detail.tools.filter((entry) => entry.enabled).length),
         [detail]
     );
+
+    const latestConversationRootId = conversationsData?.conversations[0]?.rootId ?? null;
+    const workspaceToolEnabled = toolEnabledByKey.get('workspace');
 
     const capabilityCards = useMemo<readonly HubCapabilityCardView[]>(() => {
         const imageEnabled = toolEnabledByKey.get('image');
         const historyEnabled = toolEnabledByKey.get('history');
         const notepad = detail?.notepadSummary;
 
+        const notepadDisabled = notepad !== undefined && !notepad.toolEnabled;
         const notepadBadge: { readonly label: string; readonly tone: BadgeTone } =
             notepad === undefined
                 ? { label: '备忘', tone: 'success' }
-                : !notepad.toolEnabled
+                : notepadDisabled
                   ? { label: '未开启', tone: 'neutral' }
                   : notepad.readOnly
                     ? { label: '模型只读', tone: 'warning' }
@@ -126,6 +164,7 @@ export const ChatHubPage = () => {
         const schedulerToolEnabled = toolEnabledByKey.get('scheduler');
         const effectiveTasksCount = tasksData?.activeCount ?? detail?.activeTasksCount;
         const effectiveTasksEnabled = tasksData?.enabled ?? schedulerToolEnabled;
+        const tasksDisabled = effectiveTasksEnabled === false;
 
         const tasksBadge: { readonly label: string; readonly tone: BadgeTone } =
             effectiveTasksEnabled === undefined && effectiveTasksCount === undefined
@@ -147,53 +186,90 @@ export const ChatHubPage = () => {
                     ? `当前待执行 ${effectiveTasksCount} 条`
                     : null;
 
+        const historyDisabled = historyEnabled === false;
+        const historyStatusLabel =
+            historyEnabled === undefined
+                ? '归档'
+                : !historyEnabled
+                  ? '未开启'
+                  : detail?.chat.access === 'observer'
+                    ? '仅成员'
+                    : historyStats !== undefined
+                      ? historyStats.indexed
+                          ? '已索引'
+                          : '未索引'
+                      : '检索已开';
+
+        const historyMetric =
+            historyDisabled
+                ? '需在工具矩阵开启历史检索'
+                : detail?.chat.access === 'observer'
+                  ? '观察者不可读取群历史正文'
+                  : historyStats !== undefined && historyStats.indexed
+                    ? `已归档 ${historyStats.messages.toLocaleString()} 条消息`
+                    : null;
+
+        const studioDisabled = imageEnabled === false;
+
         return [
+            {
+                key: 'history',
+                title: '历史归档',
+                description: 'Luoxu 免 token 全文、发言人、OCR 与上下文检索',
+                statusLabel: historyStatusLabel,
+                tone:
+                    historyEnabled === true && detail?.chat.access !== 'observer'
+                        ? 'success'
+                        : 'neutral',
+                metricText: historyMetric,
+                to: `/c/${resolvedChatId}/history`,
+                disabled: historyDisabled,
+                enableToolsLink: historyDisabled,
+            },
+            {
+                key: 'tasks',
+                title: '定时任务',
+                description: '一次性提醒、周期调度与 cron 任务管理',
+                statusLabel: tasksBadge.label,
+                tone: tasksBadge.tone,
+                metricText: tasksMetric,
+                to: `/c/${resolvedChatId}/tasks`,
+                disabled: tasksDisabled,
+                enableToolsLink: tasksDisabled,
+            },
+            {
+                key: 'notepad',
+                title: '小本本',
+                description: '群长期备忘条目、标签筛选与审计恢复',
+                statusLabel: notepadBadge.label,
+                tone: notepadBadge.tone,
+                metricText: notepadMetric,
+                to: `/c/${resolvedChatId}/notepad`,
+                disabled: notepadDisabled,
+                enableToolsLink: notepadDisabled,
+            },
+            {
+                key: 'shares',
+                title: '本群分享',
+                description: '本群公开分享链接浏览统计与一键撤销',
+                statusLabel: '分享中心',
+                tone: 'accent',
+                metricText: '防外泄管控与快速复制链接',
+                to: `/c/${resolvedChatId}/shares`,
+                disabled: false,
+                enableToolsLink: false,
+            },
             {
                 key: 'studio',
                 title: '视觉工坊',
                 description: '/pic 与 /vid 参数创作及本群作品画廊',
                 statusLabel:
                     imageEnabled === undefined ? '创作' : imageEnabled ? '生图已开' : '未开启',
-                tone: imageEnabled === false ? 'neutral' : 'accent',
-                metricText: imageEnabled === false ? '工具矩阵中可开启生图' : null,
+                tone: studioDisabled ? 'neutral' : 'accent',
+                metricText: studioDisabled ? '生图工具未开启' : null,
                 to: `/c/${resolvedChatId}/studio`,
-            },
-            {
-                key: 'history',
-                title: '历史归档',
-                description: 'Luoxu 免 token 全文与 OCR 检索',
-                statusLabel:
-                    historyEnabled === undefined ? '归档' : historyEnabled ? '检索已开' : '未开启',
-                tone: historyEnabled === true ? 'success' : 'neutral',
-                metricText: historyEnabled === false ? '需开启历史检索工具' : null,
-                to: `/c/${resolvedChatId}/history`,
-            },
-            {
-                key: 'notepad',
-                title: '小本本',
-                description: '群长期备忘条目与审计记录',
-                statusLabel: notepadBadge.label,
-                tone: notepadBadge.tone,
-                metricText: notepadMetric,
-                to: `/c/${resolvedChatId}/notepad`,
-            },
-            {
-                key: 'tasks',
-                title: '定时任务',
-                description: '提醒与周期调度任务管理',
-                statusLabel: tasksBadge.label,
-                tone: tasksBadge.tone,
-                metricText: tasksMetric,
-                to: `/c/${resolvedChatId}/tasks`,
-            },
-            {
-                key: 'shares',
-                title: '本群分享',
-                description: '公开链接浏览统计与一键撤销',
-                statusLabel: '分享',
-                tone: 'neutral',
-                metricText: null,
-                to: `/c/${resolvedChatId}/shares`,
+                disabled: studioDisabled,
+                enableToolsLink: studioDisabled,
             },
             {
                 key: 'jailbreak',
@@ -203,9 +279,11 @@ export const ChatHubPage = () => {
                 tone: 'danger',
                 metricText: null,
                 to: `/c/${resolvedChatId}/jailbreak`,
+                disabled: false,
+                enableToolsLink: false,
             },
         ];
-    }, [detail, resolvedChatId, tasksData, toolEnabledByKey]);
+    }, [detail, historyStats, resolvedChatId, tasksData, toolEnabledByKey]);
 
     const conversationCountText = useMemo(() => {
         if (conversationsData === undefined) return '—';
@@ -218,6 +296,14 @@ export const ChatHubPage = () => {
 
     const replies7dText =
         detail === undefined ? '—' : detail.summary === null ? '0' : String(detail.summary.replies);
+
+    const historyStripValue = useMemo(() => {
+        if (detail === undefined) return '—';
+        if (detail.chat.access === 'observer') return '仅成员';
+        if (!historyToolEnabled) return '未开启';
+        if (historyStats === undefined) return '已开启';
+        return historyStats.indexed ? historyStats.messages.toLocaleString() : '未索引';
+    }, [detail, historyStats, historyToolEnabled]);
 
     const subtitle =
         detail !== undefined
@@ -234,7 +320,9 @@ export const ChatHubPage = () => {
                         <div className={statusBadges}>
                             {detail.settings.paused ? <Badge tone="warning">已暂停</Badge> : null}
                             {detail.settings.settingsLocked ? <Badge tone="danger">已锁定</Badge> : null}
-                            {detail.chat.access === 'observer' ? <Badge tone="neutral">只读观察</Badge> : null}
+                            {detail.chat.access === 'observer' ? (
+                                <Badge tone="neutral">只读观察</Badge>
+                            ) : null}
                         </div>
                     ) : null
                 }
@@ -243,15 +331,17 @@ export const ChatHubPage = () => {
             {/* Live overview counts strip */}
             <div className={summaryStrip} aria-label="本群实时摘要">
                 <Link to={`/c/${resolvedChatId}/conv`} className={summaryLink}>
-                    <span className={summaryLabel}>近期会话</span>
+                    <span className={summaryLabel}>近期会话与文件</span>
                     <span className={summaryValue}>{conversationCountText}</span>
                     <span className={summaryHint}>7日回复 {replies7dText} 条</span>
                 </Link>
 
-                <Link to={`/c/${resolvedChatId}/issues`} className={summaryLink}>
-                    <span className={summaryLabel}>待处理反馈</span>
-                    <span className={summaryValue}>{openIssuesCountText}</span>
-                    <span className={summaryHint}>查看与提交反馈 ›</span>
+                <Link to={`/c/${resolvedChatId}/history`} className={summaryLink}>
+                    <span className={summaryLabel}>历史归档</span>
+                    <span className={summaryValue}>{historyStripValue}</span>
+                    <span className={summaryHint}>
+                        {historyToolEnabled ? 'Luoxu 全文与 OCR 检索 ›' : '可在工具矩阵开启'}
+                    </span>
                 </Link>
 
                 <Link to={`/c/${resolvedChatId}/tasks`} className={summaryLink}>
@@ -274,44 +364,65 @@ export const ChatHubPage = () => {
                     </span>
                 </Link>
 
-                <Link to={`/c/${resolvedChatId}/settings`} className={summaryLink}>
-                    <span className={summaryLabel}>模型与工具</span>
-                    <span className={summaryValue}>
-                        {detail === undefined ? '—' : detail.effectiveModel}
-                    </span>
-                    <span className={summaryHint}>
-                        {enabledToolsCount !== null && detail !== undefined
-                            ? `已开 ${enabledToolsCount}/${detail.tools.length} 组工具`
-                            : '基础配置与开关'}
-                    </span>
+                <Link to={`/c/${resolvedChatId}/issues`} className={summaryLink}>
+                    <span className={summaryLabel}>待处理反馈</span>
+                    <span className={summaryValue}>{openIssuesCountText}</span>
+                    <span className={summaryHint}>查看与提交反馈 ›</span>
                 </Link>
             </div>
 
             {/* 6-Card Capability Matrix */}
             <div className={grid}>
                 {capabilityCards.map((item) => (
-                    <Link key={item.key} to={item.to} className={cardLink}>
-                        <Card variant="default" padding="md">
-                            <div className={cardInner}>
-                                <div className={cardHeader}>
-                                    <h3 className={cardTitle}>{item.title}</h3>
-                                    <Badge tone={item.tone}>{item.statusLabel}</Badge>
+                    <Card
+                        key={item.key}
+                        variant="default"
+                        padding="md"
+                        className={joinClassNames(cardTile, item.disabled && cardTileDisabled)}
+                    >
+                        <div className={cardInner}>
+                            <Link to={item.to} className={cardLink}>
+                                <div className={cardInner}>
+                                    <div className={cardHeader}>
+                                        <h3 className={cardTitle}>{item.title}</h3>
+                                        <Badge tone={item.tone}>{item.statusLabel}</Badge>
+                                    </div>
+                                    <p className={cardDescription}>{item.description}</p>
+                                    {item.metricText !== null ? (
+                                        <p className={cardMetric}>{item.metricText}</p>
+                                    ) : null}
                                 </div>
-                                <p className={cardDescription}>{item.description}</p>
-                                {item.metricText !== null ? (
-                                    <p className={cardMetric}>{item.metricText}</p>
-                                ) : null}
-                            </div>
-                        </Card>
-                    </Link>
+                            </Link>
+                            {item.enableToolsLink ? (
+                                <Link
+                                    to={`/c/${resolvedChatId}/settings/tools`}
+                                    className={cardToolShortcut}
+                                >
+                                    去工具矩阵开启 ›
+                                </Link>
+                            ) : null}
+                        </div>
+                    </Card>
                 ))}
             </div>
 
-            {/* Quick config & stats shortcuts */}
+            {/* Quick config, workspace & stats shortcuts */}
             <Card variant="subtle" padding="md">
                 <div className={quickLinksCard}>
                     <p className={quickLinksTitle}>快捷直达</p>
                     <div className={quickLinksRow}>
+                        <Link to={`/c/${resolvedChatId}/conv`} className={quickLinkPill}>
+                            会话树
+                        </Link>
+                        {isMember && latestConversationRootId !== null ? (
+                            <Link
+                                to={`/c/${resolvedChatId}/conv/${latestConversationRootId}/workspace`}
+                                className={quickLinkPill}
+                            >
+                                工作区文件 (#{latestConversationRootId})
+                                {workspaceToolEnabled === false ? ' · 未开工具' : ''}
+                            </Link>
+                        ) : null}
                         <Link to={`/c/${resolvedChatId}/settings`} className={quickLinkPill}>
                             基础设置
                         </Link>
@@ -322,10 +433,13 @@ export const ChatHubPage = () => {
                                 : ''}
                         </Link>
                         <Link to={`/c/${resolvedChatId}/settings/audit`} className={quickLinkPill}>
-                            设置审计
+                            改动审计
                         </Link>
                         <Link to={`/c/${resolvedChatId}/stats`} className={quickLinkPill}>
                             群统计
+                        </Link>
+                        <Link to={`/c/${resolvedChatId}/issues`} className={quickLinkPill}>
+                            群反馈 ({openIssuesCountText})
                         </Link>
                     </div>
                 </div>

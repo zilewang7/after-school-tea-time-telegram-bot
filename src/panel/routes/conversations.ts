@@ -7,6 +7,8 @@
  * server decides, design §6.2). Read-only: no backfill, no media bytes.
  */
 import type { Hono } from 'hono';
+import { listWorkspaceFiles } from '../../services/workspace-service.js';
+import { WORKSPACE_HANDOFF_PATH, type WorkspaceSummaryHint } from '../../shared/contracts/chat/workspace.js';
 import { CONVERSATION_PAGE_LIMIT_DEFAULT, CONVERSATION_PAGE_LIMIT_MAX } from '../../shared/contracts/common.js';
 import { requireChatAccess } from '../access/require-access.js';
 import { requireAuth, type PanelEnv } from '../context.js';
@@ -47,9 +49,22 @@ export const registerConversationRoutes = (app: Hono<PanelEnv>, deps: Conversati
 
         const rootId = parseMessageIdParam(context.req.param('rootId'), 'rootId');
         await requireConversationRoot(chatId, rootId);
+        const [treeView, workspaceSummary] = await Promise.all([
+            buildConversationTreeView(chat, access, rootId, { mediaSigner: deps.mediaSigner }),
+            access === 'member'
+                ? listWorkspaceFiles(chatId, rootId).then(
+                      (snapshot): WorkspaceSummaryHint => ({
+                          fileCount: snapshot.usage.fileCount,
+                          totalBytes: snapshot.usage.totalBytes,
+                          hasHandoff: snapshot.files.some((file) => file.path === WORKSPACE_HANDOFF_PATH),
+                      })
+                  )
+                : Promise.resolve(null),
+        ]);
         return context.json({
             access,
-            ...(await buildConversationTreeView(chat, access, rootId, { mediaSigner: deps.mediaSigner })),
+            ...treeView,
+            workspaceSummary,
         });
     });
 

@@ -80,8 +80,9 @@ import { TreeNodeRow } from './tree-node-row';
 import { useConversationRealtimeManager } from './use-conversation-realtime';
 import { useIsDesktopMasterDetail } from './use-media-query';
 import { VirtualizableList } from './virtualizable-list';
+import { WorkspacePanel } from './workspace-panel';
 
-export type ConversationSegment = 'tree' | 'flat' | 'stats' | 'model';
+export type ConversationSegment = 'tree' | 'flat' | 'workspace' | 'stats' | 'model';
 type OpenToolPanel = 'none' | 'links' | 'export' | 'share';
 
 const CONV_VIEW_MODE_STORAGE_KEY = 'kob:v2:conv-view-mode' as const;
@@ -108,6 +109,7 @@ const skippedLinesOf = (result: ExclusionBatchResponse): string[] => {
 export interface ConversationDetailPageProps {
     readonly chatId?: number;
     readonly rootId?: number;
+    readonly initialSegment?: ConversationSegment;
     readonly realtimeManager?: RealtimeManager;
 }
 
@@ -124,6 +126,7 @@ export interface ConversationDetailPageProps {
 export const ConversationDetailPage = ({
     chatId: chatIdProp,
     rootId: rootIdProp,
+    initialSegment,
     realtimeManager,
 }: ConversationDetailPageProps = {}) => {
     const params = useParams();
@@ -137,8 +140,8 @@ export const ConversationDetailPage = ({
     const chatId = chatIdProp ?? parseChatIdParam(params['chatId']);
     const rootId = rootIdProp ?? parsePositiveIntParam(params['rootId']);
 
-    const [chosenSegment, setChosenSegment] = useState<ConversationSegment>(() =>
-        readStoredViewMode(host.storage.readLocal(CONV_VIEW_MODE_STORAGE_KEY))
+    const [chosenSegment, setChosenSegment] = useState<ConversationSegment>(
+        () => initialSegment ?? readStoredViewMode(host.storage.readLocal(CONV_VIEW_MODE_STORAGE_KEY))
     );
     const [openPanel, setOpenPanel] = useState<OpenToolPanel>('none');
     const [selecting, setSelecting] = useState(false);
@@ -208,7 +211,12 @@ export const ConversationDetailPage = ({
     const member = tree?.access === 'member';
     const canViewModel = member && isOwner;
     const segment: ConversationSegment =
-        tree !== null && !canViewModel && chosenSegment === 'model' ? 'tree' : chosenSegment;
+        tree !== null && !canViewModel && chosenSegment === 'model'
+            ? 'tree'
+            : tree !== null && !member && chosenSegment === 'workspace' && initialSegment !== 'workspace'
+              ? 'tree'
+              : chosenSegment;
+    const workspaceFileCount = tree?.workspaceSummary?.fileCount ?? 0;
 
     const chatName = useMemo(() => {
         if (chatId === null) return '';
@@ -683,6 +691,20 @@ export const ConversationDetailPage = ({
                 >
                     平铺
                 </button>
+                {member ? (
+                    <button
+                        type="button"
+                        role="tab"
+                        aria-selected={segment === 'workspace'}
+                        className={joinClassNames(
+                            segmentButton,
+                            segment === 'workspace' && segmentButtonActive
+                        )}
+                        onClick={() => handleSegmentChange('workspace')}
+                    >
+                        {workspaceFileCount > 0 ? `文件 (${workspaceFileCount})` : '文件'}
+                    </button>
+                ) : null}
                 <button
                     type="button"
                     role="tab"
@@ -804,6 +826,9 @@ export const ConversationDetailPage = ({
             ) : null}
 
             {match(segment)
+                .with('workspace', () => (
+                    <WorkspacePanel chatId={chatId} rootId={tree.rootId} member={member} />
+                ))
                 .with('stats', () => (
                     <ConversationStatsPanel
                         chatId={chatId}
