@@ -58,3 +58,20 @@ export const computeWorkspaceUsageExcluding = async (
         globalBytes: Number(globalBytes ?? 0),
     };
 };
+
+export interface WorkspaceStorageStats {
+    readonly fileCount: number;
+    readonly totalBytes: number;
+}
+
+/** Global `workspace_files` row count and total stored bytes for ops storage watermarks. */
+export const getGlobalWorkspaceStorageStats = async (): Promise<WorkspaceStorageStats> => {
+    const [fileCount, totalBytes] = await Promise.all([
+        WorkspaceFile.count(),
+        WorkspaceFile.sum('sizeBytes'),
+    ]);
+    return {
+        fileCount: Number(fileCount ?? 0),
+        totalBytes: Number(totalBytes ?? 0),
+    };
+};

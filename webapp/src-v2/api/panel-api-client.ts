@@ -33,6 +33,11 @@ import {
     type NotepadAuditResponse,
     type NotepadListResponse,
     type OpsScheduledTasksResponse,
+    type OpsConfigSummaryResponse,
+    type OpsDependenciesResponse,
+    type OpsStopActiveReplyResponse,
+    type OpsWidgetProbeRequest,
+    type OpsWidgetProbeResponse,
     type PromptTemplateCreateRequest,
     type PromptTemplateDeleteResponse,
     type PromptTemplateDetailResponse,
@@ -811,6 +816,50 @@ export class PanelApiClient {
         return this.requestJson<CatalogReferenceResponse>({
             method: 'GET',
             path: '/api/catalog/reference',
+            signal,
+        });
+    }
+    // ---- Batch 2D: Ops Diagnostics & Decision 4A Active Reply Stop ----
+
+    getOpsDependencies(
+        options: { readonly refresh?: boolean; readonly signal?: AbortSignal } = {}
+    ): Promise<OpsDependenciesResponse> {
+        const path = options.refresh === true ? '/api/ops/dependencies?refresh=1' : '/api/ops/dependencies';
+        return this.requestJson<OpsDependenciesResponse>({
+            method: 'GET',
+            path,
+            signal: options.signal,
+        });
+    }
+
+    getOpsConfigSummary(signal?: AbortSignal): Promise<OpsConfigSummaryResponse> {
+        return this.requestJson<OpsConfigSummaryResponse>({
+            method: 'GET',
+            path: '/api/ops/config-summary',
+            signal,
+        });
+    }
+
+    runOpsWidgetProbe(
+        input: OpsWidgetProbeRequest = {},
+        signal?: AbortSignal
+    ): Promise<OpsWidgetProbeResponse> {
+        return this.requestJson<OpsWidgetProbeResponse>({
+            method: 'POST',
+            path: '/api/ops/widget-probe',
+            body: input,
+            signal,
+        });
+    }
+
+    stopActiveReply(
+        chatId: number,
+        firstMessageId: number,
+        signal?: AbortSignal
+    ): Promise<OpsStopActiveReplyResponse> {
+        return this.requestJson<OpsStopActiveReplyResponse>({
+            method: 'POST',
+            path: `/api/ops/active-replies/${chatId}/${firstMessageId}/stop`,
             signal,
         });
     }

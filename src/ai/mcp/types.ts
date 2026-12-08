@@ -42,6 +42,12 @@ export interface McpCallOptions {
 
 export type McpServerState = 'connected' | 'connecting' | 'degraded';
 
+export interface McpServerToolSummary {
+    readonly name: string;
+    readonly description: string | null;
+    readonly excludePlatforms: readonly PlatformType[];
+}
+
 export interface McpServerStatus {
     readonly name: string;
     readonly state: McpServerState;
@@ -50,6 +56,10 @@ export interface McpServerStatus {
     readonly lastError: string | null;
     /** Epoch ms of the next scheduled recovery retry; 0 when connected */
     readonly nextRetryAt: number;
+    /** Platforms excluded from this server's tools */
+    readonly excludePlatforms: readonly PlatformType[];
+    /** Cached tool summary snapshot for ops diagnostics (never contains server URL/headers) */
+    readonly tools: readonly McpServerToolSummary[];
 }
 
 export interface ConnectMcpServerOptions {

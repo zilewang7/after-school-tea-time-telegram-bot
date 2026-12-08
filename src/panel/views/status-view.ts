@@ -13,6 +13,7 @@ import type { ChatType } from '../../shared/contracts/core/common.js';
 import type {
     ChatActiveRepliesResponse,
     ChatActiveReply,
+    ProcessMemoryUsageView,
     StatusMcpServerView,
     StatusSchedulerView,
 } from '../../shared/contracts/ops/status.js';
@@ -43,6 +44,8 @@ export interface ProcessStatusView {
     readonly scheduler?: StatusSchedulerView;
     /** Interrupted replies holding in-memory continue checkpoints */
     readonly resumableReplies: number;
+    /** Process RSS and V8 heap usage in MiB */
+    readonly memory: ProcessMemoryUsageView;
 }
 
 export interface StatusChatView {
@@ -100,6 +103,8 @@ export interface StatusResponse {
     readonly resumableReplies: number;
 }
 
+const bytesToMb = (bytes: number): number => Math.round((bytes / (1024 * 1024)) * 10) / 10;
+
 export const buildProcessStatus = (
     info: { startedAt: Date; version: string | null },
     now: Date,
@@ -107,6 +112,7 @@ export const buildProcessStatus = (
     resumableReplies: number = countResumableReplies(now.getTime())
 ): ProcessStatusView => {
     const cleanup = getLastCleanupRun();
+    const memoryUsage = process.memoryUsage();
     return {
         online: true,
         startedAt: info.startedAt.toISOString(),
@@ -121,6 +127,8 @@ export const buildProcessStatus = (
             state: server.state,
             consecutiveFailures: server.consecutiveFailures,
             lastError: server.lastError === null ? null : summarizeErrorMessage(server.lastError),
+            excludePlatforms: server.excludePlatforms,
+            tools: server.tools,
         })),
         lastCleanup:
             cleanup === null
@@ -128,6 +136,10 @@ export const buildProcessStatus = (
                 : { finishedAt: cleanup.finishedAt.toISOString(), elapsedMs: cleanup.elapsedMs, summary: cleanup.summary },
         ...(scheduler === undefined ? {} : { scheduler }),
         resumableReplies,
+        memory: {
+            rssMb: bytesToMb(memoryUsage.rss),
+            heapUsedMb: bytesToMb(memoryUsage.heapUsed),
+        },
     };
 };
 

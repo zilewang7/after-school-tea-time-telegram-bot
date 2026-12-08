@@ -44,3 +44,20 @@ export const listLinkPreviewMediaItemsByUrls = async (
         mediaItems: row.mediaItems,
     }));
 };
+
+export interface MediaCacheStorageStats {
+    readonly rowCount: number;
+    readonly totalBytes: number;
+}
+
+/** Global `media_cache` row count and total recorded bytes for ops storage watermarks. */
+export const getMediaCacheStorageStats = async (): Promise<MediaCacheStorageStats> => {
+    const [rowCount, totalBytes] = await Promise.all([
+        MediaCache.count(),
+        MediaCache.sum('sizeBytes'),
+    ]);
+    return {
+        rowCount: Number(rowCount ?? 0),
+        totalBytes: Number(totalBytes ?? 0),
+    };
+};

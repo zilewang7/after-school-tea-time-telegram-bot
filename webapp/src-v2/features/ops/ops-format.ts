@@ -17,6 +17,8 @@ import type {
     ModelModalityName,
     ModelTraitReconciliationRow,
     ModelTraitsOrigin,
+    OpsDependencyProbeView,
+    OpsDependencyStatus,
     PlatformLaneFingerprints,
     ReconciledTraitEntry,
     ReconciledTraitField,
@@ -97,6 +99,50 @@ export const formatOpsUptime = (seconds: number): string => {
     const hours = Math.floor(minutes / 60);
     if (hours < 24) return `${hours} 小时 ${minutes % 60} 分`;
     return `${Math.floor(hours / 24)} 天 ${hours % 24} 小时`;
+};
+
+export const formatOpsBytes = (bytes: number | null | undefined): string => {
+    if (bytes === null || bytes === undefined || !Number.isFinite(bytes) || bytes < 0) return '—';
+    if (bytes < 1024) return `${Math.round(bytes)} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+};
+
+export const dependencyStatusBadgeInfo = (
+    status: OpsDependencyStatus
+): { readonly tone: BadgeTone; readonly label: string } =>
+    match(status)
+        .with('ok', () => ({ tone: 'success' as const, label: '正常' }))
+        .with('degraded', () => ({ tone: 'warning' as const, label: '降级' }))
+        .with('down', () => ({ tone: 'danger' as const, label: '异常' }))
+        .with('disabled', () => ({ tone: 'neutral' as const, label: '未启用' }))
+        .exhaustive();
+
+export const formatDependencyExtra = (dep: OpsDependencyProbeView): string | null => {
+    const extra = dep.extra;
+    if (extra === undefined) return null;
+    const parts: string[] = [];
+    if (typeof extra.running === 'number' || typeof extra.pending === 'number') {
+        const running = typeof extra.running === 'number' ? extra.running : 0;
+        const pending = typeof extra.pending === 'number' ? extra.pending : 0;
+        parts.push(`队列 ${running} 运行 / ${pending} 排队`);
+    }
+    if (typeof extra.indexedGroupsCount === 'number') {
+        parts.push(`索引群 ${formatOpsCount(extra.indexedGroupsCount)}`);
+    }
+    if (typeof extra.host === 'string' && extra.host !== '') {
+        parts.push(extra.host);
+    }
+    if (typeof extra.prefix === 'string' && extra.prefix !== '') {
+        parts.push(`前缀 ${extra.prefix}`);
+    }
+    return parts.length > 0 ? parts.join(' · ') : null;
+};
+
+export const formatStorageQuotaPercent = (usedBytes: number, maxBytes: number): number => {
+    if (!Number.isFinite(usedBytes) || !Number.isFinite(maxBytes) || maxBytes <= 0) return 0;
+    return clampNumber((usedBytes / maxBytes) * 100, 0, 100);
 };
 
 export interface OpsChatIdentity {

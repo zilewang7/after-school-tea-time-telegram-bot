@@ -64,12 +64,6 @@ export type AbortActiveReplyHandler = (
     signal?: AbortSignal
 ) => Promise<AbortActiveReplyResult>;
 
-interface RawAbortActiveReplyResponse {
-    readonly ok?: boolean;
-    readonly stopped?: boolean;
-    readonly message?: string;
-}
-
 /**
  * Decision 4A owner emergency abort for stuck in-flight replies.
  * Calls `POST /api/ops/active-replies/:chatId/:firstMessageId/stop` and gracefully
@@ -81,20 +75,16 @@ export const abortActiveReply = async (
     signal?: AbortSignal
 ): Promise<AbortActiveReplyResult> => {
     try {
-        const response = await api.requestJson<RawAbortActiveReplyResponse>({
-            method: 'POST',
-            path: `/api/ops/active-replies/${input.chatId}/${input.firstMessageId}/stop`,
-            signal,
-        });
-        if (response.stopped === false) {
+        const response = await api.stopActiveReply(input.chatId, input.firstMessageId, signal);
+        if (!response.stopped) {
             return {
                 outcome: 'already_finished',
-                message: response.message ?? '该回复已结束，无需中止',
+                message: response.message || '该回复已结束，无需中止',
             };
         }
         return {
             outcome: 'aborted',
-            message: response.message ?? '已发送紧急中止信号',
+            message: response.message || '已发送紧急中止信号',
         };
     } catch (error) {
         if (isPanelApiError(error)) {
@@ -133,6 +123,8 @@ export const abortActiveReply = async (
 export const opsQueryKeys = {
     me: panelQueryKeys.me,
     status: panelQueryKeys.status,
+    dependencies: panelQueryKeys.opsDependencies,
+    configSummary: panelQueryKeys.opsConfigSummary,
     stats: panelQueryKeys.stats,
     issues: panelQueryKeys.issues,
     issueDetail: panelQueryKeys.issueDetail,

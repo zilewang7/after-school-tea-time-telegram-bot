@@ -466,14 +466,25 @@ export const listMcpServers = (): McpServerInfo[] =>
 
 /** Health status of every configured MCP server, in MCP_SERVERS order */
 export const listMcpServerStatuses = (): McpServerStatus[] =>
-    slots.map((slot) => ({
-        name: slot.name,
-        state: slot.state,
-        toolCount: slot.tools.length,
-        consecutiveFailures: slot.consecutiveFailures,
-        lastError: slot.lastError,
-        nextRetryAt: slot.nextRetryAt,
-    }));
+    slots.map((slot) => {
+        const excludePlatforms = [...(slot.config.excludePlatforms ?? [])];
+        return {
+            name: slot.name,
+            state: slot.state,
+            toolCount: slot.tools.length,
+            consecutiveFailures: slot.consecutiveFailures,
+            lastError: slot.lastError,
+            nextRetryAt: slot.nextRetryAt,
+            excludePlatforms,
+            tools: slot.tools.map((tool) => ({
+                name: tool.name,
+                description: typeof tool.description === 'string' && tool.description.trim() !== ''
+                    ? tool.description.trim()
+                    : null,
+                excludePlatforms,
+            })),
+        };
+    });
 
 /** One content block as text: non-text blocks leave a placeholder line instead of vanishing */
 const renderContentBlock = (block: unknown): string =>

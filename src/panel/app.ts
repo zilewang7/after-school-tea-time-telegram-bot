@@ -55,6 +55,7 @@ import { registerShareRoutes } from './routes/shares.js';
 import { registerStatsRoute } from './routes/stats.js';
 import { registerStatusRoute } from './routes/status.js';
 import { registerWorkspaceRoutes } from './routes/workspace.js';
+import { registerOpsRoutes, type OpsRouteDeps } from './routes/ops.js';
 import { registerPublicShareApiRoutes } from './share/public-api.js';
 import { getWebAuthRuntime, type WebAuthRuntime } from './auth/web-auth-runtime.js';
 import { registerPublicWebAuthRoutes, registerWebLogoutRoute } from './routes/web-auth.js';
@@ -129,6 +130,8 @@ export interface PanelAppOptions {
     historyRateLimit?: { limit: number; windowMs: number };
     /** Override Luoxu history SQL sub-rate-limit (default 10 per 60s) */
     historySqlRateLimit?: { limit: number; windowMs: number };
+    /** Optional overrides for owner ops probes and Decision 4A stop (offline tests) */
+    opsDeps?: OpsRouteDeps;
 }
 
 const BODY_LIMIT_BYTES = 32 * 1024;
@@ -231,6 +234,7 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     registerExclusionRoutes(app, { botApi: options.botApi ?? null });
     registerStatsRoute(app, { now });
     registerStatusRoute(app, { startedAt: options.startedAt, version: options.version });
+    registerOpsRoutes(app, { now, ...options.opsDeps });
     // Owner-only, read-only: the model catalog and its normalized capabilities
     registerModelCatalogRoute(app);
     // Read-only reference catalog: skills/ specs and STICKER_CATALOG

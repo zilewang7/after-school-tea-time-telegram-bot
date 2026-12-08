@@ -181,3 +181,47 @@ export const createSignedReadUrl = async (
         return null;
     }
 };
+
+export interface GcsBucketProbeResult {
+    readonly configured: boolean;
+    readonly ok: boolean;
+    readonly detail: string;
+    readonly prefix: string;
+}
+
+const DEFAULT_GCS_PROBE_TIMEOUT_MS = 3_500;
+
+/**
+ * Lightweight read-only metadata probe (`bucket.exists()`) for ops diagnostics.
+ * Never lists objects and never throws; always clears its timeout timer.
+ */
+export const probeGcsBucket = async (options?: {
+    readonly bucketName?: string;
+    readonly prefix?: string;
+    readonly timeoutMs?: number;
+}): Promise<GcsBucketProbeResult> => {
+    const resolvedBucket = (options?.bucketName ?? bucketName ?? '').trim();
+    const prefix = options?.prefix ?? (isTestInstance() ? GCS_TEST_OBJECT_PREFIX : GCS_PROD_OBJECT_PREFIX);
+    if (resolvedBucket === '') {
+        return { configured: false, ok: false, detail: 'GCS_BUCKET 未配置', prefix };
+    }
+    const timeoutMs = options?.timeoutMs ?? DEFAULT_GCS_PROBE_TIMEOUT_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error(`timeout after ${timeoutMs}ms`));
+        }, timeoutMs);
+    });
+    try {
+        const [exists] = await Promise.race([getStorage().bucket(resolvedBucket).exists(), timedOut]);
+        if (exists) {
+            return { configured: true, ok: true, detail: `存储桶可用（前缀 ${prefix}）`, prefix };
+        }
+        return { configured: true, ok: false, detail: '目标存储桶不存在或无权访问', prefix };
+    } catch (error) {
+        const detail = error instanceof Error ? error.message : String(error);
+        return { configured: true, ok: false, detail: detail.slice(0, 160), prefix };
+    } finally {
+        if (timer !== undefined) clearTimeout(timer);
+    }
+};

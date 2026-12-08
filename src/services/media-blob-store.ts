@@ -218,3 +218,73 @@ export const sweepOrphanBlobs = async (
     await walk(normalizedRoot);
     return { removedBlobs, removedTemps, freedBytes };
 };
+
+export interface MediaBlobStoreUsage {
+    readonly files: number | null;
+    readonly bytes: number | null;
+}
+
+const DEFAULT_MEASURE_TIMEOUT_MS = 2_000;
+
+/**
+ * Walks the local externalized media blob directory under a soft time budget
+ * to compute file count and total byte size for ops diagnostics.
+ * Returns `{ files: 0, bytes: 0 }` when the directory does not exist yet,
+ * and `{ files: null, bytes: null }` if the scan exceeds its time budget or fails.
+ */
+export const measureMediaBlobStore = async (options?: {
+    readonly rootDir?: string;
+    readonly timeoutMs?: number;
+}): Promise<MediaBlobStoreUsage> => {
+    let normalizedRoot: string;
+    try {
+        normalizedRoot = path.resolve(options?.rootDir ?? resolveMediaBlobDir());
+    } catch {
+        return { files: null, bytes: null };
+    }
+    const deadline = Date.now() + (options?.timeoutMs ?? DEFAULT_MEASURE_TIMEOUT_MS);
+    let files = 0;
+    let bytes = 0;
+    let aborted = false;
+
+    const walk = async (currentDir: string): Promise<void> => {
+        if (aborted || Date.now() > deadline) {
+            aborted = true;
+            return;
+        }
+        let entries;
+        try {
+            entries = await readdir(currentDir, { withFileTypes: true });
+        } catch (error) {
+            if (isEnoent(error)) return;
+            throw error;
+        }
+        for (const entry of entries) {
+            if (Date.now() > deadline) {
+                aborted = true;
+                return;
+            }
+            const fullPath = path.join(currentDir, entry.name);
+            if (entry.isDirectory()) {
+                await walk(fullPath);
+                continue;
+            }
+            if (!entry.isFile()) continue;
+            try {
+                const info = await stat(fullPath);
+                files += 1;
+                bytes += info.size;
+            } catch (error) {
+                if (!isEnoent(error)) throw error;
+            }
+        }
+    };
+
+    try {
+        await walk(normalizedRoot);
+    } catch {
+        return { files: null, bytes: null };
+    }
+    if (aborted) return { files: null, bytes: null };
+    return { files, bytes };
+};

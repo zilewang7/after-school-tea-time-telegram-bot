@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { match } from 'ts-pattern';
-import { describeReadError, isPanelApiError } from '../../api';
+import { describeReadError, describeWriteError, isPanelApiError } from '../../api';
+import type { OpsWidgetProbeRequest, OpsWidgetProbeResponse } from '../../contracts';
 import { useHost, useHostHaptics } from '../../host';
 import { usePanelApi } from '../../query';
 import { formatShortTime } from '../../shared';
@@ -13,7 +14,14 @@ import {
     type AbortActiveReplyHandler,
     type AbortActiveReplyInput,
 } from './ops-api';
-import { formatOpsCount, formatOpsUptime, resolveMcpState } from './ops-format';
+import {
+    OpsConfigSummaryCard,
+    OpsDependenciesCard,
+    OpsPlatformsCard,
+    OpsStorageCard,
+    OpsWidgetProbeCard,
+} from './ops-diagnostics-sections';
+import { formatOpsBytes, formatOpsCount, formatOpsUptime, resolveMcpState } from './ops-format';
 import { OpsOwnerGuard } from './ops-owner-guard';
 import {
     banner,
@@ -35,6 +43,8 @@ import {
 import { OpsActiveRepliesCard, OpsProcessCard, OpsRecentErrorsCard } from './ops-status-sections';
 
 const STATUS_POLL_INTERVAL_MS = 5_000;
+const DEPENDENCIES_STALE_TIME_MS = 30_000;
+const CONFIG_SUMMARY_STALE_TIME_MS = 60_000;
 
 interface AbortNotice {
     readonly tone: 'success' | 'info' | 'warning' | 'danger';
@@ -75,6 +85,11 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
 
     const [abortingKey, setAbortingKey] = useState<string | null>(null);
     const [abortNotice, setAbortNotice] = useState<AbortNotice | null>(null);
+    const [depsRefreshing, setDepsRefreshing] = useState(false);
+    const [depsRefreshError, setDepsRefreshError] = useState<string | null>(null);
+    const [widgetProbeRunning, setWidgetProbeRunning] = useState(false);
+    const [widgetProbeError, setWidgetProbeError] = useState<string | null>(null);
+    const [widgetProbeResult, setWidgetProbeResult] = useState<OpsWidgetProbeResponse | null>(null);
 
     const statusQuery = useQuery({
         queryKey: opsQueryKeys.status(),
@@ -82,20 +97,91 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
         refetchInterval: isVisible ? STATUS_POLL_INTERVAL_MS : false,
     });
 
+    const dependenciesQuery = useQuery({
+        queryKey: opsQueryKeys.dependencies(),
+        queryFn: ({ signal }) => api.getOpsDependencies({ signal }),
+        staleTime: DEPENDENCIES_STALE_TIME_MS,
+    });
+
+    const configSummaryQuery = useQuery({
+        queryKey: opsQueryKeys.configSummary(),
+        queryFn: ({ signal }) => api.getOpsConfigSummary(signal),
+        staleTime: CONFIG_SUMMARY_STALE_TIME_MS,
+    });
+
     const handleManualRefresh = useCallback(() => {
         haptics.impact('light');
         void statusQuery.refetch();
     }, [haptics, statusQuery]);
 
+    const handleForceRefreshDependencies = useCallback(async () => {
+        haptics.impact('light');
+        setDepsRefreshing(true);
+        setDepsRefreshError(null);
+        try {
+            const fresh = await api.getOpsDependencies({ refresh: true });
+            queryClient.setQueryData(opsQueryKeys.dependencies(), fresh);
+            haptics.notify('success');
+        } catch (error) {
+            haptics.notify('warning');
+            const message = isPanelApiError(error)
+                ? describeWriteError(error).message
+                : error instanceof Error
+                  ? error.message
+                  : '重新探活失败';
+            setDepsRefreshError(message);
+        } finally {
+            setDepsRefreshing(false);
+        }
+    }, [api, haptics, queryClient]);
+
+    const handleRunWidgetProbe = useCallback(
+        async (request: OpsWidgetProbeRequest) => {
+            if (request.mode === 'send') {
+                const targetText =
+                    request.chatId !== undefined ? `聊天 ${request.chatId}` : '默认 WIDGET_PROBE_CHAT_ID';
+                const confirmResult = await host.ui.confirm({
+                    title: '发送 Widget 探测消息',
+                    message: `将向 ${targetText} 发送一条临时探测 Widget 并立即撤回，确认继续？`,
+                    confirmLabel: '发送探测',
+                    cancelLabel: '取消',
+                    intent: 'default',
+                    level: 'L2',
+                });
+                if (!confirmResult.confirmed) return;
+            }
+            haptics.impact('light');
+            setWidgetProbeRunning(true);
+            setWidgetProbeError(null);
+            try {
+                const response = await api.runOpsWidgetProbe(request);
+                setWidgetProbeResult(response);
+                haptics.notify(response.sendResult?.ok === false ? 'warning' : 'success');
+            } catch (error) {
+                haptics.notify('error');
+                const message = isPanelApiError(error)
+                    ? describeWriteError(error).message
+                    : error instanceof Error
+                      ? error.message
+                      : 'Widget 探测失败';
+                setWidgetProbeError(message);
+            } finally {
+                setWidgetProbeRunning(false);
+            }
+        },
+        [api, haptics, host.ui]
+    );
+
     const handleRequestAbort = useCallback(
         async (target: AbortActiveReplyInput, label: string) => {
+            // Decision 4A: Fail-Closed L2 confirmation before issuing stopResponse
             const confirmResult = await host.ui.confirm({
                 title: '紧急中止正在生成的回复',
                 message: `确定中止 ${label} 吗？中止后将停止当前模型流并保留已输出内容。`,
                 confirmLabel: '紧急中止',
                 cancelLabel: '取消',
                 intent: 'destructive',
-                level: 'L3',
+                level: 'L2',
             });
             if (!confirmResult.confirmed) return;
 
@@ -137,6 +223,7 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
     );
 
     const data = statusQuery.data;
+    const depsData = dependenciesQuery.data;
     const resumableReplies = useMemo(() => (data === undefined ? 0 : readResumableRepliesCount(data)), [data]);
     const mcpStats = useMemo(() => {
         const servers = data?.process?.mcpServers ?? [];
@@ -149,6 +236,44 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
         }
         return { total: servers.length, online, degraded };
     }, [data?.process?.mcpServers]);
+
+    const storageFootprintText = useMemo(() => {
+        const storage = depsData?.storage;
+        if (storage === undefined) return '—';
+        const parts = [
+            storage.sqliteBytes ?? 0,
+            storage.sqliteWalBytes ?? 0,
+            storage.mediaBlobBytes ?? 0,
+        ];
+        const total = parts.reduce((sum, item) => sum + item, 0);
+        return total > 0 ? formatOpsBytes(total) : '0 B';
+    }, [depsData?.storage]);
+
+    const dependenciesErrorMessage = useMemo(() => {
+        if (!dependenciesQuery.isError) return null;
+        return isPanelApiError(dependenciesQuery.error)
+            ? describeReadError(dependenciesQuery.error)
+            : '无法获取依赖探活结果';
+    }, [dependenciesQuery.error, dependenciesQuery.isError]);
+
+    const configErrorMessage = useMemo(() => {
+        if (!configSummaryQuery.isError) return null;
+        return isPanelApiError(configSummaryQuery.error)
+            ? describeReadError(configSummaryQuery.error)
+            : '无法获取脱敏运行时配置';
+    }, [configSummaryQuery.error, configSummaryQuery.isError]);
+
+    const handleRetryConfig = useCallback(() => {
+        void configSummaryQuery.refetch();
+    }, [configSummaryQuery]);
+
+    const handleDismissRefreshError = useCallback(() => {
+        setDepsRefreshError(null);
+    }, []);
+
+    const handleDismissWidgetProbeError = useCallback(() => {
+        setWidgetProbeError(null);
+    }, []);
 
     if (statusQuery.isPending && data === undefined) {
         return (
@@ -223,12 +348,11 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
                     </p>
                 </div>
                 <div className={kpiCard}>
-                    <p className={kpiLabel}>MCP 连接</p>
-                    <p className={kpiValue}>
-                        {formatOpsCount(mcpStats.online)}/{formatOpsCount(mcpStats.total)}
-                    </p>
+                    <p className={kpiLabel}>DB + 媒体水位</p>
+                    <p className={kpiValue}>{storageFootprintText}</p>
                     <p className={kpiSub}>
-                        {mcpStats.degraded > 0 ? `${formatOpsCount(mcpStats.degraded)} 个异常` : '全部正常'}
+                        MCP {formatOpsCount(mcpStats.online)}/{formatOpsCount(mcpStats.total)}
+                        {mcpStats.degraded > 0 ? `（${formatOpsCount(mcpStats.degraded)} 异常）` : ' 正常'}
                     </p>
                 </div>
                 <div className={kpiCard}>
@@ -243,7 +367,7 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
             <div className={rowBetween}>
                 <p className={hintText}>
                     服务器时间 {formatShortTime(data.serverTime)} ·{' '}
-                    {isVisible ? '每 5 秒自动刷新' : '后台已暂停自动刷新'}
+                    {isVisible ? '快状态每 5 秒自动刷新' : '后台已暂停自动刷新'}
                 </p>
                 <Button
                     variant="secondary"
@@ -256,16 +380,59 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
             </div>
 
             <div className={gridTwoCol}>
-                <OpsActiveRepliesCard
-                    replies={data.active}
-                    abortingKey={abortingKey}
-                    onRequestAbort={(target, label) => {
-                        void handleRequestAbort(target, label);
+                <OpsDependenciesCard
+                    data={depsData}
+                    isPending={dependenciesQuery.isPending}
+                    isRefreshing={depsRefreshing || dependenciesQuery.isFetching}
+                    errorMessage={dependenciesErrorMessage}
+                    refreshError={depsRefreshError}
+                    onRefresh={() => {
+                        void handleForceRefreshDependencies();
                     }}
+                    onDismissRefreshError={handleDismissRefreshError}
                 />
-                {data.process !== null ? (
-                    <OpsProcessCard process={data.process} resumableReplies={resumableReplies} />
-                ) : null}
+                <div className={stack}>
+                    <OpsActiveRepliesCard
+                        replies={data.active}
+                        abortingKey={abortingKey}
+                        onRequestAbort={(target, label) => {
+                            void handleRequestAbort(target, label);
+                        }}
+                    />
+                    <OpsWidgetProbeCard
+                        result={widgetProbeResult}
+                        isRunning={widgetProbeRunning}
+                        errorMessage={widgetProbeError}
+                        onRunProbe={(request) => {
+                            void handleRunWidgetProbe(request);
+                        }}
+                        onDismissError={handleDismissWidgetProbeError}
+                    />
+                </div>
+            </div>
+
+            <div className={gridTwoCol}>
+                <div className={stack}>
+                    <OpsPlatformsCard
+                        platforms={depsData?.platforms}
+                        isPending={dependenciesQuery.isPending}
+                    />
+                    {data.process !== null ? (
+                        <OpsProcessCard process={data.process} resumableReplies={resumableReplies} />
+                    ) : null}
+                </div>
+                <div className={stack}>
+                    <OpsStorageCard
+                        storage={depsData?.storage}
+                        isPending={dependenciesQuery.isPending}
+                    />
+                    <OpsConfigSummaryCard
+                        config={configSummaryQuery.data}
+                        isPending={configSummaryQuery.isPending}
+                        errorMessage={configErrorMessage}
+                        onRetry={handleRetryConfig}
+                    />
+                </div>
             </div>
 
             <OpsRecentErrorsCard errors={data.recentErrors} />
@@ -273,7 +440,7 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
     );
 };
 
-/** `/ops/status`: owner runtime status, resumableReplies, MCP overview, and Decision 4A emergency abort. */
+/** `/ops/status`: owner full-stack diagnostics center, dependencies, storage, config, widget probe, and Decision 4A stop. */
 export const OpsStatusPage = ({ onAbortReply, showSubnav = true }: OpsStatusPageProps = {}) => (
     <OpsOwnerGuard showSubnav={showSubnav}>
         {() => <OpsStatusContent onAbortReply={onAbortReply} />}

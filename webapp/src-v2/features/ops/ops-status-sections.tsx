@@ -117,6 +117,16 @@ export const OpsProcessCard = ({ process, resumableReplies }: OpsProcessCardProp
                         <span className={monoText}>{process.globalDefaultModel}</span>（{sourceLabel}）
                     </dd>
 
+                    {process.memory !== undefined ? (
+                        <>
+                            <dt className={factTerm}>进程内存</dt>
+                            <dd className={factValue}>
+                                RSS <span className={monoText}>{process.memory.rssMb.toFixed(1)} MB</span> · Heap{' '}
+                                <span className={monoText}>{process.memory.heapUsedMb.toFixed(1)} MB</span>
+                            </dd>
+                        </>
+                    ) : null}
+
                     <dt className={factTerm}>可续传断点</dt>
                     <dd className={factValue}>
                         {formatOpsCount(resumableReplies)} 条
@@ -152,6 +162,8 @@ export const OpsProcessCard = ({ process, resumableReplies }: OpsProcessCardProp
                                             resolveMcpState(server) === 'degraded' &&
                                             typeof server.lastError === 'string' &&
                                             server.lastError.trim() !== '';
+                                        const excluded = server.excludePlatforms ?? [];
+                                        const serverTools = server.tools ?? [];
                                         return (
                                             <li key={server.name} className={listItem}>
                                                 <div className={rowBetween}>
@@ -160,6 +172,27 @@ export const OpsProcessCard = ({ process, resumableReplies }: OpsProcessCardProp
                                                     </span>
                                                     <Badge tone={badge.tone}>{badge.label}</Badge>
                                                 </div>
+                                                {excluded.length > 0 ? (
+                                                    <div className={rowWrap}>
+                                                        <span className={hintText}>排除平台：</span>
+                                                        {excluded.map((platform) => (
+                                                            <Badge key={platform} tone="neutral">
+                                                                {formatPlatformLabel(platform)}
+                                                            </Badge>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <p className={hintText}>排除平台：无</p>
+                                                )}
+                                                {serverTools.length > 0 ? (
+                                                    <div className={rowWrap}>
+                                                        {serverTools.map((tool) => (
+                                                            <Badge key={tool.name} tone="accent">
+                                                                {tool.name}
+                                                            </Badge>
+                                                        ))}
+                                                    </div>
+                                                ) : null}
                                                 {hasError ? <p className={errorText}>{server.lastError}</p> : null}
                                             </li>
                                         );

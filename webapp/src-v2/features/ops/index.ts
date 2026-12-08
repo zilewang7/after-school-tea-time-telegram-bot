@@ -25,6 +25,10 @@ export {
     type PlatformSeriesTone,
 } from './ops-charts';
 export {
+    dependencyStatusBadgeInfo,
+    formatDependencyExtra,
+    formatOpsBytes,
+    formatStorageQuotaPercent,
     resolveChartTooltipPlacement,
     type ChartTooltipPlacement,
 } from './ops-format';

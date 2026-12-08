@@ -10,6 +10,7 @@ export type {
     McpServerInfo,
     McpServerState,
     McpServerStatus,
+    McpServerToolSummary,
     McpTool,
     McpToolResult,
 } from './types.js';
