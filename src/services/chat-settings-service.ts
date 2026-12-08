@@ -24,7 +24,7 @@ import {
     CHAT_PROMPT_ADDENDUM_MAX_CODE_POINTS,
     resolveChatSettingsPatch,
     type ChatSettingChange,
-    type ChatSettingKey,
+    type ChatSettingKeyV2,
     type ChatSettingValues,
     type ChatSettingsPatch,
 } from './chat-settings-rules.js';
@@ -43,6 +43,7 @@ export {
     listChatSettings,
     isChatPaused,
     isChatSettingsLocked,
+    resolveChatTimeZone,
     getGlobalDefaultModel,
     getGlobalDefaultModelSource,
     DEFAULT_GEMINI_PRIORITY_SETTING_KEY,
@@ -58,9 +59,11 @@ export {
     CHAT_PROMPT_ADDENDUM_MAX_CODE_POINTS,
     PROMPT_ADDENDUM_MAX_CODE_POINTS,
     countCodePoints,
+    normalizeChatTimeZone,
     normalizeNullableFlag,
     normalizePromptAddendum,
     type ChatSettingKey,
+    type ChatSettingKeyV2,
     type ChatSettingsErrorCode,
     type ChatSettingsPatch,
 } from './chat-settings-rules.js';
@@ -127,7 +130,7 @@ export interface ReplySettingsSnapshot {
 export interface ChatSettingsUpdateResult {
     settings: ChatSettings;
     /** Empty when every value already matched: nothing was written or audited */
-    changedKeys: readonly ChatSettingKey[];
+    changedKeys: readonly ChatSettingKeyV2[];
 }
 
 export const snapshotReplySettings = (chatId: number): ReplySettingsSnapshot => ({
@@ -156,6 +159,7 @@ export const defaultChatSettings = (chatId: number): ChatSettings => ({
     thinkingEffort: null,
     richReplies: false,
     notepadReadOnly: false,
+    timezone: null,
     updatedAt: new Date(0),
     updatedBy: null,
 });
@@ -167,7 +171,7 @@ const isStaleEdit = (current: ChatSettings, expectedUpdatedAt: Date | null | und
     current.updatedAt.getTime() !== expectedUpdatedAt.getTime();
 
 /** The keys whose change re-checks the composed addendum's length */
-const COMPOSED_ADDENDUM_KEYS: ReadonlySet<ChatSettingKey> = new Set([
+const COMPOSED_ADDENDUM_KEYS: ReadonlySet<ChatSettingKeyV2> = new Set([
     'promptAddendum',
     'promptTemplateIds',
     'promptTemplatesAuto',
@@ -224,6 +228,7 @@ const persistChatSettings = async (
                 thinkingEffort: settings.thinkingEffort,
                 richReplies: settings.richReplies,
                 notepadReadOnly: settings.notepadReadOnly,
+                timezone: settings.timezone,
                 updatedAt: settings.updatedAt,
                 updatedBy: settings.updatedBy,
             },

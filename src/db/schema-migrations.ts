@@ -593,6 +593,15 @@ const migrateNotepadSchema = async (transaction: Transaction): Promise<void> => 
 };
 
 /**
+ * Per-chat IANA timezone column on chat_settings (v50, Batch 2A).
+ * Nullable (NULL = deployment default timezone); never enters static system prompt.
+ */
+const migrateChatSettingsTimezone = async (transaction: Transaction): Promise<void> => {
+  if (!(await tableExists('chat_settings', transaction))) return;
+  await ensureColumn('chat_settings', 'timezone', 'VARCHAR(64) DEFAULT NULL', transaction);
+};
+
+/**
  * The prompt-template columns of chat_settings (design 2026-1119-1146 §D14):
  * the manually enabled template ids (canonical JSON, NULL = none) and the
  * per-chat auto-load switch (a boolean that defaults to off, so existing rows
@@ -1419,6 +1428,7 @@ export const MIGRATION_STEPS: readonly MigrationStep[] = [
   // notepad_entries is created by sequelize.sync(); adds chat_settings.notepadReadOnly
   { version: 48, name: '20261207_notepad_entries', phase: 'pre-sync', up: migrateNotepadSchema },
   { version: 49, name: '20261207_scheduled_tasks', phase: 'pre-sync', up: migrateScheduledTasks },
+  { version: 50, name: '20261208_chat_settings_timezone', phase: 'pre-sync', up: migrateChatSettingsTimezone },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATION_STEPS.length;

@@ -336,7 +336,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const body = member.body;
             expect(
                 json(Object.keys(body).sort()) ===
-                    json(['bucket', 'chatId', 'chats', 'cost', 'costGroups', 'errorKinds', 'from', 'imageCostGroups', 'kpis', 'models', 'outcomes', 'pricing', 'range', 'recentErrors', 'series', 'timeZone', 'to', 'tools']),
+                    json(['bucket', 'chatId', 'chats', 'commandTypes', 'cost', 'costGroups', 'errorKinds', 'from', 'imageCostGroups', 'kpis', 'models', 'outcomes', 'pricing', 'range', 'recentErrors', 'series', 'timeZone', 'to', 'tools']),
                 `top-level keys (got ${json(Object.keys(body))})`
             );
             expect(

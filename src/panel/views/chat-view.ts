@@ -55,6 +55,7 @@ export const toSettingsView = (settings: ChatSettings): ChatSettingsView => ({
     thinkingEffort: settings.thinkingEffort,
     richReplies: settings.richReplies,
     notepadReadOnly: settings.notepadReadOnly,
+    timezone: settings.timezone,
     updatedAt: settings.updatedAt.toISOString(),
     updatedBy: settings.updatedBy,
 });

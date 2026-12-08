@@ -9,8 +9,13 @@ import type { Hono } from 'hono';
 import { requireChatAccess } from '../access/require-access.js';
 import { requireAuth, requireOwner, type PanelEnv, type RequestAuth } from '../context.js';
 import { invalid, parseChatId } from '../request.js';
-import { buildStats } from '../stats/build-stats.js';
+import { buildCachedStats } from '../stats/stats-cache.js';
 import { parseStatsRange, STATS_RANGE_KEYS } from '../stats/stats-window.js';
+
+export interface StatsRouteOptions {
+    /** Clock in ms (default Date.now) */
+    readonly now?: () => number;
+}
 
 /** The chat to report on after its access check, or null (every chat) for the owner */
 const statsScopeFor = async (auth: RequestAuth, rawChatId: string | undefined): Promise<number | null> => {
@@ -23,14 +28,15 @@ const statsScopeFor = async (auth: RequestAuth, rawChatId: string | undefined): 
     return chatId;
 };
 
-export const registerStatsRoute = (app: Hono<PanelEnv>): void => {
+export const registerStatsRoute = (app: Hono<PanelEnv>, options: StatsRouteOptions = {}): void => {
+    const now = options.now ?? Date.now;
     app.get('/api/stats', async (context) => {
         const auth = requireAuth(context);
         const chatId = await statsScopeFor(auth, context.req.query('chatId'));
         const range = parseStatsRange(context.req.query('range'));
         if (range === null) throw invalid(`range 必须是 ${STATS_RANGE_KEYS.join(' / ')} 之一`);
         return context.json(
-            await buildStats({ chatId, range, now: new Date() })
+            await buildCachedStats({ chatId, range, now: new Date(now()) })
         );
     });
 };

@@ -154,6 +154,47 @@ export const listScheduledTasksForChat = (
     });
 };
 
+export interface GlobalScheduledTasksQuery {
+    readonly filter?: ScheduleStatusFilter;
+    readonly chatId?: number;
+    readonly mode?: ScheduleMode;
+    readonly beforeId?: number;
+    readonly limit?: number;
+}
+
+/** Site-wide scheduled task listing for Owner ops overview, cursor-paged by id DESC */
+export const listScheduledTasksGlobal = async (
+    options: GlobalScheduledTasksQuery = {}
+): Promise<{ readonly rows: ScheduledTaskRecord[]; readonly nextBeforeId: number | null }> => {
+    const filter = options.filter ?? 'active';
+    const limit = Math.min(Math.max(1, options.limit ?? 50), 100);
+    const where: Record<string, unknown> = {};
+    if (filter === 'active') {
+        where.status = { [Op.in]: [...SCHEDULE_ACTIVE_STATUSES] };
+    } else if (filter === 'terminal') {
+        where.status = { [Op.in]: [...SCHEDULE_TERMINAL_STATUSES] };
+    }
+    if (options.chatId !== undefined) {
+        where.chatId = options.chatId;
+    }
+    if (options.mode !== undefined) {
+        where.mode = options.mode;
+    }
+    if (options.beforeId !== undefined) {
+        where.id = { [Op.lt]: options.beforeId };
+    }
+
+    const fetched = await ScheduledTaskRecord.findAll({
+        where,
+        order: [['id', 'DESC']],
+        limit: limit + 1,
+    });
+    const hasMore = fetched.length > limit;
+    const rows = hasMore ? fetched.slice(0, limit) : fetched;
+    const nextBeforeId = hasMore ? (rows.at(-1)?.id ?? null) : null;
+    return { rows, nextBeforeId };
+};
+
 export const countActiveScheduledTasksInChat = (chatId: number): Promise<number> =>
     ScheduledTaskRecord.count({
         where: {
@@ -368,12 +409,18 @@ export const recordScheduledTaskSentMessageId = async (
     );
 };
 
-export const updatePendingScheduledTaskRow = async (
+export type UpdatePendingScheduledTaskRowOutcome =
+    | { readonly kind: 'updated'; readonly row: ScheduledTaskRecord }
+    | { readonly kind: 'stale'; readonly currentUpdatedAt: Date }
+    | { readonly kind: 'not_pending' };
+
+export const updatePendingScheduledTaskRowWithLock = async (
     chatId: number,
     taskId: number,
     patch: UpdateScheduledTaskRowInput,
-    now: Date
-): Promise<ScheduledTaskRecord | null> =>
+    now: Date,
+    expectedUpdatedAt?: Date | null
+): Promise<UpdatePendingScheduledTaskRowOutcome> =>
     withBusyRetry(
         () =>
             sequelize.transaction({ type: TransactionType.IMMEDIATE }, async (transaction) => {
@@ -381,7 +428,14 @@ export const updatePendingScheduledTaskRow = async (
                     where: { id: taskId, chatId, status: 'pending' },
                     transaction,
                 });
-                if (!row) return null;
+                if (!row) return { kind: 'not_pending' };
+                if (
+                    expectedUpdatedAt !== undefined &&
+                    expectedUpdatedAt !== null &&
+                    row.updatedAt.getTime() !== expectedUpdatedAt.getTime()
+                ) {
+                    return { kind: 'stale', currentUpdatedAt: row.updatedAt };
+                }
                 row.set({
                     ...(patch.nextRunAt === undefined ? {} : { nextRunAt: patch.nextRunAt }),
                     ...(patch.intervalSeconds === undefined
@@ -414,10 +468,20 @@ export const updatePendingScheduledTaskRow = async (
                     updatedAt: now,
                 });
                 await row.save({ transaction });
-                return row;
+                return { kind: 'updated', row };
             }),
         `update scheduled task #${taskId}`
     );
+
+export const updatePendingScheduledTaskRow = async (
+    chatId: number,
+    taskId: number,
+    patch: UpdateScheduledTaskRowInput,
+    now: Date
+): Promise<ScheduledTaskRecord | null> => {
+    const outcome = await updatePendingScheduledTaskRowWithLock(chatId, taskId, patch, now);
+    return outcome.kind === 'updated' ? outcome.row : null;
+};
 
 export const cancelScheduledTaskRow = async (
     chatId: number,

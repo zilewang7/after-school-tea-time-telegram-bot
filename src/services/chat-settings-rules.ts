@@ -19,11 +19,15 @@ import {
 } from '../shared/contracts/addendum.js';
 import {
     CHAT_SETTING_KEYS,
+    CHAT_SETTING_V2_KEYS,
+    CHAT_TIMEZONE_MAX_LENGTH,
     GEMINI_PRIORITY_NOT_ALLOWED_MESSAGE,
     IMAGE_MODEL_NOT_CHAT_MESSAGE,
     MODEL_ID_MAX_LENGTH,
     type ChatSettingKey,
+    type ChatSettingKeyV2,
 } from '../shared/contracts/chat-settings.js';
+import { isValidTimeZone } from './scheduler-cron.js';
 import {
     canonicalTemplateIdListJson,
     normalizeTemplateIdList,
@@ -33,6 +37,7 @@ import {
 export {
     CHAT_PROMPT_ADDENDUM_MAX_CODE_POINTS,
     CHAT_SETTING_KEYS,
+    CHAT_SETTING_V2_KEYS,
     GEMINI_PRIORITY_NOT_ALLOWED_MESSAGE,
     IMAGE_MODEL_NOT_CHAT_MESSAGE,
     MODEL_ID_MAX_LENGTH,
@@ -40,6 +45,7 @@ export {
     countCodePoints,
     normalizePromptAddendum,
     type ChatSettingKey,
+    type ChatSettingKeyV2,
 };
 
 export interface ChatSettingsPatch {
@@ -86,6 +92,11 @@ export interface ChatSettingsPatch {
      * the notepad. Same rule as paused/richReplies: any member while unlocked.
      */
     notepadReadOnly?: boolean;
+    /**
+     * Per-chat IANA timezone (e.g. 'Asia/Shanghai', 'America/New_York'); null = follow deployment default.
+     * Used only by scheduler & panel display; never enters buildStaticSystemPrompt().
+     */
+    timezone?: string | null;
 }
 
 /** `conflict`: the caller edited a version that someone else has since replaced */
@@ -105,6 +116,7 @@ export interface ChatSettingValues {
     thinkingEffort: ThinkingEffortValue | null;
     richReplies: boolean;
     notepadReadOnly: boolean;
+    timezone: string | null;
 }
 
 /** Who asks, and what the chat allows; the service reads both before the rules run */
@@ -115,7 +127,7 @@ export interface PatchContext {
 }
 
 export interface ChatSettingChange {
-    key: ChatSettingKey;
+    key: ChatSettingKeyV2;
     /** Audit format: model id / full text / 'true' | 'false' / canonical overrides JSON; null = unset */
     oldValue: string | null;
     newValue: string | null;
@@ -145,11 +157,23 @@ export const normalizeModelId = (raw: unknown): Normalized<string | null> => {
     return { ok: true, value: trimmed };
 };
 
-const normalizeFlag = (raw: unknown, key: ChatSettingKey): Normalized<boolean> =>
+/** Normalize an optional IANA timezone name; null or blank clears back to deployment default */
+export const normalizeChatTimeZone = (raw: unknown): Normalized<string | null> => {
+    if (raw === null) return { ok: true, value: null };
+    if (typeof raw !== 'string') return { ok: false, message: 'timezone 必须是 IANA 时区字符串或 null' };
+    const trimmed = raw.trim();
+    if (trimmed === '') return { ok: true, value: null };
+    if (trimmed.length > CHAT_TIMEZONE_MAX_LENGTH || !isValidTimeZone(trimmed)) {
+        return { ok: false, message: `无效的 IANA 时区：${trimmed}` };
+    }
+    return { ok: true, value: trimmed };
+};
+
+const normalizeFlag = (raw: unknown, key: ChatSettingKeyV2): Normalized<boolean> =>
     typeof raw === 'boolean' ? { ok: true, value: raw } : { ok: false, message: `${key} 必须是布尔值` };
 
 /** A three-state switch: true / false, or null for "not set, follow the global value" */
-export const normalizeNullableFlag = (raw: unknown, key: ChatSettingKey): Normalized<boolean | null> =>
+export const normalizeNullableFlag = (raw: unknown, key: ChatSettingKeyV2): Normalized<boolean | null> =>
     raw === null || typeof raw === 'boolean'
         ? { ok: true, value: raw }
         : { ok: false, message: `${key} 必须是布尔值或 null` };
@@ -160,7 +184,7 @@ const nullableFlagAuditText = (value: boolean | null): string | null => (value =
 const unchanged = <T>(value: T): Normalized<T> => ({ ok: true, value });
 
 /** Every key's audit text: booleans as 'true' / 'false', overrides as canonical JSON */
-const auditValuesOf = (values: ChatSettingValues): Record<ChatSettingKey, string | null> => ({
+const auditValuesOf = (values: ChatSettingValues): Record<ChatSettingKeyV2, string | null> => ({
     model: values.model,
     promptAddendum: values.promptAddendum,
     promptTemplateIds: canonicalTemplateIdListJson(values.promptTemplateIds),
@@ -172,10 +196,11 @@ const auditValuesOf = (values: ChatSettingValues): Record<ChatSettingKey, string
     thinkingEffort: values.thinkingEffort,
     richReplies: String(values.richReplies),
     notepadReadOnly: String(values.notepadReadOnly),
+    timezone: values.timezone,
 });
 
 /** Whether one key's value actually changes (overrides compare as canonical JSON) */
-const CHANGED: Record<ChatSettingKey, (current: ChatSettingValues, next: ChatSettingValues) => boolean> = {
+const CHANGED: Record<ChatSettingKeyV2, (current: ChatSettingValues, next: ChatSettingValues) => boolean> = {
     model: (current, next) => current.model !== next.model,
     promptAddendum: (current, next) => current.promptAddendum !== next.promptAddendum,
     promptTemplateIds: (current, next) => !templateIdListEqual(current.promptTemplateIds, next.promptTemplateIds),
@@ -187,6 +212,7 @@ const CHANGED: Record<ChatSettingKey, (current: ChatSettingValues, next: ChatSet
     thinkingEffort: (current, next) => current.thinkingEffort !== next.thinkingEffort,
     richReplies: (current, next) => current.richReplies !== next.richReplies,
     notepadReadOnly: (current, next) => current.notepadReadOnly !== next.notepadReadOnly,
+    timezone: (current, next) => current.timezone !== next.timezone,
 };
 
 /** Normalize every key present in the patch; absent keys keep `current`. The first bad value wins */
@@ -231,6 +257,10 @@ const applyPatchValues = (current: ChatSettingValues, patch: ChatSettingsPatch):
         ? unchanged(current.notepadReadOnly)
         : normalizeFlag(patch.notepadReadOnly, 'notepadReadOnly');
     if (!notepadReadOnly.ok) return notepadReadOnly;
+    const timezone = patch.timezone === undefined
+        ? unchanged(current.timezone)
+        : normalizeChatTimeZone(patch.timezone);
+    if (!timezone.ok) return timezone;
     return {
         ok: true,
         value: {
@@ -245,6 +275,7 @@ const applyPatchValues = (current: ChatSettingValues, patch: ChatSettingsPatch):
             thinkingEffort: thinkingEffort.value,
             richReplies: richReplies.value,
             notepadReadOnly: notepadReadOnly.value,
+            timezone: timezone.value,
         },
     };
 };
@@ -295,7 +326,7 @@ export const resolveChatSettingsPatch = (
 
     const oldValues = auditValuesOf(current);
     const newValues = auditValuesOf(next);
-    const changes = CHAT_SETTING_KEYS
+    const changes = CHAT_SETTING_V2_KEYS
         .filter((key) => CHANGED[key](current, next))
         .map((key) => ({ key, oldValue: oldValues[key], newValue: newValues[key] }));
     return { kind: 'resolved', next, changes };

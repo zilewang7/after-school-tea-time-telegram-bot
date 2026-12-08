@@ -354,6 +354,12 @@ const GOVERNANCE_CARDS: readonly GovernanceNavCard[] = [
         badge: '费用 BI',
     },
     {
+        to: '/ops/tasks',
+        title: '全站定时任务总览',
+        description: '跨群查看待执行定时任务、配额水位并支持一键取消或下钻至群任务页。',
+        badge: '调度总览',
+    },
+    {
         to: '/ops/issues',
         title: '全站问题分诊台',
         description: '按关键词 q、严重度 severity 与状态检索并分诊模型和群成员提交的问题。',

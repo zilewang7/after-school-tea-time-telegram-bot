@@ -30,8 +30,8 @@ export const INIT_DATA_HEADER = 'X-Init-Data';
 
 const READ_METHODS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'OPTIONS']);
 
-/** POST that only renders and stores nothing: a cookie write needs no same-origin check for it */
-const PREVIEW_PATH = /^\/api\/chats\/[^/]+\/settings\/preview$/;
+/** POST that only renders/validates and stores nothing: a cookie write needs no same-origin check for it */
+const PREVIEW_PATH = /^\/api\/chats\/[^/]+\/(?:settings|scheduled-tasks)\/preview$/;
 
 /** Whether a cookie-authenticated request is a write, for the same-origin check (initData has one window) */
 export const isWriteRequest = (method: string, path: string): boolean => {

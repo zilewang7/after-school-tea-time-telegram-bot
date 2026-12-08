@@ -206,6 +206,7 @@ export const getDesktopSidebarGroups = (
                     matchPrefixes: ['/ops/settings/audit'],
                 },
                 { id: 'side-ops-issues', label: '问题分诊', shortLabel: '诊', to: '/ops/issues' },
+                { id: 'side-ops-tasks', label: '全站定时任务', shortLabel: '任', to: '/ops/tasks' },
                 { id: 'side-ops-settings', label: '全局治理', shortLabel: '治', to: '/ops/settings', exact: true },
             ],
         });

@@ -256,6 +256,35 @@ export const listGroupChatIdsSpokenIn = async (userId: number): Promise<number[]
     return rows.map((row) => row.chatId);
 };
 
+export interface ChatMemberSeenRow {
+    readonly userId: number;
+    readonly messageCount: number;
+    readonly lastSeenAt: Date;
+}
+
+/** Recent active human members seen in a chat, most recently active first */
+export const listChatMembersSeen = async (
+    chatId: number,
+    limit = 50
+): Promise<ChatMemberSeenRow[]> => {
+    const boundedLimit = Math.min(Math.max(1, Math.floor(limit)), 100);
+    const rows = await ChatMemberSeen.findAll({
+        where: { chatId },
+        attributes: ['userId', 'messageCount', 'lastSeenAt'],
+        order: [
+            ['lastSeenAt', 'DESC'],
+            ['messageCount', 'DESC'],
+            ['userId', 'ASC'],
+        ],
+        limit: boundedLimit,
+    });
+    return rows.map((row) => ({
+        userId: row.userId,
+        messageCount: row.messageCount,
+        lastSeenAt: row.lastSeenAt,
+    }));
+};
+
 /** Whether the user spoke in the group within the last `days` days */
 export const spokeWithinDays = async (chatId: number, userId: number, days: number): Promise<boolean> => {
     const cutoff = new Date(Date.now() - days * MILLISECONDS_PER_DAY);

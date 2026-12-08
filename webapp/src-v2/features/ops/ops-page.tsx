@@ -65,8 +65,8 @@ export const resolveOpsRouteTarget = (pathname: string): OpsRouteTarget => {
     if (normalized === '/ops/tasks') {
         return {
             kind: 'future',
-            title: '全站定时任务总览（Phase 2 规划中）',
-            description: '跨群调度总览将在 Phase 2 上线；当前可在运行状态查看待执行任务数，或进入具体群聊查看任务列表。',
+            title: '全站定时任务已迁至独立任务页',
+            description: '请直接访问 /ops/tasks 路由查看全站定时任务总览。',
         };
     }
     return { kind: 'status' };

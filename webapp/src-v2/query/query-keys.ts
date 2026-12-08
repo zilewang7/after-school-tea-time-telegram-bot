@@ -3,6 +3,7 @@ import type {
     IssueSeverity,
     IssueSource,
     IssueStatus,
+    ScheduleMode,
     ScheduleStatusFilter,
     StatsRangeKey,
 } from '../contracts';
@@ -21,6 +22,13 @@ export interface IssueQueryKeyFilter {
 export interface NotepadQueryKeyFilter {
     readonly query?: string;
     readonly tag?: string;
+}
+
+export interface OpsTasksQueryKeyFilter {
+    readonly status?: ScheduleStatusFilter;
+    readonly chatId?: number | null;
+    readonly mode?: ScheduleMode | null;
+    readonly beforeId?: number | null;
 }
 
 /** Deterministic mutation scope ID guaranteeing FIFO serial PATCHes per chatId. */
@@ -52,6 +60,10 @@ export const panelQueryKeys = {
     chatNotepadAudit: (chatId: number) => ['panel', 'chats', chatId, 'notepad', 'audit'] as const,
     chatScheduledTasks: (chatId: number, status: ScheduleStatusFilter = 'active') =>
         ['panel', 'chats', chatId, 'scheduled-tasks', status] as const,
+    chatMembers: (chatId: number, q = '') =>
+        ['panel', 'chats', chatId, 'members', q] as const,
+    opsTasks: (filters: OpsTasksQueryKeyFilter = {}) =>
+        ['panel', 'ops', 'tasks', filters] as const,
     chatConversations: (chatId: number) => ['panel', 'chats', chatId, 'conversations'] as const,
     conversationTree: (chatId: number, rootId: number) =>
         ['panel', 'chats', chatId, 'conversations', rootId] as const,

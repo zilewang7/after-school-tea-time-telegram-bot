@@ -143,6 +143,15 @@ export interface CostGroupView {
     readonly priorityAtStandardPrice: boolean;
 }
 
+export interface CommandTypeStatsRow {
+    readonly commandType: string;
+    readonly replies: number;
+    readonly errorReplies: number;
+    readonly errorRate: number | null;
+    readonly costUsd: number | null;
+    readonly avgDurationMs: number | null;
+}
+
 export interface ToolStatsRow {
     readonly name: string;
     readonly calls: number;
@@ -262,6 +271,8 @@ export interface StatsResponse {
     readonly pricing: PricingMeta;
     /** Most calls first */
     readonly tools: readonly ToolStatsRow[];
+    /** Per commandType breakdown (including chat, scheduled, pic*, vid), most replies first */
+    readonly commandTypes: readonly CommandTypeStatsRow[];
     /** Most frequent first */
     readonly errorKinds: readonly ErrorKindCount[];
     readonly chats: readonly ChatStatsRow[] | null;

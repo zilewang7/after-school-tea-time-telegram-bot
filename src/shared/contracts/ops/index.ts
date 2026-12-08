@@ -74,6 +74,7 @@ export {
 export type {
     ChatStatsRow,
     ChatSummaryView,
+    CommandTypeStatsRow,
     CostGroupUsage,
     CostGroupView,
     ErrorKindCount,

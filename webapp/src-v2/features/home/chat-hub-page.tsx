@@ -123,21 +123,29 @@ export const ChatHubPage = () => {
                 ? null
                 : `共 ${notepad.count} 条 · 置顶 ${notepad.pinnedCount} 条`;
 
+        const schedulerToolEnabled = toolEnabledByKey.get('scheduler');
+        const effectiveTasksCount = tasksData?.activeCount ?? detail?.activeTasksCount;
+        const effectiveTasksEnabled = tasksData?.enabled ?? schedulerToolEnabled;
+
         const tasksBadge: { readonly label: string; readonly tone: BadgeTone } =
-            tasksData === undefined
+            effectiveTasksEnabled === undefined && effectiveTasksCount === undefined
                 ? { label: '调度', tone: 'warning' }
-                : !tasksData.enabled
+                : effectiveTasksEnabled === false
                   ? { label: '未开启', tone: 'neutral' }
-                  : tasksData.activeCount > 0
-                    ? { label: `${tasksData.activeCount} 待执行`, tone: 'accent' }
+                  : (effectiveTasksCount ?? 0) > 0
+                    ? { label: `${effectiveTasksCount ?? 0} 待执行`, tone: 'accent' }
                     : { label: '空闲', tone: 'success' };
 
         const tasksMetric =
-            tasksData === undefined
-                ? null
-                : tasksData.enabled
-                  ? `配额 ${tasksData.activeCount}/${tasksData.maxPerChat}`
-                  : '前往设置开启定时任务工具';
+            tasksData !== undefined
+                ? tasksData.enabled
+                    ? `配额 ${tasksData.activeCount}/${tasksData.maxPerChat}`
+                    : '前往设置开启定时任务工具'
+                : effectiveTasksEnabled === false
+                  ? '前往设置开启定时任务工具'
+                  : effectiveTasksCount !== undefined
+                    ? `当前待执行 ${effectiveTasksCount} 条`
+                    : null;
 
         return [
             {
@@ -249,11 +257,17 @@ export const ChatHubPage = () => {
                 <Link to={`/c/${resolvedChatId}/tasks`} className={summaryLink}>
                     <span className={summaryLabel}>待执行任务</span>
                     <span className={summaryValue}>
-                        {tasksData === undefined ? '—' : String(tasksData.activeCount)}
+                        {tasksData !== undefined
+                            ? String(tasksData.activeCount)
+                            : detail?.activeTasksCount !== undefined
+                              ? String(detail.activeTasksCount)
+                              : '—'}
                     </span>
                     <span className={summaryHint}>
                         {tasksData === undefined
-                            ? '定时提醒与周期调度'
+                            ? detail?.activeTasksCount !== undefined
+                                ? '提醒与周期调度 ›'
+                                : '定时提醒与周期调度'
                             : tasksData.enabled
                               ? `上限 ${tasksData.maxPerChat} 条`
                               : '工具未开启'}

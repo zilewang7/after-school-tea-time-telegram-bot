@@ -76,6 +76,18 @@ export interface UsageGroupRow {
     readonly priorityOutputTokens: number;
 }
 
+export type ReplyMetricInsertListener = (chatId: number) => void;
+
+const replyMetricInsertListeners = new Set<ReplyMetricInsertListener>();
+
+/** Subscribe to reply_metrics writes (e.g. L3 stats cache invalidation without L1 -> L3 imports) */
+export const onReplyMetricInserted = (listener: ReplyMetricInsertListener): (() => void) => {
+    replyMetricInsertListeners.add(listener);
+    return () => {
+        replyMetricInsertListeners.delete(listener);
+    };
+};
+
 export const insertReplyMetric = async (input: ReplyMetricInput): Promise<void> => {
     await ReplyMetric.create({
         ...input,
@@ -84,6 +96,13 @@ export const insertReplyMetric = async (input: ReplyMetricInput): Promise<void> 
         catalogVersion: input.catalogVersion ?? null,
         capabilityEvents: serializeCapabilityEvents(input.capabilityEvents ?? []),
     });
+    for (const listener of replyMetricInsertListeners) {
+        try {
+            listener(input.chatId);
+        } catch {
+            // Never allow cache-invalidation listeners to fail metric writes
+        }
+    }
 };
 
 const parseRows = (rows: readonly unknown[]): ReplyMetricRecord[] =>

@@ -13,6 +13,7 @@
  * src/config (next to resolveChatModel): config may not import services.
  */
 import { match } from 'ts-pattern';
+import { getTimeZone } from '../config/runtime.js';
 import { getToolConfig } from '../config/tool-config.js';
 import { ChatSettingsRecord } from '../db/chatSettingsDTO.js';
 import { GlobalSetting } from '../db/globalSettingDTO.js';
@@ -42,6 +43,8 @@ export interface ChatSettings {
     richReplies: boolean;
     /** When true, the model may read/search the chat's notepad but cannot upsert/delete */
     notepadReadOnly: boolean;
+    /** Optional per-chat IANA timezone (used by scheduler & panel only, never static system prompt) */
+    timezone: string | null;
     updatedAt: Date;
     /** Telegram user id of the last writer */
     updatedBy: number | null;
@@ -80,6 +83,7 @@ const toChatSettings = (record: ChatSettingsRecord): ChatSettings => ({
     // NULL (a row from before the column) is off, like a chat without a row
     richReplies: record.richReplies === true,
     notepadReadOnly: record.notepadReadOnly === true,
+    timezone: record.timezone ?? null,
     updatedAt: record.updatedAt,
     updatedBy: record.updatedBy ?? null,
 });
@@ -123,6 +127,10 @@ export const isChatPaused = (chatId: number): boolean => getChatSettings(chatId)
 
 export const isChatSettingsLocked = (chatId: number): boolean =>
     getChatSettings(chatId)?.settingsLocked === true;
+
+/** Effective IANA timezone for a chat (per-chat override, else deployment default) */
+export const resolveChatTimeZone = (chatId: number): string =>
+    getChatSettings(chatId)?.timezone ?? getTimeZone();
 
 /** The stored global value, null when the key has no row */
 export const getStoredGlobalSetting = (key: string): string | null => globalSettingsByKey.get(key) ?? null;

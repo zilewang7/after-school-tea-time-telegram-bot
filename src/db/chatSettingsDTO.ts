@@ -42,6 +42,8 @@ export class ChatSettingsRecord extends Model<
   declare richReplies: CreationOptional<boolean | null>;
   // Per-chat notepad read-only lock for model tool writes; NULL = writable
   declare notepadReadOnly: CreationOptional<boolean | null>;
+  // Optional per-chat IANA timezone (used by scheduler & panel only, never static system prompt)
+  declare timezone: CreationOptional<string | null>;
   declare updatedAt: Date;
   // Telegram user id of the last writer
   declare updatedBy: CreationOptional<number | null>;
@@ -109,6 +111,12 @@ ChatSettingsRecord.init({
   // Added in v48: nullable, so the migration needs no backfill
   notepadReadOnly: {
     type: DataTypes.BOOLEAN,
+    allowNull: true,
+    defaultValue: null,
+  },
+  // Added in v50: optional IANA timezone name (NULL = deployment default)
+  timezone: {
+    type: DataTypes.STRING(64),
     allowNull: true,
     defaultValue: null,
   },

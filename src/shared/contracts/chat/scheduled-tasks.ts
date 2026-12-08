@@ -4,6 +4,7 @@
  * Pure TypeScript with zero Node/DOM/external dependencies so both `src/` and
  * `webapp/src/` import from this single source of truth.
  */
+import type { ChatType } from '../core/common.js';
 
 export const SCHEDULE_KINDS = ['once', 'interval', 'cron'] as const;
 export type ScheduleKind = (typeof SCHEDULE_KINDS)[number];
@@ -66,14 +67,22 @@ export const SCHEDULE_DEFAULT_MAX_GLOBAL = 200;
 export const SCHEDULE_TERMINAL_RETENTION_DAYS = 30;
 export const SCHEDULE_MAX_MENTION_USERS = 10;
 
+export interface ScheduledTaskTargetUserView {
+    readonly userId: number;
+    readonly displayName: string;
+    readonly username: string | null;
+}
+
 export interface ScheduledTaskView {
     readonly id: number;
     readonly chatId: number;
     readonly creatorUserId: number | null;
+    readonly creatorName?: string | null;
     readonly sourceMessageId: number | null;
     readonly targetMessageId: number | null;
     readonly targetThreadId: number | null;
     readonly targetUserIds: readonly number[];
+    readonly targetUsers?: readonly ScheduledTaskTargetUserView[];
     readonly scheduleKind: ScheduleKind;
     readonly nextRunAt: string;
     readonly intervalSeconds: number | null;
@@ -94,6 +103,7 @@ export interface ScheduledTaskView {
     readonly createdAt: string;
     readonly updatedAt: string;
     readonly canCancel: boolean;
+    readonly canEdit?: boolean;
 }
 
 export interface ChatScheduledTasksResponse {
@@ -102,7 +112,88 @@ export interface ChatScheduledTasksResponse {
     readonly activeCount: number;
     readonly maxPerChat: number;
     readonly settingsLocked: boolean;
+    readonly canCreate?: boolean;
+    readonly chatTimezone?: string;
     readonly tasks: readonly ScheduledTaskView[];
+}
+
+export interface ScheduledTaskCreateRequest {
+    readonly title?: string;
+    readonly payloadText: string;
+    readonly mode?: ScheduleMode;
+    readonly delaySeconds?: number;
+    readonly runAt?: string;
+    readonly intervalSeconds?: number;
+    readonly cronExpr?: string;
+    readonly timezone?: string;
+    readonly maxRuns?: number;
+    readonly targetUserIds?: readonly number[];
+    readonly targetMessageId?: number | null;
+    readonly targetThreadId?: number | null;
+}
+
+export interface ScheduledTaskCreateResponse {
+    readonly task: ScheduledTaskView;
+    readonly deduplicated: boolean;
+}
+
+export interface ScheduledTaskPatchRequest {
+    readonly title?: string;
+    readonly payloadText?: string;
+    readonly mode?: ScheduleMode;
+    readonly delaySeconds?: number;
+    readonly runAt?: string;
+    readonly intervalSeconds?: number;
+    readonly cronExpr?: string;
+    readonly timezone?: string;
+    readonly maxRuns?: number;
+    readonly targetUserIds?: readonly number[];
+    readonly targetMessageId?: number | null;
+    readonly expectedUpdatedAt?: string;
+}
+
+export interface ScheduledTaskPatchResponse {
+    readonly task: ScheduledTaskView;
+}
+
+export interface ScheduledTaskPreviewRequest {
+    readonly delaySeconds?: number;
+    readonly runAt?: string;
+    readonly intervalSeconds?: number;
+    readonly cronExpr?: string;
+    readonly timezone?: string;
+    readonly maxRuns?: number;
+}
+
+export interface ScheduledTaskPreviewResponse {
+    readonly scheduleKind: ScheduleKind;
+    readonly timezone: string;
+    readonly nextRuns: readonly string[];
+    readonly expiresAt: string | null;
+}
+
+export interface ChatMemberOption {
+    readonly userId: number;
+    readonly displayName: string;
+    readonly username: string | null;
+    readonly messageCount: number;
+    readonly lastSeenAt: string;
+}
+
+export interface ChatMembersResponse {
+    readonly members: readonly ChatMemberOption[];
+}
+
+export interface OpsScheduledTaskItem extends ScheduledTaskView {
+    readonly chatTitle: string | null;
+    readonly chatType: ChatType | null;
+}
+
+export interface OpsScheduledTasksResponse {
+    readonly globalActiveCount: number;
+    readonly maxGlobal: number;
+    readonly tasks: readonly OpsScheduledTaskItem[];
+    readonly nextBeforeId: number | null;
 }
 
 export interface CancelScheduledTaskResponse {

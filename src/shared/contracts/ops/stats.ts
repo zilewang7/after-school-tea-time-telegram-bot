@@ -133,6 +133,15 @@ export interface ImageCostGroupView {
     pricing: PricingFlag;
 }
 
+export interface CommandTypeStatsRow {
+    readonly commandType: string;
+    readonly replies: number;
+    readonly errorReplies: number;
+    readonly errorRate: number | null;
+    readonly costUsd: number | null;
+    readonly avgDurationMs: number | null;
+}
+
 export interface ToolStatsRow {
     name: string;
     calls: number;
@@ -223,6 +232,8 @@ export interface StatsResponse {
     };
     pricing: PricingMeta;
     tools: readonly ToolStatsRow[];
+    /** Per commandType breakdown (including chat, scheduled, pic*, vid); optional for v1 compatibility */
+    commandTypes?: readonly CommandTypeStatsRow[];
     errorKinds: readonly ErrorKindCount[];
     chats: readonly ChatStatsRow[] | null;
     series: StatsSeries;

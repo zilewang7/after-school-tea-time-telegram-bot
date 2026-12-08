@@ -27,6 +27,7 @@ import { roundRatio, roundUsd, type ChatStatsRow, type CostGroupView, type Stats
 import { buildImageCostGroups } from './image-cost.js';
 import { groupRowsBy } from './metric-samples.js';
 import {
+    buildCommandTypeRows,
     buildErrorKindCounts,
     buildKpis,
     buildModelRows,
@@ -164,6 +165,7 @@ export const buildStats = async (request: StatsRequest): Promise<StatsResponse> 
         },
         pricing,
         tools: buildToolRows(rows),
+        commandTypes: buildCommandTypeRows(rows),
         errorKinds: buildErrorKindCounts(rows),
         chats: chats === null ? null : buildChatRows(rows, chats),
         series: buildSeries(rows, window, { chatTitles }),

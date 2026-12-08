@@ -37,6 +37,7 @@ const ChatConfigPage = lazyNamed(() => import('../features/chat-config'), (mod) 
 const ChatStatsPage = lazyNamed(() => import('../features/chat-config'), (mod) => mod.ChatStatsPage);
 const ConversationsPage = lazyNamed(() => import('../features/conversations'), (mod) => mod.ConversationsPage);
 const TasksPage = lazyNamed(() => import('../features/tasks'), (mod) => mod.TasksPage);
+const OpsTasksPage = lazyNamed(() => import('../features/tasks'), (mod) => mod.OpsTasksPage);
 const NotepadPage = lazyNamed(() => import('../features/notepad'), (mod) => mod.NotepadPage);
 const SharesPage = lazyNamed(() => import('../features/shares'), (mod) => mod.SharesPage);
 const HistoryPage = lazyNamed(() => import('../features/history'), (mod) => mod.HistoryPage);
@@ -127,7 +128,7 @@ export const createV2RouteObjects = (options: V2RouterOptions = {}): RouteObject
                 { path: '/ops/issues', element: renderLazyRoute(OpsPage) },
                 { path: '/ops/issues/:issueId', element: renderLazyRoute(OpsPage) },
                 { path: '/ops/shares', element: renderLazyRoute(OpsPage) },
-                { path: '/ops/tasks', element: renderLazyRoute(OpsPage) },
+                { path: '/ops/tasks', element: renderLazyRoute(OpsTasksPage) },
                 { path: '/ops/*', element: renderLazyRoute(OpsPage) },
 
                 // --- Backward-Compat Redirects (Part 1 §3.2) ---

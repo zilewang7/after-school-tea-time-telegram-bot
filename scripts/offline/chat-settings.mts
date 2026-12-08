@@ -854,6 +854,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 thinkingEffort: null,
                 richReplies: false,
                 notepadReadOnly: false,
+                timezone: null,
             };
             const member = resolveChatSettingsPatch(current, { thinkingEffort: 'high' }, {
                 actorIsOwner: false,
@@ -960,6 +961,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 thinkingEffort: null,
                 richReplies: false,
                 notepadReadOnly: false,
+                timezone: null,
             };
             const memberActor = { actorIsOwner: false, geminiPriorityCanEnable: false };
             const member = resolveChatSettingsPatch(current, { richReplies: true }, memberActor);

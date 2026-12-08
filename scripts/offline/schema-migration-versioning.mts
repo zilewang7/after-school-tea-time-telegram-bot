@@ -96,7 +96,7 @@ const LEGACY_44_PRODUCTION_MIGRATIONS: readonly string[] = [
  * When a DTO gains/changes tables or columns, add a new MigrationStep (v48+),
  * bump CURRENT_SCHEMA_VERSION, and update SCHEMA_BASELINE_VERSION + this baseline together.
  */
-const SCHEMA_BASELINE_VERSION = 49;
+const SCHEMA_BASELINE_VERSION = 50;
 const SCHEMA_BASELINE_TABLES: Readonly<Record<string, readonly string[]>> = {
     bili_danmaku_snapshots: ['capturedAt', 'entries', 'entryCount', 'videoKey'],
     bot_reply_messages: ['canonicalMessageId', 'chatId', 'createdAt', 'id', 'messageId', 'part', 'partIndex'],
@@ -124,6 +124,7 @@ const SCHEMA_BASELINE_TABLES: Readonly<Record<string, readonly string[]>> = {
         'richReplies',
         'settingsLocked',
         'thinkingEffort',
+        'timezone',
         'toolOverrides',
         'updatedAt',
         'updatedBy',
@@ -718,8 +719,9 @@ results.push(
                 '20261204_media_cache_blob_path',
                 '20261207_notepad_entries',
                 '20261207_scheduled_tasks',
+                '20261208_chat_settings_timezone',
             ]),
-            `only the 5 previously unrecorded/new idempotent checks ran (got ${json(boot.preSyncRan)})`
+            `only the 6 previously unrecorded/new idempotent checks ran (got ${json(boot.preSyncRan)})`
         );
         expect(
             boot.postSyncRan.length === 0,
@@ -731,12 +733,13 @@ results.push(
         );
 
         const applied = await loadAppliedMigrationNames();
-        expect(applied.size === 49, `all 49 migration names now recorded (got ${applied.size})`);
+        expect(applied.size === 50, `all 50 migration names now recorded (got ${applied.size})`);
         expect(applied.has('20260909_preview_ocr_revision'), 'preview OCR revision check recorded');
         expect(applied.has('20261128_jailbreak_sessions'), 'jailbreak_sessions check recorded');
         expect(applied.has('20261204_media_cache_blob_path'), 'media_cache blobPath migration recorded');
         expect(applied.has('20261207_notepad_entries'), 'notepad_entries migration recorded');
         expect(applied.has('20261207_scheduled_tasks'), 'scheduled_tasks migration recorded');
+        expect(applied.has('20261208_chat_settings_timezone'), 'chat_settings timezone migration recorded');
 
         // Verify none of the sentinels were touched
         expect(
@@ -793,13 +796,12 @@ results.push(
     await runCase('future incremental migration simulation (user_version = CURRENT - 1) runs only the final step', async () => {
         const finalStep = MIGRATION_STEPS[MIGRATION_STEPS.length - 1];
         expect(
-            finalStep?.name === '20261207_scheduled_tasks',
-            `final step is 20261207_scheduled_tasks (got ${String(finalStep?.name)})`
+            finalStep?.name === '20261208_chat_settings_timezone',
+            `final step is 20261208_chat_settings_timezone (got ${String(finalStep?.name)})`
         );
 
-        await sequelize.query('DROP TABLE IF EXISTS scheduled_tasks');
         await sequelize.query(
-            "DELETE FROM schema_migrations WHERE name = '20261207_scheduled_tasks'"
+            "DELETE FROM schema_migrations WHERE name = '20261208_chat_settings_timezone'"
         );
         // Also delete an older migration ledger entry to prove version > userVersion gates it out
         await sequelize.query(
@@ -814,7 +816,7 @@ results.push(
             'version moved from CURRENT - 1 to CURRENT'
         );
         expect(
-            json(boot.preSyncRan) === json(['20261207_scheduled_tasks']),
+            json(boot.preSyncRan) === json(['20261208_chat_settings_timezone']),
             `only the final step ran (got ${json(boot.preSyncRan)})`
         );
         expect(
@@ -826,16 +828,16 @@ results.push(
             'PRAGMA user_version advanced to CURRENT_SCHEMA_VERSION'
         );
 
-        const indexes = await sequelize.query<{ name: string }>(
-            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'scheduled_tasks'",
+        const columns = await sequelize.query<{ name: string }>(
+            'PRAGMA table_info(chat_settings)',
             { type: QueryTypes.SELECT }
         );
         expect(
-            indexes.some((index) => index.name === 'scheduled_tasks_active_dedupe_unique'),
-            'scheduled_tasks partial unique dedupe index restored by final step'
+            columns.some((col) => col.name === 'timezone'),
+            'chat_settings.timezone column present after final step'
         );
         const applied = await loadAppliedMigrationNames();
-        expect(applied.has('20261207_scheduled_tasks'), 'final step recorded in schema_migrations');
+        expect(applied.has('20261208_chat_settings_timezone'), 'final step recorded in schema_migrations');
     })
 );
 

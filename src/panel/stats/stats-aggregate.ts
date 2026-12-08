@@ -9,6 +9,7 @@ import {
     ratioOf,
     roundRatio,
     roundUsd,
+    type CommandTypeStatsRow,
     type ErrorKindCount,
     type ModelStatsRow,
     type OutcomeCounts,
@@ -16,7 +17,12 @@ import {
     type StatsKpis,
     type ToolStatsRow,
 } from '../views/stats-view.js';
-import type { CostTotals, ModelCostRollup } from '../../services/usage-cost.js';
+import {
+    imageGenerationCostUsd,
+    replyRowCostUsd,
+    type CostTotals,
+    type ModelCostRollup,
+} from '../../services/usage-cost.js';
 import {
     durationMsOf,
     firstChunkMsOf,
@@ -166,6 +172,38 @@ export const buildToolRows = (rows: readonly ReplyMetricRecord[]): ToolStatsRow[
         .map(([name, tally]) => ({ name, ...tally, failureRate: ratioOf(tally.failures, tally.calls) }))
         .sort((first, second) => second.calls - first.calls || first.name.localeCompare(second.name));
 };
+
+/** Per commandType breakdown (chat, scheduled, pic*, vid, ...), most replies first */
+export const buildCommandTypeRows = (rows: readonly ReplyMetricRecord[]): CommandTypeStatsRow[] =>
+    [...groupRowsBy(rows, (row) => row.commandType)]
+        .map(([commandType, groupRows]) => {
+            const replies = groupRows.length;
+            const errorReplies = countWhere(groupRows, (row) => row.outcome === 'error');
+            const durations = groupRows.map(durationMsOf);
+            let totalUsd = 0;
+            let hasPriced = false;
+            for (const row of groupRows) {
+                const replyCost = replyRowCostUsd(row).costUsd;
+                if (replyCost !== null) {
+                    totalUsd += replyCost;
+                    hasPriced = true;
+                }
+                const imageCost = imageGenerationCostUsd(row).costUsd;
+                if (imageCost !== null) {
+                    totalUsd += imageCost;
+                    hasPriced = true;
+                }
+            }
+            return {
+                commandType,
+                replies,
+                errorReplies,
+                errorRate: ratioOf(errorReplies, replies),
+                costUsd: hasPriced ? roundUsd(totalUsd) : null,
+                avgDurationMs: averageOf(sumOf(durations), durations.length),
+            };
+        })
+        .sort((first, second) => second.replies - first.replies || first.commandType.localeCompare(second.commandType));
 
 /** Error kinds that occurred, most frequent first */
 export const buildErrorKindCounts = (rows: readonly ReplyMetricRecord[]): ErrorKindCount[] =>

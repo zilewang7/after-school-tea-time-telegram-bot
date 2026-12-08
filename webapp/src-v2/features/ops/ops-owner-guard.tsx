@@ -30,6 +30,7 @@ const OPS_SUBNAV_ITEMS: readonly OpsNavLinkItem[] = [
     { to: '/ops/status', label: '运行状态', matchPaths: ['/ops', '/ops/status'] },
     { to: '/ops/stats', label: '全站统计', matchPaths: ['/ops/stats'] },
     { to: '/ops/issues', label: '问题分诊', matchPaths: ['/ops/issues'] },
+    { to: '/ops/tasks', label: '全站任务', matchPaths: ['/ops/tasks'] },
     { to: '/ops/settings', label: '全局治理', matchPaths: ['/ops/settings'] },
     {
         to: '/ops/settings/model-catalog',

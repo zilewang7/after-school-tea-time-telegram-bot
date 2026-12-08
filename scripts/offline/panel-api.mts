@@ -539,7 +539,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             );
             expect(
                 JSON.stringify(Object.keys(body.settings).sort()) ===
-                    JSON.stringify(['geminiPriority', 'model', 'notepadReadOnly', 'paused', 'promptAddendum', 'promptTemplateIds', 'promptTemplatesAuto', 'richReplies', 'settingsLocked', 'thinkingEffort', 'toolOverrides', 'updatedAt', 'updatedBy']),
+                    JSON.stringify(['geminiPriority', 'model', 'notepadReadOnly', 'paused', 'promptAddendum', 'promptTemplateIds', 'promptTemplatesAuto', 'richReplies', 'settingsLocked', 'thinkingEffort', 'timezone', 'toolOverrides', 'updatedAt', 'updatedBy']),
                 'settings keys'
             );
             expect(

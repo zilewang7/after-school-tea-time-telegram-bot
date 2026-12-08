@@ -33,6 +33,19 @@ import type { BadgeTone } from '../../ui';
 
 const INTEGER_FORMAT = new Intl.NumberFormat('zh-CN');
 
+const OPS_COMMAND_TYPE_LABELS: Readonly<Record<string, string>> = {
+    chat: '日常对话',
+    scheduled: '定时任务',
+    picbanana: 'Banana 生图',
+    picgpt: 'GPT 生图',
+    picgrok: 'Grok 生图',
+    pic: 'ComfyUI 生图',
+    vid: 'ComfyUI 生视频',
+};
+
+export const formatOpsCommandTypeLabel = (commandType: string): string =>
+    OPS_COMMAND_TYPE_LABELS[commandType] ?? commandType;
+
 export const formatOpsCount = (value: number): string => INTEGER_FORMAT.format(Math.round(value));
 
 export const formatOpsTokens = (value: number | null | undefined): string => {

@@ -28,9 +28,17 @@ export const CHAT_SETTING_KEYS = [
 
 export type ChatSettingKey = (typeof CHAT_SETTING_KEYS)[number];
 
+/** Extended v2 per-chat setting keys including group-level timezone (kept separate so frozen v1 stays compatible) */
+export const CHAT_SETTING_V2_KEYS = [...CHAT_SETTING_KEYS, 'timezone'] as const;
+
+export type ChatSettingKeyV2 = (typeof CHAT_SETTING_V2_KEYS)[number];
+
 const CHAT_SETTING_KEY_SET: ReadonlySet<string> = new Set(CHAT_SETTING_KEYS);
+const CHAT_SETTING_V2_KEY_SET: ReadonlySet<string> = new Set(CHAT_SETTING_V2_KEYS);
 
 export const isChatSettingKey = (key: string): key is ChatSettingKey => CHAT_SETTING_KEY_SET.has(key);
+
+export const isChatSettingKeyV2 = (key: string): key is ChatSettingKeyV2 => CHAT_SETTING_V2_KEY_SET.has(key);
 
 /** Chinese display label for every per-chat setting key */
 export const CHAT_SETTING_LABELS: Readonly<Record<ChatSettingKey, string>> = {
@@ -46,6 +54,15 @@ export const CHAT_SETTING_LABELS: Readonly<Record<ChatSettingKey, string>> = {
     richReplies: '富文本回复',
     notepadReadOnly: '小本本只读',
 };
+
+/** Chinese display labels for all v2 per-chat setting keys */
+export const CHAT_SETTING_V2_LABELS: Readonly<Record<ChatSettingKeyV2, string>> = {
+    ...CHAT_SETTING_LABELS,
+    timezone: '群级时区',
+};
+
+/** Maximum length of a chat IANA timezone string */
+export const CHAT_TIMEZONE_MAX_LENGTH = 64;
 
 /** Maximum length of a model id in code points */
 export const MODEL_ID_MAX_LENGTH = 64;
@@ -132,6 +149,8 @@ export interface ChatSettings {
     thinkingEffort: ThinkingEffort | null;
     richReplies: boolean;
     notepadReadOnly: boolean;
+    /** Optional per-chat IANA timezone (used by scheduler & panel only, never static system prompt) */
+    timezone?: string | null;
     updatedAt: string;
     updatedBy: number | null;
 }
@@ -173,6 +192,10 @@ export interface ChatDetailResponse {
     thinkingEffortView: ThinkingEffortView;
     tools: ToolGroupEntry[];
     notepadSummary: NotepadSummaryView;
+    /** Active (pending + running) scheduled tasks count in this chat */
+    activeTasksCount?: number;
+    /** Effective IANA timezone for this chat (chat setting or deployment default) */
+    chatTimezone?: string;
     summary: ChatSummaryView | null;
     recentAudit: ChatAuditEntry[];
 }
@@ -189,6 +212,7 @@ export interface ChatSettingsPatch {
     thinkingEffort?: ThinkingEffort | null;
     richReplies?: boolean;
     notepadReadOnly?: boolean;
+    timezone?: string | null;
     expectedUpdatedAt?: string;
 }
 

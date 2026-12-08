@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { match } from 'ts-pattern';
 import type {
     ChatStatsRow,
+    CommandTypeStatsRow,
     ErrorKindCount,
     ImageCostGroupView,
     ModelStatsRow,
@@ -24,6 +25,7 @@ import {
     formatErrorKindLabel,
     formatOpsChatLabel,
     formatOpsChatType,
+    formatOpsCommandTypeLabel,
     formatOpsCount,
     formatOpsMs,
     formatOpsPercent,
@@ -260,6 +262,54 @@ export const OpsChatRankingCard = ({ chats }: OpsChatRankingCardProps) => {
         </Card>
     );
 };
+
+export const OpsCommandTypesCard = ({
+    rows,
+}: {
+    readonly rows: readonly CommandTypeStatsRow[];
+}) => (
+    <Card>
+        <div className={stack}>
+            <SectionHeader
+                title={`按触发类型分布（${formatOpsCount(rows.length)}）`}
+                subtitle="区分日常对话、定时任务（scheduled）与生图/视频指令"
+            />
+            {rows.length === 0 ? (
+                <p className={hintText}>当前窗口无触发类型记录</p>
+            ) : (
+                <div className={tableScroll}>
+                    <table className={table}>
+                        <thead>
+                            <tr>
+                                <th>触发类型</th>
+                                <th className={numericCell}>回复数</th>
+                                <th className={numericCell}>错误数</th>
+                                <th className={numericCell}>错误率</th>
+                                <th className={numericCell}>平均耗时</th>
+                                <th className={numericCell}>估算费用</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {rows.map((row) => (
+                                <tr key={row.commandType}>
+                                    <td>
+                                        {formatOpsCommandTypeLabel(row.commandType)}{' '}
+                                        <span className={monoText}>({row.commandType})</span>
+                                    </td>
+                                    <td className={numericCell}>{formatOpsCount(row.replies)}</td>
+                                    <td className={numericCell}>{formatOpsCount(row.errorReplies)}</td>
+                                    <td className={numericCell}>{formatOpsPercent(row.errorRate)}</td>
+                                    <td className={numericCell}>{formatOpsMs(row.avgDurationMs)}</td>
+                                    <td className={numericCell}>{formatOpsUsd(row.costUsd)}</td>
+                                </tr>
+                            ))}
+                        </tbody>
+                    </table>
+                </div>
+            )}
+        </div>
+    </Card>
+);
 
 export const OpsModelStatsCard = ({ rows }: { readonly rows: readonly ModelStatsRow[] }) => (
     <Card>

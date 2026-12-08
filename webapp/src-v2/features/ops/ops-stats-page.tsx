@@ -45,6 +45,7 @@ import {
 } from './ops-shared.module.css';
 import {
     OpsChatRankingCard,
+    OpsCommandTypesCard,
     OpsImageAndToolsRow,
     OpsModelStatsCard,
     OpsStatsErrorsAndPricingCard,
@@ -295,6 +296,10 @@ const OpsStatsContent = () => {
             </div>
 
             {data.chats !== null ? <OpsChatRankingCard chats={data.chats} /> : null}
+
+            {data.commandTypes !== undefined && data.commandTypes.length > 0 ? (
+                <OpsCommandTypesCard rows={data.commandTypes} />
+            ) : null}
 
             <OpsModelStatsCard rows={data.models} />
 

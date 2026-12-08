@@ -77,6 +77,57 @@ import {
 const DRAFT_DEBOUNCE_MS = 500;
 const MODEL_UNSET_OPTION = '__unset__';
 const MODEL_CUSTOM_OPTION = '__custom__';
+const TIMEZONE_UNSET_OPTION = '__tz_unset__';
+const TIMEZONE_CUSTOM_OPTION = '__tz_custom__';
+
+const TIMEZONE_PRESETS: readonly { readonly value: string; readonly label: string }[] = [
+    { value: 'Asia/Shanghai', label: 'Asia/Shanghai (北京时间 UTC+8)' },
+    { value: 'Asia/Tokyo', label: 'Asia/Tokyo (东京 UTC+9)' },
+    { value: 'Asia/Hong_Kong', label: 'Asia/Hong_Kong (香港 UTC+8)' },
+    { value: 'Asia/Taipei', label: 'Asia/Taipei (台北 UTC+8)' },
+    { value: 'Asia/Singapore', label: 'Asia/Singapore (新加坡 UTC+8)' },
+    { value: 'UTC', label: 'UTC' },
+    { value: 'America/New_York', label: 'America/New_York (美东)' },
+    { value: 'America/Los_Angeles', label: 'America/Los_Angeles (美西)' },
+    { value: 'Europe/London', label: 'Europe/London (伦敦)' },
+    { value: 'Europe/Berlin', label: 'Europe/Berlin (柏林)' },
+];
+
+type TimeZoneDraft =
+    | { readonly kind: 'unset' }
+    | { readonly kind: 'preset'; readonly value: string }
+    | { readonly kind: 'custom'; readonly text: string };
+
+const timeZoneDraftOf = (saved: string | null | undefined): TimeZoneDraft => {
+    if (saved === null || saved === undefined || saved.trim() === '') return { kind: 'unset' };
+    if (TIMEZONE_PRESETS.some((item) => item.value === saved)) {
+        return { kind: 'preset', value: saved };
+    }
+    return { kind: 'custom', text: saved };
+};
+
+const isClientValidTimeZone = (tz: string): boolean => {
+    if (tz === '' || tz.length > 64) return false;
+    try {
+        new Intl.DateTimeFormat('en-US', { timeZone: tz });
+        return true;
+    } catch {
+        return false;
+    }
+};
+
+const resolveTimeZoneDraft = (
+    draft: TimeZoneDraft
+): { readonly ok: true; readonly value: string | null } | { readonly ok: false; readonly error: string } => {
+    if (draft.kind === 'unset') return { ok: true, value: null };
+    if (draft.kind === 'preset') return { ok: true, value: draft.value };
+    const trimmed = draft.text.trim();
+    if (trimmed === '') return { ok: true, value: null };
+    if (!isClientValidTimeZone(trimmed)) {
+        return { ok: false, error: `无效的 IANA 时区：${trimmed}` };
+    }
+    return { ok: true, value: trimmed };
+};
 
 interface PriorityOption {
     readonly value: boolean | null;
@@ -143,10 +194,17 @@ export const ChatSettingsForm = ({
     const [geminiPriority, setGeminiPriority] = useState<boolean | null>(settings.geminiPriority);
     const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort | null>(settings.thinkingEffort);
     const [richReplies, setRichReplies] = useState(settings.richReplies);
+    const [timeZoneDraft, setTimeZoneDraft] = useState<TimeZoneDraft>(() =>
+        timeZoneDraftOf(settings.timezone)
+    );
     const [templateIds, setTemplateIds] = useState<readonly number[]>(() => settings.promptTemplateIds ?? []);
     const [promptTemplatesAuto, setPromptTemplatesAuto] = useState(settings.promptTemplatesAuto);
     const [advancedOpen, setAdvancedOpen] = useState(
-        () => (settings.promptTemplateIds?.length ?? 0) > 0 || settings.promptTemplatesAuto || settings.richReplies
+        () =>
+            (settings.promptTemplateIds?.length ?? 0) > 0 ||
+            settings.promptTemplatesAuto ||
+            settings.richReplies ||
+            (settings.timezone !== null && settings.timezone !== undefined)
     );
     const [textFocused, setTextFocused] = useState(false);
     const [feedback, setFeedback] = useState<
@@ -218,6 +276,8 @@ export const ChatSettingsForm = ({
 
     const composedAddendumLength = addendumLength + templateContentLength;
 
+    const resolvedTimeZone = useMemo(() => resolveTimeZoneDraft(timeZoneDraft), [timeZoneDraft]);
+
     const changes = useMemo(
         () =>
             changedSettingsOf(settings, {
@@ -230,6 +290,7 @@ export const ChatSettingsForm = ({
                 geminiPriority,
                 thinkingEffort,
                 richReplies,
+                timezone: resolvedTimeZone.ok ? resolvedTimeZone.value : (settings.timezone ?? null),
             }),
         [
             addendumValue,
@@ -237,6 +298,7 @@ export const ChatSettingsForm = ({
             paused,
             promptTemplatesAuto,
             resolvedModel,
+            resolvedTimeZone,
             richReplies,
             settings,
             settingsLocked,
@@ -245,9 +307,10 @@ export const ChatSettingsForm = ({
         ]
     );
 
-    const dirty = !resolvedModel.ok || Object.keys(changes).length > 0;
+    const dirty = !resolvedModel.ok || !resolvedTimeZone.ok || Object.keys(changes).length > 0;
     const valid =
         resolvedModel.ok &&
+        resolvedTimeZone.ok &&
         addendumLength <= PROMPT_ADDENDUM_MAX_CODE_POINTS &&
         composedAddendumLength <= CHAT_PROMPT_ADDENDUM_MAX_CODE_POINTS;
     const saving = patchMutation.isPending;
@@ -372,10 +435,37 @@ export const ChatSettingsForm = ({
         setGeminiPriority(settings.geminiPriority);
         setThinkingEffort(settings.thinkingEffort);
         setRichReplies(settings.richReplies);
+        setTimeZoneDraft(timeZoneDraftOf(settings.timezone));
         setTemplateIds(settings.promptTemplateIds ?? []);
         setPromptTemplatesAuto(settings.promptTemplatesAuto);
         setFeedback({ kind: 'idle' });
     }, [chatId, host.storage, models, settings]);
+
+    const handleTimeZoneSelectChange = useCallback((event: ChangeEvent<HTMLSelectElement>) => {
+        const nextValue = event.target.value;
+        setFeedback({ kind: 'idle' });
+        if (nextValue === TIMEZONE_UNSET_OPTION) {
+            setTimeZoneDraft({ kind: 'unset' });
+        } else if (nextValue === TIMEZONE_CUSTOM_OPTION) {
+            setTimeZoneDraft((current) => ({
+                kind: 'custom',
+                text: current.kind === 'custom' ? current.text : current.kind === 'preset' ? current.value : '',
+            }));
+        } else {
+            setTimeZoneDraft({ kind: 'preset', value: nextValue });
+        }
+    }, []);
+
+    const handleCustomTimeZoneChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
+        setFeedback({ kind: 'idle' });
+        setTimeZoneDraft({ kind: 'custom', text: event.target.value });
+    }, []);
+
+    const timeZoneSelectValue = useMemo(() => {
+        if (timeZoneDraft.kind === 'unset') return TIMEZONE_UNSET_OPTION;
+        if (timeZoneDraft.kind === 'preset') return timeZoneDraft.value;
+        return TIMEZONE_CUSTOM_OPTION;
+    }, [timeZoneDraft]);
 
     const handleToggleAdvanced = useCallback(() => {
         setAdvancedOpen((open) => !open);
@@ -386,8 +476,9 @@ export const ChatSettingsForm = ({
         if (templateIds.length > 0) parts.push(`${templateIds.length} 个模板`);
         if (promptTemplatesAuto) parts.push('自动模板开');
         if (richReplies) parts.push('富文本开');
+        if (resolvedTimeZone.ok && resolvedTimeZone.value !== null) parts.push(`时区 ${resolvedTimeZone.value}`);
         return parts.length === 0 ? '默认收起' : parts.join(' · ');
-    }, [promptTemplatesAuto, richReplies, templateIds.length]);
+    }, [promptTemplatesAuto, resolvedTimeZone, richReplies, templateIds.length]);
 
     const draftModelDiffers = draftEffectiveModel !== detail.effectiveModel;
 
@@ -580,6 +671,51 @@ export const ChatSettingsForm = ({
                             label="富文本回复"
                             description="实验功能：长回复可能被客户端自动折叠、不便引用"
                         />
+                        <hr className={divider} />
+                        <div className={fieldGroup}>
+                            <div className={fieldLabelRow}>
+                                <label htmlFor="v2-chat-timezone" className={fieldLabel}>
+                                    群级时区
+                                </label>
+                                <Badge tone="neutral">
+                                    当前：{detail.chatTimezone ?? settings.timezone ?? '默认'}
+                                </Badge>
+                            </div>
+                            <select
+                                id="v2-chat-timezone"
+                                className={select}
+                                value={timeZoneSelectValue}
+                                disabled={formDisabled}
+                                onChange={handleTimeZoneSelectChange}
+                            >
+                                <option value={TIMEZONE_UNSET_OPTION}>
+                                    跟随部署默认（{detail.chatTimezone ?? 'Asia/Shanghai'}）
+                                </option>
+                                {TIMEZONE_PRESETS.map((option) => (
+                                    <option key={option.value} value={option.value}>
+                                        {option.label}
+                                    </option>
+                                ))}
+                                <option value={TIMEZONE_CUSTOM_OPTION}>自定义 IANA 时区…</option>
+                            </select>
+                            {timeZoneDraft.kind === 'custom' ? (
+                                <input
+                                    type="text"
+                                    className={input}
+                                    value={timeZoneDraft.text}
+                                    disabled={formDisabled}
+                                    placeholder="输入 IANA 时区，如 Europe/Paris"
+                                    aria-label="自定义群级 IANA 时区"
+                                    onChange={handleCustomTimeZoneChange}
+                                />
+                            ) : null}
+                            {!resolvedTimeZone.ok ? (
+                                <p className={errorText}>{resolvedTimeZone.error}</p>
+                            ) : null}
+                            <p className={hint}>
+                                仅用于本群定时任务默认时区与面板时间显示，不会写入模型静态提示词，不影响 Prompt Cache。
+                            </p>
+                        </div>
                     </div>
                 ) : null}
             </div>

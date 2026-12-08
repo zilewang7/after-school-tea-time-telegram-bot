@@ -15,6 +15,7 @@ import type { BotResponse } from '../../db/index.js';
 import {
     getContextMessage,
     listBotResponsesByIds,
+    listContextMessagesByIds,
     listReplyHeadsSince,
     type ContextMessage,
     type ReplyHead,
@@ -120,6 +121,14 @@ const isBeforeCursor = (group: ConversationGroup, cursor: ConversationCursor): b
 /** Every reply under the root of its trigger's chain (its own chain when the trigger is gone) */
 const groupRepliesByRoot = async (chatId: number, replies: readonly ReplyHead[]): Promise<ConversationGroup[]> => {
     const cache = new Map<number, ContextMessage | null>();
+    // Preload trigger and reply message rows in one batched query to avoid per-reply DB hops
+    const seedIds = [...new Set(replies.flatMap((reply) => [reply.userMessageId, reply.messageId]))];
+    if (seedIds.length > 0) {
+        const seeded = await listContextMessagesByIds(chatId, seedIds);
+        for (const message of seeded) {
+            cache.set(message.messageId, message);
+        }
+    }
     const byRoot = new Map<number, ReplyHead[]>();
     for (const reply of replies) {
         const root =
@@ -174,13 +183,11 @@ const excerptOf = (message: ContextMessage): string => {
         : summary;
 };
 
-const usernameOf = async (userId: number | null): Promise<string | null> => {
-    if (userId === null || userId <= 0) return null;
-    const [user] = await findTelegramUsersByIds([userId]);
-    return user?.username ?? null;
-};
-
-const toRootSummary = async (root: ContextMessage, access: VisibleAccess): Promise<RootSummaryView> => {
+const toRootSummary = (
+    root: ContextMessage,
+    access: VisibleAccess,
+    usernamesById: ReadonlyMap<number, string>
+): RootSummaryView => {
     const excluded = root.excludedFromContext === true;
     const date = root.date.toISOString();
     if (root.fromBotSelf) {
@@ -189,41 +196,123 @@ const toRootSummary = async (root: ContextMessage, access: VisibleAccess): Promi
     if (access === 'observer') {
         return { messageId: root.messageId, date, kind: 'user', redacted: true, excluded };
     }
+    const username = root.userId !== null && root.userId > 0 ? (usernamesById.get(root.userId) ?? null) : null;
     return {
         messageId: root.messageId,
         date,
         kind: 'user',
         redacted: false,
         excluded,
-        author: { userId: root.userId, name: root.userName, username: await usernameOf(root.userId) },
+        author: { userId: root.userId, name: root.userName, username },
         excerpt: excerptOf(root),
     };
 };
 
-const toListItem = async (
+interface LoadedPageGroup {
+    readonly group: ConversationGroup;
+    readonly messages: readonly ContextMessage[];
+    readonly root: ContextMessage;
+}
+
+/** Hydrate all page groups using batched BotResponse and TelegramUser lookups (eliminates N+1) */
+const hydrateConversationPage = async (
     chatId: number,
-    group: ConversationGroup,
+    page: readonly ConversationGroup[],
     access: VisibleAccess
-): Promise<ConversationListItem | null> => {
-    const messages = await loadConversationMessages(chatId, group.rootId);
-    const root =
-        messages.find((message) => message.messageId === group.rootId) ??
-        (await getContextMessage(chatId, group.rootId));
-    if (root === null) return null;
-    const replies = await listBotResponsesByIds(
-        chatId,
-        group.replies.map((reply) => reply.messageId)
+): Promise<ConversationListItem[]> => {
+    if (page.length === 0) return [];
+
+    // 1. Load each conversation's messages and collect any roots missing from the tree result
+    const messagesByGroup = await Promise.all(
+        page.map((group) => loadConversationMessages(chatId, group.rootId))
     );
-    return {
-        rootId: group.rootId,
-        lastActivityAt: group.lastActivityAt.toISOString(),
-        messageCount: messages.length,
-        replyCount: group.replies.length,
-        lastModel: lastModelOf(replies),
-        generating: group.replies.some((reply) => isBotReplyInFlight(chatId, reply.messageId)),
-        hasError: hasErrorIn(replies),
-        root: await toRootSummary(root, access),
-    };
+    const missingRootIds: number[] = [];
+    for (let index = 0; index < page.length; index += 1) {
+        const group = page[index];
+        const messages = messagesByGroup[index];
+        if (group === undefined || messages === undefined) continue;
+        if (!messages.some((message) => message.messageId === group.rootId)) {
+            missingRootIds.push(group.rootId);
+        }
+    }
+
+    const fallbackRootById = new Map<number, ContextMessage>();
+    if (missingRootIds.length > 0) {
+        const fetchedRoots = await listContextMessagesByIds(chatId, missingRootIds);
+        for (const root of fetchedRoots) {
+            fallbackRootById.set(root.messageId, root);
+        }
+        // Only fall back to BotResponse-only roots if still absent from Message table
+        for (const rootId of missingRootIds) {
+            if (!fallbackRootById.has(rootId)) {
+                const botRoot = await getContextMessage(chatId, rootId);
+                if (botRoot !== null) fallbackRootById.set(rootId, botRoot);
+            }
+        }
+    }
+
+    const loaded: LoadedPageGroup[] = [];
+    for (let index = 0; index < page.length; index += 1) {
+        const group = page[index];
+        const messages = messagesByGroup[index];
+        if (group === undefined || messages === undefined) continue;
+        const root =
+            messages.find((message) => message.messageId === group.rootId) ??
+            fallbackRootById.get(group.rootId);
+        if (root !== undefined) {
+            loaded.push({ group, messages, root });
+        }
+    }
+    if (loaded.length === 0) return [];
+
+    // 2. Single batched query for all page BotResponse rows
+    const allReplyIds = [
+        ...new Set(loaded.flatMap(({ group }) => group.replies.map((reply) => reply.messageId))),
+    ];
+    // 3. Single batched query for all visible root author usernames (skipped for observers)
+    const rootUserIds =
+        access === 'member'
+            ? [
+                  ...new Set(
+                      loaded
+                          .filter(({ root }) => !root.fromBotSelf && root.userId !== null && root.userId > 0)
+                          .map(({ root }) => root.userId)
+                          .filter((id): id is number => id !== null && id > 0)
+                  ),
+              ]
+            : [];
+
+    const [allResponses, users] = await Promise.all([
+        listBotResponsesByIds(chatId, allReplyIds),
+        rootUserIds.length > 0 ? findTelegramUsersByIds(rootUserIds) : Promise.resolve([]),
+    ]);
+
+    const responseById = new Map<number, BotResponse>(
+        allResponses.map((response) => [response.messageId, response])
+    );
+    const usernamesById = new Map<number, string>();
+    for (const user of users) {
+        if (user.username !== null && user.username !== '') {
+            usernamesById.set(user.userId, user.username);
+        }
+    }
+
+    return loaded.map(({ group, messages, root }) => {
+        const replies = group.replies.flatMap((reply) => {
+            const response = responseById.get(reply.messageId);
+            return response === undefined ? [] : [response];
+        });
+        return {
+            rootId: group.rootId,
+            lastActivityAt: group.lastActivityAt.toISOString(),
+            messageCount: messages.length,
+            replyCount: group.replies.length,
+            lastModel: lastModelOf(replies),
+            generating: group.replies.some((reply) => isBotReplyInFlight(chatId, reply.messageId)),
+            hasError: hasErrorIn(replies),
+            root: toRootSummary(root, access, usernamesById),
+        };
+    });
 };
 
 export const buildConversationListView = async (options: {
@@ -240,11 +329,7 @@ export const buildConversationListView = async (options: {
         .sort(compareGroups);
     const page = groups.slice(0, limit);
 
-    const conversations: ConversationListItem[] = [];
-    for (const group of page) {
-        const item = await toListItem(chatId, group, access);
-        if (item !== null) conversations.push(item);
-    }
+    const conversations = await hydrateConversationPage(chatId, page, access);
     const last = page.at(-1);
     return {
         conversations,

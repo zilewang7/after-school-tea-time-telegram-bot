@@ -1,6 +1,6 @@
 import { match, P } from 'ts-pattern';
 import {
-    CHAT_SETTING_LABELS,
+    CHAT_SETTING_V2_LABELS,
     MODEL_ID_MAX_LENGTH,
     TOOL_GROUP_ORDER,
     THINKING_EFFORT_DEFAULT_LABEL,
@@ -10,7 +10,7 @@ import {
     parseToolOverridesJson,
     thinkingEffortLabel,
     toolGroupLabelOf,
-    type ChatSettingKey,
+    type ChatSettingKeyV2,
     type ChatSettings,
     type ChatSettingsPatch,
     type ChatType,
@@ -33,7 +33,7 @@ const CHAT_TYPE_LABELS: Readonly<Record<ChatType, string>> = {
 };
 
 const AUDIT_KEY_LABELS: Readonly<Partial<Record<string, string>>> = {
-    ...CHAT_SETTING_LABELS,
+    ...CHAT_SETTING_V2_LABELS,
     defaultModel: '全局默认模型',
     defaultGeminiPriority: '全局 Priority PayGo',
     exclude: '排除消息',
@@ -140,6 +140,7 @@ export interface ChatSettingsFormDraft {
     readonly geminiPriority: boolean | null;
     readonly thinkingEffort: ThinkingEffort | null;
     readonly richReplies: boolean;
+    readonly timezone: string | null;
 }
 
 const canonicalTemplateIdsOf = (ids: readonly number[]): number[] =>
@@ -159,7 +160,7 @@ const sameTemplateIds = (
     return left.length === right.length && left.every((id, index) => id === right[index]);
 };
 
-type FormSettingKey = Exclude<ChatSettingKey, 'toolOverrides' | 'notepadReadOnly'>;
+type FormSettingKey = Exclude<ChatSettingKeyV2, 'toolOverrides' | 'notepadReadOnly'>;
 
 const FORM_DIFFERS: Readonly<
     Record<FormSettingKey, (saved: ChatSettings, draft: ChatSettingsFormDraft) => boolean>
@@ -173,6 +174,7 @@ const FORM_DIFFERS: Readonly<
     geminiPriority: (saved, draft) => draft.geminiPriority !== saved.geminiPriority,
     thinkingEffort: (saved, draft) => draft.thinkingEffort !== saved.thinkingEffort,
     richReplies: (saved, draft) => draft.richReplies !== saved.richReplies,
+    timezone: (saved, draft) => draft.timezone !== (saved.timezone ?? null),
 };
 
 /** Build a minimal ChatSettingsPatch containing only modified fields. */
@@ -192,6 +194,7 @@ export const changedSettingsOf = (
     if (FORM_DIFFERS.geminiPriority(saved, draft)) patch.geminiPriority = draft.geminiPriority;
     if (FORM_DIFFERS.thinkingEffort(saved, draft)) patch.thinkingEffort = draft.thinkingEffort;
     if (FORM_DIFFERS.richReplies(saved, draft)) patch.richReplies = draft.richReplies;
+    if (FORM_DIFFERS.timezone(saved, draft)) patch.timezone = draft.timezone;
     return patch;
 };
 
@@ -235,6 +238,7 @@ export const formatAuditValue = (key: string, value: string | null): string =>
         .with({ key: 'thinkingEffort', value: P.nullish }, () => THINKING_EFFORT_DEFAULT_LABEL)
         .with({ key: 'thinkingEffort', value: THINKING_EFFORT_OFF }, () => THINKING_EFFORT_OFF_LABEL)
         .with({ key: 'thinkingEffort', value: P.string }, ({ value: effort }) => thinkingEffortLabel(effort))
+        .with({ key: 'timezone', value: P.nullish }, () => '跟随部署默认')
         .with({ value: P.nullish }, () => '（空）')
         .with({ key: P.union(...ON_OFF_AUDIT_KEYS), value: 'true' }, () => '开')
         .with({ key: P.union(...ON_OFF_AUDIT_KEYS), value: 'false' }, () => '关')
@@ -281,6 +285,19 @@ export const formatBucketLabel = (bucket: string, unit: 'hour' | 'day'): string 
     unit === 'hour' ? bucket.slice(-5) : bucket.slice(5);
 
 export const platformLabel = (platform: string): string => PLATFORM_LABELS[platform] ?? platform;
+
+const COMMAND_TYPE_LABELS: Readonly<Record<string, string>> = {
+    chat: '日常对话',
+    scheduled: '定时任务',
+    picbanana: 'Banana 生图',
+    picgpt: 'GPT 生图',
+    picgrok: 'Grok 生图',
+    pic: 'ComfyUI 生图',
+    vid: 'ComfyUI 生视频',
+};
+
+export const commandTypeLabel = (commandType: string): string =>
+    COMMAND_TYPE_LABELS[commandType] ?? commandType;
 
 export const outcomeLabel = (outcome: ReplyOutcome): string =>
     match(outcome)

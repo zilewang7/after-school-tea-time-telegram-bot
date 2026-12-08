@@ -210,7 +210,7 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     registerReplyRoute(app, { signer: widgetSigner, mediaSigner });
     registerScheduledTaskRoutes(app);
     registerExclusionRoutes(app, { botApi: options.botApi ?? null });
-    registerStatsRoute(app);
+    registerStatsRoute(app, { now });
     registerStatusRoute(app, { startedAt: options.startedAt, version: options.version });
     // Owner-only, read-only: the model catalog and its normalized capabilities
     registerModelCatalogRoute(app);

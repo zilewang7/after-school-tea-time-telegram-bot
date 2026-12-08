@@ -15,8 +15,11 @@ import {
     findActiveTaskByDedupeKey,
     findScheduledTaskById,
     listScheduledTasksForChat,
-    updatePendingScheduledTaskRow,
+    listScheduledTasksGlobal,
+    updatePendingScheduledTaskRowWithLock,
+    type GlobalScheduledTasksQuery,
 } from '../db/queries/scheduled-task-queries.js';
+import { resolveChatTimeZone } from './chat-settings-cache.js';
 import { countCodePoints } from '../shared/code-points.js';
 import {
     isScheduleMode,
@@ -38,6 +41,8 @@ import {
     type ScheduleMode,
     type ScheduleStatus,
     type ScheduleStatusFilter,
+    type ScheduledTaskPreviewResponse,
+    type ScheduledTaskTargetUserView,
     type ScheduledTaskView,
 } from '../shared/contracts/scheduled-tasks.js';
 import {
@@ -126,12 +131,18 @@ export interface UpdateScheduledTaskInput {
     readonly targetMessageId?: number | null;
     readonly targetUserIds?: readonly number[];
     readonly targetFallbackNames?: Readonly<Record<string, string>>;
+    readonly expectedUpdatedAt?: Date | null;
     readonly now?: Date;
 }
 
 export type SchedulerServiceResult<T> =
     | { readonly ok: true; readonly value: T }
-    | { readonly ok: false; readonly code: 'invalid' | 'quota' | 'not_found' | 'conflict'; readonly message: string };
+    | {
+          readonly ok: false;
+          readonly code: 'invalid' | 'quota' | 'not_found' | 'conflict';
+          readonly message: string;
+          readonly currentUpdatedAt?: string;
+      };
 
 /** Nudge callback installed by scheduler-engine so CRUD wakes the timer without circular imports */
 let onScheduleChanged: (() => void) | null = null;
@@ -214,17 +225,26 @@ export const toScheduledTask = (row: ScheduledTaskRecord): ScheduledTask => ({
     updatedAt: row.updatedAt,
 });
 
+export interface ScheduledTaskViewExtras {
+    readonly canEdit?: boolean;
+    readonly creatorName?: string | null;
+    readonly targetUsers?: readonly ScheduledTaskTargetUserView[];
+}
+
 export const toScheduledTaskView = (
     task: ScheduledTask,
-    canCancel: boolean
+    canCancel: boolean,
+    extras?: ScheduledTaskViewExtras
 ): ScheduledTaskView => ({
     id: task.id,
     chatId: task.chatId,
     creatorUserId: task.creatorUserId,
+    ...(extras?.creatorName !== undefined ? { creatorName: extras.creatorName } : {}),
     sourceMessageId: task.sourceMessageId,
     targetMessageId: task.targetMessageId,
     targetThreadId: task.targetThreadId,
     targetUserIds: task.targetUserIds,
+    ...(extras?.targetUsers !== undefined ? { targetUsers: extras.targetUsers } : {}),
     scheduleKind: task.scheduleKind,
     nextRunAt: task.nextRunAt.toISOString(),
     intervalSeconds: task.intervalSeconds,
@@ -245,6 +265,7 @@ export const toScheduledTaskView = (
     createdAt: task.createdAt.toISOString(),
     updatedAt: task.updatedAt.toISOString(),
     canCancel,
+    ...(extras?.canEdit !== undefined ? { canEdit: extras.canEdit } : {}),
 });
 
 const deriveTitle = (rawTitle: string | undefined, payloadText: string): string => {
@@ -515,6 +536,61 @@ export const computeNextRecurringRun = (
     return candidate;
 };
 
+const PREVIEW_MAX_RUNS = 3;
+
+export interface PreviewScheduledTaskInput {
+    readonly chatId?: number;
+    readonly delaySeconds?: number;
+    readonly runAt?: string;
+    readonly intervalSeconds?: number;
+    readonly cronExpr?: string;
+    readonly timezone?: string;
+    readonly maxRuns?: number;
+    readonly now?: Date;
+}
+
+/** Validate a schedule spec without persisting and compute up to 3 upcoming firing times */
+export const previewScheduledTask = (
+    input: PreviewScheduledTaskInput
+): SchedulerServiceResult<ScheduledTaskPreviewResponse> => {
+    const now = input.now ?? new Date();
+    const fallbackTimezone =
+        input.timezone !== undefined && input.timezone.trim() !== ''
+            ? input.timezone
+            : input.chatId !== undefined
+              ? resolveChatTimeZone(input.chatId)
+              : undefined;
+    const spec = resolveScheduleSpec({
+        delaySeconds: input.delaySeconds,
+        runAt: input.runAt,
+        intervalSeconds: input.intervalSeconds,
+        cronExpr: input.cronExpr,
+        timezone: fallbackTimezone,
+        maxRuns: input.maxRuns,
+        now,
+    });
+    if (!spec.ok) return spec;
+
+    const runs: Date[] = [spec.value.nextRunAt];
+    let current = spec.value.nextRunAt;
+    while (runs.length < PREVIEW_MAX_RUNS) {
+        const next = computeNextRecurringRun(spec.value, runs.length, current);
+        if (next === null) break;
+        runs.push(next);
+        current = next;
+    }
+
+    return {
+        ok: true,
+        value: {
+            scheduleKind: spec.value.scheduleKind,
+            timezone: spec.value.timezone,
+            nextRuns: runs.map((date) => date.toISOString()),
+            expiresAt: spec.value.expiresAt === null ? null : spec.value.expiresAt.toISOString(),
+        },
+    };
+};
+
 /** Exponential retry backoff in milliseconds: 30s -> 120s -> 600s */
 export const retryBackoffMsForAttempt = (nextRetryCount: number): number => {
     if (nextRetryCount <= 1) return 30_000;
@@ -584,12 +660,16 @@ export const createScheduledTask = async (
     const mentions = normalizeMentionUsers(input.targetUserIds);
     if (!mentions.ok) return mentions;
 
+    const effectiveTimezone =
+        input.timezone !== undefined && input.timezone.trim() !== ''
+            ? input.timezone
+            : resolveChatTimeZone(input.chatId);
     const spec = resolveScheduleSpec({
         delaySeconds: input.delaySeconds,
         runAt: input.runAt,
         intervalSeconds: input.intervalSeconds,
         cronExpr: input.cronExpr,
-        timezone: input.timezone,
+        timezone: effectiveTimezone,
         maxRuns: input.maxRuns,
         misfireGraceMs: input.misfireGraceMs,
         now,
@@ -690,6 +770,16 @@ export const listScheduledTasks = async (
     return rows.map(toScheduledTask);
 };
 
+export const listGlobalScheduledTasks = async (
+    options?: GlobalScheduledTasksQuery
+): Promise<{ readonly tasks: readonly ScheduledTask[]; readonly nextBeforeId: number | null }> => {
+    const { rows, nextBeforeId } = await listScheduledTasksGlobal(options);
+    return {
+        tasks: rows.map(toScheduledTask),
+        nextBeforeId,
+    };
+};
+
 export const getScheduledTask = async (
     chatId: number,
     taskId: number
@@ -711,6 +801,18 @@ export const updateScheduledTask = async (
             ok: false,
             code: 'conflict',
             message: `定时任务 #${input.taskId} 当前状态为 ${existing.status}，无法修改。`,
+        };
+    }
+    if (
+        input.expectedUpdatedAt !== undefined &&
+        input.expectedUpdatedAt !== null &&
+        existing.updatedAt.getTime() !== input.expectedUpdatedAt.getTime()
+    ) {
+        return {
+            ok: false,
+            code: 'conflict',
+            message: '定时任务已被他人修改，请刷新后重试',
+            currentUpdatedAt: existing.updatedAt.toISOString(),
         };
     }
 
@@ -797,7 +899,7 @@ export const updateScheduledTask = async (
               ? deriveTitle(existing.title, nextPayload)
               : existing.title;
 
-    const updated = await updatePendingScheduledTaskRow(
+    const outcome = await updatePendingScheduledTaskRowWithLock(
         input.chatId,
         input.taskId,
         {
@@ -836,10 +938,19 @@ export const updateScheduledTask = async (
                               : null,
                   }),
         },
-        now
+        now,
+        input.expectedUpdatedAt
     );
 
-    if (updated === null) {
+    if (outcome.kind === 'stale') {
+        return {
+            ok: false,
+            code: 'conflict',
+            message: '定时任务已被他人修改，请刷新后重试',
+            currentUpdatedAt: outcome.currentUpdatedAt.toISOString(),
+        };
+    }
+    if (outcome.kind !== 'updated') {
         return {
             ok: false,
             code: 'conflict',
@@ -848,7 +959,7 @@ export const updateScheduledTask = async (
     }
 
     notifyScheduleChanged();
-    return { ok: true, value: toScheduledTask(updated) };
+    return { ok: true, value: toScheduledTask(outcome.row) };
 };
 
 export const cancelScheduledTask = async (

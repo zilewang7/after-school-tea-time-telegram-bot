@@ -7,8 +7,9 @@
  */
 import type { Hono } from 'hono';
 import { resolveChatModel } from '../../services/chat-model.js';
+import { countActiveScheduledTasksInChat } from '../../db/queries/scheduled-task-queries.js';
 import { chatAuditScope, listSettingsAudit } from '../../db/queries/settings-audit.js';
-import { getGlobalDefaultModel } from '../../services/chat-settings-service.js';
+import { getGlobalDefaultModel, resolveChatTimeZone } from '../../services/chat-settings-service.js';
 import { getNotepadSummary } from '../../services/notepad-service.js';
 import { requireChatAccess } from '../access/require-access.js';
 import { requireAuth, type PanelEnv } from '../context.js';
@@ -38,12 +39,13 @@ export const registerChatRoutes = (app: Hono<PanelEnv>): void => {
         const recentAuditViews = await toAuditEntryViews(recentAudit);
         const tools = buildToolMatrix(effectiveModel, chatId, settings.toolOverrides);
         const notepadToolEnabled = tools.some((tool) => tool.key === 'notepad' && tool.enabled);
-        const [summary, notepadSummary] = await Promise.all([
+        const [summary, notepadSummary, activeTasksCount] = await Promise.all([
             buildChatSummary(chatId, new Date()),
             getNotepadSummary(chatId, {
                 toolEnabled: notepadToolEnabled,
                 readOnly: settings.notepadReadOnly,
             }),
+            countActiveScheduledTasksInChat(chatId),
         ]);
 
         context.header('ETag', `W/"${settings.updatedAt.getTime()}"`);
@@ -56,6 +58,8 @@ export const registerChatRoutes = (app: Hono<PanelEnv>): void => {
             thinkingEffortView: thinkingEffortViewOf(chatId, effectiveModel),
             tools,
             notepadSummary,
+            activeTasksCount,
+            chatTimezone: resolveChatTimeZone(chatId),
             summary,
             recentAudit: recentAuditViews.map(withoutScope),
         });

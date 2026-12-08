@@ -10,6 +10,7 @@ import {
     type CancelScheduledTaskResponse,
     type ChatActiveRepliesResponse,
     type ChatDetailResponse,
+    type ChatMembersResponse,
     type ChatPromptTemplateListResponse,
     type ChatScheduledTasksResponse,
     type ChatSettingsPatch,
@@ -29,13 +30,21 @@ import {
     type ModelCatalogResponse,
     type NotepadAuditResponse,
     type NotepadListResponse,
+    type OpsScheduledTasksResponse,
     type PromptTemplateCreateRequest,
     type PromptTemplateDeleteResponse,
     type PromptTemplateDetailResponse,
     type PromptTemplateListResponse,
     type PromptTemplatePatch,
     type ReplyDetail,
+    type ScheduleMode,
     type ScheduleStatusFilter,
+    type ScheduledTaskCreateRequest,
+    type ScheduledTaskCreateResponse,
+    type ScheduledTaskPatchRequest,
+    type ScheduledTaskPatchResponse,
+    type ScheduledTaskPreviewRequest,
+    type ScheduledTaskPreviewResponse,
     type StatsRangeKey,
     type StatsResponse,
     type StatusResponse,
@@ -571,6 +580,93 @@ export class PanelApiClient {
         return this.requestJson<ChatScheduledTasksResponse>({
             method: 'GET',
             path: `/api/chats/${chatId}/scheduled-tasks?status=${encodeURIComponent(status)}`,
+            signal,
+        });
+    }
+
+    createChatScheduledTask(
+        chatId: number,
+        input: ScheduledTaskCreateRequest,
+        signal?: AbortSignal
+    ): Promise<ScheduledTaskCreateResponse> {
+        return this.requestJson<ScheduledTaskCreateResponse>({
+            method: 'POST',
+            path: `/api/chats/${chatId}/scheduled-tasks`,
+            body: input,
+            signal,
+        });
+    }
+
+    patchChatScheduledTask(
+        chatId: number,
+        taskId: number,
+        patch: ScheduledTaskPatchRequest,
+        options: { readonly ifMatch?: string; readonly signal?: AbortSignal } = {}
+    ): Promise<ScheduledTaskPatchResponse> {
+        const derivedIfMatch =
+            options.ifMatch ??
+            (patch.expectedUpdatedAt !== undefined
+                ? (formatWeakEtagFromIso(patch.expectedUpdatedAt) ?? undefined)
+                : undefined);
+        return this.requestJson<ScheduledTaskPatchResponse>({
+            method: 'PATCH',
+            path: `/api/chats/${chatId}/scheduled-tasks/${taskId}`,
+            body: patch,
+            ifMatch: derivedIfMatch,
+            signal: options.signal,
+        });
+    }
+
+    previewChatScheduledTask(
+        chatId: number,
+        input: ScheduledTaskPreviewRequest,
+        signal?: AbortSignal
+    ): Promise<ScheduledTaskPreviewResponse> {
+        return this.requestJson<ScheduledTaskPreviewResponse>({
+            method: 'POST',
+            path: `/api/chats/${chatId}/scheduled-tasks/preview`,
+            body: input,
+            signal,
+        });
+    }
+
+    getChatMembers(
+        chatId: number,
+        query: { readonly q?: string; readonly limit?: number } = {},
+        signal?: AbortSignal
+    ): Promise<ChatMembersResponse> {
+        const params = new URLSearchParams();
+        const trimmed = query.q?.trim() ?? '';
+        if (trimmed !== '') params.set('q', trimmed);
+        if (query.limit !== undefined) params.set('limit', String(query.limit));
+        const qs = params.toString();
+        return this.requestJson<ChatMembersResponse>({
+            method: 'GET',
+            path: `/api/chats/${chatId}/members${qs === '' ? '' : `?${qs}`}`,
+            signal,
+        });
+    }
+
+    getOpsScheduledTasks(
+        query: {
+            readonly status?: ScheduleStatusFilter;
+            readonly chatId?: number | null;
+            readonly mode?: ScheduleMode | null;
+            readonly beforeId?: number | null;
+            readonly limit?: number;
+        } = {},
+        signal?: AbortSignal
+    ): Promise<OpsScheduledTasksResponse> {
+        const params = new URLSearchParams();
+        if (query.status !== undefined) params.set('status', query.status);
+        if (query.chatId !== undefined && query.chatId !== null) params.set('chatId', String(query.chatId));
+        if (query.mode !== undefined && query.mode !== null) params.set('mode', query.mode);
+        if (query.beforeId !== undefined && query.beforeId !== null) params.set('beforeId', String(query.beforeId));
+        if (query.limit !== undefined) params.set('limit', String(query.limit));
+        const qs = params.toString();
+        return this.requestJson<OpsScheduledTasksResponse>({
+            method: 'GET',
+            path: `/api/ops/tasks${qs === '' ? '' : `?${qs}`}`,
             signal,
         });
     }

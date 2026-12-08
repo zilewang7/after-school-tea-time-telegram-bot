@@ -12,6 +12,7 @@ import { formatDateTime, joinClassNames } from '../../shared';
 import { Badge, Button, Card, EmptyState, ErrorState, SectionHeader, Spinner } from '../../ui';
 import {
     chatLabelOf,
+    commandTypeLabel,
     errorKindLabel,
     formatBucketLabel,
     formatCharsPerSecond,
@@ -123,6 +124,24 @@ const StatsBody = ({
                 valueText: `${formatCount(item.count)} 次`,
             })),
         [data.errorKinds]
+    );
+
+    const commandTypeItems = useMemo<readonly RankBarItem[]>(
+        () =>
+            (data.commandTypes ?? []).map((row) => ({
+                key: row.commandType,
+                label: commandTypeLabel(row.commandType),
+                value: row.replies,
+                valueText: `${formatCount(row.replies)} 条`,
+                detail: [
+                    `错误率 ${formatRatioPercent(row.errorRate)}`,
+                    `平均耗时 ${formatMs(row.avgDurationMs)}`,
+                    isOwner && row.costUsd !== null ? `估算 ${formatUsd(row.costUsd)}` : null,
+                ]
+                    .filter((part): part is string => part !== null)
+                    .join(' · '),
+            })),
+        [data.commandTypes, isOwner]
     );
 
     const tokenSegments = useMemo<readonly TokenSplitItem[]>(() => {
@@ -312,6 +331,16 @@ const StatsBody = ({
                         ))}
                     </div>
                 </Card>
+            ) : null}
+
+            {/* Command Type Breakdown (including scheduled) */}
+            {commandTypeItems.length > 0 ? (
+                <RankBarCard
+                    title="按触发类型分布"
+                    subtitle="区分日常对话、定时任务与生图/视频指令"
+                    items={commandTypeItems}
+                    emptyText="这个时间范围内没有回复记录"
+                />
             ) : null}
 
             {/* Tools & Token Split */}
