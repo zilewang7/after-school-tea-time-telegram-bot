@@ -242,6 +242,26 @@
         box-shadow: var(--kob-focus-ring);
     }
 
+    .headerLoginLink {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: var(--kob-control-height-sm);
+        padding: 0 var(--kob-space-3);
+        border-radius: var(--kob-radius-pill);
+        background: var(--kob-accent-bg);
+        color: var(--kob-accent-fg);
+        font-size: var(--kob-text-xs);
+        font-weight: 600;
+        text-decoration: none;
+        white-space: nowrap;
+    }
+
+    .headerLoginLink:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
     .drawerToggleButton {
         display: none;
     }

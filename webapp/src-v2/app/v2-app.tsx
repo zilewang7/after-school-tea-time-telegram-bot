@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { RouterProvider } from 'react-router';
 import { createPanelApiClient, type PanelApiClient } from '../api';
@@ -54,6 +54,14 @@ const V2AppRuntime = ({
         () => queryClient ?? createPanelQueryClient(),
         [queryClient]
     );
+
+    // Release TanStack Query GC timers when V2App owns the QueryClient lifecycle
+    useEffect(() => {
+        if (queryClient !== undefined) return undefined;
+        return () => {
+            resolvedQueryClient.clear();
+        };
+    }, [queryClient, resolvedQueryClient]);
     const resolvedRouter = useMemo(() => {
         if (router !== undefined) return router;
         const routerOptions = { navMode, isOwner, initialSidebarCollapsed };

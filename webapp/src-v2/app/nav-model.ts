@@ -2,6 +2,7 @@ import { match } from 'ts-pattern';
 
 export type NavMode = 'five-tab-hub' | 'four-tab';
 export type NavDomain = 'global' | 'chat' | 'ops' | 'public';
+export type RouteAuthMode = 'public' | 'auth-entry' | 'authenticated';
 
 export interface NavItem {
     readonly id: string;
@@ -34,6 +35,22 @@ export const extractChatId = (pathname: string): string | null => {
     const normalized = normalizePathname(pathname);
     const matched = CHAT_PATH_RE.exec(normalized);
     return matched?.[1] ?? null;
+};
+
+/** Classifies a pathname's authentication policy (`public` allowlist for `/tools`, `auth-entry` for `/login` and `/no-access`). */
+export const resolveRouteAuthMode = (pathname: string): RouteAuthMode => {
+    const normalized = normalizePathname(pathname);
+    if (normalized === '/tools') return 'public';
+    if (normalized === '/login' || normalized === '/no-access') return 'auth-entry';
+    return 'authenticated';
+};
+
+/** Builds `/login?next=<encodedPath>` preserving safe same-origin return targets. */
+export const buildLoginRedirectHref = (pathname: string, search: string): string => {
+    const cleanPath = pathname.length > 0 && pathname.startsWith('/') ? pathname : `/${pathname}`;
+    if (cleanPath === '/login' || cleanPath.startsWith('//')) return '/login';
+    const target = search.length > 0 ? `${cleanPath}${search.startsWith('?') ? search : `?${search}`}` : cleanPath;
+    return target === '/' ? '/login' : `/login?next=${encodeURIComponent(target)}`;
 };
 
 /** Classifies a pathname into its primary navigation context domain. */

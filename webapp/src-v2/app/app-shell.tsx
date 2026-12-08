@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Outlet, useLocation, useNavigate } from 'react-router';
+import { useQuery } from '@tanstack/react-query';
+import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { match } from 'ts-pattern';
+import { isPanelApiError } from '../api';
 import { useHost, useHostBackButton, useHostTheme, type ThemePreference } from '../host';
+import { panelQueryKeys, usePanelApi } from '../query';
 import { joinClassNames } from '../shared';
 import { AppShellSidebar } from './app-shell-sidebar';
 import { AppShellTabBar } from './app-shell-tabbar';
@@ -12,6 +15,7 @@ import {
     headerActions,
     headerButton,
     headerLeading,
+    headerLoginLink,
     headerTitle,
     main,
     mainWithTabBar,
@@ -19,12 +23,14 @@ import {
     workspace,
 } from './app-shell.module.css';
 import {
+    buildLoginRedirectHref,
     buildV1EscapeHref,
     extractChatId,
     getDesktopSidebarGroups,
     getMobileTabItems,
     resolveLogicalBackTarget,
     resolveNavDomain,
+    resolveRouteAuthMode,
     resolveRouteTitle,
     shouldShowMobileTabBar,
     type NavMode,
@@ -67,6 +73,7 @@ export const AppShell = ({
     children,
 }: AppShellProps) => {
     const host = useHost();
+    const api = usePanelApi();
     const theme = useHostTheme();
     const backButton = useHostBackButton();
     const location = useLocation();
@@ -76,18 +83,52 @@ export const AppShell = ({
     const [drawerOpen, setDrawerOpen] = useState(false);
 
     const pathname = location.pathname;
-    const domain = useMemo(() => resolveNavDomain(pathname), [pathname]);
+    const authMode = useMemo(() => resolveRouteAuthMode(pathname), [pathname]);
+
+    // Passive /api/me probe: never blocks /tools, redirects to /login?next= on HTTP 401 for protected routes
+    const meQuery = useQuery({
+        queryKey: panelQueryKeys.me(),
+        queryFn: ({ signal }) => api.getMe(signal),
+        enabled: authMode !== 'auth-entry',
+        retry: false,
+    });
+
+    const isUnauthorized =
+        meQuery.isError && isPanelApiError(meQuery.error) && meQuery.error.isUnauthorized();
+    const isPublicGuest = authMode === 'public' && isUnauthorized;
+    const effectiveIsOwner = meQuery.data?.isOwner ?? isOwner;
+
+    const domain = useMemo(
+        () => (isPublicGuest ? 'public' : resolveNavDomain(pathname)),
+        [isPublicGuest, pathname]
+    );
     const chatId = useMemo(() => extractChatId(pathname), [pathname]);
     const logicalBackTarget = useMemo(() => resolveLogicalBackTarget(pathname), [pathname]);
     const routeTitle = useMemo(() => resolveRouteTitle(pathname), [pathname]);
     const v1EscapeHref = useMemo(() => buildV1EscapeHref(pathname, location.search), [pathname, location.search]);
+    const loginHref = useMemo(
+        () => buildLoginRedirectHref(pathname, location.search),
+        [pathname, location.search]
+    );
 
-    const showTabBar = useMemo(() => shouldShowMobileTabBar(pathname, navMode), [pathname, navMode]);
+    const showTabBar = useMemo(
+        () => !isPublicGuest && shouldShowMobileTabBar(pathname, navMode),
+        [isPublicGuest, pathname, navMode]
+    );
     const mobileTabs = useMemo(
         () => (showTabBar ? getMobileTabItems(domain, chatId, navMode) : []),
         [chatId, domain, navMode, showTabBar]
     );
-    const sidebarGroups = useMemo(() => getDesktopSidebarGroups(chatId, isOwner), [chatId, isOwner]);
+    const sidebarGroups = useMemo(
+        () => getDesktopSidebarGroups(chatId, effectiveIsOwner),
+        [chatId, effectiveIsOwner]
+    );
+
+    // Redirect unauthenticated browser users from protected routes to /login?next=...
+    useEffect(() => {
+        if (authMode !== 'authenticated' || !isUnauthorized) return;
+        void navigate(loginHref, { replace: true });
+    }, [authMode, isUnauthorized, loginHref, navigate]);
 
     // Wire route-level logical back handler into HostBridge.navigation
     useEffect(() => {
@@ -174,6 +215,11 @@ export const AppShell = ({
                     </div>
 
                     <div className={headerActions}>
+                        {isPublicGuest ? (
+                            <Link to={loginHref} className={headerLoginLink}>
+                                登录面板
+                            </Link>
+                        ) : null}
                         {theme.canOverride ? (
                             <button
                                 type="button"

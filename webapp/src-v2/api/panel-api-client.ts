@@ -29,7 +29,11 @@ import {
     type ModelCatalogResponse,
     type NotepadAuditResponse,
     type NotepadListResponse,
+    type PromptTemplateCreateRequest,
+    type PromptTemplateDeleteResponse,
+    type PromptTemplateDetailResponse,
     type PromptTemplateListResponse,
+    type PromptTemplatePatch,
     type ReplyDetail,
     type ScheduleStatusFilter,
     type StatsRangeKey,
@@ -583,6 +587,47 @@ export class PanelApiClient {
         return this.requestJson<PromptTemplateListResponse>({
             method: 'GET',
             path: '/api/prompt-templates',
+            signal,
+        });
+    }
+
+    getPromptTemplate(templateId: number, signal?: AbortSignal): Promise<PromptTemplateDetailResponse> {
+        return this.requestJson<PromptTemplateDetailResponse>({
+            method: 'GET',
+            path: `/api/prompt-templates/${templateId}`,
+            signal,
+        });
+    }
+
+    createPromptTemplate(
+        input: PromptTemplateCreateRequest,
+        signal?: AbortSignal
+    ): Promise<PromptTemplateDetailResponse> {
+        return this.requestJson<PromptTemplateDetailResponse>({
+            method: 'POST',
+            path: '/api/prompt-templates',
+            body: input,
+            signal,
+        });
+    }
+
+    patchPromptTemplate(
+        templateId: number,
+        patch: PromptTemplatePatch,
+        signal?: AbortSignal
+    ): Promise<PromptTemplateDetailResponse> {
+        return this.requestJson<PromptTemplateDetailResponse>({
+            method: 'PATCH',
+            path: `/api/prompt-templates/${templateId}`,
+            body: patch,
+            signal,
+        });
+    }
+
+    deletePromptTemplate(templateId: number, signal?: AbortSignal): Promise<PromptTemplateDeleteResponse> {
+        return this.requestJson<PromptTemplateDeleteResponse>({
+            method: 'DELETE',
+            path: `/api/prompt-templates/${templateId}`,
             signal,
         });
     }

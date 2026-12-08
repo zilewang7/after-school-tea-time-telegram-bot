@@ -24,7 +24,15 @@ const lazyNamed = <TModule,>(
 ) => lazy(async () => ({ default: pick(await loader()) }));
 
 const HomePage = lazyNamed(() => import('../features/home'), (mod) => mod.HomePage);
+const LoginPage = lazyNamed(() => import('../features/home'), (mod) => mod.LoginPage);
+const NoAccessPage = lazyNamed(() => import('../features/home'), (mod) => mod.NoAccessPage);
+const AccountPage = lazyNamed(() => import('../features/home'), (mod) => mod.AccountPage);
 const ChatHubPage = lazyNamed(() => import('../features/home'), (mod) => mod.ChatHubPage);
+const TemplatesPage = lazyNamed(() => import('../features/templates'), (mod) => mod.TemplatesPage);
+const IssuesPage = lazyNamed(() => import('../features/issues'), (mod) => mod.IssuesPage);
+const ChatIssuesPage = lazyNamed(() => import('../features/issues'), (mod) => mod.ChatIssuesPage);
+const IssueNewPage = lazyNamed(() => import('../features/issues'), (mod) => mod.IssueNewPage);
+const IssueDetailPage = lazyNamed(() => import('../features/issues'), (mod) => mod.IssueDetailPage);
 const ChatConfigPage = lazyNamed(() => import('../features/chat-config'), (mod) => mod.ChatConfigPage);
 const ConversationsPage = lazyNamed(() => import('../features/conversations'), (mod) => mod.ConversationsPage);
 const TasksPage = lazyNamed(() => import('../features/tasks'), (mod) => mod.TasksPage);
@@ -74,17 +82,17 @@ export const createV2RouteObjects = (options: V2RouterOptions = {}): RouteObject
             children: [
                 // --- Global & Public Routes ---
                 { path: '/', element: renderLazyRoute(HomePage) },
-                { path: '/templates', element: renderLazyRoute(HomePage) },
-                { path: '/issues', element: renderLazyRoute(HomePage) },
-                { path: '/issues/new', element: renderLazyRoute(HomePage) },
-                { path: '/issues/:issueId', element: renderLazyRoute(HomePage) },
-                { path: '/account', element: renderLazyRoute(HomePage) },
-                { path: '/account/sessions', element: renderLazyRoute(HomePage) },
+                { path: '/templates', element: renderLazyRoute(TemplatesPage) },
+                { path: '/issues', element: renderLazyRoute(IssuesPage) },
+                { path: '/issues/new', element: renderLazyRoute(IssueNewPage) },
+                { path: '/issues/:issueId', element: renderLazyRoute(IssueDetailPage) },
+                { path: '/account', element: renderLazyRoute(AccountPage) },
+                { path: '/account/sessions', element: renderLazyRoute(AccountPage) },
                 { path: '/shares', element: renderLazyRoute(SharesPage) },
                 { path: '/catalog', element: renderLazyRoute(HomePage) },
-                { path: '/tools', element: renderLazyRoute(ToolsPage) },
-                { path: '/login', element: renderLazyRoute(HomePage) },
-                { path: '/no-access', element: renderLazyRoute(HomePage) },
+                { path: '/tools', element: renderLazyRoute(ToolsPage), handle: { auth: 'public' } },
+                { path: '/login', element: renderLazyRoute(LoginPage), handle: { auth: 'public' } },
+                { path: '/no-access', element: renderLazyRoute(NoAccessPage), handle: { auth: 'public' } },
 
                 // --- Chat Domain Routes ---
                 { path: '/c/:chatId', element: renderLazyRoute(ConversationsPage) },
@@ -95,8 +103,8 @@ export const createV2RouteObjects = (options: V2RouterOptions = {}): RouteObject
                 { path: '/c/:chatId/jailbreak', element: renderLazyRoute(ConversationsPage) },
                 { path: '/c/:chatId/hub', element: renderLazyRoute(ChatHubPage) },
                 { path: '/c/:chatId/stats', element: renderLazyRoute(HomePage) },
-                { path: '/c/:chatId/issues', element: renderLazyRoute(HomePage) },
-                { path: '/c/:chatId/issues/new', element: renderLazyRoute(HomePage) },
+                { path: '/c/:chatId/issues', element: renderLazyRoute(ChatIssuesPage) },
+                { path: '/c/:chatId/issues/new', element: renderLazyRoute(IssueNewPage) },
                 { path: '/c/:chatId/settings', element: renderLazyRoute(ChatConfigPage) },
                 { path: '/c/:chatId/settings/*', element: renderLazyRoute(ChatConfigPage) },
                 { path: '/c/:chatId/tasks', element: renderLazyRoute(TasksPage) },

@@ -41,6 +41,7 @@ export const panelQueryKeys = {
     globalSettings: () => ['panel', 'global-settings'] as const,
     modelCatalog: (includeDisabled: boolean) => ['panel', 'model-catalog', { includeDisabled }] as const,
     promptTemplates: () => ['panel', 'prompt-templates'] as const,
+    promptTemplateDetail: (templateId: number) => ['panel', 'prompt-templates', templateId] as const,
     chats: () => ['panel', 'chats'] as const,
     chat: (chatId: number) => ['panel', 'chats', chatId] as const,
     chatDetail: (chatId: number) => ['panel', 'chats', chatId, 'detail'] as const,

@@ -4,6 +4,7 @@ export { AppShellSidebar, type AppShellSidebarProps } from './app-shell-sidebar'
 export { AppShellTabBar, type AppShellTabBarProps } from './app-shell-tabbar';
 export { HostConfirmBridge } from './host-confirm-bridge';
 export {
+    buildLoginRedirectHref,
     buildV1EscapeHref,
     extractChatId,
     getDesktopSidebarGroups,
@@ -11,11 +12,13 @@ export {
     isNavItemActive,
     resolveLogicalBackTarget,
     resolveNavDomain,
+    resolveRouteAuthMode,
     resolveRouteTitle,
     shouldShowMobileTabBar,
     type NavDomain,
     type NavItem,
     type NavMode,
+    type RouteAuthMode,
     type SidebarGroup,
 } from './nav-model';
 export {

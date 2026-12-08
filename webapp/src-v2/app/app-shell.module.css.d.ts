@@ -5,6 +5,7 @@ export declare const header: string;
 export declare const headerActions: string;
 export declare const headerButton: string;
 export declare const headerLeading: string;
+export declare const headerLoginLink: string;
 export declare const headerTitle: string;
 export declare const main: string;
 export declare const mainWithTabBar: string;

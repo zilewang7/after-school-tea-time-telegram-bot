@@ -1,16 +1,89 @@
-import { useMemo } from 'react';
-import { markdownToRendered } from '../../../tools-core/entity-convert';
-import { ShellFrame } from '../../ui';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from 'react-router';
+import { channelPlanOf } from '../../../tools-core/platform-channel';
+import { isPanelApiError } from '../../api';
+import { useHost } from '../../host';
+import { panelQueryKeys, usePanelApi } from '../../query';
+import { Card } from '../../ui';
+import { DirectionSwitch, type ToolDirection } from './direction-switch';
+import { ForwardPanel } from './md-entities/forward-panel';
+import { ReversePanel } from './md-entities/reverse-panel';
+import { PlatformHint } from './platform-hint';
+import { guestBanner, guestLink, hint, introHeader, introText, page, pageTitle } from './tools.module.css';
+import { usePlatformInfo } from './use-platform-info';
 
-/** Placeholder tools page proving lazy single-source reuse of webapp/tools-core. */
+/**
+ * `/tools`: public allowlisted Markdown <-> Telegram entities clipboard converter.
+ * Reuses `webapp/tools-core` inside the lazy `feature-tools` chunk, holds vertical
+ * swipe lock to avoid accidental Mini App dismissal while editing, and silently probes `/api/me`.
+ */
 export const ToolsPage = () => {
-    const sample = useMemo(() => markdownToRendered('**k-on-bot** tools-core ready'), []);
+    const host = useHost();
+    const api = usePanelApi();
+    const [direction, setDirection] = useState<ToolDirection>('forward');
+    const platformInfo = usePlatformInfo();
+
+    // Prevent Telegram swipe-down close while interacting with editors or preview bubbles
+    useEffect(() => host.lifecycle.holdVerticalSwipeLock(), [host]);
+
+    // Silent auth probe: never blocks /tools, seamlessly upgrades shell when authenticated
+    const meQuery = useQuery({
+        queryKey: panelQueryKeys.me(),
+        queryFn: ({ signal }) => api.getMe(signal),
+        retry: false,
+    });
+
+    const isUnauthenticatedGuest =
+        meQuery.isError && isPanelApiError(meQuery.error) && meQuery.error.isUnauthorized();
+
+    const plan = useMemo(
+        () => channelPlanOf(platformInfo.platform, platformInfo.htmlSupported),
+        [platformInfo.platform, platformInfo.htmlSupported]
+    );
+
+    const handleDirectionChange = useCallback(
+        (next: ToolDirection) => {
+            host.ui.haptic.selection();
+            setDirection(next);
+        },
+        [host]
+    );
 
     return (
-        <ShellFrame title="实用工具" subtitle="tools">
-            <p>
-                {sample.text}（实体数：{sample.entities.length}）
+        <div className={page} data-testid="tools-page">
+            <header className={introHeader}>
+                <div className={introText}>
+                    <h2 className={pageTitle}>剪贴板转换</h2>
+                    <p className={hint}>Markdown 与 Telegram 富文本互相转换；内容只在本机处理，不会上传服务器。</p>
+                </div>
+            </header>
+
+            {isUnauthenticatedGuest ? (
+                <Card variant="subtle" padding="sm">
+                    <div className={guestBanner}>
+                        <span className={hint}>当前为免登访客模式，可直接使用全部本地转换功能。</span>
+                        <Link to="/login?next=%2Ftools" className={guestLink}>
+                            登录面板
+                        </Link>
+                    </div>
+                </Card>
+            ) : null}
+
+            <DirectionSwitch value={direction} onChange={handleDirectionChange} />
+            <PlatformHint info={platformInfo} plan={plan} />
+
+            {/* Keep both panels mounted so switching direction preserves user text */}
+            <div hidden={direction !== 'forward'}>
+                <ForwardPanel plan={plan} />
+            </div>
+            <div hidden={direction !== 'reverse'}>
+                <ReversePanel plan={plan} readSupported={platformInfo.clipboardReadSupported} />
+            </div>
+
+            <p className={hint}>
+                剪贴板内容不会离开设备。iOS 首次粘贴可能弹系统授权提示；Android 13+ 会显示剪贴板预览，属系统行为。
             </p>
-        </ShellFrame>
+        </div>
     );
 };
