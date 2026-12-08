@@ -48,6 +48,7 @@ const STEPS: readonly Step[] = [
     scriptStep('typecheck'),
     scriptStep('lint'),
     scriptStep('check-deps'),
+    scriptStep('check:css'),
     // The container builds the webapp at start and keeps the previous page when
     // that fails, so a commit whose webapp does not build must not be pushed.
     // The output lands inside the export and goes away with it. --dir, not

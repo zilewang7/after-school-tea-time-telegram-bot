@@ -10,7 +10,8 @@
     "typecheck": "tsx scripts/typecheck.mts",
     "lint": "tools/checks/node_modules/.bin/oxlint",
     "check-deps": "tsx scripts/check-deps.mts",
-    "check": "pnpm typecheck && pnpm lint && pnpm check-deps",
+    "check:css": "tsx scripts/check-css.mts",
+    "check": "pnpm typecheck && pnpm lint && pnpm check-deps && pnpm check:css",
     "verify": "tsx scripts/verify.mts",
     "deploy:build": "tsx scripts/deploy/build-image.mts",
     "deploy:check": "tsx scripts/deploy/check.mts",
@@ -33,6 +34,7 @@
   "devDependencies": {
     "@types/node": "^26.6.6",
     "@typescript/typescript6": "^6.0.2",
+    "happy-dom": "^21.0.4",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },

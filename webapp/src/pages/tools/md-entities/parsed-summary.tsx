@@ -1,4 +1,4 @@
-import type { ClipboardConversion } from '../../../tools/types';
+import type { ClipboardConversion } from '../../../../tools-core/types';
 
 const ENTITY_LABELS: Readonly<Record<string, string>> = {
     bold: '粗体',

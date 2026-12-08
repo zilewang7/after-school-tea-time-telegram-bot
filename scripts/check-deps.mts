@@ -49,7 +49,7 @@ import { tightenBaseline } from './lib/check-deps/tighten.mts';
 const REPOSITORY_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const BASELINE_PATH = 'scripts/check-deps.baseline.json';
 const CACHE_FILE = join(REPOSITORY_ROOT, 'node_modules', '.cache', 'check-deps', 'facts.json');
-const CHECKED_DIRECTORIES = ['src', 'webapp/src', 'scripts'] as const;
+const CHECKED_DIRECTORIES = ['src', 'webapp/src', 'webapp/src-v2', 'scripts'] as const;
 
 const readBaseline = (): Baseline => {
     const path = join(REPOSITORY_ROOT, BASELINE_PATH);

@@ -1,0 +1,32 @@
+@layer primitives {
+    .shell-frame {
+        min-height: var(--kob-viewport-height);
+        padding: 16px 16px calc(16px + var(--kob-safe-bottom));
+        max-width: 960px;
+        margin: 0 auto;
+    }
+
+    .shell-header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        padding-bottom: 12px;
+        border-bottom: 1px solid var(--kob-border);
+    }
+
+    .shell-title {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+    }
+
+    .shell-meta {
+        font-size: 12px;
+        color: var(--kob-text-muted);
+    }
+
+    .shell-body {
+        padding-top: 16px;
+    }
+}

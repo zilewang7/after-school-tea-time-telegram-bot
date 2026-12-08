@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { CollapsibleSection } from '../../../components/collapsible-section';
-import type { RenderedMarkdown } from '../../../tools/types';
+import type { RenderedMarkdown } from '../../../../tools-core/types';
 
 interface EntityJsonProps {
     rendered: RenderedMarkdown;

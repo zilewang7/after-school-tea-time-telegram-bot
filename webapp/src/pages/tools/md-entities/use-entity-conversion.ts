@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { hasQuote, markdownToRendered, renderedToPreviewHtml, withQuoteStyle } from '../../../tools/entity-convert';
-import type { RenderedMarkdown } from '../../../tools/types';
+import { hasQuote, markdownToRendered, renderedToPreviewHtml, withQuoteStyle } from '../../../../tools-core/entity-convert';
+import type { RenderedMarkdown } from '../../../../tools-core/types';
 
 /** Live-preview debounce: renderMarkdown costs ~11ms per 4 KB, typing must not wait for it */
 const PREVIEW_DEBOUNCE_MS = 250;

@@ -7,9 +7,9 @@ import {
     markdownToRendered,
     renderedToClipboardPayload,
     withQuoteStyle,
-} from '../../../tools/entity-convert';
-import { renderedToIosMarkdown, renderedToTelegramMarkdown } from '../../../tools/telegram-markdown';
-import type { ChannelPlan, RenderedMarkdown } from '../../../tools/types';
+} from '../../../../tools-core/entity-convert';
+import { renderedToIosMarkdown, renderedToTelegramMarkdown } from '../../../../tools-core/telegram-markdown';
+import type { ChannelPlan, RenderedMarkdown } from '../../../../tools-core/types';
 import { ChannelActions } from './channel-actions';
 import type { ChannelAction } from './channel-actions';
 import { ChannelStatus } from './channel-status';

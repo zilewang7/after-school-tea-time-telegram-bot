@@ -18,5 +18,5 @@
     "noEmit": true,
     "types": []
   },
-  "include": ["src", "../src/shared/contracts"]
+  "include": ["src", "tools-core", "../src/shared/contracts"]
 }

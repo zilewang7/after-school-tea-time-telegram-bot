@@ -1,9 +1,10 @@
 import { findDbBoundaryViolations } from './db-boundary.mts';
 import type { FileFacts } from './file-facts.mts';
 import { findImportCycles } from './import-cycles.mts';
-import { buildImportGraph, isSrcFile } from './import-graph.mts';
+import { buildImportGraph, buildWebappV2ImportGraph, isSrcFile } from './import-graph.mts';
 import { findUnlistedEntries, findUpwardImports } from './layering.mts';
-import type { KeyedViolation, LinesByFile } from './violation.mts';
+import { compareText, type KeyedViolation, type LinesByFile } from './violation.mts';
+import { findWebappV2LayerViolations, findWebappV2UnlistedEntries, isWebappV2File } from './webapp-layers.mts';
 
 /** Everything the rules found in one set of files, before the baseline is applied */
 export interface Findings {
@@ -36,15 +37,23 @@ const nonEmpty = (factsByPath: ReadonlyMap<string, FileFacts>, pick: (facts: Fil
  * every file. Needs no parser, so a run with a warm cache never loads one.
  */
 export const analyzeFacts = (factsByPath: ReadonlyMap<string, FileFacts>): Findings => {
-    const edges = buildImportGraph(factsByPath);
-    const cycles = findImportCycles(edges);
+    const srcEdges = buildImportGraph(factsByPath);
+    const v2Edges = buildWebappV2ImportGraph(factsByPath);
+    const srcCycles = findImportCycles(srcEdges);
+    const v2Cycles = findImportCycles(v2Edges);
+    const allPaths = [...factsByPath.keys()];
     return {
         fileCount: factsByPath.size,
-        cycleCount: cycles.cycleCount,
-        importCycles: cycles.violations,
-        upwardImports: findUpwardImports(edges),
+        cycleCount: srcCycles.cycleCount + v2Cycles.cycleCount,
+        importCycles: [...srcCycles.violations, ...v2Cycles.violations].sort((left, right) => compareText(left.key, right.key)),
+        upwardImports: [...findUpwardImports(srcEdges), ...findWebappV2LayerViolations(v2Edges)].sort((left, right) =>
+            compareText(left.key, right.key)
+        ),
         dbBoundary: findDbBoundaryViolations(factsByPath),
-        unlistedEntries: findUnlistedEntries([...factsByPath.keys()].filter(isSrcFile)),
+        unlistedEntries: [
+            ...findUnlistedEntries(allPaths.filter(isSrcFile)),
+            ...findWebappV2UnlistedEntries(allPaths.filter(isWebappV2File)),
+        ].sort((left, right) => compareText(left.key, right.key)),
         indexFileCode: nonEmpty(factsByPath, (facts) => facts.indexFileCode),
         typeAssertions: nonEmpty(factsByPath, (facts) => facts.typeAssertions),
         directEnvReads: nonEmpty(factsByPath, (facts) => facts.directEnvReads),

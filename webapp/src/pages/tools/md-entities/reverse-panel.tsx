@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, ClipboardEvent } from 'react';
 import { match } from 'ts-pattern';
-import { clipboardHtmlToMarkdown, escapePlainMarkdown } from '../../../tools/entity-convert';
-import { reverseNoteOf } from '../../../tools/platform-channel';
-import type { ChannelPlan, ClipboardConversion } from '../../../tools/types';
+import { clipboardHtmlToMarkdown, escapePlainMarkdown } from '../../../../tools-core/entity-convert';
+import { reverseNoteOf } from '../../../../tools-core/platform-channel';
+import type { ChannelPlan, ClipboardConversion } from '../../../../tools-core/types';
 import { ChannelStatus } from './channel-status';
 import { ParsedSummary, parsedSummaryOf } from './parsed-summary';
 import { PasteZone } from './paste-zone';

@@ -1,6 +1,6 @@
 import './tools.css';
 import { useCallback, useMemo, useState } from 'react';
-import { channelPlanOf } from '../../tools/platform-channel';
+import { channelPlanOf } from '../../../tools-core/platform-channel';
 import { DirectionSwitch } from './direction-switch';
 import type { ToolDirection } from './direction-switch';
 import { ForwardPanel } from './md-entities/forward-panel';

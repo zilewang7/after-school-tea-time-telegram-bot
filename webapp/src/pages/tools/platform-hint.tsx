@@ -1,5 +1,5 @@
 import { CollapsibleSection } from '../../components/collapsible-section';
-import type { ChannelPlan, ClientPlatform, RichChannel } from '../../tools/types';
+import type { ChannelPlan, ClientPlatform, RichChannel } from '../../../tools-core/types';
 import type { PlatformInfo } from './use-platform-info';
 
 const PLATFORM_LABELS: Readonly<Record<ClientPlatform, string>> = {

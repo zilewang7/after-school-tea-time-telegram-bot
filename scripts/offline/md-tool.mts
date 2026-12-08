@@ -16,16 +16,16 @@ import {
     markdownToRendered,
     renderedToClipboardPayload,
     renderedToPreviewHtml,
-} from '../../webapp/src/tools/entity-convert.ts';
-import { entitiesToClipboardHtml } from '../../webapp/src/tools/clipboard-html.ts';
-import { parseClipboardHtml } from '../../webapp/src/tools/clipboard-parse.ts';
-import { renderedToIosMarkdown, renderedToTelegramMarkdown } from '../../webapp/src/tools/telegram-markdown.ts';
+} from '../../webapp/tools-core/entity-convert.ts';
+import { entitiesToClipboardHtml } from '../../webapp/tools-core/clipboard-html.ts';
+import { parseClipboardHtml } from '../../webapp/tools-core/clipboard-parse.ts';
+import { renderedToIosMarkdown, renderedToTelegramMarkdown } from '../../webapp/tools-core/telegram-markdown.ts';
 import {
     channelPlanOf,
     resolveClientPlatform,
     resolveClipboardTarget,
     reverseNoteOf,
-} from '../../webapp/src/tools/platform-channel.ts';
+} from '../../webapp/tools-core/platform-channel.ts';
 import { renderMarkdown } from 'telegram-md-entities';
 
 const markdownSamples: Record<string, string> = {

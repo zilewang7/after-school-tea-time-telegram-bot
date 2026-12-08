@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useWebApp } from '../../context/panel-context';
-import { resolveClientPlatform } from '../../tools/platform-channel';
-import type { ClientPlatform } from '../../tools/types';
+import { resolveClientPlatform } from '../../../tools-core/platform-channel';
+import type { ClientPlatform } from '../../../tools-core/types';
 
 export interface PlatformInfo {
     platform: ClientPlatform;
