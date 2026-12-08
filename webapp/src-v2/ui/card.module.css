@@ -1,0 +1,39 @@
+@layer primitives {
+    .card {
+        border-radius: var(--kob-card-radius);
+        background-color: var(--kob-surface-card);
+        color: var(--kob-fg-primary);
+    }
+
+    .variant-default {
+        border: 1px solid var(--kob-border-subtle);
+    }
+
+    .variant-elevated {
+        background-color: var(--kob-surface-elevated);
+        border: 1px solid var(--kob-border-subtle);
+        box-shadow: var(--kob-shadow-elevated);
+    }
+
+    .variant-outlined {
+        background-color: transparent;
+        border: 1px solid var(--kob-border-strong);
+    }
+
+    .variant-subtle {
+        background-color: var(--kob-surface-subtle);
+        border: 1px solid transparent;
+    }
+
+    .padding-none {
+        padding: 0;
+    }
+
+    .padding-sm {
+        padding: var(--kob-space-3);
+    }
+
+    .padding-md {
+        padding: var(--kob-card-padding);
+    }
+}

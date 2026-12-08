@@ -1,0 +1,110 @@
+/**
+ * Visual creation studio (/pic & /vid) DTOs shared between the panel API and
+ * the Mini App.
+ *
+ * Pure TypeScript with zero Node/DOM/external dependencies.
+ */
+import type { MediaAttachment } from '../core/common.js';
+
+export type StudioWorkflowKind =
+    | 'text-to-image'
+    | 'image-edit'
+    | 'text-to-video'
+    | 'image-to-video'
+    | 'reference-to-video';
+
+export type StudioMediaKind = 'image' | 'video';
+
+export type StudioJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+export interface StudioWorkflowView {
+    readonly id: string;
+    readonly name: string;
+    readonly kind: StudioWorkflowKind;
+    readonly mediaKind: StudioMediaKind;
+    readonly inputImageRequired: boolean;
+    readonly acceptedInputs: readonly string[];
+    readonly defaultOptions: Readonly<Record<string, number | string | boolean>>;
+}
+
+export interface StudioMetaResponse {
+    readonly configured: boolean;
+    readonly health: {
+        readonly ok: boolean;
+        readonly reason: string | null;
+        readonly queue: { readonly running: number; readonly pending: number } | null;
+        readonly checkedAt: string;
+    };
+    readonly workflows: readonly StudioWorkflowView[];
+    readonly limits: {
+        readonly picSteps: readonly [1, 100];
+        readonly picCfg: readonly [0, 100];
+        readonly picBatchSize: readonly [1, 8];
+        readonly picMegapixels: readonly [0.1, 4];
+        readonly vidDurationSeconds: readonly [1, 15];
+        readonly vidShots: readonly [1, 5];
+        readonly vidLoraStrength: readonly [0, 2];
+        readonly vidSizeGrid: 32;
+    };
+}
+
+export interface StudioReferenceMessage {
+    readonly slot: 'input_image' | 'first_frame' | 'last_frame' | 'reference_images';
+    readonly messageId: number;
+    readonly mediaIndex?: number;
+}
+
+export interface StudioGenerateRequest {
+    readonly kind: StudioMediaKind;
+    readonly workflowId: string;
+    readonly prompt: string;
+    readonly negativePrompt?: string | null;
+    readonly negativePromptOverride?: boolean;
+    readonly spoiler?: boolean;
+    readonly deliverToChat?: boolean;
+    readonly options?: {
+        readonly seed?: number;
+        readonly steps?: number;
+        readonly cfg?: number;
+        readonly batchSize?: number;
+        readonly megapixels?: number;
+        readonly width?: number;
+        readonly height?: number;
+        readonly samplerName?: string;
+        readonly scheduler?: string;
+        readonly aspectMode?: 'auto' | 'input' | 'landscape';
+        readonly mode?: 'auto' | 't2va' | 'i2va' | 'fl2va' | 'ref2va';
+        readonly shots?: number;
+        readonly raw?: boolean;
+        readonly durationSeconds?: number;
+        readonly loraStrength?: number;
+        readonly refImageSize?: 'match' | 'max';
+        readonly lowVram?: boolean;
+        readonly aspectRatio?: string;
+    };
+    readonly referenceMessages?: readonly StudioReferenceMessage[];
+}
+
+export interface StudioGenerationItemView {
+    readonly id: number;
+    readonly jobId: string;
+    readonly chatId: number;
+    readonly creatorUserId: number;
+    readonly creatorName: string;
+    readonly kind: StudioMediaKind;
+    readonly workflowId: string;
+    readonly workflowName: string;
+    readonly prompt: string;
+    readonly expandedPrompt: string | null;
+    readonly negativePrompt: string | null;
+    readonly options: Readonly<Record<string, number | string | boolean>>;
+    readonly spoiler: boolean;
+    readonly status: StudioJobStatus;
+    readonly errorMessage: string | null;
+    readonly media: readonly MediaAttachment[];
+    readonly mediaExpired: boolean;
+    readonly sentMessageId: number | null;
+    readonly createdAt: string;
+    readonly finishedAt: string | null;
+    readonly canCancel: boolean;
+}

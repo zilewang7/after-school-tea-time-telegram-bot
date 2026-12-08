@@ -4,7 +4,7 @@
  * user as-is, so they are Chinese and never echo request data.
  */
 import { match } from 'ts-pattern';
-import type { PanelErrorBody, PanelErrorCode } from '../shared/contracts/errors.js';
+import type { PanelErrorBody, PanelErrorCode } from '../shared/contracts/core/errors.js';
 
 export type { PanelErrorBody, PanelErrorCode };
 
@@ -31,28 +31,49 @@ export class PanelError extends Error {
     readonly status: PanelErrorStatus;
     /** Seconds, sent as Retry-After (429) */
     readonly retryAfterSeconds: number | null;
+    /** Optional fine-grained secondary error code */
+    readonly detailCode: string | undefined;
+    /** Latest server updatedAt timestamp on 409 conflict */
+    readonly currentUpdatedAt: string | null | undefined;
 
     constructor(
         code: PanelErrorCode,
         message: string,
-        options: { status?: PanelErrorStatus; retryAfterSeconds?: number } = {}
+        options: {
+            status?: PanelErrorStatus;
+            retryAfterSeconds?: number;
+            detailCode?: string;
+            currentUpdatedAt?: string | null;
+        } = {}
     ) {
         super(message);
         this.name = 'PanelError';
         this.code = code;
         this.status = options.status ?? statusOfCode(code);
         this.retryAfterSeconds = options.retryAfterSeconds ?? null;
+        this.detailCode = options.detailCode;
+        this.currentUpdatedAt = options.currentUpdatedAt;
     }
 }
 
-export const errorBody = (code: PanelErrorCode, message: string): PanelErrorBody => ({
-    error: { code, message },
+export const errorBody = (
+    code: PanelErrorCode,
+    message: string,
+    extra: { detailCode?: string; currentUpdatedAt?: string | null } = {}
+): PanelErrorBody => ({
+    error: {
+        code,
+        message,
+        ...(extra.detailCode !== undefined ? { detailCode: extra.detailCode } : {}),
+        ...(extra.currentUpdatedAt !== undefined ? { currentUpdatedAt: extra.currentUpdatedAt } : {}),
+    },
 });
 
 /** Shared messages, so the same situation always reads the same */
 export const PANEL_MESSAGES = {
     unauthorized: '身份校验失败，请关闭面板后重新打开',
     forbidden: '你没有权限访问该聊天',
+    membersOnly: '该操作仅限本聊天成员',
     ownerOnly: '只有机主可以执行此操作',
     notFound: '接口不存在',
     membershipUnavailable: '成员资格暂时无法确认，稍后再试',

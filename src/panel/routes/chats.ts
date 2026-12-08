@@ -46,6 +46,7 @@ export const registerChatRoutes = (app: Hono<PanelEnv>): void => {
             }),
         ]);
 
+        context.header('ETag', `W/"${settings.updatedAt.getTime()}"`);
         return context.json({
             chat: toChatHeaderView(chat, access),
             settings: toSettingsView(settings),

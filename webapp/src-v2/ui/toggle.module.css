@@ -1,0 +1,91 @@
+@layer primitives {
+    .toggle-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--kob-space-3);
+        min-height: var(--kob-touch-min);
+        padding: var(--kob-row-py) 0;
+    }
+
+    .disabled {
+        opacity: 0.55;
+    }
+
+    .text-group {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+        flex: 1;
+    }
+
+    .label {
+        font-size: var(--kob-text-base);
+        font-weight: 500;
+        line-height: var(--kob-leading-tight);
+        color: var(--kob-fg-primary);
+        cursor: pointer;
+    }
+
+    .disabled .label {
+        cursor: not-allowed;
+    }
+
+    .description {
+        margin: 0;
+        font-size: var(--kob-text-xs);
+        line-height: var(--kob-leading-normal);
+        color: var(--kob-fg-muted);
+    }
+
+    .control {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        justify-content: flex-start;
+        flex-shrink: 0;
+        width: 48px;
+        height: 28px;
+        padding: 3px;
+        border: 0;
+        border-radius: var(--kob-radius-pill);
+        background-color: var(--kob-border-strong);
+        cursor: pointer;
+        transition: background-color var(--kob-duration-fast) ease;
+    }
+
+    .control:disabled {
+        cursor: not-allowed;
+    }
+
+    /* Expand vertical touch hit area to >= 44px on coarse pointers. */
+    @media (pointer: coarse) {
+        .control::after {
+            content: '';
+            position: absolute;
+            inset: -8px -4px;
+        }
+    }
+
+    .checked {
+        background-color: var(--kob-accent-bg);
+    }
+
+    .thumb {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 22px;
+        height: 22px;
+        border-radius: var(--kob-radius-pill);
+        background-color: var(--kob-surface-card);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+        transform: translateX(0);
+        transition: transform var(--kob-duration-fast) ease;
+    }
+
+    .checked .thumb {
+        transform: translateX(20px);
+    }
+}

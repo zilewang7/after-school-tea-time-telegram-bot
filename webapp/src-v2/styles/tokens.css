@@ -1,31 +1,263 @@
 @layer tokens {
+    /*
+     * Three-layer Design Token architecture:
+     *   L1: Host & browser fallback raw palette (--kob-raw-*)
+     *   L2: Semantic tokens bridging --tg-theme-* with L1 fallbacks (--kob-*)
+     *   L3: Component & pointer-density tokens
+     */
     :root {
-        --kob-bg: var(--tg-theme-bg-color, #ffffff);
-        --kob-surface: var(--tg-theme-secondary-bg-color, #f4f5f7);
-        --kob-text: var(--tg-theme-text-color, #111827);
-        --kob-text-muted: var(--tg-theme-hint-color, #6b7280);
-        --kob-border: rgba(128, 128, 128, 0.22);
-        --kob-accent: var(--tg-theme-button-color, #2563eb);
-        --kob-viewport-height: var(--tg-viewport-stable-height, 100dvh);
-        --kob-safe-bottom: calc(
-            max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px)) +
-                var(--tg-content-safe-area-inset-bottom, 0px)
+        /* --- L1: Browser Light Fallback Palette --- */
+        --kob-raw-bg-canvas: #efeff4;
+        --kob-raw-bg-card: #ffffff;
+        --kob-raw-bg-base: #ffffff;
+        --kob-raw-bg-elevated: #ffffff;
+        --kob-raw-bg-subtle: rgba(15, 23, 42, 0.05);
+        --kob-raw-bg-bottom-bar: #f7f7fa;
+        --kob-raw-fg-primary: #111827;
+        --kob-raw-fg-secondary: #4b5563;
+        --kob-raw-fg-muted: #6b7280;
+        --kob-raw-fg-section: #6b7280;
+        --kob-raw-border-subtle: rgba(15, 23, 42, 0.1);
+        --kob-raw-border-strong: rgba(15, 23, 42, 0.22);
+        --kob-raw-accent: #1d74b8;
+        --kob-raw-accent-subtle: rgba(29, 116, 184, 0.12);
+        --kob-raw-button-bg: #2481cc;
+        --kob-raw-button-fg: #ffffff;
+        --kob-raw-danger: #d93025;
+        --kob-raw-danger-subtle: rgba(217, 48, 37, 0.1);
+        --kob-raw-warning: #b45309;
+        --kob-raw-warning-subtle: rgba(180, 83, 9, 0.11);
+        --kob-raw-success: #15803d;
+        --kob-raw-success-subtle: rgba(21, 128, 61, 0.11);
+        --kob-raw-code-bg: #f3f4f6;
+        --kob-raw-overlay-scrim: rgba(15, 23, 42, 0.42);
+        --kob-raw-shadow-elevated: 0 8px 24px rgba(15, 23, 42, 0.12);
+        --kob-raw-shadow-dialog: 0 18px 48px rgba(15, 23, 42, 0.22);
+
+        /* --- L2: Semantic Surface & Background Tokens --- */
+        --kob-surface-canvas: var(--tg-theme-secondary-bg-color, var(--kob-raw-bg-canvas));
+        --kob-surface-card: var(
+            --tg-theme-section-bg-color,
+            var(--tg-theme-bg-color, var(--kob-raw-bg-card))
         );
+        --kob-surface-base: var(--tg-theme-bg-color, var(--kob-raw-bg-base));
+        --kob-surface-elevated: color-mix(in srgb, var(--kob-surface-card) 94%, var(--kob-fg-primary) 6%);
+        --kob-surface-subtle: color-mix(in srgb, var(--kob-fg-primary) 6%, transparent);
+        --kob-surface-header: var(--tg-theme-header-bg-color, var(--kob-surface-canvas));
+        --kob-surface-bottom-bar: var(--tg-theme-bottom-bar-bg-color, var(--kob-raw-bg-bottom-bar));
+
+        --kob-bg-canvas: var(--kob-surface-canvas);
+        --kob-bg-base: var(--kob-surface-base);
+        --kob-bg-elevated: var(--kob-surface-elevated);
+        --kob-bg-subtle: var(--kob-surface-subtle);
+        --kob-bg: var(--kob-surface-canvas);
+        --kob-surface: var(--kob-surface-card);
+
+        /* --- L2: Semantic Foreground & Text Tokens --- */
+        --kob-fg-primary: var(--tg-theme-text-color, var(--kob-raw-fg-primary));
+        --kob-fg-secondary: var(
+            --tg-theme-subtitle-text-color,
+            var(--tg-theme-hint-color, var(--kob-raw-fg-secondary))
+        );
+        --kob-fg-muted: var(--tg-theme-hint-color, var(--kob-raw-fg-muted));
+        --kob-fg-section: var(--tg-theme-section-header-text-color, var(--kob-raw-fg-section));
+        --kob-fg-on-accent: var(--tg-theme-button-text-color, var(--kob-raw-button-fg));
+        --kob-fg-on-danger: #ffffff;
+
+        --kob-text-primary: var(--kob-fg-primary);
+        --kob-text-secondary: var(--kob-fg-secondary);
+        --kob-text-muted: var(--kob-fg-muted);
+        --kob-text-section: var(--kob-fg-section);
+        --kob-text: var(--kob-fg-primary);
+
+        /* --- L2: Semantic Border Tokens --- */
+        --kob-border-subtle: var(--tg-theme-section-separator-color, var(--kob-raw-border-subtle));
+        --kob-border-strong: color-mix(in srgb, var(--kob-fg-primary) 22%, transparent);
+        --kob-border-focus: var(--kob-accent);
+        --kob-border: var(--kob-border-subtle);
+
+        /* --- L2: Semantic Accent & Interactive Tokens --- */
+        --kob-accent: var(--tg-theme-accent-text-color, var(--tg-theme-link-color, var(--kob-raw-accent)));
+        --kob-accent-subtle: color-mix(in srgb, var(--kob-accent) 14%, transparent);
+        --kob-accent-bg: var(--tg-theme-button-color, var(--kob-raw-button-bg));
+        --kob-accent-fg: var(--kob-fg-on-accent);
+        --kob-accent-hover: color-mix(in srgb, var(--kob-accent-bg) 88%, var(--kob-fg-primary) 12%);
+        --kob-link: var(--tg-theme-link-color, var(--kob-accent));
+        --kob-button-bg: var(--kob-accent-bg);
+        --kob-button-text: var(--kob-accent-fg);
+
+        /* --- L2: Semantic Status Tokens (Danger / Warning / Success) --- */
+        --kob-danger: var(--tg-theme-destructive-text-color, var(--kob-raw-danger));
+        --kob-danger-bg: var(--kob-danger);
+        --kob-danger-fg: var(--kob-fg-on-danger);
+        --kob-danger-subtle: color-mix(in srgb, var(--kob-danger) 12%, transparent);
+        --kob-destructive: var(--kob-danger);
+        --kob-destructive-subtle: var(--kob-danger-subtle);
+
+        --kob-warning: var(--kob-raw-warning);
+        --kob-warning-subtle: color-mix(in srgb, var(--kob-warning) 14%, transparent);
+
+        --kob-success: var(--kob-raw-success);
+        --kob-success-subtle: color-mix(in srgb, var(--kob-success) 13%, transparent);
+
+        /* --- L2: Code & Overlay Tokens --- */
+        --kob-code-bg: color-mix(in srgb, var(--kob-surface-canvas) 75%, var(--kob-fg-primary) 5%);
+        --kob-code-text: var(--kob-fg-primary);
+        --kob-overlay-scrim: var(--kob-raw-overlay-scrim);
+
+        /* --- L2: Safe Area & Viewport Height Tokens --- */
+        --kob-safe-top: max(env(safe-area-inset-top, 0px), var(--tg-safe-area-inset-top, 0px));
+        --kob-safe-right: max(env(safe-area-inset-right, 0px), var(--tg-safe-area-inset-right, 0px));
+        --kob-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--tg-safe-area-inset-bottom, 0px));
+        --kob-safe-left: max(env(safe-area-inset-left, 0px), var(--tg-safe-area-inset-left, 0px));
+
+        --kob-content-safe-top: var(--tg-content-safe-area-inset-top, 0px);
+        --kob-content-safe-right: var(--tg-content-safe-area-inset-right, 0px);
+        --kob-content-safe-bottom: var(--tg-content-safe-area-inset-bottom, 0px);
+        --kob-content-safe-left: var(--tg-content-safe-area-inset-left, 0px);
+
+        --kob-inset-top: calc(var(--kob-safe-top) + var(--kob-content-safe-top));
+        --kob-inset-right: calc(var(--kob-safe-right) + var(--kob-content-safe-right));
+        --kob-inset-bottom: calc(var(--kob-safe-bottom) + var(--kob-content-safe-bottom));
+        --kob-inset-left: calc(var(--kob-safe-left) + var(--kob-content-safe-left));
+
+        --kob-viewport-h: var(--tg-viewport-stable-height, 100dvh);
+        --kob-viewport-height: var(--kob-viewport-h);
+        --kob-bottom-bar-clearance: 0px;
+
+        /* --- L2: Typography Tokens --- */
+        --kob-font-sans:
+            -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'PingFang SC',
+            'Noto Sans CJK SC', sans-serif;
+        --kob-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'JetBrains Mono', monospace;
+        --kob-text-xs: 0.75rem;
+        --kob-text-sm: 0.8125rem;
+        --kob-text-base: 0.9375rem;
+        --kob-text-lg: 1.0625rem;
+        --kob-text-xl: 1.25rem;
+        --kob-leading-tight: 1.35;
+        --kob-leading-normal: 1.5;
+
+        /* --- L2: Spacing Scale --- */
+        --kob-space-1: 4px;
+        --kob-space-2: 8px;
+        --kob-space-3: 12px;
+        --kob-space-4: 16px;
+        --kob-space-5: 20px;
+        --kob-space-6: 24px;
+        --kob-space-7: 32px;
+        --kob-space-8: 40px;
+
+        /* --- L2: Radius Scale --- */
+        --kob-radius-sm: 8px;
+        --kob-radius-md: 12px;
+        --kob-radius-lg: 16px;
+        --kob-radius-pill: 9999px;
+
+        /* --- L2: Z-Index Scale --- */
+        --kob-z-sticky: 10;
+        --kob-z-header-mask: 20;
+        --kob-z-nav: 30;
+        --kob-z-dropdown: 40;
+        --kob-z-sheet: 50;
+        --kob-z-dialog: 60;
+        --kob-z-toast: 70;
+
+        /* --- L3: Component & Density Tokens (Mobile / Coarse Default) --- */
+        --kob-touch-min: 44px;
+        --kob-tap-min: var(--kob-touch-min);
+        --kob-control-height: 44px;
+        --kob-control-height-sm: 34px;
+        --kob-control-radius: var(--kob-radius-sm);
+        --kob-card-padding: var(--kob-space-4);
+        --kob-card-radius: var(--kob-radius-md);
+        --kob-dialog-radius: var(--kob-radius-lg);
+        --kob-sheet-radius: var(--kob-radius-lg);
+        --kob-row-py: var(--kob-space-3);
+        --kob-focus-ring: 0 0 0 2px var(--kob-surface-card), 0 0 0 4px var(--kob-border-focus);
+        --kob-duration-fast: 140ms;
+        --kob-duration-normal: 200ms;
+        --kob-shadow-elevated: var(--kob-raw-shadow-elevated);
+        --kob-shadow-dialog: var(--kob-raw-shadow-dialog);
     }
 
+    /* --- L1: Dark Theme Fallback Palette (Explicit Attribute) --- */
+    :root[data-color-scheme='dark'],
+    :root[data-theme='dark'] {
+        --kob-raw-bg-canvas: #0f1419;
+        --kob-raw-bg-card: #18222d;
+        --kob-raw-bg-base: #17212b;
+        --kob-raw-bg-elevated: #202c38;
+        --kob-raw-bg-subtle: rgba(248, 250, 252, 0.07);
+        --kob-raw-bg-bottom-bar: #131b24;
+        --kob-raw-fg-primary: #f3f4f6;
+        --kob-raw-fg-secondary: #9ca3af;
+        --kob-raw-fg-muted: #7c8b99;
+        --kob-raw-fg-section: #8b9bb0;
+        --kob-raw-border-subtle: rgba(248, 250, 252, 0.12);
+        --kob-raw-border-strong: rgba(248, 250, 252, 0.24);
+        --kob-raw-accent: #6ab3f3;
+        --kob-raw-accent-subtle: rgba(106, 179, 243, 0.16);
+        --kob-raw-button-bg: #3b82c4;
+        --kob-raw-button-fg: #ffffff;
+        --kob-raw-danger: #f87171;
+        --kob-raw-danger-subtle: rgba(248, 113, 113, 0.16);
+        --kob-raw-warning: #fbbf24;
+        --kob-raw-warning-subtle: rgba(251, 191, 36, 0.16);
+        --kob-raw-success: #4ade80;
+        --kob-raw-success-subtle: rgba(74, 222, 128, 0.16);
+        --kob-raw-code-bg: #0d151e;
+        --kob-raw-overlay-scrim: rgba(0, 0, 0, 0.62);
+        --kob-raw-shadow-elevated: 0 10px 28px rgba(0, 0, 0, 0.45);
+        --kob-raw-shadow-dialog: 0 20px 56px rgba(0, 0, 0, 0.6);
+    }
+
+    /* --- L1: Dark Theme Fallback Palette (OS Preference when not forced light) --- */
     @media (prefers-color-scheme: dark) {
-        :root:not([data-color-scheme='light']) {
-            --kob-bg: var(--tg-theme-bg-color, #0f1115);
-            --kob-surface: var(--tg-theme-secondary-bg-color, #181c24);
-            --kob-text: var(--tg-theme-text-color, #f3f4f6);
-            --kob-text-muted: var(--tg-theme-hint-color, #9ca3af);
+        :root:not([data-color-scheme='light']):not([data-theme='light']) {
+            --kob-raw-bg-canvas: #0f1419;
+            --kob-raw-bg-card: #18222d;
+            --kob-raw-bg-base: #17212b;
+            --kob-raw-bg-elevated: #202c38;
+            --kob-raw-bg-subtle: rgba(248, 250, 252, 0.07);
+            --kob-raw-bg-bottom-bar: #131b24;
+            --kob-raw-fg-primary: #f3f4f6;
+            --kob-raw-fg-secondary: #9ca3af;
+            --kob-raw-fg-muted: #7c8b99;
+            --kob-raw-fg-section: #8b9bb0;
+            --kob-raw-border-subtle: rgba(248, 250, 252, 0.12);
+            --kob-raw-border-strong: rgba(248, 250, 252, 0.24);
+            --kob-raw-accent: #6ab3f3;
+            --kob-raw-accent-subtle: rgba(106, 179, 243, 0.16);
+            --kob-raw-button-bg: #3b82c4;
+            --kob-raw-button-fg: #ffffff;
+            --kob-raw-danger: #f87171;
+            --kob-raw-danger-subtle: rgba(248, 113, 113, 0.16);
+            --kob-raw-warning: #fbbf24;
+            --kob-raw-warning-subtle: rgba(251, 191, 36, 0.16);
+            --kob-raw-success: #4ade80;
+            --kob-raw-success-subtle: rgba(74, 222, 128, 0.16);
+            --kob-raw-code-bg: #0d151e;
+            --kob-raw-overlay-scrim: rgba(0, 0, 0, 0.62);
+            --kob-raw-shadow-elevated: 0 10px 28px rgba(0, 0, 0, 0.45);
+            --kob-raw-shadow-dialog: 0 20px 56px rgba(0, 0, 0, 0.6);
         }
     }
 
-    :root[data-color-scheme='dark'] {
-        --kob-bg: var(--tg-theme-bg-color, #0f1115);
-        --kob-surface: var(--tg-theme-secondary-bg-color, #181c24);
-        --kob-text: var(--tg-theme-text-color, #f3f4f6);
-        --kob-text-muted: var(--tg-theme-hint-color, #9ca3af);
+    /* --- L3: Compact Density on Fine Pointer (Desktop /web) --- */
+    @media (pointer: fine) {
+        :root {
+            --kob-touch-min: 36px;
+            --kob-control-height: 36px;
+            --kob-control-height-sm: 30px;
+            --kob-row-py: var(--kob-space-2);
+        }
+    }
+
+    @media (pointer: fine) and (min-width: 960px) {
+        :root {
+            --kob-text-base: 0.875rem;
+            --kob-text-lg: 1rem;
+        }
     }
 }

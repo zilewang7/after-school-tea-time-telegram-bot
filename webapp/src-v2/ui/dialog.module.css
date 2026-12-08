@@ -1,0 +1,74 @@
+@layer primitives {
+    .dialog {
+        position: fixed;
+        inset: 0;
+        z-index: var(--kob-z-dialog);
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: var(--kob-space-4);
+        background-color: var(--kob-overlay-scrim);
+        overflow-y: auto;
+    }
+
+    .dialog:not([open]) {
+        display: none;
+    }
+
+    .dialog[open] {
+        display: grid;
+        place-items: center;
+    }
+
+    .dialog::backdrop {
+        background: transparent;
+    }
+
+    .panel {
+        width: min(440px, 100%);
+        max-height: calc(var(--kob-viewport-h) - var(--kob-space-7));
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+        border-radius: var(--kob-dialog-radius);
+        background-color: var(--kob-surface-elevated);
+        border: 1px solid var(--kob-border-subtle);
+        box-shadow: var(--kob-shadow-dialog);
+        color: var(--kob-fg-primary);
+    }
+
+    .header {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-1);
+        padding: var(--kob-space-4) var(--kob-space-4) 0;
+    }
+
+    .title {
+        margin: 0;
+        font-size: var(--kob-text-lg);
+        font-weight: 600;
+        line-height: var(--kob-leading-tight);
+        color: var(--kob-fg-primary);
+    }
+
+    .description {
+        margin: 0;
+        font-size: var(--kob-text-sm);
+        line-height: var(--kob-leading-normal);
+        color: var(--kob-fg-secondary);
+    }
+
+    .body {
+        padding: var(--kob-space-4);
+        overflow-y: auto;
+    }
+
+    .footer {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: var(--kob-space-2);
+        padding: 0 var(--kob-space-4) var(--kob-space-4);
+    }
+}

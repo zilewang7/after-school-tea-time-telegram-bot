@@ -34,6 +34,8 @@ const GROUP_PRIORITY_LISTED = -1001000000005;
 const GROUP_PRIORITY_UNLISTED = -1001000000006;
 /** The rich replies case's own chat, so its lock touches no other case */
 const GROUP_RICH = -1001000000007;
+/** Registered group the owner has NOT joined: owner sees it as observer (read-only) */
+const GROUP_OBSERVED = -1001000000008;
 
 process.env.OWNER_USER_ID = String(OWNER_ID);
 // Read once into the tool config, before src is imported
@@ -50,6 +52,7 @@ process.env.ALLOWED_CHAT_IDS = [
     GROUP_PRIORITY_LISTED,
     GROUP_PRIORITY_UNLISTED,
     GROUP_RICH,
+    GROUP_OBSERVED,
 ].join(',');
 
 await setupOfflineDb();
@@ -87,11 +90,17 @@ const grammyError = (code: number, description: string): GrammyError =>
 /** chatId:userId → answer; anything unlisted is "user not found" */
 const memberships = new Map<string, 'member' | 'left' | 'throttled' | 'slow'>([
     [`${GROUP_MAIN}:${ALICE.id}`, 'member'],
+    [`${GROUP_MAIN}:${OWNER.id}`, 'member'],
     [`${GROUP_MAIN}:${BOB.id}`, 'left'],
     [`${GROUP_TOOLS}:${ALICE.id}`, 'member'],
+    [`${GROUP_TOOLS}:${OWNER.id}`, 'member'],
     [`${GROUP_PRIORITY_LISTED}:${ALICE.id}`, 'member'],
+    [`${GROUP_PRIORITY_LISTED}:${OWNER.id}`, 'member'],
     [`${GROUP_PRIORITY_UNLISTED}:${ALICE.id}`, 'member'],
+    [`${GROUP_PRIORITY_UNLISTED}:${OWNER.id}`, 'member'],
     [`${GROUP_RICH}:${ALICE.id}`, 'member'],
+    [`${GROUP_RICH}:${OWNER.id}`, 'member'],
+    [`${GROUP_OBSERVED}:${ALICE.id}`, 'member'],
     [`${GROUP_LEFT}:${ALICE.id}`, 'left'],
     [`${GROUP_THROTTLED}:${ALICE.id}`, 'throttled'],
     [`${GROUP_LEFT}:${BOB.id}`, 'slow'],
@@ -129,6 +138,7 @@ await registry.upsertChatNow({ id: GROUP_TOOLS, type: 'supergroup', title: 'Tool
 await registry.upsertChatNow({ id: GROUP_PRIORITY_LISTED, type: 'supergroup', title: 'Priority listed' });
 await registry.upsertChatNow({ id: GROUP_PRIORITY_UNLISTED, type: 'supergroup', title: 'Priority unlisted' });
 await registry.upsertChatNow({ id: GROUP_RICH, type: 'supergroup', title: 'Rich replies' });
+await registry.upsertChatNow({ id: GROUP_OBSERVED, type: 'supergroup', title: 'Observed only' });
 await loadChatSettingsCache();
 
 // ---- request helpers --------------------------------------------------------
@@ -262,6 +272,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect(response.headers.get('X-Content-Type-Options') === 'nosniff', 'nosniff');
             expect(response.headers.get('Referrer-Policy') === 'no-referrer', 'no-referrer');
             expect(response.headers.get('Cache-Control') === 'no-store', '/api is never cached');
+            expect(response.headers.get('X-Panel-Contract-Version') === '2', 'contract version header is 2');
             expect(response.headers.get('X-Frame-Options') === null, 'no X-Frame-Options');
         },
     },
@@ -409,6 +420,17 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const accepted = await patchSettings(app, GROUP_MAIN, ALICE, { model: '  my-own-model-v9  ' });
             const body = await jsonOf(accepted);
             expect(accepted.status === 200 && body.settings.model === 'my-own-model-v9', 'a model id outside the menu is stored trimmed');
+            expect(
+                body.effectiveModel === 'my-own-model-v9' &&
+                    Array.isArray(body.tools) &&
+                    body.tools.length === TOOL_GROUP_KEYS.length &&
+                    typeof body.thinkingEffortView?.supported === 'boolean',
+                `PATCH returns 4-field snapshot { settings, effectiveModel, tools, thinkingEffortView } (got ${JSON.stringify(Object.keys(body).sort())})`
+            );
+            expect(
+                accepted.headers.get('ETag') === `W/"${new Date(body.settings.updatedAt).getTime()}"`,
+                `PATCH sets weak ETag header (got ${String(accepted.headers.get('ETag'))})`
+            );
             const emoji = await patchSettings(app, GROUP_MAIN, ALICE, { promptAddendum: '😀'.repeat(2000) });
             expect(emoji.status === 200, '2000 emoji are 2000 code points: accepted');
             expect((await auditCount(GROUP_MAIN)) === before + 2, 'two audit rows');
@@ -427,13 +449,28 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect((await auditCount(GROUP_MAIN)) === before, 'and no audit row');
 
             const changed = await patchSettings(app, GROUP_MAIN, ALICE, { paused: true, expectedUpdatedAt: seenAt });
+            const changedBody = await jsonOf(changed);
             expect(changed.status === 200, 'a matching expectedUpdatedAt passes');
-            await expectError(
-                await patchSettings(app, GROUP_MAIN, ALICE, { paused: false, expectedUpdatedAt: seenAt }),
-                409,
-                'conflict',
-                'the old timestamp again'
+            const conflictResponse = await patchSettings(app, GROUP_MAIN, ALICE, { paused: false, expectedUpdatedAt: seenAt });
+            const conflictBody = await jsonOf(conflictResponse);
+            expect(
+                conflictResponse.status === 409 &&
+                    conflictBody.error?.code === 'conflict' &&
+                    conflictBody.error?.detailCode === 'etag_mismatch' &&
+                    conflictBody.error?.currentUpdatedAt === changedBody.settings.updatedAt,
+                `stale expectedUpdatedAt returns 409 with detailCode & currentUpdatedAt (got ${conflictResponse.status} ${JSON.stringify(conflictBody)})`
             );
+            // If-Match header acts as fallback optimistic lock when body omits expectedUpdatedAt
+            const staleIfMatch = await app.request(`/api/chats/${GROUP_MAIN}/settings`, {
+                method: 'PATCH',
+                headers: {
+                    'X-Init-Data': initDataFor(ALICE),
+                    'Content-Type': 'application/json',
+                    'If-Match': `W/"${new Date(seenAt).getTime()}"`,
+                },
+                body: JSON.stringify({ paused: false }),
+            });
+            await expectError(staleIfMatch, 409, 'conflict', 'stale If-Match header');
             expect((await auditCount(GROUP_MAIN)) === before + 1, 'only the accepted change was audited');
         },
     },
@@ -453,13 +490,28 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 'even with other keys'
             );
             const locked = await patchSettings(app, GROUP_MAIN, OWNER, { settingsLocked: true });
-            expect(locked.status === 200 && (await jsonOf(locked)).settings.settingsLocked === true, 'the owner (an observer here) locks');
+            expect(locked.status === 200 && (await jsonOf(locked)).settings.settingsLocked === true, 'the owner (a member here) locks');
             await expectError(await patchSettings(app, GROUP_MAIN, ALICE, { model: 42 }), 403, 'locked', 'a bad value on a locked chat');
             await expectError(await patchSettings(app, GROUP_MAIN, ALICE, { paused: false }), 403, 'locked', 'a good value on a locked chat');
             const ownerChange = await patchSettings(app, GROUP_MAIN, OWNER, { paused: false });
             expect(ownerChange.status === 200, 'the owner is not bound by the lock');
             const unlocked = await patchSettings(app, GROUP_MAIN, OWNER, { settingsLocked: false });
             expect(unlocked.status === 200, 'and unlocks');
+
+            // An observer (even the owner in a group they have not joined) is read-only and blocked with 403
+            const observedBefore = await auditCount(GROUP_OBSERVED);
+            const observedGet = await call(app, `/api/chats/${GROUP_OBSERVED}`, { user: OWNER });
+            expect(
+                observedGet.status === 200 && (await jsonOf(observedGet)).chat.access === 'observer',
+                'owner can still read an observed group'
+            );
+            await expectError(
+                await patchSettings(app, GROUP_OBSERVED, OWNER, { settingsLocked: true }),
+                403,
+                'forbidden',
+                'an observer (owner not in group) cannot patch settings'
+            );
+            expect((await auditCount(GROUP_OBSERVED)) === observedBefore, 'refused observer patch wrote nothing');
         },
     },
     {
@@ -972,7 +1024,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
 
             const owner = await jsonOf(await call(app, '/api/me', { user: OWNER }));
             expect(owner.isOwner === true, 'the owner is recognized');
-            expect(owner.chats.find((chat: any) => chat.chatId === GROUP_MAIN)?.access === 'observer', 'and observes a group they are not in');
+            expect(owner.chats.find((chat: any) => chat.chatId === GROUP_OBSERVED)?.access === 'observer', 'and observes a group they are not in');
         },
     },
     {

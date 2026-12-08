@@ -67,11 +67,18 @@ results.push(
         expect(toolOverrides.TOOL_GROUP_KEYS === contracts.TOOL_GROUP_KEYS, 'backend shares TOOL_GROUP_KEYS');
         expect(webappToolGroups.TOOL_GROUP_KEYS === contracts.TOOL_GROUP_KEYS, 'webapp shares TOOL_GROUP_KEYS');
         expect(webappToolGroups.TOOL_GROUP_ORDER === contracts.TOOL_GROUP_ORDER, 'webapp shares TOOL_GROUP_ORDER');
+        expect(
+            JSON.stringify(contracts.TOOL_GROUP_DOMAINS) ===
+                JSON.stringify(['high_risk_cost', 'media_search', 'memory_schedule', 'delivery_ops']),
+            'four canonical tool group domains'
+        );
 
+        const validDomains = new Set<string>(contracts.TOOL_GROUP_DOMAINS);
         for (const key of contracts.TOOL_GROUP_KEYS) {
             expect(contracts.isToolGroupKey(key), `${key} passes guard`);
             expect(contracts.TOOL_GROUP_LABELS[key].trim().length > 0, `${key} has a non-empty label`);
             expect(contracts.TOOL_GROUP_HINTS[key].trim().length > 0, `${key} has a non-empty hint`);
+            expect(validDomains.has(contracts.toolGroupDomainOf(key)), `${key} maps to a canonical domain`);
             expect(webappToolGroups.toolGroupLabelOf(key) === contracts.TOOL_GROUP_LABELS[key], `${key} label matches`);
             expect(webappToolGroups.toolGroupHintOf(key) === contracts.TOOL_GROUP_HINTS[key], `${key} hint matches`);
         }
@@ -134,9 +141,22 @@ results.push(
             { kind: 'reply', chatId: -1001234567890, firstMessageId: 1234 },
             { kind: 'share', token },
             { kind: 'thinking', token },
+            { kind: 'search', token },
+            { kind: 'toolLog', token },
+            { kind: 'tools' },
+            { kind: 'templates' },
+            { kind: 'myShares' },
+            { kind: 'sessions' },
+            { kind: 'ops' },
+            ...contracts.OPS_START_SUBTABS.map((subtab): StartParamTarget => ({ kind: 'ops', subtab })),
+            ...contracts.CHAT_SUB_PAGES.map(
+                (page): StartParamTarget => ({ kind: 'chatSub', chatId: -1001234567890, page })
+            ),
+            { kind: 'workspace', chatId: -1001234567890, rootId: 321 },
         ];
         for (const target of targets) {
             const encoded = contracts.encodeStartParam(target);
+            expect(/^[A-Za-z0-9_-]{1,512}$/.test(encoded), `"${encoded}" uses only Telegram Direct Link chars`);
             const decoded = contracts.decodeStartParam(encoded);
             expect(
                 JSON.stringify(decoded) === JSON.stringify(target),
@@ -151,7 +171,25 @@ results.push(
         expect(contracts.isStartParamToken(token), 'valid base64url token accepted');
         expect(!contracts.isStartParamToken('short'), 'short token rejected');
         expect(!contracts.isStartParamToken('bad!token_1234567890'), 'invalid char rejected');
-        for (const bad of ['', null, undefined, 'c0', 'c1_0', 'r0_5', 's123', 't123', 'x42']) {
+        for (const bad of [
+            '',
+            null,
+            undefined,
+            'c0',
+            'c1_0',
+            'r0_5',
+            's123',
+            't123',
+            'g123',
+            'x42',
+            'ops_',
+            'ops_unknown',
+            'cu0',
+            'cz123',
+            'cw0_1',
+            'cw1_0',
+            'tools_extra',
+        ]) {
             expect(contracts.decodeStartParam(bad) === null, `malformed "${String(bad)}" returns null`);
         }
     })
@@ -290,26 +328,74 @@ results.push(
 );
 
 results.push(
-    await runCase('src/shared/contracts/** stays pure zero-dependency (only intra-dir .js imports)', async () => {
-        const { readdirSync, readFileSync } = await import('node:fs');
-        const { join } = await import('node:path');
-        const contractsDir = join(process.cwd(), 'src/shared/contracts');
-        const files = readdirSync(contractsDir).filter((name) => name.endsWith('.ts'));
-        expect(files.length >= 10, `expected contract files (got ${files.length})`);
+    await runCase('src/shared/contracts/** stays pure zero-dependency across the 5 domain subdirs', async () => {
+        const { existsSync, readdirSync, readFileSync, statSync } = await import('node:fs');
+        const { dirname, join, relative, resolve, sep } = await import('node:path');
+        const contractsDir = resolve(process.cwd(), 'src/shared/contracts');
+
+        const requiredSubdirs = ['core', 'chat', 'studio', 'ops', 'realtime'] as const;
+        for (const subdir of requiredSubdirs) {
+            const subdirPath = join(contractsDir, subdir);
+            expect(existsSync(subdirPath) && statSync(subdirPath).isDirectory(), `subdir "${subdir}/" exists`);
+            expect(existsSync(join(subdirPath, 'index.ts')), `subdir "${subdir}/index.ts" exists`);
+        }
+
+        const collectTsFiles = (dir: string): string[] => {
+            const collected: string[] = [];
+            for (const entry of readdirSync(dir, { withFileTypes: true })) {
+                const fullPath = join(dir, entry.name);
+                if (entry.isDirectory()) {
+                    collected.push(...collectTsFiles(fullPath));
+                } else if (entry.isFile() && entry.name.endsWith('.ts')) {
+                    collected.push(fullPath);
+                }
+            }
+            return collected;
+        };
+
+        const files = collectTsFiles(contractsDir).sort();
+        expect(files.length >= 25, `expected recursive contract files across 5 subdirs (got ${files.length})`);
 
         const importPattern = /(?:^|\n)\s*(?:import|export)\s+(?:type\s+)?[\s\S]*?\s+from\s+['"]([^'"]+)['"]/g;
         const violations: string[] = [];
-        for (const file of files) {
-            const source = readFileSync(join(contractsDir, file), 'utf8');
+        const contractsPrefix = `${contractsDir}${sep}`;
+
+        for (const filePath of files) {
+            const relFile = relative(contractsDir, filePath);
+            const source = readFileSync(filePath, 'utf8');
             const withoutComments = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+
             for (const match of withoutComments.matchAll(importPattern)) {
                 const specifier = match[1] ?? '';
-                if (!/^\.\/[a-z0-9-]+\.js$/.test(specifier)) {
-                    violations.push(`${file} -> ${specifier}`);
+                if (!/^\.\.?\/[a-z0-9_./-]+\.js$/.test(specifier)) {
+                    violations.push(`${relFile} -> non-relative or non-.js specifier "${specifier}"`);
+                    continue;
+                }
+                const targetTs = resolve(dirname(filePath), specifier.replace(/\.js$/, '.ts'));
+                if (!targetTs.startsWith(contractsPrefix)) {
+                    violations.push(`${relFile} -> escapes src/shared/contracts/ via "${specifier}"`);
+                    continue;
+                }
+                if (!existsSync(targetTs)) {
+                    violations.push(`${relFile} -> missing target "${specifier}"`);
                 }
             }
+
             if (/\bprocess\.env\b|\b(?:window|document)\s*\.|\bnode:/.test(withoutComments)) {
-                violations.push(`${file} references runtime global or node: API`);
+                violations.push(`${relFile} references runtime global or node: API`);
+            }
+            if (/\bexport\s+default\b/.test(withoutComments)) {
+                violations.push(`${relFile} uses export default`);
+            }
+
+            if (relFile === 'index.ts' || relFile.endsWith(`${sep}index.ts`)) {
+                // Every index.ts must contain only re-export statements (no runtime logic)
+                const strippedExports = withoutComments
+                    .replace(/export\s+(?:type\s+)?(?:\*|\{[\s\S]*?\})\s+from\s+['"][^'"]+['"]\s*;/g, '')
+                    .trim();
+                if (strippedExports.length > 0) {
+                    violations.push(`${relFile} contains non-re-export code: ${strippedExports.slice(0, 60)}`);
+                }
             }
         }
         expect(violations.length === 0, `contracts purity violations: ${violations.join('; ')}`);
@@ -317,16 +403,28 @@ results.push(
 );
 
 results.push(
-    await runCase('shared contracts enforce error codes, addendum, prompt templates (fixing 2 bugs), and issues', async () => {
-        const errors = await import('../../src/shared/contracts/errors.js');
-        const addendum = await import('../../src/shared/contracts/addendum.js');
-        const templates = await import('../../src/shared/contracts/prompt-templates.js');
-        const issues = await import('../../src/shared/contracts/issues.js');
+    await runCase('shared contracts enforce version=2, 10 error codes + detailCodes, addendum, prompt templates, and issues', async () => {
+        const errors = await import('../../src/shared/contracts/core/errors.js');
+        const version = await import('../../src/shared/contracts/core/version.js');
+        const addendum = await import('../../src/shared/contracts/chat/addendum.js');
+        const templates = await import('../../src/shared/contracts/chat/prompt-templates.js');
+        const issues = await import('../../src/shared/contracts/ops/issues.js');
 
-        // Error codes
+        // Contract version
+        expect(version.PANEL_CONTRACT_VERSION === 2, 'PANEL_CONTRACT_VERSION is 2');
+        expect(contracts.PANEL_CONTRACT_VERSION === 2, 'root barrel re-exports PANEL_CONTRACT_VERSION === 2');
+        expect(
+            contracts.PANEL_CONTRACT_VERSION_HEADER === 'X-Panel-Contract-Version',
+            'version header constant matches'
+        );
+
+        // Error codes (strictly 10 canonical codes preserved)
         expect(errors.PANEL_ERROR_CODES.length === 10, '10 panel error codes');
+        expect(contracts.PANEL_ERROR_CODES.length === 10, 'root barrel preserves 10 error codes');
         expect(errors.parsePanelErrorCode('locked') === 'locked', 'parses known code');
         expect(errors.parsePanelErrorCode('unknown') === null, 'rejects unknown code');
+        expect(errors.parsePanelErrorDetailCode('etag_mismatch') === 'etag_mismatch', 'parses known detail code');
+        expect(errors.parsePanelErrorDetailCode('unknown') === null, 'rejects unknown detail code');
 
         // Addendum
         expect(addendum.estimateAddendumTokensOfText(null) === 0, 'null addendum -> 0 tokens');

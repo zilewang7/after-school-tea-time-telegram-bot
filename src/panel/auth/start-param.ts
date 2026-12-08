@@ -1,20 +1,20 @@
 /**
- * The signed `start_param` of initData (`?startapp=` of a Direct Link):
- * `c<chatId>` opens a chat, `c<chatId>_<rootId>` one conversation of it
- * (`/panel`'s "打开这条会话" button), `i<issueId>` an issue,
- * `r<chatId>_<firstMessageId>` one bot reply (the group widget fallback's deep
- * link, design §5.10), `s<token>` a public share (the share page's Mini App
- * button), and `t<token>` a public long-CoT view (the thinking link's deep
- * link, design §6.2). Anything else, empty included, is ignored.
+ * The signed `start_param` of initData (`?startapp=` of a Direct Link).
  *
- * It is only a hint for where to land, never a permission: a share or thinking
- * token is read through its public API, and whatever a chat target names still
- * goes through resolveChatAccess.
+ * It is only a hint for where to land, never a permission: public tokens are
+ * read through their public APIs, and whatever a chat target names still goes
+ * through resolveChatAccess.
  */
 import { match } from 'ts-pattern';
-import { decodeStartParam, encodeStartParam, type StartParamTarget } from '../../shared/contracts/start-param.js';
+import {
+    decodeStartParam,
+    encodeStartParam,
+    type ChatSubPage,
+    type OpsStartSubtab,
+    type StartParamTarget,
+} from '../../shared/contracts/core/start-param.js';
 
-export { decodeStartParam, encodeStartParam, type StartParamTarget };
+export { decodeStartParam, encodeStartParam, type ChatSubPage, type OpsStartSubtab, type StartParamTarget };
 
 /** Alias for `decodeStartParam` kept for existing panel callers */
 export const parseStartParam = decodeStartParam;
@@ -35,6 +35,8 @@ export const resolveHintChatId = async (
     return match(target)
         .with({ kind: 'chat' }, (chatTarget) => Promise.resolve(chatTarget.chatId))
         .with({ kind: 'conversation' }, (conversationTarget) => Promise.resolve(conversationTarget.chatId))
+        .with({ kind: 'chatSub' }, (chatSubTarget) => Promise.resolve(chatSubTarget.chatId))
+        .with({ kind: 'workspace' }, (workspaceTarget) => Promise.resolve(workspaceTarget.chatId))
         .with({ kind: 'issue' }, (issueTarget) => lookupIssueChatId(issueTarget.issueId))
         .with({ kind: 'reply' }, (replyTarget) => Promise.resolve(replyTarget.chatId))
         // When a share chat lookup is supplied, resolving its chatId lets a silent
@@ -42,6 +44,16 @@ export const resolveHintChatId = async (
         .with({ kind: 'share' }, (shareTarget) =>
             lookupShareChatId === undefined ? Promise.resolve(null) : lookupShareChatId(shareTarget.token)
         )
-        .with({ kind: 'thinking' }, () => Promise.resolve(null))
+        .with(
+            { kind: 'thinking' },
+            { kind: 'search' },
+            { kind: 'toolLog' },
+            { kind: 'tools' },
+            { kind: 'templates' },
+            { kind: 'myShares' },
+            { kind: 'sessions' },
+            { kind: 'ops' },
+            () => Promise.resolve(null)
+        )
         .exhaustive();
 };

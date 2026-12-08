@@ -1,21 +1,22 @@
 /**
- * Where the panel should land, from the signed start_param: a chat, a
- * conversation of it, an issue, one bot reply, a public share, or a public
- * long-CoT view, with the requester's access to the chat behind it. Only a
- * hint: the target's own endpoint checks access again.
+ * Where the panel should land, from the signed start_param, with the
+ * requester's access to any chat behind it. Only a hint: the target's own
+ * endpoint checks access again.
  *
  * It never tells a requester more than their own link says: an issue whose
  * chat they cannot open reads exactly like a missing one (no chatId, `none`),
  * so `i<N>` links cannot map issues to chats.
  *
- * A reply or conversation target is returned even with `access: 'none'` — the
- * webapp shows a no-permission page rather than guessing; one that does not
- * exist falls back to its chat page.
+ * A reply, conversation, or workspace target is returned even with
+ * `access: 'none'` — the webapp shows a no-permission page rather than
+ * guessing; one that does not exist falls back to its chat page.
  *
- * A share or thinking target carries no access at all: the webapp reads it
- * through its public API, whose token is the only permission.
+ * Public token targets (share/thinking/search/toolLog) carry no access when
+ * not upgraded: the token itself is the permission.
  */
 import { match } from 'ts-pattern';
+import type { StartTarget } from '../../shared/contracts/chat/chat-settings.js';
+import type { ChatSubPage } from '../../shared/contracts/core/start-param.js';
 import { MembershipUnavailableError, type ChatAccessResolver } from '../access/chat-access.js';
 import type { StartParamTarget } from '../auth/start-param.js';
 import type { ChatAccess } from '../types.js';
@@ -26,13 +27,7 @@ import type { ChatAccess } from '../types.js';
  */
 export type StartTargetAccess = ChatAccess | 'unavailable';
 
-export type StartTargetView =
-    | { kind: 'chat'; chatId: number; access: StartTargetAccess }
-    | { kind: 'conversation'; chatId: number; rootId: number; access: StartTargetAccess }
-    | { kind: 'issue'; chatId: number | null; issueId: number; access: StartTargetAccess }
-    | { kind: 'reply'; chatId: number; firstMessageId: number; access: StartTargetAccess; focusWidget?: boolean }
-    | { kind: 'share'; token: string }
-    | { kind: 'thinking'; token: string };
+export type StartTargetView = StartTarget;
 
 /** Whether a reply of that chat is stored; lets a stale deep link land on the chat instead */
 export type ReplyExistsLookup = (chatId: number, firstMessageId: number) => Promise<boolean>;
@@ -59,6 +54,17 @@ const accessOf = async (resolver: ChatAccessResolver, chatId: number): Promise<S
 const chatTargetOf = async (chatId: number, resolver: ChatAccessResolver): Promise<StartTargetView> => ({
     kind: 'chat',
     chatId,
+    access: await accessOf(resolver, chatId),
+});
+
+const chatSubTargetOf = async (
+    chatId: number,
+    page: ChatSubPage,
+    resolver: ChatAccessResolver
+): Promise<StartTargetView> => ({
+    kind: 'chatSub',
+    chatId,
+    page,
     access: await accessOf(resolver, chatId),
 });
 
@@ -109,6 +115,27 @@ const conversationTargetOf = async (
     };
 };
 
+/** A workspace deep link: its own landing when the root is stored, else the chat page */
+const workspaceTargetOf = async (
+    workspaceTarget: { chatId: number; rootId: number },
+    resolver: ChatAccessResolver,
+    conversationExists: ConversationExistsLookup | undefined
+): Promise<StartTargetView> => {
+    const access = await accessOf(resolver, workspaceTarget.chatId);
+    if (
+        conversationExists !== undefined &&
+        !(await conversationExists(workspaceTarget.chatId, workspaceTarget.rootId))
+    ) {
+        return { kind: 'chat', chatId: workspaceTarget.chatId, access };
+    }
+    return {
+        kind: 'workspace',
+        chatId: workspaceTarget.chatId,
+        rootId: workspaceTarget.rootId,
+        access,
+    };
+};
+
 /**
  * A share deep link (`startapp=s<token>`): if the share is active, its target
  * exists, and the requester has `member` or `observer` access to the chat,
@@ -154,18 +181,41 @@ export const buildStartTarget = (
 ): Promise<StartTargetView | null> => {
     if (target === null) return Promise.resolve(null);
     return match(target)
-        .returnType<Promise<StartTargetView>>()
+        .returnType<Promise<StartTargetView | null>>()
         .with({ kind: 'chat' }, (chatTarget) => chatTargetOf(chatTarget.chatId, resolver))
+        .with({ kind: 'chatSub' }, (chatSubTarget) =>
+            chatSubTargetOf(chatSubTarget.chatId, chatSubTarget.page, resolver)
+        )
         .with({ kind: 'conversation' }, (conversationTarget) =>
             conversationTargetOf(conversationTarget, resolver, conversationExists)
+        )
+        .with({ kind: 'workspace' }, (workspaceTarget) =>
+            workspaceTargetOf(workspaceTarget, resolver, conversationExists)
         )
         .with({ kind: 'issue' }, (issueTarget) => issueTargetOf(issueTarget.issueId, hintChatId, resolver))
         .with({ kind: 'reply' }, (replyTarget) => replyTargetOf(replyTarget, resolver, replyExists))
         .with({ kind: 'share' }, (shareTarget) => shareTargetOf(shareTarget.token, resolver, lookupShare))
-        .with(
-            { kind: 'thinking' },
-            (thinkingTarget): Promise<StartTargetView> =>
-                Promise.resolve({ kind: 'thinking', token: thinkingTarget.token })
+        .with({ kind: 'thinking' }, (thinkingTarget) =>
+            Promise.resolve({ kind: 'thinking' as const, token: thinkingTarget.token })
         )
+        .with({ kind: 'search' }, (searchTarget) =>
+            Promise.resolve({ kind: 'search' as const, token: searchTarget.token })
+        )
+        .with({ kind: 'toolLog' }, (toolLogTarget) =>
+            Promise.resolve({ kind: 'toolLog' as const, token: toolLogTarget.token })
+        )
+        .with({ kind: 'tools' }, () => Promise.resolve({ kind: 'tools' as const }))
+        .with({ kind: 'templates' }, () => Promise.resolve({ kind: 'templates' as const }))
+        .with({ kind: 'myShares' }, () => Promise.resolve({ kind: 'myShares' as const }))
+        .with({ kind: 'sessions' }, () => Promise.resolve({ kind: 'sessions' as const }))
+        .with({ kind: 'ops' }, (opsTarget) => {
+            // Non-owners silently fall back to `/`
+            if (!resolver.user.isOwner) return Promise.resolve(null);
+            return Promise.resolve(
+                opsTarget.subtab === undefined
+                    ? { kind: 'ops' as const }
+                    : { kind: 'ops' as const, subtab: opsTarget.subtab }
+            );
+        })
         .exhaustive();
 };

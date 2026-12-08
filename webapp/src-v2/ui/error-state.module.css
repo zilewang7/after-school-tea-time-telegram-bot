@@ -1,0 +1,34 @@
+@layer primitives {
+    .error-state {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-2);
+        padding: var(--kob-space-4);
+        border-radius: var(--kob-card-radius);
+        background-color: var(--kob-danger-subtle);
+        border: 1px solid color-mix(in srgb, var(--kob-danger) 30%, transparent);
+        color: var(--kob-fg-primary);
+    }
+
+    .title {
+        margin: 0;
+        font-size: var(--kob-text-base);
+        font-weight: 600;
+        color: var(--kob-danger);
+    }
+
+    .message {
+        margin: 0;
+        font-size: var(--kob-text-sm);
+        line-height: var(--kob-leading-normal);
+        color: var(--kob-fg-secondary);
+        overflow-wrap: anywhere;
+    }
+
+    .actions {
+        display: flex;
+        align-items: center;
+        gap: var(--kob-space-2);
+        margin-top: var(--kob-space-1);
+    }
+}

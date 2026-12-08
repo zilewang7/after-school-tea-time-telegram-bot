@@ -1,9 +1,28 @@
 @layer base {
     body {
-        min-height: var(--kob-viewport-height);
-        background-color: var(--kob-bg);
-        color: var(--kob-text);
-        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        min-height: var(--kob-viewport-h);
+        background-color: var(--kob-bg-canvas);
+        color: var(--kob-fg-primary);
+        font-family: var(--kob-font-sans);
+        font-size: var(--kob-text-base);
+        line-height: var(--kob-leading-normal);
         -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+    }
+
+    :focus-visible {
+        outline: 2px solid var(--kob-border-focus);
+        outline-offset: 2px;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+            animation-duration: 0.01ms !important;
+            animation-iteration-count: 1 !important;
+            transition-duration: 0.01ms !important;
+            scroll-behavior: auto !important;
+        }
     }
 }

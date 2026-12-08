@@ -27,3 +27,8 @@ export const requireChatAccess = async (auth: RequestAuth, chatId: number): Prom
     if (chat === null) throw new PanelError('forbidden', PANEL_MESSAGES.forbidden);
     return { chat, access };
 };
+
+/** Member-only gate: blocks observers (including an observing owner) with 403 */
+export const requireMember = (granted: GrantedChat): void => {
+    if (granted.access !== 'member') throw new PanelError('forbidden', PANEL_MESSAGES.membersOnly);
+};

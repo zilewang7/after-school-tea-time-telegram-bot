@@ -1,0 +1,9 @@
+export declare const body: string;
+export declare const description: string;
+export declare const footer: string;
+export declare const handle: string;
+export declare const handleBar: string;
+export declare const header: string;
+export declare const panel: string;
+export declare const sheet: string;
+export declare const title: string;

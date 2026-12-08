@@ -1,0 +1,35 @@
+@layer primitives {
+    .spinner {
+        display: inline-block;
+        flex-shrink: 0;
+        border-radius: var(--kob-radius-pill);
+        border-style: solid;
+        border-color: currentColor;
+        border-right-color: transparent;
+        animation: kob-spinner-rotate 0.7s linear infinite;
+    }
+
+    .size-sm {
+        width: 14px;
+        height: 14px;
+        border-width: 2px;
+    }
+
+    .size-md {
+        width: 20px;
+        height: 20px;
+        border-width: 2px;
+    }
+
+    .size-lg {
+        width: 28px;
+        height: 28px;
+        border-width: 2.5px;
+    }
+
+    @keyframes kob-spinner-rotate {
+        to {
+            transform: rotate(360deg);
+        }
+    }
+}

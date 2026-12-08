@@ -5,12 +5,12 @@
  */
 import { getContextMessage, type ContextMessage } from '../../db/queries/context-queries.js';
 import { findRootMessage } from '../../services/context-history-service.js';
-import type { GrantedChat } from '../access/require-access.js';
+import { requireMember } from '../access/require-access.js';
 import { PanelError } from '../errors.js';
 import { invalid } from '../request.js';
 import { CONVERSATION_MESSAGES } from '../views/conversation-errors.js';
 
-export { CONVERSATION_MESSAGES };
+export { CONVERSATION_MESSAGES, requireMember };
 
 const MESSAGE_ID_PATTERN = /^\d{1,15}$/;
 
@@ -20,11 +20,6 @@ export const parseMessageIdParam = (raw: string | undefined, name: string): numb
     const messageId = Number(raw);
     if (!Number.isSafeInteger(messageId) || messageId < 1) throw invalid(`${name} 必须是正整数`);
     return messageId;
-};
-
-/** Model view, export, links and exclusions: members only, observers get 403 */
-export const requireMember = (granted: GrantedChat): void => {
-    if (granted.access !== 'member') throw new PanelError('forbidden', CONVERSATION_MESSAGES.membersOnly);
 };
 
 /**

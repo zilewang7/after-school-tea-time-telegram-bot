@@ -1,0 +1,9 @@
+export declare const button: string;
+export declare const content: string;
+export declare const fullWidth: string;
+export declare const sizeMd: string;
+export declare const sizeSm: string;
+export declare const variantDanger: string;
+export declare const variantGhost: string;
+export declare const variantPrimary: string;
+export declare const variantSecondary: string;

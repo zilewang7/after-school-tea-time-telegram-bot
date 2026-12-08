@@ -1,0 +1,56 @@
+@layer primitives {
+    .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px var(--kob-space-2);
+        border-radius: var(--kob-radius-pill);
+        font-size: var(--kob-text-xs);
+        font-weight: 500;
+        line-height: 1.4;
+        white-space: nowrap;
+    }
+
+    .tone-neutral {
+        background-color: var(--kob-surface-subtle);
+        color: var(--kob-fg-secondary);
+    }
+
+    .tone-accent {
+        background-color: var(--kob-accent-subtle);
+        color: var(--kob-accent);
+    }
+
+    .tone-success {
+        background-color: var(--kob-success-subtle);
+        color: var(--kob-success);
+    }
+
+    .tone-warning {
+        background-color: var(--kob-warning-subtle);
+        color: var(--kob-warning);
+    }
+
+    .tone-danger {
+        background-color: var(--kob-danger-subtle);
+        color: var(--kob-danger);
+    }
+
+    .pulse-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: var(--kob-radius-pill);
+        background-color: currentColor;
+        animation: kob-badge-pulse 1.4s ease-in-out infinite;
+    }
+
+    @keyframes kob-badge-pulse {
+        0%,
+        100% {
+            opacity: 1;
+        }
+        50% {
+            opacity: 0.35;
+        }
+    }
+}

@@ -1,0 +1,14 @@
+@layer components {
+    .boundaryWrapper {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 240px;
+        padding: var(--kob-space-5);
+    }
+
+    .boundaryInner {
+        width: 100%;
+        max-width: 480px;
+    }
+}

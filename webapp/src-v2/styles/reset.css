@@ -5,9 +5,36 @@
         box-sizing: border-box;
     }
 
+    html {
+        -webkit-text-size-adjust: 100%;
+    }
+
     html,
     body {
         margin: 0;
         padding: 0;
+    }
+
+    button,
+    input,
+    select,
+    textarea {
+        font: inherit;
+        color: inherit;
+    }
+
+    dialog {
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        max-width: none;
+        max-height: none;
+    }
+
+    img,
+    svg {
+        display: block;
+        max-width: 100%;
     }
 }

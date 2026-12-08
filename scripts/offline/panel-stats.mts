@@ -58,6 +58,7 @@ const { pushRecentReplyError } = await import('../../src/services/recent-reply-e
 const responseHandler = await import('../../src/reply/response-handler.js');
 const { markRequestStarted } = await import('../../src/services/reply-metrics-draft.js');
 const { STATS_TIME_ZONE } = await import('../../src/panel/stats/time-buckets.js');
+const { clearReplyResumable, markReplyResumable } = await import('../../src/state.js');
 const { modelCatalogVersion } = await import('../../src/config/model-catalog.js');
 const { findModelPrice, priceTableVersion } = await import('../../src/config/model-pricing.js');
 const { listReplyMetricsByReply } = await import('../../src/panel/views/reply-metrics-view.js');
@@ -491,9 +492,37 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                     facts.globalDefaultModelSource === 'env' &&
                     Array.isArray(facts.mcpServers) &&
                     facts.lastCleanup === null &&
+                    facts.resumableReplies === 0 &&
+                    owner.body.resumableReplies === 0 &&
                     !('pricing' in facts),
                 `process facts without removed watcher block (got ${json(facts)})`
             );
+            // Active + expired resumable marks: /api/status counts only live checkpoints
+            const farFuture = Date.now() + 10 * 60_000;
+            const past = Date.now() - 1000;
+            markReplyResumable(GROUP_MAIN, 91001, { versionId: 1, expiresAt: farFuture });
+            markReplyResumable(GROUP_OTHER, 91002, { versionId: 2, expiresAt: farFuture });
+            markReplyResumable(GROUP_MAIN, 91003, { versionId: 1, expiresAt: past });
+            try {
+                const withResumable = await quietly(() => call('/api/status', OWNER));
+                expect(
+                    withResumable.status === 200 &&
+                        withResumable.body.resumableReplies === 2 &&
+                        withResumable.body.process?.resumableReplies === 2,
+                    `owner /api/status reports 2 live resumable replies (got top=${String(withResumable.body.resumableReplies)} proc=${String(withResumable.body.process?.resumableReplies)})`
+                );
+                const memberWithResumable = await quietly(() => call('/api/status', ALICE));
+                expect(
+                    memberWithResumable.status === 200 &&
+                        memberWithResumable.body.process === null &&
+                        memberWithResumable.body.resumableReplies === 2,
+                    `member /api/status keeps process null and exposes resumableReplies=2 (got ${String(memberWithResumable.body.resumableReplies)})`
+                );
+            } finally {
+                clearReplyResumable(GROUP_MAIN, 91001);
+                clearReplyResumable(GROUP_OTHER, 91002);
+                clearReplyResumable(GROUP_MAIN, 91003);
+            }
             const active = owner.body.active;
             expect(active.length === 3, `all three live replies (got ${active.length})`);
             expect(active.every((entry: any) => entry.access === 'observer' && entry.trigger === null), 'observed, never with the trigger');

@@ -1,0 +1,9 @@
+export declare const confirmDanger: string;
+export declare const confirmPanel: string;
+export declare const content: string;
+export declare const guardBox: string;
+export declare const guardExpected: string;
+export declare const guardInput: string;
+export declare const guardLabel: string;
+export declare const levelRow: string;
+export declare const message: string;

@@ -9,18 +9,19 @@
 import { listMcpServerStatuses } from '../../ai/mcp/index.js';
 import { isTestInstance } from '../../config/instance.js';
 import type { ChatRow } from '../../db/queries/panel-registry.js';
-import type { ChatType } from '../../shared/contracts/common.js';
+import type { ChatType } from '../../shared/contracts/core/common.js';
 import type {
     ChatActiveRepliesResponse,
     ChatActiveReply,
     StatusMcpServerView,
     StatusSchedulerView,
-} from '../../shared/contracts/status.js';
+} from '../../shared/contracts/ops/status.js';
 import { getGlobalDefaultModel, getGlobalDefaultModelSource } from '../../services/chat-settings-service.js';
 import { getLastCleanupRun } from '../../services/cleanup-status.js';
 import type { BotMessageSession } from '../../services/bot-message-service.js';
 import type { RecentReplyError } from '../../services/recent-reply-errors.js';
 import { summarizeErrorMessage, type ErrorKind } from '../../shared/error-kind.js';
+import { countResumableReplies } from '../../state.js';
 import type { TriggerSummary } from '../queries/trigger-messages.js';
 import type { VisibleAccess } from '../types.js';
 
@@ -40,6 +41,8 @@ export interface ProcessStatusView {
     readonly lastCleanup: { readonly finishedAt: string; readonly elapsedMs: number; readonly summary: string } | null;
     /** Persistent scheduler summary for owner ops visibility */
     readonly scheduler?: StatusSchedulerView;
+    /** Interrupted replies holding in-memory continue checkpoints */
+    readonly resumableReplies: number;
 }
 
 export interface StatusChatView {
@@ -93,12 +96,15 @@ export interface StatusResponse {
     readonly active: readonly ActiveReplyView[];
     /** Newest first, at most 50 (in memory: emptied by a restart) */
     readonly recentErrors: readonly StatusErrorView[];
+    /** Interrupted replies holding in-memory continue checkpoints */
+    readonly resumableReplies: number;
 }
 
 export const buildProcessStatus = (
     info: { startedAt: Date; version: string | null },
     now: Date,
-    scheduler?: StatusSchedulerView
+    scheduler?: StatusSchedulerView,
+    resumableReplies: number = countResumableReplies(now.getTime())
 ): ProcessStatusView => {
     const cleanup = getLastCleanupRun();
     return {
@@ -121,6 +127,7 @@ export const buildProcessStatus = (
                 ? null
                 : { finishedAt: cleanup.finishedAt.toISOString(), elapsedMs: cleanup.elapsedMs, summary: cleanup.summary },
         ...(scheduler === undefined ? {} : { scheduler }),
+        resumableReplies,
     };
 };
 

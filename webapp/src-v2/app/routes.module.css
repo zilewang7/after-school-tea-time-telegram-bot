@@ -1,0 +1,11 @@
+@layer components {
+    .fallbackBox {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--kob-space-2);
+        min-height: 160px;
+        color: var(--kob-fg-secondary);
+        font-size: var(--kob-text-sm);
+    }
+}

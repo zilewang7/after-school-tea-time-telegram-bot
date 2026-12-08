@@ -466,6 +466,7 @@ const memberships = new Map<string, 'member'>([
     [`${GROUP_AUDIT}:${ALICE.id}`, 'member'],
     [`${GROUP_BUDGET}:${ALICE.id}`, 'member'],
     [`${GROUP_LOCK}:${ALICE.id}`, 'member'],
+    [`${GROUP_LOCK}:${OWNER.id}`, 'member'],
     [`${GROUP_PREVIEW}:${ALICE.id}`, 'member'],
 ]);
 

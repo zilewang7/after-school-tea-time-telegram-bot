@@ -411,12 +411,29 @@ results.push(
                 };
             }
             revision += 1;
+            const nextOverrides = patch.toolOverrides ?? null;
             serverSettings = {
                 ...serverSettings,
-                toolOverrides: patch.toolOverrides ?? null,
+                toolOverrides: nextOverrides,
                 updatedAt: `2026-12-08T10:00:0${revision}.000Z`,
             };
-            return { ok: true, data: { settings: { ...serverSettings } } };
+            const nextTools = cachedDetail.tools.map((entry) => {
+                const override = nextOverrides?.[entry.key] ?? null;
+                return {
+                    ...entry,
+                    override,
+                    enabled: entry.blocked ? false : (override ?? entry.defaultEnabled),
+                };
+            });
+            return {
+                ok: true,
+                data: {
+                    settings: { ...serverSettings },
+                    effectiveModel: serverSettings.model ?? cachedDetail.globalDefaultModel,
+                    tools: nextTools,
+                    thinkingEffortView: cachedDetail.thinkingEffortView,
+                },
+            };
         };
 
         const updateDetail = (updater: (current: ChatDetailResponse) => ChatDetailResponse): void => {

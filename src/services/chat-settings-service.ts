@@ -276,7 +276,10 @@ export const updateChatSettings = (input: {
             throw new ChatSettingsError(resolution.code, resolution.message);
         }
         if (isStaleEdit(current, input.expectedUpdatedAt)) {
-            throw new ChatSettingsError('conflict', '设置已被他人修改，请刷新后重试');
+            throw new ChatSettingsError('conflict', '设置已被他人修改，请刷新后重试', {
+                detailCode: 'etag_mismatch',
+                currentUpdatedAt: current.updatedAt.toISOString(),
+            });
         }
         if (resolution.changes.length === 0) {
             return { settings: current, changedKeys: [] };

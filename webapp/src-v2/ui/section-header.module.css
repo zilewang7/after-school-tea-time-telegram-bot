@@ -1,0 +1,35 @@
+@layer primitives {
+    .section-header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: var(--kob-space-3);
+        padding: var(--kob-space-2) var(--kob-space-1);
+    }
+
+    .heading-group {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+    }
+
+    .title {
+        margin: 0;
+        font-size: var(--kob-text-sm);
+        font-weight: 600;
+        line-height: var(--kob-leading-tight);
+        color: var(--kob-fg-section);
+    }
+
+    .subtitle {
+        margin: 0;
+        font-size: var(--kob-text-xs);
+        line-height: var(--kob-leading-tight);
+        color: var(--kob-fg-muted);
+    }
+
+    .action {
+        flex-shrink: 0;
+    }
+}

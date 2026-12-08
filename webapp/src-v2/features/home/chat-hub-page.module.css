@@ -1,0 +1,59 @@
+@layer features {
+    .hubContainer {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-4);
+    }
+
+    .grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--kob-space-3);
+    }
+
+    @media (min-width: 1024px) {
+        .grid {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+    }
+
+    .cardLink {
+        display: block;
+        color: inherit;
+        text-decoration: none;
+        border-radius: var(--kob-card-radius);
+    }
+
+    .cardLink:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .cardInner {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-2);
+        height: 100%;
+    }
+
+    .cardHeader {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--kob-space-2);
+    }
+
+    .cardTitle {
+        margin: 0;
+        font-size: var(--kob-text-base);
+        font-weight: 600;
+        color: var(--kob-fg-primary);
+    }
+
+    .cardDescription {
+        margin: 0;
+        font-size: var(--kob-text-xs);
+        line-height: var(--kob-leading-normal);
+        color: var(--kob-fg-secondary);
+    }
+}

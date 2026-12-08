@@ -42,5 +42,11 @@ export const handlePanelError: ErrorHandler<PanelEnv> = (error, context) => {
     if (panelError.retryAfterSeconds !== null) {
         context.header('Retry-After', String(panelError.retryAfterSeconds));
     }
-    return context.json(errorBody(panelError.code, panelError.message), panelError.status);
+    return context.json(
+        errorBody(panelError.code, panelError.message, {
+            ...(panelError.detailCode !== undefined ? { detailCode: panelError.detailCode } : {}),
+            ...(panelError.currentUpdatedAt !== undefined ? { currentUpdatedAt: panelError.currentUpdatedAt } : {}),
+        }),
+        panelError.status
+    );
 };

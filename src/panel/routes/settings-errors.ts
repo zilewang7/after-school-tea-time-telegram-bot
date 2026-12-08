@@ -7,6 +7,11 @@ import { ChatSettingsError } from '../../services/chat-settings-service.js';
 import { PanelError } from '../errors.js';
 
 export const rethrowSettingsError = (error: unknown): never => {
-    if (error instanceof ChatSettingsError) throw new PanelError(error.code, error.message);
+    if (error instanceof ChatSettingsError) {
+        throw new PanelError(error.code, error.message, {
+            ...(error.detailCode !== undefined ? { detailCode: error.detailCode } : {}),
+            ...(error.currentUpdatedAt !== undefined ? { currentUpdatedAt: error.currentUpdatedAt } : {}),
+        });
+    }
     throw error;
 };

@@ -19,6 +19,7 @@ import type { InitDataUserInput } from '../lib/init-data.mts';
 
 const BOT_TOKEN = '123456789:AAFakeOfflineTokenForPanelTests_0123';
 const OWNER_ID = 4242;
+const OWNER: InitDataUserInput = { id: OWNER_ID, first_name: 'Owner' };
 const ALICE: InitDataUserInput = { id: 5001, first_name: 'Alice' };
 const BOB: InitDataUserInput = { id: 5002, first_name: 'Bob' };
 const GROUP = -1001000000001;
@@ -408,6 +409,123 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                     `${user.first_name} gets the thinking view (got ${JSON.stringify(body.startTarget)})`
                 );
             }
+        },
+    },
+    {
+        name: 'v2 start_param additions: global shortcuts, ops gating, public tokens, chatSub, and workspace',
+        body: async () => {
+            // Global shortcuts
+            for (const [raw, expected] of [
+                ['tools', { kind: 'tools' }],
+                ['templates', { kind: 'templates' }],
+                ['shares', { kind: 'myShares' }],
+                ['sessions', { kind: 'sessions' }],
+            ] as const) {
+                const parsed = startParam.parseStartParam(raw);
+                expect(JSON.stringify(parsed) === JSON.stringify(expected), `"${raw}" parses`);
+                expect((await startParam.resolveHintChatId(parsed, async () => null)) === null, `"${raw}" has no chat hint`);
+                const body = await jsonOf(await call(app, '/api/me', ALICE, raw));
+                expect(
+                    JSON.stringify(body.startTarget) === JSON.stringify(expected),
+                    `/api/me returns ${raw} (got ${JSON.stringify(body.startTarget)})`
+                );
+            }
+
+            // Ops shortcuts: allowed for owner, silently null for non-owner
+            for (const [raw, expected] of [
+                ['ops', { kind: 'ops' }],
+                ['ops_status', { kind: 'ops', subtab: 'status' }],
+                ['ops_catalog', { kind: 'ops', subtab: 'catalog' }],
+            ] as const) {
+                const ownerBody = await jsonOf(await call(app, '/api/me', OWNER, raw));
+                expect(
+                    JSON.stringify(ownerBody.startTarget) === JSON.stringify(expected),
+                    `owner gets ${raw} (got ${JSON.stringify(ownerBody.startTarget)})`
+                );
+                const memberBody = await jsonOf(await call(app, '/api/me', ALICE, raw));
+                expect(
+                    memberBody.startTarget === null,
+                    `non-owner silently falls back to null for ${raw} (got ${JSON.stringify(memberBody.startTarget)})`
+                );
+            }
+
+            // Search (g<token>) and toolLog (x<token>): no chat hint, no membership lookup
+            for (const [raw, expected] of [
+                [`g${THINKING_TOKEN}`, { kind: 'search', token: THINKING_TOKEN }],
+                [`x${THINKING_TOKEN}`, { kind: 'toolLog', token: THINKING_TOKEN }],
+            ] as const) {
+                const parsed = startParam.parseStartParam(raw);
+                expect(JSON.stringify(parsed) === JSON.stringify(expected), `"${raw}" parses`);
+                expect((await startParam.resolveHintChatId(parsed, async () => null)) === null, `"${raw}" has no chat hint`);
+                const body = await jsonOf(await call(app, '/api/me', BOB, raw));
+                expect(
+                    JSON.stringify(body.startTarget) === JSON.stringify(expected),
+                    `/api/me returns ${expected.kind} without leaking chatId (got ${JSON.stringify(body.startTarget)})`
+                );
+            }
+
+            // Chat subpages (c<letter><chatId>)
+            const subCases: readonly [string, string][] = [
+                [`cu${GROUP}`, 'hub'],
+                [`cs${GROUP}`, 'settings'],
+                [`co${GROUP}`, 'tools'],
+                [`ct${GROUP}`, 'tasks'],
+                [`cn${GROUP}`, 'notepad'],
+                [`ch${GROUP}`, 'history'],
+                [`cg${GROUP}`, 'studio'],
+                [`cl${GROUP}`, 'shares'],
+                [`cj${GROUP}`, 'jailbreak'],
+            ];
+            for (const [raw, page] of subCases) {
+                const parsed = startParam.parseStartParam(raw);
+                expect(
+                    JSON.stringify(parsed) === JSON.stringify({ kind: 'chatSub', chatId: GROUP, page }),
+                    `"${raw}" parses as chatSub/${page}`
+                );
+                expect(
+                    (await startParam.resolveHintChatId(parsed, async () => null)) === GROUP,
+                    `"${raw}" hints GROUP`
+                );
+            }
+            const subMember = await jsonOf(await call(app, '/api/me', ALICE, `ct${GROUP}`));
+            expect(
+                JSON.stringify(subMember.startTarget) ===
+                    JSON.stringify({ kind: 'chatSub', chatId: GROUP, page: 'tasks', access: 'member' }),
+                `member chatSub target (got ${JSON.stringify(subMember.startTarget)})`
+            );
+            const subOutsider = await jsonOf(await call(app, '/api/me', BOB, `ct${GROUP}`));
+            expect(
+                JSON.stringify(subOutsider.startTarget) ===
+                    JSON.stringify({ kind: 'chatSub', chatId: GROUP, page: 'tasks', access: 'none' }),
+                `non-member chatSub target gets access none (got ${JSON.stringify(subOutsider.startTarget)})`
+            );
+
+            // Workspace (cw<chatId>_<rootId>): live root vs stale fallback vs non-member
+            const wsParsed = startParam.parseStartParam(`cw${GROUP}_${ROOT_ID}`);
+            expect(
+                JSON.stringify(wsParsed) === JSON.stringify({ kind: 'workspace', chatId: GROUP, rootId: ROOT_ID }),
+                'workspace start_param parses'
+            );
+            expect((await startParam.resolveHintChatId(wsParsed, async () => null)) === GROUP, 'workspace hints GROUP');
+
+            const wsMember = await jsonOf(await call(app, '/api/me', ALICE, `cw${GROUP}_${ROOT_ID}`));
+            expect(
+                JSON.stringify(wsMember.startTarget) ===
+                    JSON.stringify({ kind: 'workspace', chatId: GROUP, rootId: ROOT_ID, access: 'member' }),
+                `member workspace target (got ${JSON.stringify(wsMember.startTarget)})`
+            );
+            const wsStale = await jsonOf(await call(app, '/api/me', ALICE, `cw${GROUP}_999999`));
+            expect(
+                JSON.stringify(wsStale.startTarget) ===
+                    JSON.stringify({ kind: 'chat', chatId: GROUP, access: 'member' }),
+                `stale workspace falls back to chat (got ${JSON.stringify(wsStale.startTarget)})`
+            );
+            const wsOutsider = await jsonOf(await call(app, '/api/me', BOB, `cw${GROUP}_${ROOT_ID}`));
+            expect(
+                JSON.stringify(wsOutsider.startTarget) ===
+                    JSON.stringify({ kind: 'workspace', chatId: GROUP, rootId: ROOT_ID, access: 'none' }),
+                `non-member workspace gets access none (got ${JSON.stringify(wsOutsider.startTarget)})`
+            );
         },
     },
 ];

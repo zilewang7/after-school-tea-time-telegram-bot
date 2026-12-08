@@ -10,6 +10,7 @@ import { listChats, type ChatRow } from '../../db/queries/panel-registry.js';
 import { getSchedulerOverviewCounts } from '../../db/queries/scheduled-task-queries.js';
 import { listActiveSessions, type BotMessageSession } from '../../services/bot-message-service.js';
 import { listRecentReplyErrors } from '../../services/recent-reply-errors.js';
+import { countResumableReplies } from '../../state.js';
 import { requireChatAccess } from '../access/require-access.js';
 import { requireAuth, type PanelEnv } from '../context.js';
 import { findTriggerSummary, type TriggerSummary } from '../queries/trigger-messages.js';
@@ -83,11 +84,13 @@ export const registerStatusRoute = (app: Hono<PanelEnv>, info: StatusRouteInfo):
                   .catch(() => undefined)
             : undefined;
 
+        const resumableReplies = countResumableReplies(now.getTime());
         const body: StatusResponse = {
             serverTime: now.toISOString(),
-            process: auth.user.isOwner ? buildProcessStatus(info, now, schedulerOverview) : null,
+            process: auth.user.isOwner ? buildProcessStatus(info, now, schedulerOverview, resumableReplies) : null,
             active,
             recentErrors,
+            resumableReplies,
         };
         return context.json(body);
     });

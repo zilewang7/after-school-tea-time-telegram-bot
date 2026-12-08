@@ -9,12 +9,21 @@ export interface SettingsActor {
     isOwner: boolean;
 }
 
+export interface ChatSettingsErrorOptions {
+    readonly detailCode?: string;
+    readonly currentUpdatedAt?: string | null;
+}
+
 export class ChatSettingsError extends Error {
     readonly code: ChatSettingsErrorCode;
+    readonly detailCode: string | undefined;
+    readonly currentUpdatedAt: string | null | undefined;
 
-    constructor(code: ChatSettingsErrorCode, message: string) {
+    constructor(code: ChatSettingsErrorCode, message: string, options: ChatSettingsErrorOptions = {}) {
         super(message);
         this.name = 'ChatSettingsError';
         this.code = code;
+        this.detailCode = options.detailCode;
+        this.currentUpdatedAt = options.currentUpdatedAt;
     }
 }
