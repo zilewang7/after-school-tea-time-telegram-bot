@@ -8,7 +8,7 @@
  * table (autoSave excludes the commands), so a share token never lands in the
  * /chat context or in a shared conversation page.
  */
-import type { Bot, CommandContext, Context } from 'grammy';
+import { InlineKeyboard, type Bot, type CommandContext, type Context } from 'grammy';
 import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
 import { match } from 'ts-pattern';
 import { getBotUserIdNumber } from '../../config/bot-identity.js';
@@ -22,6 +22,7 @@ import type { ShareCreateFailure } from '../../panel/share/share-types.js';
 import { plainExcerptOf } from '../../panel/views/excerpt.js';
 import { boldText, italicText, plainText } from '../../telegram/formatters/entity-text.js';
 import { renderTelegramMarkdown, replyMarkdown } from '../../telegram/markdown-message.js';
+import { chatSubPageDirectLink } from './mini-app-link.js';
 
 /** Which target a command asks for: the whole conversation, or the single reply */
 export type ShareCommandKind = 'conversation' | 'reply';
@@ -292,6 +293,9 @@ const runShareCommand = async (ctx: CommandContext<Context>, kind: ShareCommandK
         }
 
         const share = result.share;
+        const sharesPanelUrl = chatSubPageDirectLink(chat.id, 'shares');
+        const keyboard =
+            sharesPanelUrl === null ? undefined : new InlineKeyboard().url('🔗 在面板管理本群分享', sharesPanelUrl);
         await replyMarkdown(
             ctx,
             formatShareCommandReplyMessage({
@@ -303,7 +307,10 @@ const runShareCommand = async (ctx: CommandContext<Context>, kind: ShareCommandK
                 senderId: sender.id,
             }),
             // Keep link preview enabled so Telegram renders the share page's OG card
-            { link_preview_options: { is_disabled: false } }
+            {
+                link_preview_options: { is_disabled: false },
+                ...(keyboard === undefined ? {} : { reply_markup: keyboard }),
+            }
         );
         const targetId = target.kind === 'reply' ? target.firstMessageId : target.rootId;
         console.log(

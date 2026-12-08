@@ -2,6 +2,7 @@ import type { Bot } from "grammy";
 import type { BotCommand } from "grammy/types";
 import { isTestInstance, getAllowedChatIds } from "../config/instance.js";
 import { shareCommandEnabled } from "../config/share-command.js";
+import { webappPublicUrl } from "../shared/public-url.js";
 import {
     registerStartCommand,
     registerHelpCommand,
@@ -35,11 +36,47 @@ const SHARE_COMMANDS: BotCommand[] = [
     { command: "shareone", description: "分享单条回复：回复 bot 的消息，生成公开分享链接" },
 ];
 
+const PRIVATE_MENU_BUTTON_TEXT = "控制面板";
+
 /** The command menu; the test instance registers this same list per chat */
 const commandMenuOf = (): BotCommand[] => [
     ...COMMANDS,
     ...(shareCommandEnabled() ? SHARE_COMMANDS : []),
 ];
+
+/**
+ * Attach a persistent Mini App entry to private-chat menu buttons when
+ * WEBAPP_PUBLIC_URL is configured. Test instances only register per allowlisted
+ * private chat (chat_id > 0), never setting the global default.
+ */
+const registerPrivateMenuButton = async (bot: Bot): Promise<void> => {
+    const publicUrl = webappPublicUrl();
+    if (publicUrl === "") return;
+
+    const menuButton = {
+        type: "web_app" as const,
+        text: PRIVATE_MENU_BUTTON_TEXT,
+        web_app: { url: publicUrl },
+    };
+
+    if (isTestInstance()) {
+        const privateChatIds = getAllowedChatIds().filter((chatId) => chatId > 0);
+        for (const chatId of privateChatIds) {
+            try {
+                await bot.api.setChatMenuButton({ chat_id: chatId, menu_button: menuButton });
+            } catch (error) {
+                console.warn(`[cmd] setChatMenuButton failed for chat=${chatId}:`, error);
+            }
+        }
+        return;
+    }
+
+    try {
+        await bot.api.setChatMenuButton({ menu_button: menuButton });
+    } catch (error) {
+        console.warn("[cmd] setChatMenuButton failed:", error);
+    }
+};
 
 export const cmdLoad = async (bot: Bot) => {
     const commands = commandMenuOf();
@@ -70,4 +107,7 @@ export const cmdLoad = async (bot: Bot) => {
     // Owner-only, hidden from the command menu: refresh prices and capabilities on demand
     registerPricingCommand(bot);
     registerScheduleCommand(bot);
+
+    // Run after synchronous handler registration so startup ordering with replyLoad never races
+    await registerPrivateMenuButton(bot);
 };

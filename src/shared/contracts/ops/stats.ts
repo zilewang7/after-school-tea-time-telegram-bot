@@ -154,6 +154,7 @@ export interface ChatStatsRow {
     username: string | null;
     replies: number;
     errorReplies: number;
+    costUsd: number | null;
 }
 
 export interface SeriesLine {

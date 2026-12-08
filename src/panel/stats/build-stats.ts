@@ -15,7 +15,9 @@ import {
 import { listChats, type ChatRow } from '../../db/queries/panel-registry.js';
 import { loadPriceTableMeta } from '../../services/model-price-service.js';
 import {
+    imageGenerationCostUsd,
     mergePricedUsageGroups,
+    replyRowCostUsd,
     rollupCostByModel,
     totalCost,
     type PricedUsageGroup,
@@ -70,6 +72,25 @@ const toCostGroupView = ({ group, costUsd, pricing, priorityAtStandardPrice }: P
     priorityAtStandardPrice,
 });
 
+/** Chat tokens + in-reply images of one chat's rows, at each row's historical price */
+const chatCostUsdOf = (chatRows: readonly ReplyMetricRecord[]): number | null => {
+    let total = 0;
+    let hasPriced = false;
+    for (const row of chatRows) {
+        const replyCost = replyRowCostUsd(row).costUsd;
+        if (replyCost !== null) {
+            total += replyCost;
+            hasPriced = true;
+        }
+        const imageCost = imageGenerationCostUsd(row).costUsd;
+        if (imageCost !== null) {
+            total += imageCost;
+            hasPriced = true;
+        }
+    }
+    return hasPriced ? roundUsd(total) : null;
+};
+
 /** Most replies first */
 const buildChatRows = (rows: readonly ReplyMetricRecord[], chats: ReadonlyMap<number, ChatRow>): ChatStatsRow[] =>
     [...groupRowsBy(rows, (row) => row.chatId)]
@@ -82,6 +103,7 @@ const buildChatRows = (rows: readonly ReplyMetricRecord[], chats: ReadonlyMap<nu
                 username: chat?.username ?? null,
                 replies: chatRows.length,
                 errorReplies: chatRows.filter((row) => row.outcome === 'error').length,
+                costUsd: chatCostUsdOf(chatRows),
             };
         })
         .sort((first, second) => second.replies - first.replies || first.chatId - second.chatId);

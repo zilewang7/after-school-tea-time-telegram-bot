@@ -6,7 +6,7 @@
  * sendBotNotice): it contains a live credential, and /chat context must not
  * replay it into the model.
  */
-import type { Bot } from 'grammy';
+import type { Bot, CommandContext, Context } from 'grammy';
 import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
 import { webLoginBotChatLink, webLoginEnabled, webLoginMiniAppLink, webLoginPublicUrl } from '../../config/web-login.js';
 import { isPanelRunning } from '../../panel/panel-state.js';
@@ -41,27 +41,30 @@ const groupText = (): string => {
         : `登录码只能在私聊里获取：${botChatLink}`;
 };
 
+/** Issue a one-time browser login code in private chats; shared by `/web` and `/start web`. */
+export const handleWebLoginCommand = async (context: CommandContext<Context>): Promise<void> => {
+    if (!webLoginEnabled() || !isPanelRunning()) {
+        await context.reply('网页版登录未启用');
+        return;
+    }
+    if (context.chat.type !== 'private') {
+        await context.reply(groupText(), { link_preview_options: disabledLinkPreview });
+        return;
+    }
+    const userId = context.from?.id;
+    if (userId === undefined) {
+        await context.reply('无法识别你的账号，请稍后再试');
+        return;
+    }
+    const issued = getWebAuthRuntime().codes.issue(userId);
+    if (!issued.ok) {
+        await context.reply(`获取太频繁了，${issued.retryAfterSeconds} 秒后再试`);
+        return;
+    }
+    console.log(`[web-login] code issued user=${userId}`);
+    await replyMarkdown(context, loginMessage(issued.code));
+};
+
 export const registerWebCommand = (bot: Bot) => {
-    bot.command('web', async (context) => {
-        if (!webLoginEnabled() || !isPanelRunning()) {
-            await context.reply('网页版登录未启用');
-            return;
-        }
-        if (context.chat.type !== 'private') {
-            await context.reply(groupText(), { link_preview_options: disabledLinkPreview });
-            return;
-        }
-        const userId = context.from?.id;
-        if (userId === undefined) {
-            await context.reply('无法识别你的账号，请稍后再试');
-            return;
-        }
-        const issued = getWebAuthRuntime().codes.issue(userId);
-        if (!issued.ok) {
-            await context.reply(`获取太频繁了，${issued.retryAfterSeconds} 秒后再试`);
-            return;
-        }
-        console.log(`[web-login] code issued user=${userId}`);
-        await replyMarkdown(context, loginMessage(issued.code));
-    });
+    bot.command('web', handleWebLoginCommand);
 };

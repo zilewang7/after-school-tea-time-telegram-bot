@@ -56,6 +56,7 @@ import {
     setRetryHandler,
 } from './menus/index.js';
 import { handleRetryRequest } from '../reply/retry-handler.js';
+import { chatSubPageDirectLink } from './commands/mini-app-link.js';
 
 const MODEL_PREFIX = 'mdl:';
 const THINKING_PREFIX = 'thk:';
@@ -63,11 +64,17 @@ const THINKING_PREFIX = 'thk:';
 const FOLLOW_GLOBAL_REQUEST = 'default';
 const BUTTONS_PER_ROW = 2;
 
-/** The default menu offers the two sub-menus in one row (design §4.1) */
-const buildDefaultMenuKeyboard = (): InlineKeyboard =>
-    new InlineKeyboard()
+/** The default menu offers the two sub-menus in one row, plus an optional panel settings link */
+const buildDefaultMenuKeyboard = (chatId?: number): InlineKeyboard => {
+    const keyboard = new InlineKeyboard()
         .text('🧩 模型选择', `${MODEL_PREFIX}expand`)
         .text('🧠 思考等级', `${THINKING_PREFIX}expand`);
+    const settingsUrl = chatId === undefined ? null : chatSubPageDirectLink(chatId, 'settings');
+    if (settingsUrl !== null) {
+        keyboard.row().url('⚙️ 在面板设置', settingsUrl);
+    }
+    return keyboard;
+};
 
 const buildExpandedModelKeyboard = (): InlineKeyboard => {
     const keyboard = new InlineKeyboard();
@@ -268,22 +275,23 @@ const thinkingValueOf = (action: string): ThinkingEffortValue | null | undefined
 
 const replyWithModelText = async (ctx: Context, text: RenderedMessage): Promise<void> => {
     await sendMarkdownNotice(ctx, text, {
-        reply_markup: buildDefaultMenuKeyboard(),
+        reply_markup: buildDefaultMenuKeyboard(ctx.chat?.id),
     });
 };
 
 const editMenuText = async (ctx: Context, text: RenderedMessage, label: string): Promise<void> => {
     const menuMessageId = ctx.callbackQuery?.message?.message_id;
+    const keyboard = buildDefaultMenuKeyboard(ctx.chat?.id);
     if (menuMessageId !== undefined) {
         // Keeps the stored bot notice in step so later contexts see the updated model/thinking state
         await editMarkdownNotice(ctx, menuMessageId, text, {
-            reply_markup: buildDefaultMenuKeyboard(),
+            reply_markup: keyboard,
         });
         return;
     }
     const [editError] = await to(
         editMarkdown(ctx, text, {
-            reply_markup: buildDefaultMenuKeyboard(),
+            reply_markup: keyboard,
         })
     );
     if (editError) {
@@ -330,7 +338,7 @@ const handleThinkingButton = async (ctx: Context, action: string): Promise<void>
     }
     if (action === 'expand' || action === 'back') {
         const view = chatThinkingViewOf(ctx.chat.id);
-        const keyboard = action === 'back' ? buildDefaultMenuKeyboard() : buildThinkingKeyboard(ctx.chat.id);
+        const keyboard = action === 'back' ? buildDefaultMenuKeyboard(ctx.chat.id) : buildThinkingKeyboard(ctx.chat.id);
         const [markupError] = await to(ctx.editMessageReplyMarkup({ reply_markup: keyboard }));
         if (markupError) console.warn('[menu] thinking menu edit failed:', markupError.message);
         if (action === 'expand' && !view.supported && !view.toggle) {
@@ -373,7 +381,7 @@ const registerModelCallbacks = (bot: Bot): void => {
                 await ctx.answerCallbackQuery();
             })
             .with('collapse', async () => {
-                await ctx.editMessageReplyMarkup({ reply_markup: buildDefaultMenuKeyboard() });
+                await ctx.editMessageReplyMarkup({ reply_markup: buildDefaultMenuKeyboard(ctx.chat?.id) });
                 await ctx.answerCallbackQuery();
             })
             .with('', async () => {

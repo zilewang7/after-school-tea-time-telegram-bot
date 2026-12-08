@@ -10,6 +10,8 @@ import { InlineKeyboard } from 'grammy';
 import type { Chat } from 'grammy/types';
 import { match } from 'ts-pattern';
 import { getWebappPublicUrlRaw } from '../../config/runtime.js';
+import { isPanelRunning } from '../../panel/panel-state.js';
+import { encodeStartParam, type ChatSubPage } from '../../shared/contracts/start-param.js';
 import { miniAppDirectLink } from '../../shared/public-url.js';
 
 export { miniAppDirectLink };
@@ -56,3 +58,12 @@ export const miniAppConversationKeyboardForChat = (
             return link === null ? miniAppKeyboardForChat(chat, label) : new InlineKeyboard().url(label, link);
         })
         .otherwise(() => null);
+
+/**
+ * Direct Link URL to a chat sub-page (`ct<chatId>`, `cs<chatId>`, `cl<chatId>`)
+ * when the panel is running and BOT_USER_NAME is configured; null otherwise.
+ */
+export const chatSubPageDirectLink = (chatId: number, page: ChatSubPage): string | null => {
+    if (!isPanelRunning()) return null;
+    return miniAppDirectLink(encodeStartParam({ kind: 'chatSub', chatId, page }));
+};

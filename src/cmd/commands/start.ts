@@ -4,6 +4,7 @@ import { getBotUserNameNormalized } from "../../config/bot-identity.js";
 import { sendMarkdownNotice } from "../../services/bot-notice-service.js";
 import { boldText, plainText } from "../../telegram/formatters/entity-text.js";
 import { renderTelegramMarkdown } from "../../telegram/markdown-message.js";
+import { handleWebLoginCommand } from "./web.js";
 
 /** Resolve a readable mention from BOT_USER_NAME, falling back cleanly when unset */
 const botMention = (): string => {
@@ -41,5 +42,12 @@ export const buildStartMessage = (): RenderedMessage => {
 export const buildStartText = (): string => buildStartMessage().text;
 
 export const registerStartCommand = (bot: Bot) => {
-    bot.command("start", (ctx) => sendMarkdownNotice(ctx, buildStartMessage()));
+    bot.command("start", async (ctx) => {
+        const payload = (typeof ctx.match === "string" ? ctx.match : "").trim();
+        if (payload === "web") {
+            await handleWebLoginCommand(ctx);
+            return;
+        }
+        await sendMarkdownNotice(ctx, buildStartMessage());
+    });
 };

@@ -165,6 +165,8 @@ export interface ChatStatsRow {
     readonly username: string | null;
     readonly replies: number;
     readonly errorReplies: number;
+    /** Chat tokens + in-reply images; null when nothing in this chat was priced */
+    readonly costUsd: number | null;
 }
 
 /** One stacked line: a value per bucket of `series.buckets` */

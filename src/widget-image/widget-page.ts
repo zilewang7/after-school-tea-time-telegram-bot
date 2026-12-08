@@ -80,29 +80,74 @@ const baseCss = (theme: WidgetTheme): string =>
         'img,svg,canvas{max-width:100%}',
     ].join('');
 
+const SERIALIZED_THEME_PALETTES = JSON.stringify(THEME_VARIABLES);
+
 /**
- * Height reporter for the Mini App iframe. It is injected into the head, i.e.
- * before the widget's own markup and scripts, and is self-contained: a widget
- * script that throws cannot stop it.
+ * Mini App iframe bridge: reports content height (`k-on-bot:widget-height`),
+ * announces readiness (`k-on-bot:widget-ready`), and listens for dynamic theme
+ * updates (`k-on-bot:widget-theme`) from the parent window.
+ *
+ * Injected into `<head>` before widget markup and scripts so a widget script
+ * that throws cannot disable resizing or theme synchronization.
  */
-const HEIGHT_REPORTER_SCRIPT = `(function () {
+const WIDGET_BRIDGE_SCRIPT = `(function () {
     if (window.parent === window) return;
+    var THEME_PALETTES = ${SERIALIZED_THEME_PALETTES};
+    var THEME_VAR_NAME = /^--tg-theme-[a-z-]+$/;
+    var THEME_VAR_VALUE = /^(?:#[0-9a-fA-F]{3,8}|rgba?\\(\\s*[\\d.,\\s%/]+\\s*\\))$/;
     var lastHeight = 0;
     function measure() {
         var body = document.body;
         if (!body) return 0;
         return Math.ceil(Math.max(body.getBoundingClientRect().height, body.scrollHeight, 1));
     }
+    function postToParent(payload) {
+        try {
+            window.parent.postMessage(payload, '*');
+        } catch (error) {
+            // a hostile parent origin only means no bridge traffic
+        }
+    }
     function report() {
         var height = measure();
         if (height <= 0 || height === lastHeight) return;
         lastHeight = height;
-        try {
-            window.parent.postMessage({ type: 'k-on-bot:widget-height', height: height }, '*');
-        } catch (error) {
-            // a hostile parent origin only means no resize
-        }
+        postToParent({ type: 'k-on-bot:widget-height', height: height });
     }
+    function applyTheme(theme, themeVars) {
+        var root = document.documentElement;
+        if (!root) return;
+        var palette = THEME_PALETTES[theme];
+        if (!palette) return;
+        root.style.colorScheme = theme;
+        var keys = Object.keys(palette);
+        for (var i = 0; i < keys.length; i += 1) {
+            var key = keys[i];
+            root.style.setProperty(key, palette[key]);
+        }
+        if (themeVars && typeof themeVars === 'object' && !Array.isArray(themeVars)) {
+            var overrideKeys = Object.keys(themeVars);
+            for (var j = 0; j < overrideKeys.length; j += 1) {
+                var name = overrideKeys[j];
+                var raw = themeVars[name];
+                if (typeof raw !== 'string') continue;
+                var value = raw.trim();
+                if (THEME_VAR_NAME.test(name) && THEME_VAR_VALUE.test(value)) {
+                    root.style.setProperty(name, value);
+                }
+            }
+        }
+        report();
+    }
+    function onMessage(event) {
+        if (!event || event.source !== window.parent) return;
+        var data = event.data;
+        if (!data || typeof data !== 'object' || data.type !== 'k-on-bot:widget-theme') return;
+        if (data.theme !== 'light' && data.theme !== 'dark') return;
+        applyTheme(data.theme, data.themeVars);
+    }
+    window.addEventListener('message', onMessage);
+    postToParent({ type: 'k-on-bot:widget-ready', version: 1, supportsThemeSync: true });
     function watch() {
         report();
         if (typeof ResizeObserver === 'function' && document.body) {
@@ -142,7 +187,7 @@ export const widgetDocument = (html: string, options: WidgetDocumentOptions = {}
 
     const theme = resolveTheme(options.theme);
     const style = `:root{${themeVariablesCss(theme)}}${baseCss(theme)}`;
-    const reporter = options.reportHeight === true ? `<script>${HEIGHT_REPORTER_SCRIPT}</script>` : '';
+    const reporter = options.reportHeight === true ? `<script>${WIDGET_BRIDGE_SCRIPT}</script>` : '';
     return (
         '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">' +
         '<meta name="viewport" content="width=device-width, initial-scale=1">' +

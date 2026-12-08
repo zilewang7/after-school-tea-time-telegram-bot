@@ -32,6 +32,7 @@ import {
     renderExpandableBlock,
     type MarkdownReplyOptions,
 } from '../../telegram/markdown-message.js';
+import { chatSubPageDirectLink } from './mini-app-link.js';
 
 export const SCHEDULE_CANCEL_CALLBACK_PREFIX = 'sched:cancel:';
 const TASKS_DISPLAY_LIMIT = 15;
@@ -152,15 +153,18 @@ const TASKS_FOOTER: RenderedMessage = concatMessages(
 
 export const renderTasksListMessage = (
     tasks: readonly ScheduledTask[],
-    nowMs: number
+    nowMs: number,
+    chatId?: number
 ): {
     readonly text: string;
     readonly message: RenderedMessage;
     readonly keyboard: InlineKeyboard | undefined;
 } => {
+    const panelUrl = chatId === undefined ? null : chatSubPageDirectLink(chatId, 'tasks');
     if (tasks.length === 0) {
         const empty = plainText('本聊天当前没有待执行的定时任务。');
-        return { text: empty.text, message: empty, keyboard: undefined };
+        const keyboard = panelUrl === null ? undefined : new InlineKeyboard().url('📋 在面板管理任务', panelUrl);
+        return { text: empty.text, message: empty, keyboard };
     }
     const shown = tasks.slice(0, TASKS_DISPLAY_LIMIT);
     const header = boldText(
@@ -196,6 +200,9 @@ export const renderTasksListMessage = (
             keyboard.row();
         }
     });
+    if (panelUrl !== null) {
+        keyboard.row().url('📋 在面板管理任务', panelUrl);
+    }
     return { text: body.text, message: body, keyboard };
 };
 
@@ -210,7 +217,7 @@ export const parseTaskIdFromCancelCallback = (data: string): number | null => {
 const replyWithTasksList = async (ctx: Context): Promise<void> => {
     if (!ctx.chat) return;
     const tasks = await listScheduledTasks(ctx.chat.id, { filter: 'active', limit: 30 });
-    const rendered = renderTasksListMessage(tasks, Date.now());
+    const rendered = renderTasksListMessage(tasks, Date.now(), ctx.chat.id);
     await sendMarkdownNotice(ctx, rendered.message, {
         ...(ctx.message?.message_id === undefined
             ? {}
@@ -313,7 +320,7 @@ export const registerScheduleCommand = (bot: Bot): void => {
 
         // Refresh both the list text and inline keyboard in place
         const remaining = await listScheduledTasks(chatId, { filter: 'active', limit: 30 });
-        const nextView = renderTasksListMessage(remaining, Date.now());
+        const nextView = renderTasksListMessage(remaining, Date.now(), chatId);
         await editMarkdownNoticeVia(
             ctx.api,
             chatId,
