@@ -27,6 +27,8 @@ const HomePage = lazyNamed(() => import('../features/home'), (mod) => mod.HomePa
 const LoginPage = lazyNamed(() => import('../features/home'), (mod) => mod.LoginPage);
 const NoAccessPage = lazyNamed(() => import('../features/home'), (mod) => mod.NoAccessPage);
 const AccountPage = lazyNamed(() => import('../features/home'), (mod) => mod.AccountPage);
+const AccountSessionsPage = lazyNamed(() => import('../features/home'), (mod) => mod.AccountSessionsPage);
+const CatalogPage = lazyNamed(() => import('../features/home'), (mod) => mod.CatalogPage);
 const ChatHubPage = lazyNamed(() => import('../features/home'), (mod) => mod.ChatHubPage);
 const TemplatesPage = lazyNamed(() => import('../features/templates'), (mod) => mod.TemplatesPage);
 const IssuesPage = lazyNamed(() => import('../features/issues'), (mod) => mod.IssuesPage);
@@ -89,9 +91,9 @@ export const createV2RouteObjects = (options: V2RouterOptions = {}): RouteObject
                 { path: '/issues/new', element: renderLazyRoute(IssueNewPage) },
                 { path: '/issues/:issueId', element: renderLazyRoute(IssueDetailPage) },
                 { path: '/account', element: renderLazyRoute(AccountPage) },
-                { path: '/account/sessions', element: renderLazyRoute(AccountPage) },
+                { path: '/account/sessions', element: renderLazyRoute(AccountSessionsPage) },
                 { path: '/shares', element: renderLazyRoute(SharesPage) },
-                { path: '/catalog', element: renderLazyRoute(HomePage) },
+                { path: '/catalog', element: renderLazyRoute(CatalogPage) },
                 { path: '/tools', element: renderLazyRoute(ToolsPage), handle: { auth: 'public' } },
                 { path: '/login', element: renderLazyRoute(LoginPage), handle: { auth: 'public' } },
                 { path: '/no-access', element: renderLazyRoute(NoAccessPage), handle: { auth: 'public' } },
@@ -127,7 +129,7 @@ export const createV2RouteObjects = (options: V2RouterOptions = {}): RouteObject
                 { path: '/ops/settings/*', element: renderLazyRoute(OpsPage) },
                 { path: '/ops/issues', element: renderLazyRoute(OpsPage) },
                 { path: '/ops/issues/:issueId', element: renderLazyRoute(OpsPage) },
-                { path: '/ops/shares', element: renderLazyRoute(OpsPage) },
+                { path: '/ops/shares', element: renderLazyRoute(SharesPage) },
                 { path: '/ops/tasks', element: renderLazyRoute(OpsTasksPage) },
                 { path: '/ops/*', element: renderLazyRoute(OpsPage) },
 

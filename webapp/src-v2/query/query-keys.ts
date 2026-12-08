@@ -5,6 +5,9 @@ import type {
     IssueStatus,
     ScheduleMode,
     ScheduleStatusFilter,
+    ShareKind,
+    ShareListScope,
+    ShareStatusFilter,
     StatsRangeKey,
 } from '../contracts';
 
@@ -29,6 +32,13 @@ export interface OpsTasksQueryKeyFilter {
     readonly chatId?: number | null;
     readonly mode?: ScheduleMode | null;
     readonly beforeId?: number | null;
+}
+
+export interface ShareListQueryKeyFilter {
+    readonly scope: ShareListScope;
+    readonly chatId?: number | null;
+    readonly status?: ShareStatusFilter;
+    readonly kind?: ShareKind | null;
 }
 
 /** Deterministic mutation scope ID guaranteeing FIFO serial PATCHes per chatId. */
@@ -73,4 +83,7 @@ export const panelQueryKeys = {
     stats: (chatId: number | null, range: StatsRangeKey) => ['panel', 'stats', chatId ?? 'global', range] as const,
     issues: (filters: IssueQueryKeyFilter = {}) => ['panel', 'issues', filters] as const,
     issueDetail: (issueId: number) => ['panel', 'issues', issueId] as const,
+    sharesList: (filters: ShareListQueryKeyFilter) => ['panel', 'shares', filters] as const,
+    webSessions: () => ['panel', 'auth', 'sessions'] as const,
+    catalogReference: () => ['panel', 'catalog', 'reference'] as const,
 } as const;

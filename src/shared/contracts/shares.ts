@@ -1,1 +1,1 @@
-export type * from './chat/shares.js';
+export * from './chat/shares.js';

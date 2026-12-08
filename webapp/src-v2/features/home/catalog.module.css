@@ -1,0 +1,253 @@
+@layer features {
+    .page {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-4);
+    }
+
+    .toolbar {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-3);
+    }
+
+    .tabRow {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--kob-space-2);
+    }
+
+    .tabButton {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: var(--kob-control-height-sm);
+        padding: 0 var(--kob-space-3);
+        border: 1px solid var(--kob-border-subtle);
+        border-radius: var(--kob-radius-pill);
+        background: var(--kob-surface-card);
+        color: var(--kob-fg-secondary);
+        font-size: var(--kob-text-sm);
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .tabButton:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .tabButtonActive {
+        background: var(--kob-accent-subtle);
+        border-color: var(--kob-accent);
+        color: var(--kob-accent);
+    }
+
+    .searchRow {
+        display: flex;
+        align-items: center;
+        gap: var(--kob-space-2);
+    }
+
+    .searchInput {
+        flex: 1;
+        min-width: 0;
+        min-height: var(--kob-control-height);
+        padding: 0 var(--kob-space-3);
+        border: 1px solid var(--kob-border-subtle);
+        border-radius: var(--kob-radius-sm);
+        background: var(--kob-surface-base);
+        color: var(--kob-fg-primary);
+        font-size: 15px;
+    }
+
+    @media (pointer: fine) {
+        .searchInput {
+            font-size: var(--kob-text-sm);
+        }
+    }
+
+    .searchInput:focus-visible {
+        outline: none;
+        border-color: var(--kob-border-focus);
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .noticeSuccess {
+        margin: 0;
+        padding: var(--kob-space-3);
+        border-radius: var(--kob-radius-sm);
+        background: var(--kob-success-subtle);
+        color: var(--kob-success);
+        font-size: var(--kob-text-sm);
+    }
+
+    .skillsSplit {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--kob-space-4);
+    }
+
+    @media (min-width: 960px) {
+        .skillsSplit {
+            grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+            align-items: start;
+        }
+    }
+
+    .skillList {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-2);
+    }
+
+    .skillButton {
+        width: 100%;
+        text-align: left;
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-1);
+        padding: var(--kob-space-3);
+        border: 1px solid var(--kob-border-subtle);
+        border-radius: var(--kob-card-radius);
+        background: var(--kob-surface-card);
+        color: var(--kob-fg-primary);
+        cursor: pointer;
+    }
+
+    .skillButton:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .skillButtonActive {
+        border-color: var(--kob-accent);
+        background: var(--kob-accent-subtle);
+    }
+
+    .skillName {
+        font-family: var(--kob-font-mono);
+        font-size: var(--kob-text-sm);
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .skillDesc {
+        margin: 0;
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-secondary);
+        line-height: var(--kob-leading-normal);
+    }
+
+    .detailStack {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-3);
+    }
+
+    .detailHeader {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--kob-space-2);
+    }
+
+    .badgeRow {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--kob-space-1);
+    }
+
+    .specPreview {
+        margin: 0;
+        padding: var(--kob-space-3);
+        border: 1px solid var(--kob-border-subtle);
+        border-radius: var(--kob-radius-sm);
+        background: var(--kob-surface-subtle);
+        color: var(--kob-fg-primary);
+        font-family: var(--kob-font-mono);
+        font-size: var(--kob-text-xs);
+        line-height: var(--kob-leading-normal);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        max-height: 460px;
+        overflow-y: auto;
+    }
+
+    .stickerGrid {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        gap: var(--kob-space-2);
+    }
+
+    .stickerTile {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: var(--kob-space-1);
+        padding: var(--kob-space-3);
+        border: 1px solid var(--kob-border-subtle);
+        border-radius: var(--kob-card-radius);
+        background: var(--kob-surface-card);
+        color: var(--kob-fg-primary);
+        text-align: left;
+        cursor: pointer;
+    }
+
+    .stickerTile:hover {
+        border-color: var(--kob-border-strong);
+    }
+
+    .stickerTile:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .stickerTileCopied {
+        border-color: var(--kob-accent);
+        background: var(--kob-accent-subtle);
+    }
+
+    .stickerTop {
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--kob-space-1);
+    }
+
+    .stickerIndex {
+        font-family: var(--kob-font-mono);
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-muted);
+    }
+
+    .stickerEmoji {
+        font-size: 20px;
+        line-height: 1;
+    }
+
+    .stickerLabel {
+        font-size: var(--kob-text-sm);
+        font-weight: 600;
+        color: var(--kob-fg-primary);
+    }
+
+    .loadingBox {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--kob-space-2);
+        padding: var(--kob-space-7) var(--kob-space-4);
+        color: var(--kob-fg-secondary);
+        font-size: var(--kob-text-sm);
+    }
+}

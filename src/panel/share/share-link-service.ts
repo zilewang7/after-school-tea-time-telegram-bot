@@ -14,7 +14,15 @@
  * created it, so every member who shares the same reply gets the same URL.
  */
 import { findBotResponseInChat, getContextMessage } from '../../db/queries/context-queries.js';
+import { listChats } from '../../db/queries/panel-registry.js';
+import { findTelegramUsersByIds } from '../../db/queries/user-queries.js';
 import { findRootMessage } from '../../services/context-history-service.js';
+import type {
+    ShareBatchRevokeResponse,
+    ShareListItem,
+    ShareListResponse,
+    ShareStatusFilter,
+} from '../../shared/contracts/chat/shares.js';
 import { loadShareContent, type ShareContent } from './share-content.js';
 import { renderPreviewImage } from './preview-card.js';
 import {
@@ -22,9 +30,12 @@ import {
     findActiveShareRow,
     findShareRowByToken,
     insertShareRow,
+    listShareLinks,
     markShareRevoked,
     recordShareView,
+    summarizeShareLinks,
     updateSharePreview,
+    type ShareLinkListRow,
     type ShareTargetFilter,
 } from './share-store.js';
 import {
@@ -63,7 +74,7 @@ const renderWithinBudget = async (snapshot: PreviewSnapshot): Promise<Awaited<Re
     }
 };
 
-const recordOf = (row: ShareRow): ShareLinkRecord => ({
+const recordOf = (row: Pick<ShareRow, 'token' | 'kind' | 'chatId' | 'firstMessageId' | 'rootId' | 'versionId' | 'createdBy' | 'source' | 'createdAt' | 'revokedAt' | 'viewCount' | 'lastViewedAt' | 'previewWidth' | 'previewHeight'>): ShareLinkRecord => ({
     token: row.token,
     url: shareUrlOf(row.token),
     kind: row.kind,
@@ -76,14 +87,24 @@ const recordOf = (row: ShareRow): ShareLinkRecord => ({
     createdAt: row.createdAt,
     revokedAt: row.revokedAt,
     viewCount: row.viewCount,
+    lastViewedAt: row.lastViewedAt,
     previewWidth: row.previewWidth,
     previewHeight: row.previewHeight,
 });
 
+const canUserRevokeRow = (
+    row: Pick<ShareRow, 'revokedAt' | 'source' | 'createdBy'>,
+    user: { userId: number; isOwner: boolean }
+): boolean =>
+    row.revokedAt === null && (user.isOwner || (row.source === 'user' && row.createdBy === user.userId));
+
 /** What the requester may do with one link */
-export const toShareLinkView = (row: ShareRow, user: { userId: number; isOwner: boolean }): ShareLinkView => ({
+export const toShareLinkView = (
+    row: Pick<ShareRow, 'token' | 'kind' | 'chatId' | 'firstMessageId' | 'rootId' | 'versionId' | 'createdBy' | 'source' | 'createdAt' | 'revokedAt' | 'viewCount' | 'lastViewedAt' | 'previewWidth' | 'previewHeight'>,
+    user: { userId: number; isOwner: boolean }
+): ShareLinkView => ({
     ...recordOf(row),
-    canRevoke: row.revokedAt === null && (user.isOwner || (row.source === 'user' && row.createdBy === user.userId)),
+    canRevoke: canUserRevokeRow(row, user),
 });
 
 /** Store a rendered card on a link; false when the renderer is off or failed */
@@ -354,10 +375,135 @@ export const revokeShare = async (
 ): Promise<RevokeShareResult> => {
     if (!isShareToken(token)) return 'not_found';
     const row = await findShareRowByToken(token);
-    if (row === null || row.revokedAt !== null) return 'not_found';
-    if (!user.isOwner && row.createdBy !== user.userId) return 'forbidden';
+    if (row === null) return 'not_found';
+    // Check permission before revocation status so non-owners cannot probe foreign tokens
+    if (!user.isOwner && (row.source !== 'user' || row.createdBy !== user.userId)) return 'forbidden';
+    if (row.revokedAt !== null) return 'not_found';
     const revoked = await markShareRevoked(token, new Date().toISOString());
     return revoked ? 'revoked' : 'not_found';
+};
+
+/** Revoke up to 50 tokens with per-token authorization (never contaminates allowed tokens) */
+export const batchRevokeShares = async (
+    tokens: readonly string[],
+    user: { userId: number; isOwner: boolean }
+): Promise<ShareBatchRevokeResponse> => {
+    const revoked: string[] = [];
+    const alreadyRevoked: string[] = [];
+    const notFound: string[] = [];
+    const forbidden: string[] = [];
+    const seen = new Set<string>();
+    const revokedAt = new Date().toISOString();
+
+    for (const token of tokens) {
+        if (seen.has(token)) continue;
+        seen.add(token);
+        if (!isShareToken(token)) {
+            notFound.push(token);
+            continue;
+        }
+        const row = await findShareRowByToken(token);
+        if (row === null) {
+            notFound.push(token);
+            continue;
+        }
+        if (!user.isOwner && (row.source !== 'user' || row.createdBy !== user.userId)) {
+            forbidden.push(token);
+            continue;
+        }
+        if (row.revokedAt !== null) {
+            alreadyRevoked.push(token);
+            continue;
+        }
+        const ok = await markShareRevoked(token, revokedAt);
+        if (ok) revoked.push(token);
+        else alreadyRevoked.push(token);
+    }
+
+    return { revoked, alreadyRevoked, notFound, forbidden };
+};
+
+export interface ListShareViewsInput {
+    readonly createdBy?: number;
+    readonly chatId?: number;
+    readonly kind?: ShareKind;
+    readonly status: ShareStatusFilter;
+    readonly beforeId?: number;
+    readonly limit: number;
+    readonly viewer: { readonly userId: number; readonly isOwner: boolean };
+}
+
+const targetLabelOf = (row: ShareLinkListRow): string => {
+    if (row.kind === 'reply') {
+        const msg = row.firstMessageId === null ? '?' : String(row.firstMessageId);
+        return row.versionId !== null ? `回复 #${msg} (v${row.versionId})` : `回复 #${msg}`;
+    }
+    return `对话 #${row.rootId === null ? '?' : String(row.rootId)}`;
+};
+
+const formatUserName = (
+    user: { readonly firstName: string; readonly lastName: string | null; readonly username: string | null } | undefined,
+    userId: number
+): string => {
+    if (user === undefined) return `用户 #${userId}`;
+    const fullName =
+        user.lastName !== null && user.lastName !== '' ? `${user.firstName} ${user.lastName}` : user.firstName;
+    if (fullName.trim() !== '') return fullName.trim();
+    if (user.username !== null && user.username !== '') return `@${user.username}`;
+    return `用户 #${userId}`;
+};
+
+/** Paginated share list with batch-hydrated chat titles and creator names */
+export const listShareLinkViews = async (input: ListShareViewsInput): Promise<ShareListResponse> => {
+    const scopeFilter = {
+        ...(input.createdBy === undefined ? {} : { createdBy: input.createdBy }),
+        ...(input.chatId === undefined ? {} : { chatId: input.chatId }),
+        ...(input.kind === undefined ? {} : { kind: input.kind }),
+    };
+    const [page, summary, allChats] = await Promise.all([
+        listShareLinks({
+            ...scopeFilter,
+            status: input.status,
+            ...(input.beforeId === undefined ? {} : { beforeId: input.beforeId }),
+            limit: input.limit,
+        }),
+        summarizeShareLinks(scopeFilter),
+        listChats(),
+    ]);
+
+    const chatById = new Map(allChats.map((chat) => [chat.chatId, chat]));
+    const creatorIds = [
+        ...new Set(
+            page.rows
+                .filter((row) => row.source === 'user' && row.createdBy > 0)
+                .map((row) => row.createdBy)
+        ),
+    ];
+    const users = creatorIds.length > 0 ? await findTelegramUsersByIds(creatorIds) : [];
+    const userById = new Map(users.map((user) => [user.userId, user]));
+
+    const shares: ShareListItem[] = page.rows.map((row) => {
+        const chat = chatById.get(row.chatId);
+        const createdByName =
+            row.source === 'system' || row.createdBy === 0
+                ? '系统'
+                : formatUserName(userById.get(row.createdBy), row.createdBy);
+        return {
+            ...toShareLinkView(row, input.viewer),
+            id: row.id,
+            chatTitle: chat?.title ?? null,
+            chatType: chat?.type ?? null,
+            createdByName,
+            lastViewedAt: row.lastViewedAt,
+            targetLabel: targetLabelOf(row),
+        };
+    });
+
+    return {
+        shares,
+        nextBeforeId: page.nextBeforeId,
+        summary,
+    };
 };
 
 /** One active link and its page content, for the public routes */

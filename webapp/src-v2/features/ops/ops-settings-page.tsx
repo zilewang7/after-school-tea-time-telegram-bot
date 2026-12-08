@@ -360,6 +360,12 @@ const GOVERNANCE_CARDS: readonly GovernanceNavCard[] = [
         badge: '调度总览',
     },
     {
+        to: '/ops/shares',
+        title: '全站分享监控',
+        description: '跨群查看公开分享链接与浏览量，支持单条或批量撤销防外泄。',
+        badge: '分享管控',
+    },
+    {
         to: '/ops/issues',
         title: '全站问题分诊台',
         description: '按关键词 q、严重度 severity 与状态检索并分诊模型和群成员提交的问题。',

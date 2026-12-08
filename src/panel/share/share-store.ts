@@ -10,9 +10,15 @@ import {
     findActiveShareRow,
     findShareRowByToken,
     insertShareLinkRow,
+    listShareLinks,
     markShareRevoked,
     recordShareView,
+    summarizeShareLinks,
     updateSharePreview,
+    type ShareLinkListFilter,
+    type ShareLinkListPage,
+    type ShareLinkListRow,
+    type ShareLinkSummary,
 } from '../../db/queries/share-links.js';
 import type { ShareKind, ShareRow, ShareSource } from './share-types.js';
 import { generateShareToken } from './token.js';
@@ -24,9 +30,15 @@ export {
     findActiveReplyShareRows,
     findActiveShareRow,
     findShareRowByToken,
+    listShareLinks,
     markShareRevoked,
     recordShareView,
+    summarizeShareLinks,
     updateSharePreview,
+    type ShareLinkListFilter,
+    type ShareLinkListPage,
+    type ShareLinkListRow,
+    type ShareLinkSummary,
 };
 
 /** The one target a row names, for the reuse lookup */

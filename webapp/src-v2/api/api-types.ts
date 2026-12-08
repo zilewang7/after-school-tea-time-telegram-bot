@@ -5,6 +5,9 @@ import type {
     IssueStatus,
     PanelErrorCode,
     PanelErrorDetailCode,
+    ShareKind,
+    ShareListScope,
+    ShareStatusFilter,
 } from '../contracts';
 
 export type HttpMethod = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
@@ -95,6 +98,15 @@ export interface IssueListQuery {
 export interface NotepadListQuery {
     readonly query?: string;
     readonly tag?: string;
+}
+
+export interface ShareListQuery {
+    readonly scope: ShareListScope;
+    readonly chatId?: number | null;
+    readonly status?: ShareStatusFilter;
+    readonly kind?: ShareKind | null;
+    readonly beforeId?: number | null;
+    readonly limit?: number;
 }
 
 export interface PatchChatSettingsOptions {

@@ -14,6 +14,7 @@ export {
     resolveNavDomain,
     resolveRouteAuthMode,
     resolveRouteTitle,
+    resolveStartTargetRoute,
     shouldShowMobileTabBar,
     type NavDomain,
     type NavItem,

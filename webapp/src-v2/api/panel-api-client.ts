@@ -4,10 +4,12 @@ import {
     ISSUE_PAGE_LIMIT_DEFAULT,
     PANEL_CONTRACT_VERSION,
     PANEL_CONTRACT_VERSION_HEADER,
+    SHARE_LIST_LIMIT_DEFAULT,
     type AddendumPreviewRequest,
     type AddendumPreviewResponse,
     type AuditResponse,
     type CancelScheduledTaskResponse,
+    type CatalogReferenceResponse,
     type ChatActiveRepliesResponse,
     type ChatDetailResponse,
     type ChatMembersResponse,
@@ -45,11 +47,17 @@ import {
     type ScheduledTaskPatchResponse,
     type ScheduledTaskPreviewRequest,
     type ScheduledTaskPreviewResponse,
+    type ShareBatchRevokeResponse,
+    type ShareListResponse,
+    type ShareRevokeResponse,
     type StatsRangeKey,
     type StatsResponse,
     type StatusResponse,
     type WebConfigResponse,
     type WebLoginResponse,
+    type WebSessionListResponse,
+    type WebSessionRevokeOthersResponse,
+    type WebSessionRevokeResponse,
 } from '../contracts';
 import {
     createAbortedApiError,
@@ -66,6 +74,7 @@ import type {
     PanelRequestOptions,
     PanelStreamOptions,
     PatchChatSettingsOptions,
+    ShareListQuery,
     TextDownloadResult,
 } from './api-types';
 import { EtagCache, formatWeakEtagFromIso } from './etag';
@@ -141,6 +150,17 @@ const buildConversationsPath = (chatId: number, before: string | null): string =
     params.set('limit', String(CONVERSATION_PAGE_LIMIT_DEFAULT));
     if (before !== null) params.set('before', before);
     return `/api/chats/${chatId}/conversations?${params.toString()}`;
+};
+
+const buildSharesListPath = (query: ShareListQuery): string => {
+    const params = new URLSearchParams();
+    params.set('scope', query.scope);
+    if (query.chatId !== undefined && query.chatId !== null) params.set('chatId', String(query.chatId));
+    if (query.status !== undefined) params.set('status', query.status);
+    if (query.kind !== undefined && query.kind !== null) params.set('kind', query.kind);
+    if (query.beforeId !== undefined && query.beforeId !== null) params.set('beforeId', String(query.beforeId));
+    params.set('limit', String(query.limit ?? SHARE_LIST_LIMIT_DEFAULT));
+    return `/api/shares/list?${params.toString()}`;
 };
 
 /**
@@ -732,6 +752,65 @@ export class PanelApiClient {
         return this.requestJson<ChatPromptTemplateListResponse>({
             method: 'GET',
             path: `/api/chats/${chatId}/prompt-templates`,
+            signal,
+        });
+    }
+
+    // ---- Batch 2B: Shares Center, Multi-device Web Sessions, Reference Catalog ----
+
+    listShares(query: ShareListQuery, signal?: AbortSignal): Promise<ShareListResponse> {
+        return this.requestJson<ShareListResponse>({
+            method: 'GET',
+            path: buildSharesListPath(query),
+            signal,
+        });
+    }
+
+    revokeShare(token: string, signal?: AbortSignal): Promise<ShareRevokeResponse> {
+        return this.requestJson<ShareRevokeResponse>({
+            method: 'POST',
+            path: `/api/shares/${encodeURIComponent(token)}/revoke`,
+            signal,
+        });
+    }
+
+    batchRevokeShares(tokens: readonly string[], signal?: AbortSignal): Promise<ShareBatchRevokeResponse> {
+        return this.requestJson<ShareBatchRevokeResponse>({
+            method: 'POST',
+            path: '/api/shares/batch-revoke',
+            body: { tokens },
+            signal,
+        });
+    }
+
+    getWebSessions(signal?: AbortSignal): Promise<WebSessionListResponse> {
+        return this.requestJson<WebSessionListResponse>({
+            method: 'GET',
+            path: '/api/auth/sessions',
+            signal,
+        });
+    }
+
+    revokeWebSession(sessionId: string, signal?: AbortSignal): Promise<WebSessionRevokeResponse> {
+        return this.requestJson<WebSessionRevokeResponse>({
+            method: 'DELETE',
+            path: `/api/auth/sessions/${encodeURIComponent(sessionId)}`,
+            signal,
+        });
+    }
+
+    revokeOtherWebSessions(signal?: AbortSignal): Promise<WebSessionRevokeOthersResponse> {
+        return this.requestJson<WebSessionRevokeOthersResponse>({
+            method: 'DELETE',
+            path: '/api/auth/sessions/others',
+            signal,
+        });
+    }
+
+    getCatalogReference(signal?: AbortSignal): Promise<CatalogReferenceResponse> {
+        return this.requestJson<CatalogReferenceResponse>({
+            method: 'GET',
+            path: '/api/catalog/reference',
             signal,
         });
     }

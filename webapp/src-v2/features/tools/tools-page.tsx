@@ -57,6 +57,9 @@ export const ToolsPage = () => {
                     <h2 className={pageTitle}>剪贴板转换</h2>
                     <p className={hint}>Markdown 与 Telegram 富文本互相转换；内容只在本机处理，不会上传服务器。</p>
                 </div>
+                <Link to="/catalog" className={guestLink}>
+                    技能与贴纸图鉴 ›
+                </Link>
             </header>
 
             {isUnauthenticatedGuest ? (

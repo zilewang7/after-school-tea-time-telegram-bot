@@ -33,6 +33,7 @@ export interface ShareLinkRecord {
     /** ISO time; null while the link is active */
     revokedAt: string | null;
     viewCount: number;
+    lastViewedAt: string | null;
     previewWidth: number | null;
     previewHeight: number | null;
 }

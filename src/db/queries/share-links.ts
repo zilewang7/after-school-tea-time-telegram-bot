@@ -57,6 +57,31 @@ export interface SharePreviewUpdate {
     source: SharePreviewSource;
 }
 
+/** Share row metadata without the large previewImageBase64 blob, for paginated listings */
+export type ShareLinkListRow = Omit<ShareLinkRow, 'previewImageBase64'>;
+
+export interface ShareLinkListFilter {
+    readonly createdBy?: number;
+    readonly chatId?: number;
+    readonly kind?: ShareLinkKind;
+    readonly status?: 'active' | 'revoked' | 'all';
+    readonly beforeId?: number;
+    readonly limit: number;
+}
+
+export interface ShareLinkListPage {
+    readonly rows: readonly ShareLinkListRow[];
+    readonly nextBeforeId: number | null;
+}
+
+export interface ShareLinkSummary {
+    readonly activeCount: number;
+    readonly totalViews: number;
+}
+
+const SHARE_LINK_META_COLUMNS =
+    'id, token, kind, chatId, firstMessageId, rootId, versionId, createdBy, source, createdAt, revokedAt, previewWidth, previewHeight, previewSource, viewCount, lastViewedAt';
+
 const stringOf = (value: unknown): string => (typeof value === 'string' ? value : '');
 const nullableStringOf = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
@@ -203,4 +228,88 @@ export const recordShareView = async (token: string, now: Date, throttleMs: numb
           WHERE token = :token AND (lastViewedAt IS NULL OR lastViewedAt <= :cutoff)`,
         { replacements: { token, now: now.toISOString(), cutoff } }
     );
+};
+
+const buildScopeWhereClause = (filter: {
+    readonly createdBy?: number;
+    readonly chatId?: number;
+    readonly kind?: ShareLinkKind;
+    readonly status?: 'active' | 'revoked' | 'all';
+    readonly beforeId?: number;
+}): { readonly clause: string; readonly replacements: Record<string, unknown> } => {
+    const conditions: string[] = [];
+    const replacements: Record<string, unknown> = {};
+
+    if (filter.createdBy !== undefined) {
+        conditions.push('createdBy = :createdBy');
+        replacements.createdBy = filter.createdBy;
+    }
+    if (filter.chatId !== undefined) {
+        conditions.push('chatId = :chatId');
+        replacements.chatId = filter.chatId;
+    }
+    if (filter.kind !== undefined) {
+        conditions.push('kind = :kind');
+        replacements.kind = filter.kind;
+    }
+    if (filter.status === 'active') {
+        conditions.push('revokedAt IS NULL');
+    } else if (filter.status === 'revoked') {
+        conditions.push('revokedAt IS NOT NULL');
+    }
+    if (filter.beforeId !== undefined) {
+        conditions.push('id < :beforeId');
+        replacements.beforeId = filter.beforeId;
+    }
+
+    const clause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+    return { clause, replacements };
+};
+
+const toListRow = (row: ShareLinkRow): ShareLinkListRow => {
+    const { previewImageBase64: _omitted, ...meta } = row;
+    return meta;
+};
+
+/** Paginated share link metadata list (strictly omits previewImageBase64) */
+export const listShareLinks = async (filter: ShareLinkListFilter): Promise<ShareLinkListPage> => {
+    const { clause, replacements } = buildScopeWhereClause(filter);
+    const limit = Math.max(1, filter.limit);
+    const rows = await selectRows(
+        `SELECT ${SHARE_LINK_META_COLUMNS} FROM share_links
+          ${clause}
+          ORDER BY id DESC
+          LIMIT :limitPlusOne`,
+        { ...replacements, limitPlusOne: limit + 1 }
+    );
+    const hasMore = rows.length > limit;
+    const pageRows = (hasMore ? rows.slice(0, limit) : rows).map(toListRow);
+    const lastRow = pageRows[pageRows.length - 1];
+    return {
+        rows: pageRows,
+        nextBeforeId: hasMore && lastRow !== undefined ? lastRow.id : null,
+    };
+};
+
+/** Aggregate active share count and total views within the authorized scope */
+export const summarizeShareLinks = async (filter: {
+    readonly createdBy?: number;
+    readonly chatId?: number;
+    readonly kind?: ShareLinkKind;
+}): Promise<ShareLinkSummary> => {
+    const { clause, replacements } = buildScopeWhereClause(filter);
+    const rows: unknown[] = await sequelize.query(
+        `SELECT
+            COALESCE(SUM(CASE WHEN revokedAt IS NULL THEN 1 ELSE 0 END), 0) AS activeCount,
+            COALESCE(SUM(viewCount), 0) AS totalViews
+          FROM share_links
+          ${clause}`,
+        { replacements, type: QueryTypes.SELECT }
+    );
+    const first = rows[0];
+    if (!isJsonObject(first)) return { activeCount: 0, totalViews: 0 };
+    return {
+        activeCount: integerOf(first.activeCount),
+        totalViews: integerOf(first.totalViews),
+    };
 };

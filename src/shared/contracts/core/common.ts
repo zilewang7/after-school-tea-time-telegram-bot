@@ -82,6 +82,7 @@ export interface WebLoginResponse {
     user: PanelUser;
     isOwner: boolean;
     expiresAt: string;
+    sessionId?: string;
 }
 
 // ---- Pagination & batch limits --------------------------------------------

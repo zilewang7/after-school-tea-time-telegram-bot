@@ -25,6 +25,7 @@ export type {
     PanelRequestOptions,
     PanelStreamOptions,
     PatchChatSettingsOptions,
+    ShareListQuery,
     TextDownloadResult,
     WriteFailureView,
 } from './api-types';

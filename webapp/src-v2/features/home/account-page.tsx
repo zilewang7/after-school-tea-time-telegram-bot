@@ -109,10 +109,12 @@ export const AccountPage = () => {
     const quickEntries = useMemo(() => {
         const isOwner = meQuery.data?.isOwner === true;
         return [
+            { to: '/shares', label: '我的分享' },
+            { to: '/account/sessions', label: '已登录设备' },
+            { to: '/catalog', label: '技能与贴纸图鉴' },
             { to: '/templates', label: '提示词模板' },
             { to: '/issues', label: '问题反馈' },
             { to: '/tools', label: '剪贴板工具' },
-            { to: '/shares', label: '我的分享' },
             ...(isOwner ? [{ to: '/ops/status', label: '机主运维舱' }] : []),
         ];
     }, [meQuery.data?.isOwner]);

@@ -11,13 +11,22 @@
  */
 import type { Hono } from 'hono';
 import { match } from 'ts-pattern';
+import {
+    SHARE_BATCH_REVOKE_MAX,
+    SHARE_LIST_LIMIT_DEFAULT,
+    SHARE_LIST_LIMIT_MAX,
+    type ShareListScope,
+    type ShareStatusFilter,
+} from '../../shared/contracts/chat/shares.js';
 import { requireChatAccess } from '../access/require-access.js';
-import { requireAuth, type PanelEnv } from '../context.js';
+import { requireAuth, requireOwner, type PanelEnv } from '../context.js';
 import { PANEL_MESSAGES, PanelError } from '../errors.js';
 import { checkBodyKeys, invalid, parseChatId, parseOptionalPositiveInteger, readJsonObject } from '../request.js';
 import {
+    batchRevokeShares,
     createUserShare,
     findActiveShareView,
+    listShareLinkViews,
     revokeShare,
     resolveShareTarget,
     type ShareTargetInput,
@@ -25,9 +34,45 @@ import {
 import { SHARE_CREATE_FAILURES, type ShareCreateFailure, type ShareKind } from '../share/share-types.js';
 
 const CREATE_BODY_KEYS: ReadonlySet<string> = new Set(['kind', 'chatId', 'firstMessageId', 'rootId', 'versionId']);
+const BATCH_REVOKE_BODY_KEYS: ReadonlySet<string> = new Set(['tokens']);
+const MAX_TOKEN_LENGTH = 128;
 const OBSERVER_CONVERSATION_MESSAGE = '观察者只能分享单条回复';
+const OBSERVER_CONVERSATION_LIST_MESSAGE = '观察者只能查看单条回复分享';
 const REVOKE_FORBIDDEN_MESSAGE = '只有创建者或机主可以撤销分享';
 const REVOKE_MISSING_MESSAGE = '分享链接不存在或已撤销';
+
+const parseScope = (raw: string | undefined): ShareListScope => {
+    if (raw === undefined || raw === '') return 'mine';
+    if (raw === 'mine' || raw === 'chat' || raw === 'all') return raw;
+    throw invalid('scope 必须是 mine、chat 或 all');
+};
+
+const parseStatusFilter = (raw: string | undefined): ShareStatusFilter => {
+    if (raw === undefined || raw === '') return 'active';
+    if (raw === 'active' || raw === 'revoked' || raw === 'all') return raw;
+    throw invalid('status 必须是 active、revoked 或 all');
+};
+
+const parseOptionalKind = (raw: string | undefined): ShareKind | undefined => {
+    if (raw === undefined || raw === '') return undefined;
+    if (raw === 'reply' || raw === 'conversation') return raw;
+    throw invalid('kind 必须是 reply 或 conversation');
+};
+
+const parseBatchTokens = (raw: unknown): readonly string[] => {
+    if (!Array.isArray(raw)) throw invalid('tokens 必须是字符串数组');
+    if (raw.length < 1 || raw.length > SHARE_BATCH_REVOKE_MAX) {
+        throw invalid(`tokens 数量必须在 1 到 ${SHARE_BATCH_REVOKE_MAX} 之间`);
+    }
+    const tokens: string[] = [];
+    for (const item of raw) {
+        if (typeof item !== 'string' || item.trim() === '' || item.length > MAX_TOKEN_LENGTH) {
+            throw invalid('tokens 包含无效的分享标识');
+        }
+        tokens.push(item.trim());
+    }
+    return tokens;
+};
 
 const parseKind = (raw: unknown): ShareKind => {
     if (raw === 'reply' || raw === 'conversation') return raw;
@@ -126,6 +171,61 @@ export const registerShareRoutes = (app: Hono<PanelEnv>): void => {
             ? await findActiveShareView(resolved.filter, { userId: auth.user.id, isOwner: auth.user.isOwner })
             : null;
         return context.json({ share });
+    });
+
+    app.get('/api/shares/list', async (context) => {
+        const auth = requireAuth(context);
+        const scope = parseScope(context.req.query('scope'));
+        if (scope === 'all') {
+            requireOwner(auth);
+        }
+
+        const rawChatId = context.req.query('chatId');
+        let chatId: number | undefined;
+        let effectiveKind = parseOptionalKind(context.req.query('kind'));
+
+        if (scope === 'chat') {
+            chatId = parseChatId(rawChatId);
+            const { access } = await requireChatAccess(auth, chatId);
+            if (access === 'observer') {
+                if (effectiveKind === 'conversation') {
+                    throw new PanelError('forbidden', OBSERVER_CONVERSATION_LIST_MESSAGE);
+                }
+                effectiveKind = 'reply';
+            }
+        } else if (rawChatId !== undefined && rawChatId !== '') {
+            chatId = parseChatId(rawChatId);
+        }
+
+        const status = parseStatusFilter(context.req.query('status'));
+        const beforeRaw = context.req.query('beforeId') ?? context.req.query('before');
+        const beforeId = parseOptionalPositiveInteger(beforeRaw, 'beforeId');
+        const limit =
+            parseOptionalPositiveInteger(context.req.query('limit'), 'limit', SHARE_LIST_LIMIT_MAX) ??
+            SHARE_LIST_LIMIT_DEFAULT;
+
+        const response = await listShareLinkViews({
+            ...(scope === 'mine' ? { createdBy: auth.user.id } : {}),
+            ...(chatId === undefined ? {} : { chatId }),
+            ...(effectiveKind === undefined ? {} : { kind: effectiveKind }),
+            status,
+            ...(beforeId === undefined ? {} : { beforeId }),
+            limit,
+            viewer: { userId: auth.user.id, isOwner: auth.user.isOwner },
+        });
+        return context.json(response);
+    });
+
+    app.post('/api/shares/batch-revoke', async (context) => {
+        const auth = requireAuth(context);
+        const body = await readJsonObject(context);
+        checkBodyKeys(body, BATCH_REVOKE_BODY_KEYS, ['tokens']);
+        const tokens = parseBatchTokens(body.tokens);
+        const result = await batchRevokeShares(tokens, {
+            userId: auth.user.id,
+            isOwner: auth.user.isOwner,
+        });
+        return context.json(result);
     });
 
     app.post('/api/shares/:token/revoke', async (context) => {

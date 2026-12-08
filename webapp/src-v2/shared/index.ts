@@ -1,4 +1,5 @@
 export { joinClassNames } from './class-names';
+export { copyPlainText } from './clipboard';
 export {
     clampNumber,
     formatBytes,

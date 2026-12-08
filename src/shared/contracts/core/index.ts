@@ -61,6 +61,18 @@ export {
     hasForbiddenControlChars,
     normalizeLineEndings,
 } from './text.js';
+export type {
+    WebSessionListResponse,
+    WebSessionRevokeOthersResponse,
+    WebSessionRevokeResponse,
+    WebSessionView,
+} from './auth-sessions.js';
+export type {
+    CatalogReferenceResponse,
+    ReferenceSkillItem,
+    ReferenceSkillScope,
+    ReferenceStickerItem,
+} from './reference-catalog.js';
 export {
     PANEL_CONTRACT_VERSION,
     PANEL_CONTRACT_VERSION_HEADER,

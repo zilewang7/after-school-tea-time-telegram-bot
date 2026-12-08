@@ -19,7 +19,9 @@ type MigratedTable =
   | 'telegram_messages'
   | 'model_catalog'
   | 'message_reactions'
-  | 'bot_responses';
+  | 'bot_responses'
+  | 'panel_web_sessions'
+  | 'share_links';
 
 /**
  * Whether the table exists yet. Migrations run before sync, so on a fresh
@@ -698,6 +700,30 @@ const migratePanelWebSessions = async (transaction: Transaction): Promise<void> 
  *
  * Raw SQL only, like share_links: no sequelize model, so sync() never rebuilds it.
  */
+/**
+ * Batch 2B additive schema migration:
+ * - composite index on `share_links (chatId, id DESC)` for paginated chat share lists;
+ * - multi-device session metadata columns (`sessionId`, `userAgentSummary`, `ipHint`)
+ *   and unique `sessionId` index on `panel_web_sessions` (never exposing `tokenHash`).
+ */
+const migrateSharesIndexAndWebSessionsMeta = async (transaction: Transaction): Promise<void> => {
+  if (await tableExists('share_links', transaction)) {
+    await sequelize.query(
+      'CREATE INDEX IF NOT EXISTS share_links_chat_created ON share_links (chatId, id DESC)',
+      { transaction }
+    );
+  }
+  if (await tableExists('panel_web_sessions', transaction)) {
+    await ensureColumn('panel_web_sessions', 'sessionId', 'VARCHAR(32)', transaction);
+    await ensureColumn('panel_web_sessions', 'userAgentSummary', 'VARCHAR(120)', transaction);
+    await ensureColumn('panel_web_sessions', 'ipHint', 'VARCHAR(64)', transaction);
+    await sequelize.query(
+      'CREATE UNIQUE INDEX IF NOT EXISTS panel_web_sessions_sid ON panel_web_sessions (sessionId)',
+      { transaction }
+    );
+  }
+};
+
 const migrateThinkingLinks = async (transaction: Transaction): Promise<void> => {
   await sequelize.query(`
     CREATE TABLE IF NOT EXISTS thinking_links (
@@ -1429,6 +1455,12 @@ export const MIGRATION_STEPS: readonly MigrationStep[] = [
   { version: 48, name: '20261207_notepad_entries', phase: 'pre-sync', up: migrateNotepadSchema },
   { version: 49, name: '20261207_scheduled_tasks', phase: 'pre-sync', up: migrateScheduledTasks },
   { version: 50, name: '20261208_chat_settings_timezone', phase: 'pre-sync', up: migrateChatSettingsTimezone },
+  {
+    version: 51,
+    name: '20261208_shares_index_and_web_sessions_meta',
+    phase: 'pre-sync',
+    up: migrateSharesIndexAndWebSessionsMeta,
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATION_STEPS.length;

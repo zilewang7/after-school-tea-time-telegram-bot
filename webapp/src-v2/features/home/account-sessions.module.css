@@ -1,0 +1,154 @@
+@layer features {
+    .page {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-4);
+    }
+
+    .layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: var(--kob-space-4);
+    }
+
+    @media (min-width: 1024px) {
+        .layout {
+            grid-template-columns: minmax(0, 1.6fr) minmax(260px, 0.9fr);
+            align-items: start;
+        }
+    }
+
+    .stack {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-3);
+    }
+
+    .sessionList {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-3);
+    }
+
+    .sessionCard {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-3);
+        padding: var(--kob-space-4);
+        border: 1px solid var(--kob-border-subtle);
+        border-radius: var(--kob-card-radius);
+        background: var(--kob-surface-card);
+    }
+
+    .sessionCardCurrent {
+        border-color: var(--kob-accent);
+    }
+
+    .sessionHeader {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--kob-space-2);
+    }
+
+    .deviceTitle {
+        margin: 0;
+        font-size: var(--kob-text-base);
+        font-weight: 600;
+        color: var(--kob-fg-primary);
+    }
+
+    .badgeRow {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--kob-space-1);
+    }
+
+    .metaGrid {
+        margin: 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+        gap: var(--kob-space-2);
+    }
+
+    .metaItem {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: var(--kob-space-2) var(--kob-space-3);
+        border-radius: var(--kob-radius-sm);
+        background: var(--kob-surface-subtle);
+    }
+
+    .metaLabel {
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-muted);
+    }
+
+    .metaValue {
+        margin: 0;
+        font-size: var(--kob-text-xs);
+        font-weight: 600;
+        color: var(--kob-fg-primary);
+        overflow-wrap: anywhere;
+    }
+
+    .actionRow {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--kob-space-2);
+    }
+
+    .noticeSuccess {
+        margin: 0;
+        padding: var(--kob-space-3);
+        border-radius: var(--kob-radius-sm);
+        background: var(--kob-success-subtle);
+        color: var(--kob-success);
+        font-size: var(--kob-text-sm);
+        line-height: var(--kob-leading-normal);
+    }
+
+    .noticeError {
+        margin: 0;
+        padding: var(--kob-space-3);
+        border-radius: var(--kob-radius-sm);
+        background: var(--kob-danger-subtle);
+        color: var(--kob-danger);
+        font-size: var(--kob-text-sm);
+        line-height: var(--kob-leading-normal);
+    }
+
+    .securityTitle {
+        margin: 0;
+        font-size: var(--kob-text-base);
+        font-weight: 600;
+        color: var(--kob-fg-primary);
+    }
+
+    .securityList {
+        margin: 0;
+        padding-left: var(--kob-space-4);
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-2);
+        font-size: var(--kob-text-sm);
+        color: var(--kob-fg-secondary);
+        line-height: var(--kob-leading-normal);
+    }
+
+    .loadingBox {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: var(--kob-space-2);
+        padding: var(--kob-space-7) var(--kob-space-4);
+        color: var(--kob-fg-secondary);
+        font-size: var(--kob-text-sm);
+    }
+}

@@ -30,6 +30,7 @@ import { securityHeaders } from './middleware/security-headers.js';
 import { createHandlerTimeout } from './middleware/timeout.js';
 import { registerPublicFileRoutes } from './public-files.js';
 import { registerAuditRoute } from './routes/audit.js';
+import { registerCatalogRoute } from './routes/catalog.js';
 import { registerChatSettingsRoute } from './routes/chat-settings.js';
 import { registerChatRoutes } from './routes/chats.js';
 import { registerGlobalRoutes } from './routes/global.js';
@@ -166,7 +167,7 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     // The web login creates the credential, so it sits in front of the auth
     // middleware; its tiny JSON body still goes through the same limit.
     app.use('/api/auth/code', bodyLimit);
-    registerPublicWebAuthRoutes(app, webAuth);
+    registerPublicWebAuthRoutes(app, webAuth, { botApi: options.botApi ?? null });
 
     app.use('/api/*', bodyLimit);
     app.use(
@@ -214,6 +215,8 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     registerStatusRoute(app, { startedAt: options.startedAt, version: options.version });
     // Owner-only, read-only: the model catalog and its normalized capabilities
     registerModelCatalogRoute(app);
+    // Read-only reference catalog: skills/ specs and STICKER_CATALOG
+    registerCatalogRoute(app);
     // SHARE_ENABLED=0: no share API, so these paths fall through to the JSON 404
     if (shareEnabled) registerShareRoutes(app);
 

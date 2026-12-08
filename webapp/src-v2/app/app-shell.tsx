@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { match } from 'ts-pattern';
@@ -32,6 +32,7 @@ import {
     resolveNavDomain,
     resolveRouteAuthMode,
     resolveRouteTitle,
+    resolveStartTargetRoute,
     shouldShowMobileTabBar,
     type NavMode,
 } from './nav-model';
@@ -81,6 +82,7 @@ export const AppShell = ({
 
     const [sidebarCollapsed, setSidebarCollapsed] = useState(initialSidebarCollapsed);
     const [drawerOpen, setDrawerOpen] = useState(false);
+    const appliedStartTargetRef = useRef(false);
 
     const pathname = location.pathname;
     const authMode = useMemo(() => resolveRouteAuthMode(pathname), [pathname]);
@@ -129,6 +131,15 @@ export const AppShell = ({
         if (authMode !== 'authenticated' || !isUnauthorized) return;
         void navigate(loginHref, { replace: true });
     }, [authMode, isUnauthorized, loginHref, navigate]);
+
+    // Honor server-resolved `startapp` deep-link target (e.g. startapp=sessions -> /account/sessions) once on `/`
+    useEffect(() => {
+        if (appliedStartTargetRef.current || pathname !== '/') return;
+        const targetRoute = resolveStartTargetRoute(meQuery.data?.startTarget ?? null);
+        if (targetRoute === null || targetRoute === '/') return;
+        appliedStartTargetRef.current = true;
+        void navigate(targetRoute, { replace: true });
+    }, [meQuery.data?.startTarget, navigate, pathname]);
 
     // Wire route-level logical back handler into HostBridge.navigation
     useEffect(() => {

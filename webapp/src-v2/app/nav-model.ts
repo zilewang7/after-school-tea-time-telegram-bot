@@ -1,4 +1,5 @@
 import { match } from 'ts-pattern';
+import type { StartTarget } from '../contracts';
 
 export type NavMode = 'five-tab-hub' | 'four-tab';
 export type NavDomain = 'global' | 'chat' | 'ops' | 'public';
@@ -151,8 +152,10 @@ export const getDesktopSidebarGroups = (
                 { id: 'side-templates', label: '提示词模板', shortLabel: '模', to: '/templates' },
                 { id: 'side-issues', label: '问题反馈', shortLabel: '反', to: '/issues' },
                 { id: 'side-tools', label: '剪贴板工具', shortLabel: '具', to: '/tools' },
+                { id: 'side-catalog', label: '技能与贴纸图鉴', shortLabel: '鉴', to: '/catalog' },
                 { id: 'side-shares', label: '我的分享', shortLabel: '享', to: '/shares' },
-                { id: 'side-account', label: '我的与偏好', shortLabel: '我', to: '/account' },
+                { id: 'side-sessions', label: '登录设备', shortLabel: '备', to: '/account/sessions' },
+                { id: 'side-account', label: '我的与偏好', shortLabel: '我', to: '/account', exact: true },
             ],
         },
     ];
@@ -207,6 +210,7 @@ export const getDesktopSidebarGroups = (
                 },
                 { id: 'side-ops-issues', label: '问题分诊', shortLabel: '诊', to: '/ops/issues' },
                 { id: 'side-ops-tasks', label: '全站定时任务', shortLabel: '任', to: '/ops/tasks' },
+                { id: 'side-ops-shares', label: '全站分享监控', shortLabel: '享', to: '/ops/shares' },
                 { id: 'side-ops-settings', label: '全局治理', shortLabel: '治', to: '/ops/settings', exact: true },
             ],
         });
@@ -362,6 +366,7 @@ export const resolveRouteTitle = (pathname: string): string => {
     if (normalized === '/') return '聊天列表';
     if (normalized === '/templates') return '提示词模板';
     if (normalized === '/issues' || normalized.startsWith('/issues/')) return '问题反馈';
+    if (normalized === '/account/sessions') return '已登录设备';
     if (normalized === '/account' || normalized.startsWith('/account/')) return '我的与偏好';
     if (normalized === '/tools') return '剪贴板工具';
     if (normalized === '/shares') return '我的分享';
@@ -407,3 +412,59 @@ export const buildV1EscapeHref = (pathname: string, search: string): string => {
     const queryString = params.toString();
     return queryString.length > 0 ? `${cleanPath}?${queryString}` : `${cleanPath}?ui=v1`;
 };
+
+/** Maps a server-resolved `startTarget` (from `startapp=...`) to its canonical v2 SPA route. */
+export const resolveStartTargetRoute = (startTarget: StartTarget | null): string | null =>
+    match(startTarget)
+        .with(null, () => null)
+        .with({ kind: 'tools' }, () => '/tools')
+        .with({ kind: 'templates' }, () => '/templates')
+        .with({ kind: 'myShares' }, () => '/shares')
+        .with({ kind: 'sessions' }, () => '/account/sessions')
+        .with({ kind: 'ops' }, ({ subtab }) => {
+            if (subtab === undefined) return '/ops/status';
+            if (subtab === 'catalog') return '/ops/settings/model-catalog';
+            return `/ops/${subtab}`;
+        })
+        .with({ kind: 'chat' }, ({ chatId, access }) =>
+            access === 'member' || access === 'observer' ? `/c/${chatId}` : null
+        )
+        .with({ kind: 'chatSub' }, ({ chatId, page, access }) =>
+            access === 'member' || access === 'observer'
+                ? page === 'tools'
+                    ? `/c/${chatId}/settings/tools`
+                    : `/c/${chatId}/${page}`
+                : access === 'none'
+                  ? '/no-access'
+                  : null
+        )
+        .with({ kind: 'conversation' }, ({ chatId, rootId, access }) =>
+            access === 'member' || access === 'observer'
+                ? `/c/${chatId}/conv/${rootId}`
+                : access === 'none'
+                  ? '/no-access'
+                  : null
+        )
+        .with({ kind: 'workspace' }, ({ chatId, rootId, access }) =>
+            access === 'member' || access === 'observer'
+                ? `/c/${chatId}/conv/${rootId}/workspace`
+                : access === 'none'
+                  ? '/no-access'
+                  : null
+        )
+        .with({ kind: 'reply' }, ({ chatId, firstMessageId, access, focusWidget }) =>
+            access === 'member' || access === 'observer'
+                ? `/c/${chatId}/replies/${firstMessageId}${focusWidget ? '?focus=widget' : ''}`
+                : access === 'none'
+                  ? '/no-access'
+                  : null
+        )
+        .with({ kind: 'issue' }, ({ issueId, access }) =>
+            access === 'member' || access === 'observer'
+                ? `/issues/${issueId}`
+                : access === 'none'
+                  ? '/no-access'
+                  : null
+        )
+        .with({ kind: 'share' }, { kind: 'thinking' }, { kind: 'search' }, { kind: 'toolLog' }, () => null)
+        .exhaustive();
