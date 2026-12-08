@@ -2886,10 +2886,11 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect(
                 after.includes('promptTemplateIds') &&
                     after.includes('promptTemplatesAuto') &&
-                    after.includes('notepadReadOnly'),
-                `the migration adds both prompt-template columns and notepadReadOnly (got ${jsonOfText(after)})`
+                    after.includes('notepadReadOnly') &&
+                    after.includes('timezone'),
+                `the migration adds both prompt-template columns, notepadReadOnly, and timezone (got ${jsonOfText(after)})`
             );
-            expect(after.length === before.length + 3, 'and nothing else');
+            expect(after.length === before.length + 4, 'and nothing else');
 
             const rows: unknown[] = await sequelize.query(
                 'SELECT promptTemplateIds, promptTemplatesAuto FROM chat_settings WHERE chatId = :chatId',

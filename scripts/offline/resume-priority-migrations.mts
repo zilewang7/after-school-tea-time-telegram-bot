@@ -430,8 +430,9 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect(
                 after.includes('richReplies') &&
                     after.includes('notepadReadOnly') &&
-                    after.length === before.length + 4,
-                `this migration, the prompt-template columns, and notepadReadOnly are added, nothing else (got ${json(after)})`
+                    after.includes('timezone') &&
+                    after.length === before.length + 5,
+                `this migration, the prompt-template columns, notepadReadOnly, and timezone are added, nothing else (got ${json(after)})`
             );
             expect(json(await storedSwitch()) === json([{ richReplies: null }]), 'the old row is not backfilled: NULL');
             await service.loadChatSettingsCache();
