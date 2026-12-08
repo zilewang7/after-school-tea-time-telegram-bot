@@ -89,11 +89,12 @@ export const ChatNotepadPage = () => {
                         setActionError(describeWriteFailure(result.failure).message);
                         return;
                     }
+                    detail.update((chatDetail) => ({ ...chatDetail, settings: result.data.settings }));
                     notifySaved();
                     refreshAll();
                 });
         },
-        [api, chatId, detail.state, notifySaved, refreshAll]
+        [api, chatId, detail, notifySaved, refreshAll]
     );
 
     const handleSubmitEditor = useCallback(
@@ -276,7 +277,7 @@ export const ChatNotepadPage = () => {
                             <div className="field-group">
                                 <input
                                     type="search"
-                                    className="input"
+                                    className="field"
                                     value={searchText}
                                     onChange={handleSearchChange}
                                     placeholder="搜索 key、标题、正文或标签…"
@@ -286,7 +287,7 @@ export const ChatNotepadPage = () => {
                             {data.allTags.length > 0 && (
                                 <div className="field-group">
                                     <select
-                                        className="input"
+                                        className="field"
                                         value={selectedTag}
                                         onChange={handleTagChange}
                                         aria-label="按标签筛选"
@@ -322,7 +323,7 @@ export const ChatNotepadPage = () => {
                                 {writable && data.quota.count > 0 && (
                                     <button
                                         type="button"
-                                        className="button danger"
+                                        className="button secondary danger"
                                         disabled={busy}
                                         onClick={handleClear}
                                     >
@@ -342,56 +343,54 @@ export const ChatNotepadPage = () => {
                             ) : (
                                 <ul className="list">
                                     {data.entries.map((entry) => (
-                                        <li key={entry.id} className="list-item">
-                                            <div>
-                                                <p>
-                                                    <strong>{entry.title}</strong>{' '}
-                                                    <span className="hint">({entry.key})</span>
-                                                </p>
-                                                <p className="hint">
-                                                    {entry.pinned ? '置顶 · ' : ''}
-                                                    {entry.source === 'model' ? '模型记录' : '人工维护'} · v
-                                                    {entry.version} · 更新 {formatDateTime(entry.updatedAt)}
-                                                    {entry.expiresAt !== null
-                                                        ? ` · 过期 ${formatDateTime(entry.expiresAt)}`
-                                                        : ''}
-                                                </p>
-                                                {entry.tags.length > 0 && (
-                                                    <p className="hint">标签：{entry.tags.join(' / ')}</p>
-                                                )}
-                                                <pre className="code-block">{entry.content}</pre>
-                                                {writable && (
-                                                    <div className="button-row">
-                                                        <button
-                                                            type="button"
-                                                            className="button secondary"
-                                                            disabled={busy}
-                                                            onClick={() => {
-                                                                setActionError(null);
-                                                                setEditorMode({ kind: 'edit', entry });
-                                                            }}
-                                                        >
-                                                            编辑
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="button secondary"
-                                                            disabled={busy}
-                                                            onClick={() => handleTogglePin(entry)}
-                                                        >
-                                                            {entry.pinned ? '取消置顶' : '置顶'}
-                                                        </button>
-                                                        <button
-                                                            type="button"
-                                                            className="button danger"
-                                                            disabled={busy}
-                                                            onClick={() => handleDelete(entry)}
-                                                        >
-                                                            删除
-                                                        </button>
-                                                    </div>
-                                                )}
-                                            </div>
+                                        <li key={entry.id} className="template-row">
+                                            <p>
+                                                <strong>{entry.title}</strong>{' '}
+                                                <span className="hint">({entry.key})</span>
+                                            </p>
+                                            <p className="hint">
+                                                {entry.pinned ? '置顶 · ' : ''}
+                                                {entry.source === 'model' ? '模型记录' : '人工维护'} · v
+                                                {entry.version} · 更新 {formatDateTime(entry.updatedAt)}
+                                                {entry.expiresAt !== null
+                                                    ? ` · 过期 ${formatDateTime(entry.expiresAt)}`
+                                                    : ''}
+                                            </p>
+                                            {entry.tags.length > 0 && (
+                                                <p className="hint">标签：{entry.tags.join(' / ')}</p>
+                                            )}
+                                            <pre className="code-block">{entry.content}</pre>
+                                            {writable && (
+                                                <div className="button-row">
+                                                    <button
+                                                        type="button"
+                                                        className="button secondary"
+                                                        disabled={busy}
+                                                        onClick={() => {
+                                                            setActionError(null);
+                                                            setEditorMode({ kind: 'edit', entry });
+                                                        }}
+                                                    >
+                                                        编辑
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="button secondary"
+                                                        disabled={busy}
+                                                        onClick={() => handleTogglePin(entry)}
+                                                    >
+                                                        {entry.pinned ? '取消置顶' : '置顶'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="button secondary danger"
+                                                        disabled={busy}
+                                                        onClick={() => handleDelete(entry)}
+                                                    >
+                                                        删除
+                                                    </button>
+                                                </div>
+                                            )}
                                         </li>
                                     ))}
                                 </ul>

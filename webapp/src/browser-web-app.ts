@@ -57,7 +57,15 @@ export const createBrowserWebApp = (): TelegramWebApp => {
         setHeaderColor: noop,
         setBackgroundColor: noop,
         showConfirm: (message, callback) => {
-            callback?.(window.confirm(message));
+            if (typeof window === 'undefined' || typeof window.confirm !== 'function') {
+                callback?.(false);
+                return;
+            }
+            try {
+                callback?.(Boolean(window.confirm(message)));
+            } catch {
+                callback?.(false);
+            }
         },
         enableClosingConfirmation: noop,
         disableClosingConfirmation: noop,

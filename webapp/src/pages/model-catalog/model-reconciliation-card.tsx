@@ -56,7 +56,7 @@ export const ModelReconciliationCard = ({ reconciliation }: ModelReconciliationC
                 {differingRows.length > 0 && (
                     <button
                         type="button"
-                        className="button-link"
+                        className="link-button"
                         onClick={() => setExpanded((previous) => !previous)}
                     >
                         {expanded ? '收起差异' : `展开 ${differingRows.length} 项`}

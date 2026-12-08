@@ -88,17 +88,17 @@ const TaskCard = ({ task, cancelling, onCancel }: TaskCardProps) => {
     );
 
     return (
-        <li className="card">
-            <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <li className="template-row">
+            <div className="list-title">
                 <strong>
                     #{task.id} · {task.title}
                 </strong>
-                <span className="row" style={{ gap: 6, alignItems: 'center' }}>
+                <span className="badges">
                     <span className="badge">{modeLabelOf(task.mode)}</span>
                     <span className="hint">{statusLabelOf(task.status)}</span>
                 </span>
             </div>
-            <p className="hint" style={{ marginTop: 4 }}>
+            <p className="hint">
                 {scheduleLabelOf(task)} · {scheduledTime}（{task.timezone}）
                 {task.scheduleKind !== 'once'
                     ? task.maxRuns !== null
@@ -109,21 +109,15 @@ const TaskCard = ({ task, cancelling, onCancel }: TaskCardProps) => {
             {task.targetMessageId !== null && (
                 <p className="hint">回复消息 #{task.targetMessageId}</p>
             )}
-            <p style={{ marginTop: 6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-                {task.payloadText}
-            </p>
-            {task.lastError !== null && (
-                <p className="hint" style={{ marginTop: 4 }}>
-                    备注：{task.lastError}
-                </p>
-            )}
+            <p className="prewrap">{task.payloadText}</p>
+            {task.lastError !== null && <p className="hint">备注：{task.lastError}</p>}
             {task.canCancel && (
-                <div className="row" style={{ marginTop: 8, gap: 8 }}>
+                <div className="button-row">
                     {confirming ? (
                         <>
                             <button
                                 type="button"
-                                className="button button-danger"
+                                className="button secondary danger"
                                 disabled={cancelling}
                                 onClick={handleConfirmCancel}
                             >
@@ -131,7 +125,7 @@ const TaskCard = ({ task, cancelling, onCancel }: TaskCardProps) => {
                             </button>
                             <button
                                 type="button"
-                                className="button"
+                                className="button secondary"
                                 disabled={cancelling}
                                 onClick={handleAbortCancel}
                             >
@@ -141,7 +135,7 @@ const TaskCard = ({ task, cancelling, onCancel }: TaskCardProps) => {
                     ) : (
                         <button
                             type="button"
-                            className="button"
+                            className="button secondary"
                             disabled={cancelling}
                             onClick={handleRequestCancel}
                         >
@@ -233,7 +227,7 @@ export const ChatTasksPage = () => {
                                     {filter === 'active' ? '没有待执行的定时任务' : '暂无记录'}
                                 </p>
                             ) : (
-                                <ul className="list" style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+                                <ul className="list">
                                     {data.tasks.map((task) => (
                                         <TaskCard
                                             key={task.id}

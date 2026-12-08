@@ -80,7 +80,7 @@ await build({
                         },
                         {
                             name: 'page-settings',
-                            test: /[\\/]webapp[\\/]src[\\/]pages[\\/](home-settings|chat-tools|audit|model-catalog|prompt-templates)[\\/]/,
+                            test: /[\\/]webapp[\\/]src[\\/]pages[\\/](home-settings|chat-tools|audit|model-catalog|prompt-templates|notepad|chat-tasks)[\\/]/,
                             priority: 20,
                         },
                         {

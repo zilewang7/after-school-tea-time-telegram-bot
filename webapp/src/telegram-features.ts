@@ -1,4 +1,4 @@
-// Version-gated Telegram features. Every call degrades to a no-op (or "go ahead") on clients that lack it.
+// Version-gated Telegram features. Chrome/haptics degrade to no-ops; confirms fail closed via window.confirm.
 
 import type { TelegramWebApp } from './telegram';
 
@@ -36,20 +36,33 @@ export const notifySuccessHaptic = (webApp: TelegramWebApp): void => {
     if (supportsVersion(webApp, HAPTICS_VERSION)) webApp.HapticFeedback.notificationOccurred('success');
 };
 
+const confirmWithWindow = (message: string): boolean => {
+    if (typeof window === 'undefined' || typeof window.confirm !== 'function') return false;
+    try {
+        return Boolean(window.confirm(message));
+    } catch {
+        return false;
+    }
+};
+
 /**
- * Telegram's native confirm dialog. Clients without popups go ahead unasked:
- * window.confirm is not reliable there (some WebViews answer false at once).
+ * Native confirm dialog: uses Telegram's popup on Bot API 6.2+, otherwise falls back
+ * to window.confirm (browser mode and legacy clients). Always fails closed (false)
+ * when no confirm dialog is available or if showing it throws.
  */
 export const confirmWithTelegram = (webApp: TelegramWebApp, message: string): Promise<boolean> => {
-    if (!supportsVersion(webApp, POPUP_VERSION)) return Promise.resolve(true);
-    return new Promise((resolve) => {
-        try {
-            webApp.showConfirm(message, (confirmed) => resolve(confirmed));
-        } catch {
-            // Another popup is already open (e.g. a double tap): treat as cancelled
-            resolve(false);
-        }
-    });
+    if (supportsVersion(webApp, POPUP_VERSION)) {
+        if (typeof webApp.showConfirm !== 'function') return Promise.resolve(false);
+        return new Promise((resolve) => {
+            try {
+                webApp.showConfirm(message, (confirmed) => resolve(Boolean(confirmed)));
+            } catch {
+                // Another popup is already open (e.g. a double tap): treat as cancelled
+                resolve(false);
+            }
+        });
+    }
+    return Promise.resolve(confirmWithWindow(message));
 };
 
 /**

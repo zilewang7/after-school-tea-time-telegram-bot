@@ -9,23 +9,12 @@ import { useApi } from '../../context/panel-context';
 import { chatLabelOf } from '../../format';
 import { useSuccessHaptic } from '../../hooks/use-telegram-feedback';
 import { ToolList } from './tool-list';
+import { commitToolOverrides, overridesAfterFlip, overridesAfterReset } from './tool-overrides';
 
 type SaveStatus =
     | { kind: 'idle' }
     | { kind: 'saving'; key: ToolGroupKey }
     | { kind: 'failed'; view: WriteFailureView };
-
-/** The switch object after one flip; flipping back to the env state drops the key */
-const overridesAfterFlip = (
-    group: ToolGroupEntry,
-    next: boolean,
-    current: ToolOverrides | null
-): ToolOverrides | null => {
-    const overrides: ToolOverrides = { ...current };
-    if (next === group.defaultEnabled) delete overrides[group.key];
-    else overrides[group.key] = next;
-    return Object.keys(overrides).length === 0 ? null : overrides;
-};
 
 /** /c/:chatId/settings/tools: the tool groups and their per-chat switches */
 export const ChatToolsPage = () => {
@@ -42,16 +31,20 @@ export const ChatToolsPage = () => {
             const { chat, settings } = detail.state.data;
             setSaveStatus({ kind: 'saving', key });
             // Lets the server reject the save with 409 when someone else changed the settings meanwhile
-            const patch = { toolOverrides: next, expectedUpdatedAt: settings.updatedAt };
-            void api.patchChatSettings(chat.chatId, patch).then((result) => {
+            void commitToolOverrides({
+                chatId: chat.chatId,
+                nextOverrides: next,
+                expectedUpdatedAt: settings.updatedAt,
+                patchChatSettings: api.patchChatSettings,
+                updateDetail: detail.update,
+                refreshDetail: detail.refresh,
+            }).then((result) => {
                 if (!result.ok) {
                     setSaveStatus({ kind: 'failed', view: describeWriteFailure(result.failure) });
                     return;
                 }
                 setSaveStatus({ kind: 'idle' });
                 notifySaved();
-                // Re-read: enabled / reason follow the new switches
-                detail.refresh();
             });
         },
         [api, detail, notifySaved]
@@ -68,9 +61,7 @@ export const ChatToolsPage = () => {
     const handleReset = useCallback(
         (group: ToolGroupEntry) => {
             if (detail.state.status !== 'success') return;
-            const overrides: ToolOverrides = { ...detail.state.data.settings.toolOverrides };
-            delete overrides[group.key];
-            saveOverrides(Object.keys(overrides).length === 0 ? null : overrides, group.key);
+            saveOverrides(overridesAfterReset(group, detail.state.data.settings.toolOverrides), group.key);
         },
         [detail.state, saveOverrides]
     );

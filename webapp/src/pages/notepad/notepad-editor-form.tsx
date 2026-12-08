@@ -99,7 +99,7 @@ export const NotepadEditorForm = ({
                     <input
                         id="notepad-key"
                         type="text"
-                        className="input"
+                        className="field"
                         value={key}
                         onChange={handleKeyChange}
                         placeholder="如 alice-tz、group-glossary"
@@ -116,7 +116,7 @@ export const NotepadEditorForm = ({
                 <input
                     id="notepad-title"
                     type="text"
-                    className="input"
+                    className="field"
                     value={title}
                     onChange={handleTitleChange}
                     placeholder="简短概括这条备忘"
@@ -131,7 +131,7 @@ export const NotepadEditorForm = ({
                 </label>
                 <textarea
                     id="notepad-content"
-                    className="textarea"
+                    className="field addendum-input"
                     rows={5}
                     value={content}
                     onChange={handleContentChange}
@@ -151,7 +151,7 @@ export const NotepadEditorForm = ({
                 <input
                     id="notepad-tags"
                     type="text"
-                    className="input"
+                    className="field"
                     value={tagsInput}
                     onChange={handleTagsChange}
                     placeholder="如 member, 梗, 待办"
@@ -176,7 +176,7 @@ export const NotepadEditorForm = ({
                     type="number"
                     min={NOTEPAD_EXPIRES_MIN_DAYS}
                     max={NOTEPAD_EXPIRES_MAX_DAYS}
-                    className="input"
+                    className="field"
                     value={expiresInput}
                     onChange={handleExpiresChange}
                     placeholder="留空=长期有效"
