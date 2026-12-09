@@ -76,8 +76,8 @@ export interface TelegramWebAppAdapter {
     readonly disableClosingConfirmation: () => void;
     readonly enableVerticalSwipes: () => void;
     readonly disableVerticalSwipes: () => void;
-    readonly onEvent: (eventType: string, handler: () => void) => void;
-    readonly offEvent: (eventType: string, handler: () => void) => void;
+    readonly onEvent: (eventType: string, handler: (eventData?: unknown) => void) => void;
+    readonly offEvent: (eventType: string, handler: (eventData?: unknown) => void) => void;
     readonly openTelegramLink: (url: string) => void;
     readonly openLink: (url: string, options?: { readonly try_instant_view?: boolean }) => void;
     readonly showPopup: (params: TelegramPopupParams, callback: (buttonId: string | undefined) => void) => void;
@@ -194,7 +194,7 @@ const createActionButtonAdapter = (rawButton: unknown): TelegramButtonAdapter =>
     };
 };
 
-const parseHomeScreenStatus = (raw: unknown): HomeScreenStatus => {
+export const parseHomeScreenStatus = (raw: unknown): HomeScreenStatus => {
     if (raw === 'unsupported' || raw === 'unknown' || raw === 'added' || raw === 'missed') {
         return raw;
     }

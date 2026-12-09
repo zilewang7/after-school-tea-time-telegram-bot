@@ -4,6 +4,23 @@ export const CLOUD_STORAGE_MAX_BYTES = 4096;
 
 export type CloudStorageKey = `${typeof CLOUD_STORAGE_KEY_PREFIX}${string}`;
 
+/** Design §4.3: the only keys allowed to leave the device via Telegram CloudStorage. */
+export const CLOUD_SYNC_KEYS = [
+    'kob:v2:stats-range',
+    'kob:v2:pinned-chats',
+    'kob:v2:tools-md-pref',
+    'kob:v2:tool-groups-collapsed',
+    'kob:v2:conv-view-mode',
+    'kob:v2:last-route',
+] as const;
+
+export type CloudSyncKey = (typeof CLOUD_SYNC_KEYS)[number];
+
+/** Upper bound for the `{ v, t }` envelope JSON stored per synced key (half of Telegram's 4096 limit). */
+export const CLOUD_ENVELOPE_MAX_BYTES = 2048;
+
+const TELEGRAM_CLOUD_KEY_UNSAFE_CHARS = /[^A-Za-z0-9_-]/g;
+
 const SAFE_THEME_CSS_VAR_PATTERN = /^--tg-theme-[a-z-]+$/;
 const SAFE_CSS_COLOR_PATTERN = /^(?:#[0-9a-fA-F]{3,8}|rgba?\([\d.,\s%]+\))$/;
 const TELEGRAM_WEB_URL_PATTERN = /^https?:\/\/(?:www\.)?t\.me(?:\/|\?|$)/i;
@@ -69,3 +86,13 @@ export const utf8ByteLength = (value: string): number => new TextEncoder().encod
 /** Validates that a key conforms to the non-sensitive `kob:v2:*` CloudStorage allowlist. */
 export const isCloudStorageKey = (key: string): key is CloudStorageKey =>
     key.startsWith(CLOUD_STORAGE_KEY_PREFIX) && key.length > CLOUD_STORAGE_KEY_PREFIX.length;
+
+/** True only for keys on the §4.3 CloudStorage whitelist; other `kob:v2:*` keys stay local-only. */
+export const isCloudSyncKey = (key: string): key is CloudSyncKey => CLOUD_SYNC_KEYS.some((item) => item === key);
+
+/**
+ * Maps a logical `kob:v2:*` key to a Telegram-safe CloudStorage key.
+ * Telegram accepts only `A-Z a-z 0-9 _ -` (1-128 chars), so `:` would fail with KEY_INVALID.
+ */
+export const toTelegramCloudKey = (key: string): string =>
+    key.replace(TELEGRAM_CLOUD_KEY_UNSAFE_CHARS, '_').slice(0, 128);

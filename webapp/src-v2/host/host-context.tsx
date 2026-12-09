@@ -3,11 +3,13 @@ import {
     useCallback,
     useContext,
     useEffect,
+    useMemo,
     useRef,
     useState,
     useSyncExternalStore,
     type ReactNode,
 } from 'react';
+import type { CloudStorageKey } from '../shared';
 import { createHostBridge } from './create-host-bridge';
 import type {
     ActionBarSnapshot,
@@ -15,6 +17,7 @@ import type {
     ActionButtonSpec,
     BackButtonSnapshot,
     BottomBarColor,
+    HomeScreenStatus,
     HostBridge,
     HostHaptics,
     OpenUrlOptions,
@@ -121,6 +124,72 @@ export const useHostOpenUrl = (): ((url: string, options?: OpenUrlOptions) => Op
         (url: string, options?: OpenUrlOptions): OpenUrlResult => host.navigation.openUrl(url, options),
         [host]
     );
+};
+
+export interface HomeScreenShortcutState {
+    /** `null` while the first Telegram status check is still in flight. */
+    readonly status: HomeScreenStatus | null;
+    readonly add: () => void;
+}
+
+/** Tracks the Bot API 8.0 home-screen shortcut status (`missed` means an entry may be offered). */
+export const useHomeScreenShortcut = (): HomeScreenShortcutState => {
+    const host = useHost();
+    const supported = host.capabilities.homeScreenShortcut;
+    const [checkedStatus, setCheckedStatus] = useState<HomeScreenStatus | null>(null);
+
+    useEffect(() => {
+        if (!supported) return undefined;
+        let active = true;
+        const apply = (status: HomeScreenStatus): void => {
+            if (active) setCheckedStatus(status);
+        };
+        const unsubscribe = host.homeScreen.subscribe(apply);
+        void host.homeScreen.checkStatus().then(apply);
+        return () => {
+            active = false;
+            unsubscribe();
+        };
+    }, [host, supported]);
+
+    const add = useCallback(() => {
+        host.ui.haptic.impact('light');
+        host.homeScreen.add();
+    }, [host]);
+
+    return useMemo(
+        () => ({ status: supported ? checkedStatus : 'unsupported', add }),
+        [add, checkedStatus, supported]
+    );
+};
+
+/**
+ * Plain-string preference backed by `host.storage`: first render reads localStorage synchronously,
+ * then CloudStorage hydration (whitelisted keys, newer wins) may replace it once.
+ */
+export const useCloudPreference = (key: CloudStorageKey): readonly [string | null, (next: string) => void] => {
+    const host = useHost();
+    const [value, setValue] = useState<string | null>(() => host.storage.readLocal(key));
+
+    useEffect(() => {
+        let active = true;
+        void host.storage.readCloud(key).then((hydrated) => {
+            if (active && hydrated !== null) setValue(hydrated);
+        });
+        return () => {
+            active = false;
+        };
+    }, [host, key]);
+
+    const update = useCallback(
+        (next: string) => {
+            setValue(next);
+            void host.storage.writeCloud(key, next);
+        },
+        [host, key]
+    );
+
+    return [value, update] as const;
 };
 
 /** Acquires a ref-counted closing confirmation guard while `active` is true. */

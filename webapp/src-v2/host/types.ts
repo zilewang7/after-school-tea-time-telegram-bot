@@ -326,6 +326,8 @@ export interface HostSharingBridge {
 export interface HostHomeScreenBridge {
     readonly checkStatus: () => Promise<HomeScreenStatus>;
     readonly add: () => void;
+    /** Fires on Telegram `homeScreenAdded` / `homeScreenChecked` (Bot API >= 8.0); no-op elsewhere. */
+    readonly subscribe: (listener: (status: HomeScreenStatus) => void) => () => void;
 }
 
 export interface HostBridge {

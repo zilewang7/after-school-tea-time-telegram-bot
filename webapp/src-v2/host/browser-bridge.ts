@@ -1,12 +1,7 @@
 import { match } from 'ts-pattern';
-import {
-    CLOUD_STORAGE_MAX_BYTES,
-    isCloudStorageKey,
-    isSafeExternalUrl,
-    utf8ByteLength,
-    type CloudStorageKey,
-} from '../shared';
+import { isSafeExternalUrl } from '../shared';
 import { createActionBarController } from './action-bar-controller';
+import { createHostStorage } from './cloud-storage';
 import { createUiController } from './confirm-controller';
 import {
     createLocalStorageOps,
@@ -151,24 +146,8 @@ export const createBrowserHostBridge = (options: HostBridgeOptions = {}): HostBr
             )
             .exhaustive();
 
-    // 8. Storage: localStorage with strict allowlist enforcement on cloud methods
-    const storage: HostStorage = {
-        readLocal: (key) => localOps.read(key),
-        writeLocal: (key, value) => {
-            localOps.write(key, value);
-        },
-        removeLocal: (key) => {
-            localOps.remove(key);
-        },
-        readCloud: async (key: CloudStorageKey) => (isCloudStorageKey(key) ? localOps.read(key) : null),
-        writeCloud: async (key: CloudStorageKey, value: string) => {
-            if (!isCloudStorageKey(key) || utf8ByteLength(value) > CLOUD_STORAGE_MAX_BYTES) {
-                return false;
-            }
-            return localOps.write(key, value);
-        },
-        removeCloud: async (key: CloudStorageKey) => (isCloudStorageKey(key) ? localOps.remove(key) : false),
-    };
+    // 8. Storage: localStorage only; cloud methods keep the same allowlist and size rules
+    const storage: HostStorage = createHostStorage(localOps, null);
 
     return {
         env: {
@@ -247,6 +226,7 @@ export const createBrowserHostBridge = (options: HostBridgeOptions = {}): HostBr
         homeScreen: {
             checkStatus: async () => 'unsupported',
             add: () => undefined,
+            subscribe: () => () => undefined,
         },
     };
 };

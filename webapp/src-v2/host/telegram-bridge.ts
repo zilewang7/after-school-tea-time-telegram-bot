@@ -1,12 +1,7 @@
 import { match } from 'ts-pattern';
-import {
-    CLOUD_STORAGE_MAX_BYTES,
-    isCloudStorageKey,
-    isSafeExternalUrl,
-    utf8ByteLength,
-    type CloudStorageKey,
-} from '../shared';
+import { isRecord, isSafeExternalUrl } from '../shared';
 import { createActionBarController } from './action-bar-controller';
+import { createHostStorage, type CloudStorageAdapter } from './cloud-storage';
 import { createUiController, fitsTelegramPopupLimits } from './confirm-controller';
 import {
     createLocalStorageOps,
@@ -27,6 +22,7 @@ import { createNavigationController } from './navigation-controller';
 import { createRefCountedSwitch } from './shared-switch';
 import {
     createTelegramWebAppAdapter,
+    parseHomeScreenStatus,
     type TelegramButtonAdapter,
     type TelegramPopupButton,
     type TelegramWebAppAdapter,
@@ -57,6 +53,18 @@ import type {
 
 const POPUP_OPENED_ERROR_PATTERN = /WebAppPopupOpened|popup.*already.*open/i;
 
+const WIDE_CHAR_PATTERN = /[\u2E80-\u9FFF\uAC00-\uD7AF\uF900-\uFAFF\uFF00-\uFF60]/;
+
+/**
+ * Design §4.1 #3: SecondaryButton sits left of MainButton unless its label is wider than
+ * 6 Han characters; Latin/digits count as half width so mixed labels are measured fairly.
+ */
+export const resolveSecondaryPosition = (text: string): 'left' | 'bottom' => {
+    let width = 0;
+    for (const char of text) width += WIDE_CHAR_PATTERN.test(char) ? 1 : 0.5;
+    return width > 6 ? 'bottom' : 'left';
+};
+
 /** Creates a single-button synchronizer that cleanly swaps Telegram button click handlers. */
 const createTelegramButtonSync = (
     button: TelegramButtonAdapter,
@@ -84,9 +92,7 @@ const createTelegramButtonSync = (
 
         button.setText(spec.text);
         if (kind === 'secondary') {
-            // Long secondary labels (>6 code points) stack below primary to avoid cramped horizontal split
-            const labelLength = Array.from(spec.text).length;
-            const resolvedPosition = spec.position ?? (labelLength > 6 ? 'bottom' : 'left');
+            const resolvedPosition = spec.position ?? resolveSecondaryPosition(spec.text);
             button.setParams({
                 text: spec.text,
                 position: resolvedPosition,
@@ -505,67 +511,32 @@ export const createTelegramHostBridge = (
     };
 
     // 8. Storage: CloudStorage (TG >= 6.9) + localStorage write-through cache
-    const storage: HostStorage = {
-        readLocal: (key) => localOps.read(key),
-        writeLocal: (key, value) => {
-            localOps.write(key, value);
-        },
-        removeLocal: (key) => {
-            localOps.remove(key);
-        },
-        readCloud: async (key: CloudStorageKey): Promise<string | null> => {
-            if (!isCloudStorageKey(key)) return null;
-            if (!capabilities.cloudStorage) return localOps.read(key);
-            return new Promise<string | null>((resolve) => {
-                try {
-                    webApp.cloudGetItem(key, (error, value) => {
-                        if (error !== null && error !== undefined) {
-                            resolve(localOps.read(key));
-                            return;
-                        }
-                        if (value !== null && value !== '') {
-                            localOps.write(key, value);
-                            resolve(value);
-                            return;
-                        }
-                        resolve(localOps.read(key));
-                    });
-                } catch {
-                    resolve(localOps.read(key));
-                }
-            });
-        },
-        writeCloud: async (key: CloudStorageKey, value: string): Promise<boolean> => {
-            if (!isCloudStorageKey(key) || utf8ByteLength(value) > CLOUD_STORAGE_MAX_BYTES) {
-                return false;
+    const settleCloud = <T,>(fallback: T, run: (resolve: (value: T) => void) => void): Promise<T> =>
+        new Promise<T>((resolve) => {
+            try {
+                run(resolve);
+            } catch {
+                resolve(fallback);
             }
-            const localSaved = localOps.write(key, value);
-            if (!capabilities.cloudStorage) return localSaved;
-            return new Promise<boolean>((resolve) => {
-                try {
-                    webApp.cloudSetItem(key, value, (error, stored) => {
-                        resolve((error === null || error === undefined) && stored);
-                    });
-                } catch {
-                    resolve(false);
-                }
-            });
-        },
-        removeCloud: async (key: CloudStorageKey): Promise<boolean> => {
-            if (!isCloudStorageKey(key)) return false;
-            const localRemoved = localOps.remove(key);
-            if (!capabilities.cloudStorage) return localRemoved;
-            return new Promise<boolean>((resolve) => {
-                try {
-                    webApp.cloudRemoveItem(key, (error, removed) => {
-                        resolve((error === null || error === undefined) && removed);
-                    });
-                } catch {
-                    resolve(false);
-                }
-            });
-        },
-    };
+        });
+    const isCloudError = (error: unknown): boolean => error !== null && error !== undefined;
+    const cloudAdapter: CloudStorageAdapter | null = capabilities.cloudStorage
+        ? {
+              get: (physicalKey) =>
+                  settleCloud<string | null>(null, (resolve) => {
+                      webApp.cloudGetItem(physicalKey, (error, value) => resolve(isCloudError(error) ? null : value));
+                  }),
+              set: (physicalKey, value) =>
+                  settleCloud(false, (resolve) => {
+                      webApp.cloudSetItem(physicalKey, value, (error, stored) => resolve(!isCloudError(error) && stored));
+                  }),
+              remove: (physicalKey) =>
+                  settleCloud(false, (resolve) => {
+                      webApp.cloudRemoveItem(physicalKey, (error, removed) => resolve(!isCloudError(error) && removed));
+                  }),
+          }
+        : null;
+    const storage: HostStorage = createHostStorage(localOps, cloudAdapter);
 
     // 9. HomeScreen: Bot API 8.0 shortcut probing & add
     const checkHomeScreenStatus = async (): Promise<HomeScreenStatus> => {
@@ -579,6 +550,19 @@ export const createTelegramHostBridge = (
                 resolve('unsupported');
             }
         });
+    };
+
+    const subscribeHomeScreen = (listener: (status: HomeScreenStatus) => void): (() => void) => {
+        if (!capabilities.homeScreenShortcut) return () => undefined;
+        const handleAdded = (): void => listener('added');
+        const handleChecked = (eventData?: unknown): void =>
+            listener(parseHomeScreenStatus(isRecord(eventData) ? eventData['status'] : undefined));
+        webApp.onEvent('homeScreenAdded', handleAdded);
+        webApp.onEvent('homeScreenChecked', handleChecked);
+        return () => {
+            webApp.offEvent('homeScreenAdded', handleAdded);
+            webApp.offEvent('homeScreenChecked', handleChecked);
+        };
     };
 
     return {
@@ -655,6 +639,7 @@ export const createTelegramHostBridge = (
                     // Ignore unsupported client warnings
                 }
             },
+            subscribe: subscribeHomeScreen,
         },
     };
 };

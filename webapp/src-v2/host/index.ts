@@ -2,6 +2,8 @@ export { createBrowserHostBridge } from './browser-bridge';
 export { createHostBridge } from './create-host-bridge';
 export {
     HostProvider,
+    useCloudPreference,
+    useHomeScreenShortcut,
     useHost,
     useHostActionButtons,
     useHostActions,
@@ -14,6 +16,7 @@ export {
     useHostSettingsButton,
     useHostTheme,
     useHostVerticalSwipeLock,
+    type HomeScreenShortcutState,
     type HostProviderProps,
 } from './host-context';
 export {

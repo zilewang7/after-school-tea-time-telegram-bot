@@ -20,16 +20,21 @@ export {
 } from './guards';
 export { formatDateTime, formatRelativeTime, formatShortTime, toTimestampMs, type TimestampInput } from './time';
 export {
+    CLOUD_ENVELOPE_MAX_BYTES,
     CLOUD_STORAGE_KEY_PREFIX,
     CLOUD_STORAGE_MAX_BYTES,
+    CLOUD_SYNC_KEYS,
     compareVersion,
     isCloudStorageKey,
+    isCloudSyncKey,
     isSafeCssColor,
     isSafeExternalUrl,
     isSafeHttpUrl,
     isSafeThemeCssVarName,
     isTelegramUrl,
     isVersionAtLeast,
+    toTelegramCloudKey,
     utf8ByteLength,
     type CloudStorageKey,
+    type CloudSyncKey,
 } from './validation';

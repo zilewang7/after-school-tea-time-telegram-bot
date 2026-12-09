@@ -50,7 +50,8 @@ export const createActionBarController = (hooks: ActionBarControllerHooks): Host
 
     const syncAndNotify = (): void => {
         const nextPrimary = resolveActive(primaryStack, basePrimary);
-        const nextSecondary = resolveActive(secondaryStack, baseSecondary);
+        // SecondaryButton only ever appears paired with a visible MainButton (design §4.1 #3)
+        const nextSecondary = nextPrimary === null ? null : resolveActive(secondaryStack, baseSecondary);
 
         const primaryChanged = nextPrimary !== snapshot.primary;
         const secondaryChanged = nextSecondary !== snapshot.secondary;

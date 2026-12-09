@@ -7,6 +7,7 @@ import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { Badge, Card } from '../../ui';
 import { DirectionSwitch, type ToolDirection } from './direction-switch';
+import { HomeScreenEntry } from './home-screen-entry';
 import { ForwardPanel } from './md-entities/forward-panel';
 import { ReversePanel } from './md-entities/reverse-panel';
 import { PlatformHint } from './platform-hint';
@@ -100,6 +101,8 @@ export const ToolsPage = () => {
             <p className={hint}>
                 剪贴板内容不会离开设备。iOS 首次粘贴可能弹系统授权提示；Android 13+ 会显示剪贴板预览，属系统行为。
             </p>
+
+            <HomeScreenEntry />
         </div>
     );
 };

@@ -1150,7 +1150,15 @@ results.push(
 
             // CloudStorage write-through & validation
             const saved = await tg8Bridge.storage.writeCloud('kob:v2:conv-view-mode', 'tree');
-            expect(saved === true && tg8.cloudData.get('kob:v2:conv-view-mode') === 'tree', 'TG 6.9+ writes CloudStorage');
+            // Telegram keys allow only A-Z a-z 0-9 _ -: the logical key maps to a physical one and the value is a { v, t } envelope
+            const storedEnvelope: unknown = JSON.parse(tg8.cloudData.get('kob_v2_conv-view-mode') ?? 'null');
+            expect(
+                saved === true &&
+                    typeof storedEnvelope === 'object' &&
+                    storedEnvelope !== null &&
+                    Reflect.get(storedEnvelope, 'v') === 'tree',
+                'TG 6.9+ writes CloudStorage under the Telegram-safe physical key'
+            );
             expect(tg8Bridge.storage.readLocal('kob:v2:conv-view-mode') === 'tree', 'writeCloud writes through to localStorage');
             expect((await tg8Bridge.storage.readCloud('kob:v2:conv-view-mode')) === 'tree', 'readCloud retrieves saved value');
 

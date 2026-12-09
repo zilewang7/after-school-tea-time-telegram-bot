@@ -3,7 +3,13 @@ import { useQuery } from '@tanstack/react-query';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
 import { match } from 'ts-pattern';
 import { isPanelApiError } from '../api';
-import { useHost, useHostBackButton, useHostTheme, type ThemePreference } from '../host';
+import {
+    useHost,
+    useHostBackButton,
+    useHostSettingsButton,
+    useHostTheme,
+    type ThemePreference,
+} from '../host';
 import { panelQueryKeys, usePanelApi } from '../query';
 import { joinClassNames } from '../shared';
 import { AppShellSidebar } from './app-shell-sidebar';
@@ -79,6 +85,7 @@ export const AppShell = ({
     const api = usePanelApi();
     const theme = useHostTheme();
     const backButton = useHostBackButton();
+    const settingsButton = useHostSettingsButton();
     const location = useLocation();
     const navigate = useNavigate();
 
@@ -213,6 +220,13 @@ export const AppShell = ({
         backButton.trigger();
     }, [backButton]);
 
+    const handleSettingsClick = useCallback(() => {
+        settingsButton.trigger();
+    }, [settingsButton]);
+
+    // Browser mirrors Telegram's ⋯ → 设置 in the header; TG < 7.0 relies on in-page settings tabs
+    const showHeaderSettings = settingsButton.visible && !settingsButton.native && host.env.kind === 'browser';
+
     const hasMobileTabBar = mobileTabs.length > 0;
     const shellClassName = useMemo(
         () => joinClassNames(shell, hasMobileTabBar && shellWithTabBar),
@@ -279,6 +293,16 @@ export const AppShell = ({
                             <Link to={loginHref} className={headerLoginLink}>
                                 登录面板
                             </Link>
+                        ) : null}
+                        {showHeaderSettings ? (
+                            <button
+                                type="button"
+                                aria-label="设置"
+                                className={headerButton}
+                                onClick={handleSettingsClick}
+                            >
+                                设置
+                            </button>
                         ) : null}
                         {theme.canOverride ? (
                             <button
