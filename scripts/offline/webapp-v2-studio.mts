@@ -392,6 +392,13 @@ interface BackendConfig {
     access?: 'member' | 'observer';
     imageOverride?: boolean | null;
     configured?: boolean;
+    cloudEngines?: readonly {
+        readonly engine: 'picbanana' | 'picgpt' | 'picgrok';
+        readonly label: string;
+        readonly configured: boolean;
+        readonly supportsReferences: boolean;
+        readonly maxReferences: number;
+    }[];
     job?: JobFixture;
     generate?: () => Response;
     cancel?: () => Response;
@@ -419,7 +426,12 @@ const createBackend = (config: BackendConfig) => {
         if (url.pathname === `/api/chats/${CHAT_ID}`) {
             return jsonResponse(makeDetail(state.access ?? 'member', state.imageOverride ?? null));
         }
-        if (url.pathname === `${STUDIO_PATH}/meta`) return jsonResponse(makeMeta(state.configured !== false));
+        if (url.pathname === `${STUDIO_PATH}/meta`) {
+            const baseMeta = makeMeta(state.configured !== false);
+            return jsonResponse(
+                state.cloudEngines === undefined ? baseMeta : { ...baseMeta, cloudEngines: state.cloudEngines }
+            );
+        }
         if (url.pathname === `${STUDIO_PATH}/generate` && method === 'POST') {
             return state.generate?.() ?? jsonResponse({ job: state.job ?? makeJob() }, 202);
         }
@@ -893,20 +905,55 @@ results.push(
 );
 
 results.push(
-    await runCase('Owner sees cloud engines disabled; observer gets read-only notice with zero studio calls', async () => {
-        const ownerBackend = createBackend({ isOwner: true, imageOverride: false });
-        const owner = await mountStudio({ backend: ownerBackend });
+    await runCase('Owner sees configured cloud engines enabled & unconfigured disabled; observer gets read-only notice with zero studio calls', async () => {
+        // When no cloud engines are configured in meta, all 3 stay disabled with unconfigured note
+        const ownerUnconfigured = await mountStudio({ backend: createBackend({ isOwner: true, imageOverride: false }) });
         try {
-            expect(owner.container.querySelector('[data-testid="studio-owner-only-banner"]') === null, 'owner has no member banner');
+            expect(ownerUnconfigured.container.querySelector('[data-testid="studio-owner-only-banner"]') === null, 'owner has no member banner');
             for (const engine of ['/picbanana', '/picgpt', '/picgrok']) {
-                const chip = radioByText(owner.container, '生成引擎', engine);
-                expect(chip !== null && chip.hasAttribute('disabled'), `${engine} visible but disabled for owner`);
+                const chip = radioByText(ownerUnconfigured.container, '生成引擎', engine);
+                expect(chip !== null && chip.hasAttribute('disabled'), `${engine} visible but disabled when unconfigured`);
             }
-            expect(radioByText(owner.container, '生成引擎', 'ComfyUI 本地')?.getAttribute('aria-checked') === 'true', 'comfy selected');
-            expect(owner.text().includes('尚未接入工坊异步队列'), 'owner sees cloud pending note');
-            expect(!owner.text().includes('本聊天已关闭生图能力'), 'image switch does not block the owner');
+            expect(radioByText(ownerUnconfigured.container, '生成引擎', 'ComfyUI 本地')?.getAttribute('aria-checked') === 'true', 'comfy selected');
+            expect(ownerUnconfigured.text().includes('未检测到对应 API 环境变量'), 'owner sees unconfigured cloud note');
+            expect(!ownerUnconfigured.text().includes('本聊天已关闭生图能力'), 'image switch does not block the owner');
         } finally {
-            await owner.dispose();
+            await ownerUnconfigured.dispose();
+        }
+
+        // When picbanana is configured in meta, Owner can select and submit even if ComfyUI is unconfigured
+        const ownerCloudBackend = createBackend({
+            isOwner: true,
+            configured: false,
+            cloudEngines: [
+                { engine: 'picbanana', label: '/picbanana (Gemini)', configured: true, supportsReferences: true, maxReferences: 9 },
+                { engine: 'picgpt', label: '/picgpt (OpenAI)', configured: false, supportsReferences: true, maxReferences: 9 },
+                { engine: 'picgrok', label: '/picgrok (xAI)', configured: false, supportsReferences: false, maxReferences: 0 },
+            ],
+            job: makeJob({ jobId: 'studio_cloud01', engine: 'picbanana', workflowId: 'picbanana', workflowName: '/picbanana (Gemini)' }),
+        });
+        const ownerCloud = await mountStudio({ backend: ownerCloudBackend });
+        try {
+            const bananaChip = radioByText(ownerCloud.container, '生成引擎', '/picbanana');
+            const gptChip = radioByText(ownerCloud.container, '生成引擎', '/picgpt');
+            expect(bananaChip !== null && !bananaChip.hasAttribute('disabled'), '/picbanana enabled for Owner when configured');
+            expect(gptChip !== null && gptChip.hasAttribute('disabled'), '/picgpt stays disabled when unconfigured');
+            await clickElement(bananaChip, '/picbanana chip');
+            expect(!ownerCloud.text().includes('ComfyUI）未配置，暂时无法提交'), 'Owner not blocked when configured cloud engine is selected');
+            await setTextareaValue(promptTextarea(ownerCloud.container), '水彩风格的樱花教室', 'cloud prompt');
+            await clickElement(buttonByText(ownerCloud.container, '开始生成'), 'submit cloud job');
+            await flushTicks(4);
+            const cloudBody = lastGenerateBody(ownerCloudBackend);
+            expect(
+                typeof cloudBody === 'object' &&
+                    cloudBody !== null &&
+                    Reflect.get(cloudBody, 'engine') === 'picbanana' &&
+                    Reflect.get(cloudBody, 'workflowId') === 'picbanana' &&
+                    Reflect.get(cloudBody, 'prompt') === '水彩风格的樱花教室',
+                `Owner submits picbanana payload (got ${JSON.stringify(cloudBody)})`
+            );
+        } finally {
+            await ownerCloud.dispose();
         }
 
         const observerBackend = createBackend({ isOwner: false, access: 'observer' });
@@ -917,6 +964,100 @@ results.push(
             expect(observerBackend.requests.every((request) => !request.path.startsWith(STUDIO_PATH)), 'observer sends 0 studio requests');
         } finally {
             await observer.dispose();
+        }
+    })
+);
+
+results.push(
+    await runCase('Reuse restores replaceNegative & referenceMessages; StudioJobCard renders determinate progress & queuePosition', async () => {
+        const queuedJob = makeJob({
+            jobId: 'studio_prog01',
+            status: 'queued',
+            queuePosition: 3,
+            progress: null,
+        });
+        const reuseItem = makeJob({
+            id: 77,
+            jobId: 'studio_reuse77',
+            workflowId: 'flux2-edit',
+            workflowName: 'FLUX.2 改图',
+            prompt: '夕阳窗边的吉他',
+            negativePrompt: '模糊，过曝',
+            negativePromptOverride: true,
+            replaceNegative: true,
+            referenceMessages: [{ slot: 'input_image', messageId: 4688, mediaIndex: 0 }],
+            options: { seed: 9123, steps: 18 },
+            status: 'succeeded',
+            media: [{ kind: 'image', mimeType: 'image/png', sizeBytes: 1200, fileName: 'out.png', url: '/m/reuse77' }],
+            canCancel: false,
+        });
+
+        const backend = createBackend({
+            isOwner: false,
+            job: queuedJob,
+            gallery: (search) => ({
+                items: search.get('mineOnly') === '1' ? [queuedJob] : [reuseItem],
+                nextBeforeId: null,
+            }),
+        });
+        const mounted = await mountStudio({ backend });
+        try {
+            // Queued job displays queue position
+            const card1 = jobCard(mounted.container, 'studio_prog01');
+            expect(card1?.textContent?.includes('排队第 3 位') === true, `queued job shows 排队第 3 位 (got ${card1?.textContent})`);
+            const bar1 = card1?.querySelector('[role="progressbar"]');
+            expect(bar1?.getAttribute('aria-valuenow') === null, 'queued bar stays indeterminate');
+
+            // Update job to running with determinate progress=65 & stage=sampling -> triggers refresh on poll
+            backend.state.job = makeJob({
+                jobId: 'studio_prog01',
+                status: 'running',
+                progress: 65,
+                stage: 'sampling',
+                queuePosition: null,
+            });
+            mounted.realtimeManager.refreshNow();
+            await flushTicks(5);
+            const card2 = jobCard(mounted.container, 'studio_prog01');
+            expect(
+                card2?.textContent?.includes('65%') === true && card2?.textContent?.includes('sampling') === true,
+                `running job shows 65% and sampling (got ${card2?.textContent})`
+            );
+            const bar2 = card2?.querySelector('[role="progressbar"]');
+            expect(bar2?.getAttribute('aria-valuenow') === '65', `determinate progressbar aria-valuenow=65 (got ${bar2?.getAttribute('aria-valuenow')})`);
+
+            // Reuse params restores negativePromptOverride (replaceNegative) AND referenceMessages
+            const galleryCard = mounted.container.querySelector('li[data-gallery-id="77"]');
+            await clickElement(galleryCard === null ? null : buttonByText(galleryCard, '复用参数'), '复用参数');
+            await flushTicks(3);
+            expect(mounted.text().includes('#4688'), 'reuse restores referenceMessage #4688');
+            // Open advanced section to inspect replaceNegative switch
+            const advButton = buttons(mounted.container).find((b) => (b.textContent ?? '').includes('高级参数'));
+            await clickElement(advButton ?? null, 'open advanced fields');
+            const overrideSwitch = switchByLabel(mounted.container, '替换内置负面词（-!:）');
+            expect(
+                overrideSwitch?.getAttribute('aria-checked') === 'true',
+                `reuse restores negativePromptOverride/replaceNegative (got ${overrideSwitch?.getAttribute('aria-checked')})`
+            );
+
+            // Submitting reused form sends both negativePromptOverride: true and referenceMessages
+            await clickElement(buttonByText(mounted.container, '开始生成'), 'submit reused form');
+            await flushTicks(4);
+            const submitted = lastGenerateBody(backend);
+            const submittedRefs =
+                typeof submitted === 'object' && submitted !== null ? Reflect.get(submitted, 'referenceMessages') : null;
+            const firstRef = Array.isArray(submittedRefs) ? submittedRefs[0] : null;
+            expect(
+                typeof submitted === 'object' &&
+                    submitted !== null &&
+                    Reflect.get(submitted, 'negativePromptOverride') === true &&
+                    typeof firstRef === 'object' &&
+                    firstRef !== null &&
+                    Reflect.get(firstRef, 'messageId') === 4688,
+                `reused submit preserves negativePromptOverride & referenceMessages (got ${JSON.stringify(submitted)})`
+            );
+        } finally {
+            await mounted.dispose();
         }
     })
 );

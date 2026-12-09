@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useCallback, useMemo, useRef } from 'react';
-import type { StudioGenerationItemView } from '../../contracts';
+import { isCloudStudioEngine, type StudioGenerationItemView } from '../../contracts';
 import { useHost } from '../../host';
 import { usePanelApi } from '../../query';
 import { joinClassNames } from '../../shared';
@@ -54,13 +54,23 @@ export const StudioMemberWorkbench = ({ chatId, chatTitle, isOwner, imageToolDis
         [metaQuery.data, metaQuery.isError]
     );
 
+    const cloudEngines = useMemo(() => metaQuery.data?.cloudEngines ?? [], [metaQuery.data]);
+
     const blockedReason = useMemo(() => {
         if (imageToolDisabled) return '本聊天已关闭生图能力，请联系机主在工具开关中启用';
-        if (metaQuery.data !== undefined && !metaQuery.data.configured) {
+        if (metaQuery.data === undefined) return null;
+        if (drafts.creationTab === 'pic' && isCloudStudioEngine(drafts.picForm.engine)) {
+            const matched = cloudEngines.find((entry) => entry.engine === drafts.picForm.engine);
+            if (matched === undefined || !matched.configured) {
+                return `云端引擎 ${drafts.picForm.engine} 未配置，暂时无法提交`;
+            }
+            return null;
+        }
+        if (!metaQuery.data.configured) {
             return '视觉创作服务（ComfyUI）未配置，暂时无法提交';
         }
         return null;
-    }, [imageToolDisabled, metaQuery.data]);
+    }, [cloudEngines, drafts.creationTab, drafts.picForm.engine, imageToolDisabled, metaQuery.data]);
 
     const workflows = useMemo(() => metaQuery.data?.workflows ?? [], [metaQuery.data]);
 
@@ -70,12 +80,12 @@ export const StudioMemberWorkbench = ({ chatId, chatTitle, isOwner, imageToolDis
 
     const handleReuse = useCallback(
         (item: StudioGenerationItemView, lockSeed: boolean) => {
-            applyReuse(item, lockSeed);
+            applyReuse(item, lockSeed, isOwner);
             host.ui.haptic.notify('success');
             host.ui.toast({ message: lockSeed ? '已回填参数并锁定 Seed' : '已回填全部参数', tone: 'success' });
             scrollFormIntoView();
         },
-        [applyReuse, host.ui, scrollFormIntoView]
+        [applyReuse, host.ui, isOwner, scrollFormIntoView]
     );
 
     const handleUseAsReference = useCallback(
@@ -123,6 +133,7 @@ export const StudioMemberWorkbench = ({ chatId, chatTitle, isOwner, imageToolDis
                             drafts={drafts}
                             jobs={jobs}
                             workflows={workflows}
+                            cloudEngines={cloudEngines}
                             isOwner={isOwner}
                             blockedReason={blockedReason}
                         />

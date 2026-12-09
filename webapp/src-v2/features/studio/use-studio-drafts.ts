@@ -32,7 +32,7 @@ export interface StudioDraftsHandle {
     readonly deliverToChat: boolean;
     readonly setDeliverToChat: (next: boolean) => void;
     readonly resetForm: (kind: StudioCreationTab) => void;
-    readonly applyReuse: (item: StudioGenerationItemView, lockSeed: boolean) => void;
+    readonly applyReuse: (item: StudioGenerationItemView, lockSeed: boolean, isOwner?: boolean) => void;
     readonly clearUnlockedSeed: (kind: StudioMediaKind) => void;
     /** Returns a Chinese reason when the reference cannot be attached. */
     readonly attachReference: (
@@ -85,12 +85,12 @@ export const useStudioDrafts = (): StudioDraftsHandle => {
     }, []);
 
     const applyReuse = useCallback(
-        (item: StudioGenerationItemView, lockSeed: boolean) => {
+        (item: StudioGenerationItemView, lockSeed: boolean, isOwner = false) => {
             if (item.kind === 'image') {
-                setPicForm(picFormFromItem(item, { lockSeed }));
+                setPicForm(picFormFromItem(item, { lockSeed, isOwner }));
                 selectTab('pic');
             } else {
-                setVidForm(vidFormFromItem(item, { lockSeed }));
+                setVidForm(vidFormFromItem(item, { lockSeed, isOwner }));
                 selectTab('vid');
             }
         },

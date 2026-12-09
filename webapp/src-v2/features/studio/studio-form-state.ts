@@ -14,6 +14,7 @@ export interface StudioReferenceItem {
     readonly key: string;
     readonly slot: StudioReferenceSlot;
     readonly messageId: number;
+    readonly mediaIndex?: number;
     readonly thumbnailUrl: string | null;
     readonly label: string;
 }

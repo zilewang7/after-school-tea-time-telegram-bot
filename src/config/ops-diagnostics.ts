@@ -130,6 +130,31 @@ export const readPlatformConfigReadiness = (
     ];
 };
 
+export interface CloudStudioEngineReadiness {
+    readonly picbanana: boolean;
+    readonly picgpt: boolean;
+    readonly picgrok: boolean;
+}
+
+/**
+ * Checks whether each Owner-only paid cloud Studio image engine has its
+ * required provider credentials configured in env (never leaks secrets).
+ */
+export const readCloudStudioEngineAvailability = (
+    env: EnvSource = process.env
+): CloudStudioEngineReadiness => {
+    const platforms = readPlatformConfigReadiness(env);
+    const geminiConfigured = platforms.some((entry) => entry.platform === 'gemini' && entry.configured);
+    const openaiConfigured = platforms.some((entry) => entry.platform === 'openai' && entry.configured);
+    // /picgrok calls xAI's OpenAI-compatible images endpoint directly, requiring both key and URL.
+    const grokImageConfigured = hasNonEmptyString(env.GROK_API_KEY) && hasNonEmptyString(env.GROK_API_URL);
+    return {
+        picbanana: geminiConfigured,
+        picgpt: openaiConfigured,
+        picgrok: grokImageConfigured,
+    };
+};
+
 /**
  * Resolves the SQLite database file path solely for `fs.stat()` watermark checks.
  * Never opens the database; returns `null` when `DB_PATH` is unset outside production.

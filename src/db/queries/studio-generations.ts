@@ -30,6 +30,7 @@ export interface StudioGenerationRow {
     readonly expandedPrompt: string | null;
     readonly negativePrompt: string | null;
     readonly negativeOverride: boolean;
+    readonly referenceMessagesJson: string | null;
     readonly optionsJson: string;
     readonly spoiler: boolean;
     readonly status: StudioJobStatus;
@@ -52,6 +53,7 @@ export interface NewStudioGenerationInput {
     readonly expandedPrompt?: string | null;
     readonly negativePrompt?: string | null;
     readonly negativeOverride?: boolean;
+    readonly referenceMessagesJson?: string | null;
     readonly optionsJson: string;
     readonly spoiler: boolean;
     readonly status: StudioJobStatus;
@@ -94,6 +96,7 @@ interface RawStudioRow {
     expandedPrompt: string | null;
     negativePrompt: string | null;
     negativeOverride: number;
+    referenceMessagesJson: string | null;
     optionsJson: string;
     spoiler: number;
     status: string;
@@ -105,7 +108,7 @@ interface RawStudioRow {
 }
 
 const COLUMNS = `id, jobId, chatId, creatorUserId, kind, engine, workflowId, workflowName,
-    prompt, expandedPrompt, negativePrompt, negativeOverride, optionsJson, spoiler,
+    prompt, expandedPrompt, negativePrompt, negativeOverride, referenceMessagesJson, optionsJson, spoiler,
     status, errorMessage, sentMessageId, mediaRefsJson, createdAt, finishedAt`;
 
 const normalizeKind = (raw: string): StudioMediaKind => (raw === 'video' ? 'video' : 'image');
@@ -135,6 +138,7 @@ const toRow = (raw: RawStudioRow): StudioGenerationRow => ({
     expandedPrompt: raw.expandedPrompt ?? null,
     negativePrompt: raw.negativePrompt ?? null,
     negativeOverride: raw.negativeOverride !== 0,
+    referenceMessagesJson: raw.referenceMessagesJson ?? null,
     optionsJson: raw.optionsJson,
     spoiler: raw.spoiler !== 0,
     status: normalizeStatus(raw.status),
@@ -151,11 +155,11 @@ export const insertStudioGeneration = async (
     await sequelize.query(
         `INSERT INTO studio_generations (
             jobId, chatId, creatorUserId, kind, engine, workflowId, workflowName,
-            prompt, expandedPrompt, negativePrompt, negativeOverride, optionsJson,
+            prompt, expandedPrompt, negativePrompt, negativeOverride, referenceMessagesJson, optionsJson,
             spoiler, status, errorMessage, sentMessageId, mediaRefsJson, createdAt, finishedAt
         ) VALUES (
             :jobId, :chatId, :creatorUserId, :kind, :engine, :workflowId, :workflowName,
-            :prompt, :expandedPrompt, :negativePrompt, :negativeOverride, :optionsJson,
+            :prompt, :expandedPrompt, :negativePrompt, :negativeOverride, :referenceMessagesJson, :optionsJson,
             :spoiler, :status, NULL, NULL, NULL, :createdAt, NULL
         )`,
         {
@@ -171,6 +175,7 @@ export const insertStudioGeneration = async (
                 expandedPrompt: input.expandedPrompt ?? null,
                 negativePrompt: input.negativePrompt ?? null,
                 negativeOverride: input.negativeOverride === true ? 1 : 0,
+                referenceMessagesJson: input.referenceMessagesJson ?? null,
                 optionsJson: input.optionsJson,
                 spoiler: input.spoiler ? 1 : 0,
                 status: input.status,

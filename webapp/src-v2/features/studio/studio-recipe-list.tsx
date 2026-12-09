@@ -47,6 +47,17 @@ const buildRecipeRows = (item: StudioGenerationItemView): readonly RecipeRow[] =
     if (item.negativePrompt !== null && item.negativePrompt !== '') {
         rows.push({ key: 'negative', label: '负面提示词', value: item.negativePrompt, mono: false });
     }
+    if (item.negativePromptOverride === true || item.replaceNegative === true) {
+        rows.push({ key: 'negative-override', label: '替换默认负面词', value: '是（-!:）', mono: false });
+    }
+    if (item.referenceMessages !== undefined && item.referenceMessages.length > 0) {
+        rows.push({
+            key: 'references',
+            label: '参考消息',
+            value: item.referenceMessages.map((ref) => `#${ref.messageId}`).join('、'),
+            mono: true,
+        });
+    }
     rows.push({ key: 'workflow', label: '工作流', value: `${item.workflowName}（${item.workflowId}）`, mono: false });
     rows.push({ key: 'engine', label: '引擎', value: item.engine ?? 'comfy', mono: true });
     for (const [optionKey, optionValue] of Object.entries(item.options)) {

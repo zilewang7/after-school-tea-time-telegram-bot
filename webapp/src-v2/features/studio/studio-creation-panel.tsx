@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState } from 'react';
-import type { StudioWorkflowView } from '../../contracts';
+import type { StudioCloudEngineAvailability, StudioWorkflowView } from '../../contracts';
 import { useHost } from '../../host';
 import { buildPicRequest } from './pic-request';
 import { PicForm } from './pic-form';
@@ -20,6 +20,7 @@ export interface StudioCreationPanelProps {
     readonly drafts: StudioDraftsHandle;
     readonly jobs: StudioJobsHandle;
     readonly workflows: readonly StudioWorkflowView[];
+    readonly cloudEngines: readonly StudioCloudEngineAvailability[];
     readonly isOwner: boolean;
     /** Non-null when the backend would refuse every submit (not configured, image switch off). */
     readonly blockedReason: string | null;
@@ -32,6 +33,7 @@ export const StudioCreationPanel = ({
     drafts,
     jobs,
     workflows,
+    cloudEngines,
     isOwner,
     blockedReason,
 }: StudioCreationPanelProps) => {
@@ -128,6 +130,7 @@ export const StudioCreationPanel = ({
                     form={picForm}
                     onChange={updatePic}
                     isOwner={isOwner}
+                    cloudEngines={cloudEngines}
                     candidates={imageCandidates}
                     workflow={picWorkflow}
                     onAddReference={handleOpenPicker}

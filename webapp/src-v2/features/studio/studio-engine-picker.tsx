@@ -1,6 +1,11 @@
 import { useMemo } from 'react';
 import { match } from 'ts-pattern';
-import { isCloudStudioEngine, STUDIO_ENGINES, type StudioEngine } from '../../contracts';
+import {
+    isCloudStudioEngine,
+    STUDIO_ENGINES,
+    type StudioCloudEngineAvailability,
+    type StudioEngine,
+} from '../../contracts';
 import { joinClassNames } from '../../shared';
 import { banner, bannerOwner, bannerText, bannerTitle } from './studio.module.css';
 import { StudioChipGroup, type StudioChipOption } from './studio-chip-group';
@@ -15,28 +20,48 @@ const engineLabel = (engine: StudioEngine): string =>
         .with('picgrok', () => '/picgrok')
         .exhaustive();
 
-const CLOUD_PENDING_TITLE = '尚未接入工坊异步队列，请在群内使用对应命令';
+const CLOUD_UNCONFIGURED_TITLE = '未配置对应云端 API 环境变量';
 
 export interface StudioEnginePickerProps {
     readonly isOwner: boolean;
     readonly engine: StudioEngine;
+    readonly cloudEngines: readonly StudioCloudEngineAvailability[];
     readonly onChange: (engine: StudioEngine) => void;
 }
 
 /**
- * Decision 3A: paid cloud engines are Owner-only. Members only see the banner;
- * the Owner sees them disabled because the studio queue does not run them yet.
+ * Decision 3A: paid cloud engines are strictly Owner-only. Members only see
+ * the Owner-only banner; the Owner can select any cloud engine reported as
+ * `configured: true` by `GET .../studio/meta`, while unconfigured providers
+ * stay disabled with a clear tooltip.
  */
-export const StudioEnginePicker = ({ isOwner, engine, onChange }: StudioEnginePickerProps) => {
+export const StudioEnginePicker = ({ isOwner, engine, cloudEngines, onChange }: StudioEnginePickerProps) => {
+    const cloudByEngine = useMemo(
+        () => new Map(cloudEngines.map((entry) => [entry.engine, entry])),
+        [cloudEngines]
+    );
+
     const options = useMemo<readonly StudioChipOption<StudioEngine>[]>(
         () =>
-            STUDIO_ENGINES.map((value) => ({
-                value,
-                label: engineLabel(value),
-                disabled: isCloudStudioEngine(value),
-                title: isCloudStudioEngine(value) ? CLOUD_PENDING_TITLE : undefined,
-            })),
-        []
+            STUDIO_ENGINES.map((value) => {
+                if (!isCloudStudioEngine(value)) {
+                    return { value, label: engineLabel(value) };
+                }
+                const info = cloudByEngine.get(value);
+                const configured = info?.configured === true;
+                return {
+                    value,
+                    label: engineLabel(value),
+                    disabled: !configured,
+                    title: configured ? info.label : CLOUD_UNCONFIGURED_TITLE,
+                };
+            }),
+        [cloudByEngine]
+    );
+
+    const anyCloudConfigured = useMemo(
+        () => cloudEngines.some((entry) => entry.configured),
+        [cloudEngines]
     );
 
     if (!isOwner) {
@@ -50,10 +75,16 @@ export const StudioEnginePicker = ({ isOwner, engine, onChange }: StudioEnginePi
         );
     }
 
+    const noteText = isCloudStudioEngine(engine)
+        ? '当前使用机主专属云端付费引擎（按次计费），将走异步工坊队列并自动保存到画廊。'
+        : anyCloudConfigured
+          ? '已检测到可用的云端付费引擎，机主可直接切换；未配置的提供商保持灰显。'
+          : '云端付费引擎（机主专属）未检测到对应 API 环境变量，配置后可直接启用。';
+
     return (
         <StudioFieldShell label="生成引擎 · 机主可见">
             <StudioChipGroup ariaLabel="生成引擎" options={options} value={engine} onChange={onChange} />
-            <p className={engineNote}>云端付费引擎（机主专属）尚未接入工坊异步队列，请在群内使用 /picbanana 等命令。</p>
+            <p className={engineNote}>{noteText}</p>
         </StudioFieldShell>
     );
 };

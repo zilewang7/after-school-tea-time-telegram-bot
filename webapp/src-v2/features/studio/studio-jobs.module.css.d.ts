@@ -17,6 +17,7 @@ export declare const mediaElement: string;
 export declare const mediaGrid: string;
 export declare const mediaTile: string;
 export declare const progressCancelled: string;
+export declare const progressDeterminate: string;
 export declare const progressFailed: string;
 export declare const progressFill: string;
 export declare const progressQueued: string;

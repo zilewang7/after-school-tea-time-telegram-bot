@@ -9,6 +9,7 @@
 import type { GenerationOptionValue } from '../../services/comfy-forward-service.js';
 import type { VidMode } from '../../shared/vid-mode.js';
 import {
+    isCloudStudioEngine,
     isStudioEngine,
     type StudioEngine,
     type StudioGenerateRequest,
@@ -171,7 +172,7 @@ const parseVidMode = (raw: unknown): VidMode => {
 };
 
 export const parseStudioGenerateBody = (body: Record<string, unknown>): ParsedStudioGenerateInput => {
-    checkBodyKeys(body, GENERATE_BODY_KEYS, ['kind', 'workflowId', 'prompt']);
+    checkBodyKeys(body, GENERATE_BODY_KEYS, ['kind', 'prompt']);
 
     const kind = body.kind;
     if (kind !== 'image' && kind !== 'video') {
@@ -190,10 +191,15 @@ export const parseStudioGenerateBody = (body: Record<string, unknown>): ParsedSt
     }
 
     const rawWorkflowId = body.workflowId;
-    if (typeof rawWorkflowId !== 'string') throw invalid('workflowId 必须是字符串');
-    const workflowId = rawWorkflowId.trim();
-    if (workflowId === '' || workflowId.length > MAX_WORKFLOW_ID_LENGTH) {
-        throw invalid('workflowId 不能为空且不能超过 128 字符');
+    let workflowId: string;
+    if (rawWorkflowId === undefined && isCloudStudioEngine(engine)) {
+        workflowId = engine;
+    } else {
+        if (typeof rawWorkflowId !== 'string') throw invalid('workflowId 必须是字符串');
+        workflowId = rawWorkflowId.trim();
+        if (workflowId === '' || workflowId.length > MAX_WORKFLOW_ID_LENGTH) {
+            throw invalid('workflowId 不能为空且不能超过 128 字符');
+        }
     }
 
     const rawPrompt = body.prompt;
@@ -225,6 +231,9 @@ export const parseStudioGenerateBody = (body: Record<string, unknown>): ParsedSt
     }
 
     const referenceMessages = parseReferenceMessages(body.referenceMessages);
+    if (engine === 'picgrok' && referenceMessages.length > 0) {
+        throw invalid('/picgrok 仅支持纯文字描述，不支持参考图');
+    }
 
     const comfyOptions: Record<string, GenerationOptionValue> = {};
     const storedOptions: Record<string, number | string | boolean> = {};

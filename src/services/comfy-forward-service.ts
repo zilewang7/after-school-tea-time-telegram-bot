@@ -209,6 +209,12 @@ export interface GenerationJob {
     /** Present for the video workflows; same shape, different download path */
     videos: GeneratedMediaRef[];
     error?: string;
+    /** 0..100 completion percentage when reported by comfy-forward / ComfyUI */
+    progress?: number;
+    /** Optional stage/node name reported by comfy-forward / ComfyUI */
+    stage?: string;
+    /** 1-based queue position when waiting in ComfyUI's queue */
+    queuePosition?: number;
 }
 
 /** The finished results of whichever kind this job produces */
@@ -493,6 +499,49 @@ const readMediaRefs = (
     });
 };
 
+const parseOptionalProgress = (payload: object): number | undefined => {
+    const rawProgress = Reflect.get(payload, 'progress');
+    if (typeof rawProgress === 'number' && Number.isFinite(rawProgress) && rawProgress >= 0) {
+        const pct = rawProgress > 0 && rawProgress < 1 ? rawProgress * 100 : rawProgress;
+        return Math.round(Math.max(0, Math.min(100, pct)));
+    }
+    if (typeof rawProgress === 'object' && rawProgress !== null) {
+        const value = Reflect.get(rawProgress, 'value');
+        const max = Reflect.get(rawProgress, 'max');
+        if (typeof value === 'number' && typeof max === 'number' && Number.isFinite(value) && Number.isFinite(max) && max > 0) {
+            return Math.round(Math.max(0, Math.min(100, (value / max) * 100)));
+        }
+    }
+    const step = Reflect.get(payload, 'step');
+    const totalSteps = Reflect.get(payload, 'total_steps') ?? Reflect.get(payload, 'totalSteps');
+    if (
+        typeof step === 'number' &&
+        typeof totalSteps === 'number' &&
+        Number.isFinite(step) &&
+        Number.isFinite(totalSteps) &&
+        totalSteps > 0
+    ) {
+        return Math.round(Math.max(0, Math.min(100, (step / totalSteps) * 100)));
+    }
+    return undefined;
+};
+
+const parseOptionalQueuePosition = (payload: object): number | undefined => {
+    const raw = Reflect.get(payload, 'queue_position') ?? Reflect.get(payload, 'queuePosition');
+    if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 1) {
+        return raw;
+    }
+    return undefined;
+};
+
+const parseOptionalStage = (payload: object): string | undefined => {
+    const raw = Reflect.get(payload, 'stage') ?? Reflect.get(payload, 'phase') ?? Reflect.get(payload, 'node');
+    if (typeof raw === 'string' && raw.trim() !== '') {
+        return raw.trim();
+    }
+    return undefined;
+};
+
 /** One poll of a job's state. */
 export const fetchGeneration = async (id: string): Promise<GenerationJob> => {
     const payload = await requestJson(`/v1/generations/${id}`, { timeoutMs: POLL_TIMEOUT_MS });
@@ -506,6 +555,9 @@ export const fetchGeneration = async (id: string): Promise<GenerationJob> => {
     }
 
     const error = Reflect.get(payload, 'error');
+    const progress = parseOptionalProgress(payload);
+    const stage = parseOptionalStage(payload);
+    const queuePosition = parseOptionalQueuePosition(payload);
 
     return {
         id,
@@ -513,6 +565,9 @@ export const fetchGeneration = async (id: string): Promise<GenerationJob> => {
         images: readMediaRefs(payload, 'images', 'png'),
         videos: readMediaRefs(payload, 'videos', 'mp4'),
         error: typeof error === 'string' ? error : undefined,
+        ...(progress === undefined ? {} : { progress }),
+        ...(stage === undefined ? {} : { stage }),
+        ...(queuePosition === undefined ? {} : { queuePosition }),
     };
 };
 

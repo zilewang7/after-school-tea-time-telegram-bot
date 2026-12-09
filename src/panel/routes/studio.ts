@@ -15,6 +15,8 @@ import { randomUUID } from 'node:crypto';
 import type { Api } from 'grammy';
 import { InputFile } from 'grammy';
 import type { Hono } from 'hono';
+import type { ImageReference } from '../../ai/image-generation/generate-image.js';
+import { sniffImageMime } from '../../ai/image-generation/image-mime.js';
 import {
     countActiveStudioJobsForUser,
     findStudioGenerationByJobId,
@@ -54,6 +56,7 @@ import {
     isCloudStudioEngine,
     STUDIO_GALLERY_LIMIT_DEFAULT,
     STUDIO_GALLERY_LIMIT_MAX,
+    type CloudStudioEngine,
     type StudioCancelResponse,
     type StudioGalleryResponse,
     type StudioGenerationItemView,
@@ -78,6 +81,13 @@ import {
 import type { SignedMediaSigner } from '../share/signed-media.js';
 import { requireMember } from './conversation-params.js';
 import { parseStudioGenerateBody, STUDIO_LIMITS } from './studio-body.js';
+import {
+    cloudEngineLabelOf,
+    createDefaultStudioCloudClient,
+    type StudioCloudClient,
+} from './studio-cloud.js';
+
+export type { StudioCloudClient };
 
 const HEALTH_CACHE_TTL_MS = 5_000;
 const STUDIO_RATE_LIMIT_MAX = 6;
@@ -101,9 +111,16 @@ export interface StudioRouteDeps {
     readonly bus?: PanelEventBus;
     readonly now?: () => number;
     readonly comfy?: StudioComfyClient;
+    readonly cloud?: StudioCloudClient;
     readonly rateLimit?: { readonly limit: number; readonly windowMs: number };
     readonly pollIntervalMs?: number;
     readonly maxPollDurationMs?: number;
+}
+
+interface StudioJobRuntimeProgress {
+    readonly progress: number | null;
+    readonly stage: string | null;
+    readonly queuePosition: number | null;
 }
 
 const defaultComfyClient: StudioComfyClient = {
@@ -194,11 +211,49 @@ const displayNameOfUser = (
     return `用户 #${userId}`;
 };
 
+const parseStoredReferenceMessages = (json: string | null): StudioReferenceMessage[] => {
+    if (json === null || json === '') return [];
+    try {
+        const parsed: unknown = JSON.parse(json);
+        if (!Array.isArray(parsed)) return [];
+        const refs: StudioReferenceMessage[] = [];
+        for (const item of parsed) {
+            if (!isJsonRecord(item)) continue;
+            const slot = item.slot;
+            const messageId = item.messageId;
+            if (
+                (slot !== 'input_image' &&
+                    slot !== 'first_frame' &&
+                    slot !== 'last_frame' &&
+                    slot !== 'reference_images') ||
+                typeof messageId !== 'number' ||
+                !Number.isSafeInteger(messageId) ||
+                messageId < 1
+            ) {
+                continue;
+            }
+            const mediaIndex =
+                typeof item.mediaIndex === 'number' && Number.isSafeInteger(item.mediaIndex) && item.mediaIndex >= 0
+                    ? item.mediaIndex
+                    : undefined;
+            refs.push({
+                slot,
+                messageId,
+                ...(mediaIndex === undefined ? {} : { mediaIndex }),
+            });
+        }
+        return refs;
+    } catch {
+        return [];
+    }
+};
+
 const hydrateStudioItemView = async (
     row: StudioGenerationRow,
     viewer: { readonly userId: number; readonly isOwner: boolean },
     creatorName: string,
-    mediaSigner: SignedMediaSigner
+    mediaSigner: SignedMediaSigner,
+    runtime: StudioJobRuntimeProgress | null = null
 ): Promise<StudioGenerationItemView> => {
     const storedRefs = parseStoredMediaRefs(row.mediaRefsJson);
     const media: MediaAttachment[] = [];
@@ -229,6 +284,11 @@ const hydrateStudioItemView = async (
     const canCancel =
         (row.status === 'queued' || row.status === 'running') &&
         (viewer.isOwner || row.creatorUserId === viewer.userId);
+    const isActive = row.status === 'queued' || row.status === 'running';
+    const progress =
+        row.status === 'succeeded' ? 100 : isActive ? (runtime?.progress ?? null) : null;
+    const stage = isActive ? (runtime?.stage ?? null) : null;
+    const queuePosition = row.status === 'queued' ? (runtime?.queuePosition ?? null) : null;
 
     return {
         id: row.id,
@@ -243,9 +303,15 @@ const hydrateStudioItemView = async (
         prompt: row.prompt,
         expandedPrompt: row.expandedPrompt,
         negativePrompt: row.negativePrompt,
+        negativePromptOverride: row.negativeOverride,
+        replaceNegative: row.negativeOverride,
+        referenceMessages: parseStoredReferenceMessages(row.referenceMessagesJson),
         options: parseStoredOptions(row.optionsJson),
         spoiler: row.spoiler,
         status: row.status,
+        progress,
+        stage,
+        queuePosition,
         errorMessage: row.errorMessage,
         media,
         mediaExpired: storedRefs.length > 0 && expired,
@@ -256,17 +322,17 @@ const hydrateStudioItemView = async (
     };
 };
 
-const loadReferenceMessageImages = async (
+const loadReferenceMessageBuffers = async (
     chatId: number,
     references: readonly StudioReferenceMessage[]
-): Promise<string[]> => {
+): Promise<ImageReference[]> => {
     const ordered: StudioReferenceMessage[] = [
         ...references.filter((ref) => ref.slot === 'first_frame'),
         ...references.filter((ref) => ref.slot === 'last_frame'),
         ...references.filter((ref) => ref.slot === 'input_image'),
         ...references.filter((ref) => ref.slot === 'reference_images'),
     ];
-    const base64Images: string[] = [];
+    const images: ImageReference[] = [];
     for (const ref of ordered) {
         const resolved = await resolveMessageMedia(chatId, ref.messageId, ref.mediaIndex ?? 0);
         if (resolved === null || resolved.kind !== 'image') {
@@ -279,9 +345,10 @@ const loadReferenceMessageImages = async (
         if (bytes === null || bytes.length === 0) {
             throw invalid(`参考消息 #${ref.messageId} 的图片已过期或不可读取`);
         }
-        base64Images.push(bytes.toString('base64'));
+        const mimeType = sniffImageMime(bytes) ?? resolved.mimeType ?? 'image/png';
+        images.push({ data: bytes, mimeType });
     }
-    return base64Images;
+    return images;
 };
 
 const sleepWithAbort = (ms: number, signal: AbortSignal): Promise<boolean> =>
@@ -312,6 +379,7 @@ const mimeTypeOfOutput = (kind: StudioMediaKind, filename: string): string => {
 
 export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps): void => {
     const comfy = deps.comfy ?? defaultComfyClient;
+    const cloud = deps.cloud ?? createDefaultStudioCloudClient();
     const bus = deps.bus ?? panelEventBus;
     const now = deps.now ?? Date.now;
     const rateLimitMax = deps.rateLimit?.limit ?? STUDIO_RATE_LIMIT_MAX;
@@ -322,6 +390,7 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
     let cachedHealth: { readonly atMs: number; readonly report: HealthReport } | null = null;
     const submitTimestampsByUser = new Map<number, number[]>();
     const activeJobControllers = new Map<string, AbortController>();
+    const activeJobRuntime = new Map<string, StudioJobRuntimeProgress>();
 
     const getDebouncedHealth = async (): Promise<{ readonly report: HealthReport; readonly checkedAt: string }> => {
         const atMs = now();
@@ -353,7 +422,13 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
         jobId: string,
         kind: StudioMediaKind,
         status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled',
-        extra: { readonly errorMessage?: string | null; readonly mediaCount?: number } = {}
+        extra: {
+            readonly progress?: number | null;
+            readonly stage?: string | null;
+            readonly queuePosition?: number | null;
+            readonly errorMessage?: string | null;
+            readonly mediaCount?: number;
+        } = {}
     ): void => {
         bus.emit({
             topic: 'studio',
@@ -364,6 +439,9 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
                 jobId,
                 kind,
                 status,
+                ...(extra.progress !== undefined ? { progress: extra.progress } : {}),
+                ...(extra.stage !== undefined ? { stage: extra.stage } : {}),
+                ...(extra.queuePosition !== undefined ? { queuePosition: extra.queuePosition } : {}),
                 ...(extra.errorMessage !== undefined ? { errorMessage: extra.errorMessage } : {}),
                 ...(extra.mediaCount !== undefined ? { mediaCount: extra.mediaCount } : {}),
             },
@@ -388,20 +466,74 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
             const remoteJobId = await comfy.submitGeneration(request);
             if (controller.signal.aborted) return;
 
-            await updateStudioGeneration(chatId, jobId, { status: 'running' });
-            emitJobStatus(chatId, jobId, kind, 'running');
-
+            let currentStatus: 'queued' | 'running' = 'queued';
             let finishedJob: GenerationJob | null = null;
+
             while (!controller.signal.aborted) {
                 const polled = await comfy.fetchGeneration(remoteJobId);
                 if (controller.signal.aborted) return;
-                if (polled.status === 'succeeded') {
+
+                const previousRuntime = activeJobRuntime.get(jobId) ?? {
+                    progress: null,
+                    stage: null,
+                    queuePosition: null,
+                };
+
+                if (polled.status === 'queued') {
+                    const nextQueuePosition = polled.queuePosition ?? previousRuntime.queuePosition;
+                    const nextStage = polled.stage ?? previousRuntime.stage ?? 'queued';
+                    const changed =
+                        nextQueuePosition !== previousRuntime.queuePosition ||
+                        nextStage !== previousRuntime.stage;
+                    if (changed) {
+                        const nextRuntime: StudioJobRuntimeProgress = {
+                            progress: null,
+                            stage: nextStage,
+                            queuePosition: nextQueuePosition,
+                        };
+                        activeJobRuntime.set(jobId, nextRuntime);
+                        emitJobStatus(chatId, jobId, kind, 'queued', nextRuntime);
+                    }
+                } else if (polled.status === 'running') {
+                    const transitioned = currentStatus !== 'running';
+                    if (transitioned) {
+                        currentStatus = 'running';
+                        await updateStudioGeneration(chatId, jobId, { status: 'running' });
+                    }
+                    const nextProgress = polled.progress ?? previousRuntime.progress;
+                    const nextStage = polled.stage ?? (transitioned ? null : previousRuntime.stage);
+                    const changed =
+                        transitioned ||
+                        nextProgress !== previousRuntime.progress ||
+                        nextStage !== previousRuntime.stage ||
+                        previousRuntime.queuePosition !== null;
+                    if (changed) {
+                        const nextRuntime: StudioJobRuntimeProgress = {
+                            progress: nextProgress,
+                            stage: nextStage,
+                            queuePosition: null,
+                        };
+                        activeJobRuntime.set(jobId, nextRuntime);
+                        emitJobStatus(chatId, jobId, kind, 'running', nextRuntime);
+                    }
+                } else if (polled.status === 'succeeded') {
+                    if (currentStatus !== 'running') {
+                        currentStatus = 'running';
+                        await updateStudioGeneration(chatId, jobId, { status: 'running' });
+                        const downloadingRuntime: StudioJobRuntimeProgress = {
+                            progress: polled.progress ?? null,
+                            stage: 'downloading',
+                            queuePosition: null,
+                        };
+                        activeJobRuntime.set(jobId, downloadingRuntime);
+                        emitJobStatus(chatId, jobId, kind, 'running', downloadingRuntime);
+                    }
                     finishedJob = polled;
                     break;
-                }
-                if (polled.status === 'failed') {
+                } else if (polled.status === 'failed') {
                     throw new Error(polled.error ?? '生成任务失败');
                 }
+
                 if (now() >= deadlineMs) {
                     throw new Error('生成任务超时');
                 }
@@ -469,7 +601,12 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
                 sentMessageId,
                 finishedAt: new Date(now()).toISOString(),
             });
-            emitJobStatus(chatId, jobId, kind, 'succeeded', { mediaCount: storedRefs.length });
+            emitJobStatus(chatId, jobId, kind, 'succeeded', {
+                progress: 100,
+                stage: null,
+                queuePosition: null,
+                mediaCount: storedRefs.length,
+            });
         } catch (error: unknown) {
             if (controller.signal.aborted) return;
             const message = error instanceof Error ? error.message : String(error);
@@ -480,9 +617,115 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
             }).catch((updateError: unknown) => {
                 console.warn(`[studio] failed to persist failure for ${jobId}:`, updateError);
             });
-            emitJobStatus(chatId, jobId, kind, 'failed', { errorMessage: message });
+            emitJobStatus(chatId, jobId, kind, 'failed', {
+                progress: null,
+                stage: null,
+                queuePosition: null,
+                errorMessage: message,
+            });
         } finally {
             activeJobControllers.delete(jobId);
+            activeJobRuntime.delete(jobId);
+        }
+    };
+
+    const runCloudBackgroundJob = async (input: {
+        readonly chatId: number;
+        readonly jobId: string;
+        readonly engine: CloudStudioEngine;
+        readonly prompt: string;
+        readonly references: readonly ImageReference[];
+        readonly aspectRatio?: string;
+        readonly spoiler: boolean;
+        readonly deliverToChat: boolean;
+        readonly controller: AbortController;
+    }): Promise<void> => {
+        const { chatId, jobId, engine, prompt, references, aspectRatio, spoiler, deliverToChat, controller } = input;
+        try {
+            if (controller.signal.aborted) return;
+
+            await updateStudioGeneration(chatId, jobId, { status: 'running' });
+            const runningRuntime: StudioJobRuntimeProgress = {
+                progress: null,
+                stage: 'generating',
+                queuePosition: null,
+            };
+            activeJobRuntime.set(jobId, runningRuntime);
+            emitJobStatus(chatId, jobId, 'image', 'running', runningRuntime);
+
+            const generated = await cloud.generate({
+                engine,
+                prompt,
+                references,
+                ...(aspectRatio === undefined ? {} : { aspectRatio }),
+                signal: controller.signal,
+            });
+            if (controller.signal.aborted) return;
+
+            const mediaKey = `studio:${jobId}:0`;
+            await putCachedMedia({
+                fileUniqueId: mediaKey,
+                mime: generated.mimeType,
+                kind: 'photo',
+                data: generated.bytes,
+                sizeBytes: generated.bytes.length,
+            });
+            const storedRefs: StudioStoredMediaRef[] = [
+                {
+                    mediaKey,
+                    mimeType: generated.mimeType,
+                    sizeBytes: generated.bytes.length,
+                    fileName: generated.fileName,
+                },
+            ];
+
+            let sentMessageId: number | null = null;
+            if (deliverToChat && deps.botApi !== undefined && deps.botApi !== null) {
+                try {
+                    const sent = await deps.botApi.sendPhoto(
+                        chatId,
+                        new InputFile(generated.bytes, generated.fileName),
+                        { has_spoiler: spoiler }
+                    );
+                    sentMessageId = sent.message_id;
+                } catch (sendError: unknown) {
+                    console.warn(`[studio] failed to deliver cloud job ${jobId} to chat ${chatId}:`, sendError);
+                }
+            }
+
+            if (controller.signal.aborted) return;
+
+            await updateStudioGeneration(chatId, jobId, {
+                status: 'succeeded',
+                mediaRefsJson: JSON.stringify(storedRefs),
+                sentMessageId,
+                finishedAt: new Date(now()).toISOString(),
+            });
+            emitJobStatus(chatId, jobId, 'image', 'succeeded', {
+                progress: 100,
+                stage: null,
+                queuePosition: null,
+                mediaCount: storedRefs.length,
+            });
+        } catch (error: unknown) {
+            if (controller.signal.aborted) return;
+            const message = error instanceof Error ? error.message : String(error);
+            await updateStudioGeneration(chatId, jobId, {
+                status: 'failed',
+                errorMessage: message,
+                finishedAt: new Date(now()).toISOString(),
+            }).catch((updateError: unknown) => {
+                console.warn(`[studio] failed to persist cloud failure for ${jobId}:`, updateError);
+            });
+            emitJobStatus(chatId, jobId, 'image', 'failed', {
+                progress: null,
+                stage: null,
+                queuePosition: null,
+                errorMessage: message,
+            });
+        } finally {
+            activeJobControllers.delete(jobId);
+            activeJobRuntime.delete(jobId);
         }
     };
 
@@ -507,6 +750,7 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
                 checkedAt,
             },
             workflows: workflows.map(toWorkflowView),
+            ...(auth.user.isOwner ? { cloudEngines: cloud.availability() } : {}),
             limits: STUDIO_LIMITS,
         };
         return context.json(response);
@@ -534,11 +778,82 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
             });
         }
 
-        if (isCloudStudioEngine(parsed.engine)) {
-            throw new PanelError('internal', '云端付费工坊引擎尚未接入异步队列，请在群内使用对应命令', {
-                status: 503,
-                detailCode: 'feature_disabled',
+        const referenceMessagesJson =
+            parsed.referenceMessages.length > 0 ? JSON.stringify(parsed.referenceMessages) : null;
+
+        if (parsed.engine !== 'comfy') {
+            const cloudEngine: CloudStudioEngine = parsed.engine;
+            if (!cloud.isConfigured(cloudEngine)) {
+                throw new PanelError(
+                    'internal',
+                    `云端引擎 ${cloudEngineLabelOf(cloudEngine)} 未配置，请检查对应环境变量`,
+                    {
+                        status: 503,
+                        detailCode: 'upstream_unavailable',
+                    }
+                );
+            }
+
+            enforceSubmitRateLimit(auth.user.id);
+            const referenceBuffers = await loadReferenceMessageBuffers(chatId, parsed.referenceMessages);
+            const aspectRatio =
+                typeof parsed.storedOptions.aspectRatio === 'string'
+                    ? parsed.storedOptions.aspectRatio
+                    : undefined;
+
+            const jobId = `studio_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+            const row = await insertStudioGeneration({
+                jobId,
+                chatId,
+                creatorUserId: auth.user.id,
+                kind: 'image',
+                engine: cloudEngine,
+                workflowId: cloudEngine,
+                workflowName: cloudEngineLabelOf(cloudEngine),
+                prompt: parsed.prompt,
+                expandedPrompt: null,
+                negativePrompt: parsed.negativePrompt,
+                negativeOverride: parsed.negativePromptOverride,
+                referenceMessagesJson,
+                optionsJson: JSON.stringify(parsed.storedOptions),
+                spoiler: parsed.spoiler,
+                status: 'queued',
+                createdAt: new Date(now()).toISOString(),
             });
+
+            const initialRuntime: StudioJobRuntimeProgress = {
+                progress: null,
+                stage: 'queued',
+                queuePosition: null,
+            };
+            activeJobRuntime.set(jobId, initialRuntime);
+            emitJobStatus(chatId, jobId, 'image', 'queued', initialRuntime);
+
+            const controller = new AbortController();
+            activeJobControllers.set(jobId, controller);
+            void runCloudBackgroundJob({
+                chatId,
+                jobId,
+                engine: cloudEngine,
+                prompt: parsed.prompt,
+                references: referenceBuffers,
+                ...(aspectRatio === undefined ? {} : { aspectRatio }),
+                spoiler: parsed.spoiler,
+                deliverToChat: parsed.deliverToChat,
+                controller,
+            });
+
+            const userRows = await findTelegramUsersByIds([auth.user.id]);
+            const users = new Map(userRows.map((user) => [user.userId, user]));
+            const job = await hydrateStudioItemView(
+                row,
+                { userId: auth.user.id, isOwner: auth.user.isOwner },
+                displayNameOfUser(auth.user.id, users),
+                deps.mediaSigner,
+                activeJobRuntime.get(jobId) ?? null
+            );
+            const response: StudioJobResponse = { job };
+            return context.json(response, 202);
         }
 
         if (!comfy.isConfigured()) {
@@ -561,7 +876,8 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
         enforceSubmitRateLimit(auth.user.id);
 
         const workflows = await comfy.listWorkflows();
-        const referenceImages = await loadReferenceMessageImages(chatId, parsed.referenceMessages);
+        const referenceBuffers = await loadReferenceMessageBuffers(chatId, parsed.referenceMessages);
+        const referenceImages = referenceBuffers.map((ref) => ref.data.toString('base64'));
 
         let generationRequest: GenerationRequest;
         let resolvedWorkflow: ComfyWorkflow;
@@ -621,13 +937,25 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
             expandedPrompt: null,
             negativePrompt: parsed.negativePrompt,
             negativeOverride: parsed.negativePromptOverride,
+            referenceMessagesJson,
             optionsJson: JSON.stringify(storedOptions),
             spoiler: parsed.spoiler,
             status: 'queued',
             createdAt: new Date(now()).toISOString(),
         });
 
-        emitJobStatus(chatId, jobId, parsed.kind, 'queued');
+        const healthQueue = cachedHealth?.report.queue;
+        const initialQueuePosition =
+            healthQueue !== undefined && (healthQueue.running > 0 || healthQueue.pending > 0)
+                ? healthQueue.pending + 1
+                : null;
+        const initialRuntime: StudioJobRuntimeProgress = {
+            progress: null,
+            stage: 'queued',
+            queuePosition: initialQueuePosition,
+        };
+        activeJobRuntime.set(jobId, initialRuntime);
+        emitJobStatus(chatId, jobId, parsed.kind, 'queued', initialRuntime);
 
         const controller = new AbortController();
         activeJobControllers.set(jobId, controller);
@@ -647,7 +975,8 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
             row,
             { userId: auth.user.id, isOwner: auth.user.isOwner },
             displayNameOfUser(auth.user.id, users),
-            deps.mediaSigner
+            deps.mediaSigner,
+            activeJobRuntime.get(jobId) ?? null
         );
         const response: StudioJobResponse = { job };
         return context.json(response, 202);
@@ -671,7 +1000,8 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
             row,
             { userId: auth.user.id, isOwner: auth.user.isOwner },
             displayNameOfUser(row.creatorUserId, users),
-            deps.mediaSigner
+            deps.mediaSigner,
+            activeJobRuntime.get(row.jobId) ?? null
         );
         const response: StudioJobResponse = { job };
         return context.json(response);
@@ -700,12 +1030,17 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
                 controller.abort();
                 activeJobControllers.delete(jobId);
             }
+            activeJobRuntime.delete(jobId);
             const next = await updateStudioGeneration(chatId, jobId, {
                 status: 'cancelled',
                 finishedAt: new Date(now()).toISOString(),
             });
             if (next !== null) updatedRow = next;
-            emitJobStatus(chatId, jobId, existing.kind, 'cancelled');
+            emitJobStatus(chatId, jobId, existing.kind, 'cancelled', {
+                progress: null,
+                stage: null,
+                queuePosition: null,
+            });
         }
 
         const userRows = await findTelegramUsersByIds([updatedRow.creatorUserId]);
@@ -714,7 +1049,8 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
             updatedRow,
             { userId: auth.user.id, isOwner: auth.user.isOwner },
             displayNameOfUser(updatedRow.creatorUserId, users),
-            deps.mediaSigner
+            deps.mediaSigner,
+            null
         );
         const response: StudioCancelResponse = { job, cancelled: isActive };
         return context.json(response);
@@ -754,7 +1090,13 @@ export const registerStudioRoutes = (app: Hono<PanelEnv>, deps: StudioRouteDeps)
         const viewer = { userId: auth.user.id, isOwner: auth.user.isOwner };
         const items = await Promise.all(
             page.rows.map((row) =>
-                hydrateStudioItemView(row, viewer, displayNameOfUser(row.creatorUserId, users), deps.mediaSigner)
+                hydrateStudioItemView(
+                    row,
+                    viewer,
+                    displayNameOfUser(row.creatorUserId, users),
+                    deps.mediaSigner,
+                    activeJobRuntime.get(row.jobId) ?? null
+                )
             )
         );
 

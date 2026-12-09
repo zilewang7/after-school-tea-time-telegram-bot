@@ -1,5 +1,5 @@
 import { match } from 'ts-pattern';
-import type { StudioWorkflowView } from '../../contracts';
+import type { StudioEngine, StudioWorkflowView } from '../../contracts';
 import type { StudioReferenceItem, StudioReferenceSlot, StudioVidMode } from './studio-form-state';
 
 /** Backend cap on `referenceMessages` per request. */
@@ -16,8 +16,27 @@ export interface ReferenceSlotSpec {
 export const workflowAccepts = (workflow: StudioWorkflowView, input: string): boolean =>
     workflow.acceptedInputs.includes(input);
 
-/** `/pic` only forwards the first image, and only to workflows that read `input_image`. */
-export const planPicReferenceSlots = (workflow: StudioWorkflowView | null): readonly ReferenceSlotSpec[] => {
+/**
+ * Plan `/pic` reference slots for either a ComfyUI workflow or an Owner cloud
+ * engine (`picbanana`/`picgpt` accept up to 9 optional references; `picgrok` is
+ * prompt-only).
+ */
+export const planPicReferenceSlots = (
+    workflow: StudioWorkflowView | null,
+    engine: StudioEngine = 'comfy'
+): readonly ReferenceSlotSpec[] => {
+    if (engine === 'picgrok') return [];
+    if (engine === 'picbanana' || engine === 'picgpt') {
+        return [
+            {
+                slot: 'reference_images',
+                label: '参考图',
+                capacity: MAX_REFERENCE_MESSAGES,
+                required: false,
+                hint: '可选；支持引用群内图片用于风格参考或图像编辑',
+            },
+        ];
+    }
     if (workflow === null) return [];
     if (!workflow.inputImageRequired && !workflowAccepts(workflow, 'input_image')) return [];
     return [

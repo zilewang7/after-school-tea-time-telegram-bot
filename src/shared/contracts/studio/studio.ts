@@ -19,12 +19,22 @@ export const STUDIO_ENGINES = ['comfy', 'picbanana', 'picgpt', 'picgrok'] as con
 
 export type StudioEngine = (typeof STUDIO_ENGINES)[number];
 
+export type CloudStudioEngine = Exclude<StudioEngine, 'comfy'>;
+
+export interface StudioCloudEngineAvailability {
+    readonly engine: CloudStudioEngine;
+    readonly label: string;
+    readonly configured: boolean;
+    readonly supportsReferences: boolean;
+    readonly maxReferences: number;
+}
+
 const STUDIO_ENGINE_SET: ReadonlySet<string> = new Set(STUDIO_ENGINES);
 
 export const isStudioEngine = (value: string): value is StudioEngine => STUDIO_ENGINE_SET.has(value);
 
 /** Cloud-paid engines are restricted to Owner (Decision 3A). */
-export const isCloudStudioEngine = (engine: StudioEngine): boolean => engine !== 'comfy';
+export const isCloudStudioEngine = (engine: StudioEngine): engine is CloudStudioEngine => engine !== 'comfy';
 
 export type StudioJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
@@ -50,6 +60,8 @@ export interface StudioMetaResponse {
         readonly checkedAt: string;
     };
     readonly workflows: readonly StudioWorkflowView[];
+    /** Paid cloud image engines and their configuration status (Owner only). */
+    readonly cloudEngines?: readonly StudioCloudEngineAvailability[];
     readonly limits: {
         readonly picSteps: readonly [1, 100];
         readonly picCfg: readonly [0, 100];
@@ -113,9 +125,21 @@ export interface StudioGenerationItemView {
     readonly prompt: string;
     readonly expandedPrompt: string | null;
     readonly negativePrompt: string | null;
+    /** Whether negativePrompt replaces the workflow's built-in negative prompt. */
+    readonly negativePromptOverride?: boolean;
+    /** Alias for `negativePromptOverride` for gallery/reuse callers. */
+    readonly replaceNegative?: boolean;
+    /** Stored chat reference message coordinates used by this generation. */
+    readonly referenceMessages?: readonly StudioReferenceMessage[];
     readonly options: Readonly<Record<string, number | string | boolean>>;
     readonly spoiler: boolean;
     readonly status: StudioJobStatus;
+    /** 0..100 progress percentage when available for active/completed jobs. */
+    readonly progress?: number | null;
+    /** Optional stage/phase text (e.g. 'sampling', 'generating'). */
+    readonly stage?: string | null;
+    /** 1-based queue position when waiting in the generation queue. */
+    readonly queuePosition?: number | null;
     readonly errorMessage: string | null;
     readonly media: readonly MediaAttachment[];
     readonly mediaExpired: boolean;

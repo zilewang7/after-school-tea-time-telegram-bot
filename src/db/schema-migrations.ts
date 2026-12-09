@@ -21,7 +21,8 @@ type MigratedTable =
   | 'message_reactions'
   | 'bot_responses'
   | 'panel_web_sessions'
-  | 'share_links';
+  | 'share_links'
+  | 'studio_generations';
 
 /**
  * Whether the table exists yet. Migrations run before sync, so on a fresh
@@ -749,6 +750,7 @@ const migrateStudioAndConversationReceipts = async (transaction: Transaction): P
       expandedPrompt TEXT,
       negativePrompt TEXT,
       negativeOverride INTEGER NOT NULL DEFAULT 0,
+      referenceMessagesJson TEXT,
       optionsJson TEXT NOT NULL,
       spoiler INTEGER NOT NULL DEFAULT 1,
       status VARCHAR(16) NOT NULL,
@@ -781,6 +783,16 @@ const migrateStudioAndConversationReceipts = async (transaction: Transaction): P
     'CREATE INDEX IF NOT EXISTS conversation_receipts_expires ON conversation_receipts (expiresAt)',
     { transaction }
   );
+};
+
+/**
+ * Persist Studio `referenceMessages` metadata alongside `studio_generations`
+ * so gallery "Reuse params" / "Same-seed tweak" can faithfully restore
+ * referenced chat messages (additive nullable column, rollback-safe).
+ */
+const migrateStudioReferenceMessages = async (transaction: Transaction): Promise<void> => {
+  if (!(await tableExists('studio_generations', transaction))) return;
+  await ensureColumn('studio_generations', 'referenceMessagesJson', 'TEXT', transaction);
 };
 
 const migrateThinkingLinks = async (transaction: Transaction): Promise<void> => {
@@ -1525,6 +1537,12 @@ export const MIGRATION_STEPS: readonly MigrationStep[] = [
     name: '20261209_studio_and_conversation_receipts',
     phase: 'pre-sync',
     up: migrateStudioAndConversationReceipts,
+  },
+  {
+    version: 53,
+    name: '20261209_studio_reference_messages',
+    phase: 'pre-sync',
+    up: migrateStudioReferenceMessages,
   },
 ];
 

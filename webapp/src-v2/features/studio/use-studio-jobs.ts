@@ -1,6 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PanelSseEnvelope, StudioGenerateRequest, StudioGenerationItemView } from '../../contracts';
+import type {
+    PanelSseEnvelope,
+    StudioGenerateRequest,
+    StudioGenerationItemView,
+    StudioJobStatus,
+} from '../../contracts';
 import { useHost } from '../../host';
 import { usePanelApi, usePanelRealtime } from '../../query';
 import { useLiveResource, type RealtimeMode } from '../../realtime';
@@ -46,6 +51,42 @@ const isTerminalEvent = (envelope: PanelSseEnvelope): boolean => {
     const status = payload['status'];
     return status === 'succeeded' || status === 'failed' || status === 'cancelled';
 };
+
+const isStudioStatus = (value: unknown): value is StudioJobStatus =>
+    value === 'queued' || value === 'running' || value === 'succeeded' || value === 'failed' || value === 'cancelled';
+
+const applyEventPatch = (
+    previous: readonly StudioGenerationItemView[],
+    jobId: string,
+    payload: Readonly<Record<string, unknown>>
+): readonly StudioGenerationItemView[] =>
+    previous.map((job) => {
+        if (job.jobId !== jobId) return job;
+        const status = isStudioStatus(payload['status']) ? payload['status'] : job.status;
+        const rawProgress = payload['progress'];
+        const progress =
+            rawProgress === null
+                ? null
+                : typeof rawProgress === 'number' && Number.isFinite(rawProgress)
+                  ? rawProgress
+                  : job.progress;
+        const rawStage = payload['stage'];
+        const stage = rawStage === null ? null : typeof rawStage === 'string' ? rawStage : job.stage;
+        const rawQueue = payload['queuePosition'];
+        const queuePosition =
+            rawQueue === null
+                ? null
+                : typeof rawQueue === 'number' && Number.isSafeInteger(rawQueue)
+                  ? rawQueue
+                  : job.queuePosition;
+        return {
+            ...job,
+            status,
+            ...(progress !== undefined ? { progress } : {}),
+            ...(stage !== undefined ? { stage } : {}),
+            ...(queuePosition !== undefined ? { queuePosition } : {}),
+        };
+    });
 
 const upsertJob = (
     previous: readonly StudioGenerationItemView[],
@@ -141,7 +182,11 @@ export const useStudioJobs = ({ chatId, enabled, onSubmitted }: UseStudioJobsOpt
         (envelope: PanelSseEnvelope) => {
             const jobId = jobIdOfEvent(envelope);
             if (jobId !== null && jobsRef.current.some((job) => job.jobId === jobId)) {
-                // The event carries no media URLs, so fetch the hydrated job view
+                if (isRecord(envelope.payload)) {
+                    const payload = envelope.payload;
+                    setSessionJobs((previous) => applyEventPatch(previous, jobId, payload));
+                }
+                // Also fetch the hydrated job view so media URLs and server fields stay authoritative
                 refreshJob(jobId).catch(() => undefined);
                 return;
             }

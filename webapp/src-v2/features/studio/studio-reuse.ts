@@ -1,4 +1,4 @@
-import type { StudioGenerationItemView } from '../../contracts';
+import { isCloudStudioEngine, type StudioGenerationItemView } from '../../contracts';
 import {
     createInitialPicForm,
     createInitialVidForm,
@@ -6,6 +6,7 @@ import {
     VID_DEFAULT_DURATION_SECONDS,
     type PicComposition,
     type PicFormState,
+    type StudioReferenceItem,
     type VidFormState,
 } from './studio-form-state';
 import {
@@ -54,20 +55,38 @@ const batchSizeOf = (options: StoredOptions): number => {
 export interface ReuseOptions {
     /** 「同 Seed 微调」 locks the stored seed so later tweaks keep it. */
     readonly lockSeed: boolean;
+    /** Whether the current viewer is Owner (controls restoring paid cloud engines). */
+    readonly isOwner?: boolean;
 }
 
+const referencesFromItem = (item: StudioGenerationItemView): readonly StudioReferenceItem[] =>
+    (item.referenceMessages ?? []).map((ref, index) => ({
+        key: `${ref.slot}-${ref.messageId}-${ref.mediaIndex ?? 0}-${index}`,
+        slot: ref.slot,
+        messageId: ref.messageId,
+        ...(ref.mediaIndex === undefined ? {} : { mediaIndex: ref.mediaIndex }),
+        thumbnailUrl: null,
+        label: `消息 #${ref.messageId}`,
+    }));
+
 /**
- * Rebuild the /pic draft from a gallery recipe. Reference messages and the
- * negative-override flag are not part of the item view, so they start empty.
+ * Rebuild the /pic draft from a gallery recipe, restoring negative-prompt
+ * override (`negativePromptOverride`/`replaceNegative`) and `referenceMessages`.
  */
 export const picFormFromItem = (item: StudioGenerationItemView, reuse: ReuseOptions): PicFormState => {
     const { options } = item;
     const seed = numberTextOf(options, 'seed');
+    const restoredEngine =
+        item.engine !== undefined && (!isCloudStudioEngine(item.engine) || reuse.isOwner === true)
+            ? item.engine
+            : 'comfy';
     return {
         ...createInitialPicForm(),
+        engine: restoredEngine,
         workflowId: item.workflowId,
         prompt: item.prompt,
         negativePrompt: item.negativePrompt ?? '',
+        negativePromptOverride: item.negativePromptOverride === true || item.replaceNegative === true,
         composition: compositionOf(options),
         batchSize: batchSizeOf(options),
         spoiler: item.spoiler,
@@ -78,6 +97,7 @@ export const picFormFromItem = (item: StudioGenerationItemView, reuse: ReuseOpti
         seedLocked: reuse.lockSeed && seed !== '',
         samplerName: stringOf(options, 'samplerName'),
         scheduler: stringOf(options, 'scheduler'),
+        references: referencesFromItem(item),
     };
 };
 
@@ -113,5 +133,6 @@ export const vidFormFromItem = (item: StudioGenerationItemView, reuse: ReuseOpti
         refImageSize: isStudioRefImageSize(refImageSize) ? refImageSize : '',
         lowVram: booleanOf(options, 'lowVram'),
         spoiler: item.spoiler,
+        references: referencesFromItem(item),
     };
 };

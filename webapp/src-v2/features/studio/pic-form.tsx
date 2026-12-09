@@ -1,5 +1,10 @@
 import { useCallback, useMemo, useState } from 'react';
-import type { StudioEngine, StudioWorkflowView } from '../../contracts';
+import {
+    isCloudStudioEngine,
+    type StudioCloudEngineAvailability,
+    type StudioEngine,
+    type StudioWorkflowView,
+} from '../../contracts';
 import { useHostHaptics } from '../../host';
 import { Toggle } from '../../ui';
 import { PicAdvancedFields } from './pic-advanced-fields';
@@ -21,16 +26,26 @@ export interface PicFormProps {
     readonly form: PicFormState;
     readonly onChange: (patch: Partial<PicFormState>) => void;
     readonly isOwner: boolean;
+    readonly cloudEngines: readonly StudioCloudEngineAvailability[];
     readonly candidates: readonly StudioWorkflowView[];
     readonly workflow: StudioWorkflowView | null;
     readonly onAddReference: (spec: ReferenceSlotSpec) => void;
 }
 
-/** `/pic` parameter form: workflow, prompt, reference, composition, count and spoiler up front. */
-export const PicForm = ({ form, onChange, isOwner, candidates, workflow, onAddReference }: PicFormProps) => {
+/** `/pic` parameter form: engine, workflow, prompt, reference, composition, count and spoiler up front. */
+export const PicForm = ({
+    form,
+    onChange,
+    isOwner,
+    cloudEngines,
+    candidates,
+    workflow,
+    onAddReference,
+}: PicFormProps) => {
     const haptics = useHostHaptics();
     const [advancedOpen, setAdvancedOpen] = useState(false);
-    const slots = useMemo(() => planPicReferenceSlots(workflow), [workflow]);
+    const isCloud = isCloudStudioEngine(form.engine);
+    const slots = useMemo(() => planPicReferenceSlots(workflow, form.engine), [form.engine, workflow]);
 
     const handleEngineChange = useCallback((engine: StudioEngine) => onChange({ engine }), [onChange]);
     const handleWorkflowChange = useCallback((workflowId: string) => onChange({ workflowId }), [onChange]);
@@ -54,14 +69,21 @@ export const PicForm = ({ form, onChange, isOwner, candidates, workflow, onAddRe
 
     return (
         <>
-            <StudioEnginePicker isOwner={isOwner} engine={form.engine} onChange={handleEngineChange} />
-            <StudioWorkflowPicker
-                label="工作流（-w=）"
-                candidates={candidates}
-                requestedWorkflowId={form.workflowId}
-                resolved={workflow}
-                onChange={handleWorkflowChange}
+            <StudioEnginePicker
+                isOwner={isOwner}
+                engine={form.engine}
+                cloudEngines={cloudEngines}
+                onChange={handleEngineChange}
             />
+            {isCloud ? null : (
+                <StudioWorkflowPicker
+                    label="工作流（-w=）"
+                    candidates={candidates}
+                    requestedWorkflowId={form.workflowId}
+                    resolved={workflow}
+                    onChange={handleWorkflowChange}
+                />
+            )}
             <StudioPromptField
                 label="提示词"
                 value={form.prompt}
@@ -74,27 +96,40 @@ export const PicForm = ({ form, onChange, isOwner, candidates, workflow, onAddRe
                 onAdd={onAddReference}
                 onRemove={handleRemoveReference}
             />
-            <PicCompositionField composition={form.composition} onChange={handleCompositionChange} />
-            <div className={inlineRow}>
-                <StudioStepper
-                    label="张数"
-                    value={form.batchSize}
-                    min={minBatch}
-                    max={maxBatch}
-                    onChange={handleBatchChange}
-                />
-                <span className={rowSpacer} />
-            </div>
+            {isCloud ? null : (
+                <>
+                    <PicCompositionField composition={form.composition} onChange={handleCompositionChange} />
+                    <div className={inlineRow}>
+                        <StudioStepper
+                            label="张数"
+                            value={form.batchSize}
+                            min={minBatch}
+                            max={maxBatch}
+                            onChange={handleBatchChange}
+                        />
+                        <span className={rowSpacer} />
+                    </div>
+                </>
+            )}
             <Toggle
                 label="剧透遮罩"
                 description={form.spoiler ? '发到群里时加遮罩（/pic）' : '不加遮罩（/picunsafe）'}
                 checked={form.spoiler}
                 onChange={handleSpoilerChange}
             />
-            <button type="button" className={advancedToggle} aria-expanded={advancedOpen} onClick={handleToggleAdvanced}>
-                {advancedOpen ? '收起高级参数' : describeAdvancedSummary(form.seed, form.seedLocked)}
-            </button>
-            {advancedOpen ? <PicAdvancedFields form={form} workflow={workflow} onChange={onChange} /> : null}
+            {isCloud ? null : (
+                <>
+                    <button
+                        type="button"
+                        className={advancedToggle}
+                        aria-expanded={advancedOpen}
+                        onClick={handleToggleAdvanced}
+                    >
+                        {advancedOpen ? '收起高级参数' : describeAdvancedSummary(form.seed, form.seedLocked)}
+                    </button>
+                    {advancedOpen ? <PicAdvancedFields form={form} workflow={workflow} onChange={onChange} /> : null}
+                </>
+            )}
         </>
     );
 };

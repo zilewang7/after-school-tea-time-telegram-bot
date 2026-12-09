@@ -426,4 +426,280 @@ results.push(
     })
 );
 
+results.push(
+    await runCase('Studio persists replaceNegative & referenceMessages and exposes real progress & queuePosition on jobs & SSE', async () => {
+        const bus = createPanelEventBus();
+        const studioEvents: Array<{
+            status: string;
+            progress?: number | null;
+            stage?: string | null;
+            queuePosition?: number | null;
+        }> = [];
+        const unsub = bus.subscribe((env) => {
+            if (env.topic === 'studio' && typeof env.payload === 'object' && env.payload !== null) {
+                const rawStatus = Reflect.get(env.payload, 'status');
+                const rawProgress = Reflect.get(env.payload, 'progress');
+                const rawStage = Reflect.get(env.payload, 'stage');
+                const rawQueuePos = Reflect.get(env.payload, 'queuePosition');
+                studioEvents.push({
+                    status: typeof rawStatus === 'string' ? rawStatus : '',
+                    progress: typeof rawProgress === 'number' || rawProgress === null ? rawProgress : undefined,
+                    stage: typeof rawStage === 'string' || rawStage === null ? rawStage : undefined,
+                    queuePosition: typeof rawQueuePos === 'number' || rawQueuePos === null ? rawQueuePos : undefined,
+                });
+            }
+        });
+
+        let pollStep = 0;
+        const pollGate: { release: (() => void) | null } = { release: null };
+        const waitForStep = (): Promise<void> =>
+            new Promise((resolve) => {
+                pollGate.release = resolve;
+            });
+        const releaseNextStep = (): void => {
+            const fn = pollGate.release;
+            pollGate.release = null;
+            fn?.();
+        };
+        const fakeComfy: StudioComfyClient = {
+            isConfigured: () => true,
+            checkHealth: async () => ({ ok: true, queue: { running: 1, pending: 1 } }),
+            listWorkflows: async () => FAKE_WORKFLOWS,
+            submitGeneration: async () => 'remote-progress-1',
+            fetchGeneration: async () => {
+                pollStep += 1;
+                if (pollStep === 1) {
+                    return { id: 'remote-progress-1', status: 'queued', queuePosition: 2, stage: 'waiting_gpu', images: [], videos: [] };
+                }
+                if (pollStep === 2) {
+                    await waitForStep();
+                    return { id: 'remote-progress-1', status: 'running', progress: 45, stage: 'sampling', images: [], videos: [] };
+                }
+                if (pollStep === 3) {
+                    await waitForStep();
+                    return {
+                        id: 'remote-progress-1',
+                        status: 'succeeded',
+                        images: [{ index: 0, filename: 'prog.png', url: '/img/0' }],
+                        videos: [],
+                    };
+                }
+                return { id: 'remote-progress-1', status: 'running', progress: 45, stage: 'sampling', images: [], videos: [] };
+            },
+            downloadResult: async () => TINY_PNG,
+        };
+
+        const app = createPanelApp({
+            botToken: BOT_TOKEN,
+            membershipLookup,
+            staticRoot: '/nonexistent-static',
+            startedAt: new Date(),
+            version: 'test',
+            eventBus: bus,
+            studioComfy: fakeComfy,
+            studioPollIntervalMs: 5,
+        });
+
+        try {
+            const createRes = await req(app, ALICE, 'POST', `/api/chats/${CHAT_ID}/studio/generate`, {
+                kind: 'image',
+                workflowId: 'flux2-edit',
+                prompt: 'sunset portrait',
+                negativePrompt: 'blurry, lowres',
+                negativePromptOverride: true,
+                referenceMessages: [{ slot: 'input_image', messageId: REF_MSG_ID, mediaIndex: 0 }],
+            });
+            expect(createRes.status === 202, 'progress job returns 202');
+            const jobId: string = createRes.body.job.jobId;
+            expect(
+                createRes.body.job.negativePromptOverride === true &&
+                    createRes.body.job.replaceNegative === true &&
+                    createRes.body.job.referenceMessages?.length === 1 &&
+                    createRes.body.job.referenceMessages[0].messageId === REF_MSG_ID,
+                '202 job view exposes negativePromptOverride/replaceNegative and referenceMessages'
+            );
+
+            // Wait until poll 1 (queued with queuePosition=2) settles
+            for (let i = 0; i < 30 && pollGate.release === null; i += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            const queuedView = await req(app, ALICE, 'GET', `/api/chats/${CHAT_ID}/studio/jobs/${jobId}`);
+            expect(
+                queuedView.body.job.status === 'queued' && queuedView.body.job.queuePosition === 2,
+                `queued job exposes queuePosition=2 (got ${JSON.stringify(queuedView.body.job)})`
+            );
+
+            // Release poll 2 -> running at 45% sampling
+            releaseNextStep();
+            for (let i = 0; i < 30 && pollGate.release === null; i += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+            }
+            const runningView = await req(app, ALICE, 'GET', `/api/chats/${CHAT_ID}/studio/jobs/${jobId}`);
+            expect(
+                runningView.body.job.status === 'running' &&
+                    runningView.body.job.progress === 45 &&
+                    runningView.body.job.stage === 'sampling' &&
+                    runningView.body.job.queuePosition === null,
+                `running job exposes progress=45 & stage=sampling (got ${JSON.stringify(runningView.body.job)})`
+            );
+
+            // Release poll 3 -> succeeded
+            releaseNextStep();
+            let doneJob: any = null;
+            for (let i = 0; i < 40; i += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+                const check = await req(app, ALICE, 'GET', `/api/chats/${CHAT_ID}/studio/jobs/${jobId}`);
+                if (check.body.job.status === 'succeeded') {
+                    doneJob = check.body.job;
+                    break;
+                }
+            }
+            expect(doneJob !== null && doneJob.progress === 100, 'completed job reports progress=100');
+
+            // Verify gallery persists and returns replaceNegative + referenceMessages
+            const galleryRes = await req(app, ALICE, 'GET', `/api/chats/${CHAT_ID}/studio/gallery?kind=image&mineOnly=1`);
+            const item = galleryRes.body.items.find((entry: any) => entry.jobId === jobId);
+            expect(
+                item !== undefined &&
+                    item.negativePromptOverride === true &&
+                    item.replaceNegative === true &&
+                    Array.isArray(item.referenceMessages) &&
+                    item.referenceMessages.length === 1 &&
+                    item.referenceMessages[0].slot === 'input_image' &&
+                    item.referenceMessages[0].messageId === REF_MSG_ID,
+                `gallery preserves replaceNegative & referenceMessages (got ${JSON.stringify(item)})`
+            );
+
+            // SSE emitted queuePosition and progress updates
+            expect(
+                studioEvents.some((e) => e.status === 'queued' && e.queuePosition === 2),
+                `SSE emitted queued queuePosition=2 (got ${JSON.stringify(studioEvents)})`
+            );
+            expect(
+                studioEvents.some((e) => e.status === 'running' && e.progress === 45 && e.stage === 'sampling'),
+                `SSE emitted running progress=45 stage=sampling (got ${JSON.stringify(studioEvents)})`
+            );
+            expect(
+                studioEvents.some((e) => e.status === 'succeeded' && e.progress === 100),
+                'SSE emitted succeeded progress=100'
+            );
+        } finally {
+            unsub();
+            bus.reset();
+        }
+    })
+);
+
+results.push(
+    await runCase('Owner-only paid cloud engines: meta availability, 403 non-owner, 503 unconfigured, 202 async dispatch', async () => {
+        const bus = createPanelEventBus();
+        const cloudCalls: Array<{ engine: string; prompt: string; refCount: number }> = [];
+        type StudioCloudClient = import('../../src/panel/routes/studio.js').StudioCloudClient;
+        const fakeCloud: StudioCloudClient = {
+            availability: () => [
+                { engine: 'picbanana', label: '/picbanana (Gemini)', configured: true, supportsReferences: true, maxReferences: 9 },
+                { engine: 'picgpt', label: '/picgpt (OpenAI)', configured: false, supportsReferences: true, maxReferences: 9 },
+                { engine: 'picgrok', label: '/picgrok (xAI)', configured: true, supportsReferences: false, maxReferences: 0 },
+            ],
+            isConfigured: (engine) => engine === 'picbanana' || engine === 'picgrok',
+            generate: async (input) => {
+                cloudCalls.push({ engine: input.engine, prompt: input.prompt, refCount: input.references.length });
+                return { bytes: TINY_PNG, mimeType: 'image/png', fileName: `${input.engine}.png` };
+            },
+        };
+        const unconfiguredComfy: StudioComfyClient = {
+            isConfigured: () => false,
+            checkHealth: async () => ({ ok: false, reason: '未配置' }),
+            listWorkflows: async () => [],
+            submitGeneration: async () => {
+                throw new Error('comfy should not be called for cloud engines');
+            },
+            fetchGeneration: async () => {
+                throw new Error('comfy should not be called');
+            },
+            downloadResult: async () => TINY_PNG,
+        };
+
+        const app = createPanelApp({
+            botToken: BOT_TOKEN,
+            membershipLookup,
+            staticRoot: '/nonexistent-static',
+            startedAt: new Date(),
+            version: 'test',
+            eventBus: bus,
+            studioComfy: unconfiguredComfy,
+            studioCloud: fakeCloud,
+        });
+
+        try {
+            // Meta exposes cloudEngines to Owner, omits for Member
+            const ownerMeta = await req(app, OWNER, 'GET', `/api/chats/${CHAT_ID}/studio/meta`);
+            expect(
+                ownerMeta.status === 200 &&
+                    Array.isArray(ownerMeta.body.cloudEngines) &&
+                    ownerMeta.body.cloudEngines.length === 3 &&
+                    ownerMeta.body.cloudEngines.find((e: any) => e.engine === 'picbanana')?.configured === true &&
+                    ownerMeta.body.cloudEngines.find((e: any) => e.engine === 'picgpt')?.configured === false,
+                `Owner meta exposes cloudEngines readiness (got ${JSON.stringify(ownerMeta.body.cloudEngines)})`
+            );
+            const memberMeta = await req(app, ALICE, 'GET', `/api/chats/${CHAT_ID}/studio/meta`);
+            expect(memberMeta.status === 200 && memberMeta.body.cloudEngines === undefined, 'Member meta omits cloudEngines');
+
+            // Member still gets 403 for configured cloud engine
+            const memberCloud = await req(app, ALICE, 'POST', `/api/chats/${CHAT_ID}/studio/generate`, {
+                kind: 'image',
+                engine: 'picbanana',
+                prompt: 'cloud cat',
+            });
+            expect(memberCloud.status === 403, `member gets 403 on cloud engine (got ${memberCloud.status})`);
+
+            // Owner gets 503 only when provider is unconfigured
+            const unconfCloud = await req(app, OWNER, 'POST', `/api/chats/${CHAT_ID}/studio/generate`, {
+                kind: 'image',
+                engine: 'picgpt',
+                prompt: 'unconfigured gpt',
+            });
+            expect(unconfCloud.status === 503, `unconfigured cloud engine gets 503 (got ${unconfCloud.status})`);
+
+            // picgrok rejects referenceMessages with 400
+            const grokWithRef = await req(app, OWNER, 'POST', `/api/chats/${CHAT_ID}/studio/generate`, {
+                kind: 'image',
+                engine: 'picgrok',
+                prompt: 'grok portrait',
+                referenceMessages: [{ slot: 'reference_images', messageId: REF_MSG_ID }],
+            });
+            expect(grokWithRef.status === 400, `picgrok rejects referenceMessages with 400 (got ${grokWithRef.status})`);
+
+            // Owner dispatches picbanana with reference image even when ComfyUI is unconfigured
+            const bananaRes = await req(app, OWNER, 'POST', `/api/chats/${CHAT_ID}/studio/generate`, {
+                kind: 'image',
+                engine: 'picbanana',
+                prompt: 'watercolor studio cat',
+                referenceMessages: [{ slot: 'reference_images', messageId: REF_MSG_ID }],
+            });
+            expect(bananaRes.status === 202, `Owner picbanana returns 202 (got ${bananaRes.status})`);
+            const cloudJobId: string = bananaRes.body.job.jobId;
+            expect(bananaRes.body.job.engine === 'picbanana', 'job records picbanana engine');
+
+            let finishedCloud: any = null;
+            for (let i = 0; i < 40; i += 1) {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+                const check = await req(app, OWNER, 'GET', `/api/chats/${CHAT_ID}/studio/jobs/${cloudJobId}`);
+                if (check.body.job.status === 'succeeded') {
+                    finishedCloud = check.body.job;
+                    break;
+                }
+            }
+            expect(finishedCloud !== null, 'cloud job reached succeeded');
+            expect(finishedCloud.media.length === 1 && finishedCloud.media[0].url.startsWith('/m/'), 'cloud image persisted to MediaBlobStore');
+            expect(
+                cloudCalls.length === 1 && cloudCalls[0]?.engine === 'picbanana' && cloudCalls[0]?.refCount === 1,
+                `cloud client invoked with reference buffer (got ${JSON.stringify(cloudCalls)})`
+            );
+        } finally {
+            bus.reset();
+        }
+    })
+);
+
 reportResults(results);

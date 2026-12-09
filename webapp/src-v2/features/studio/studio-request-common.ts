@@ -96,6 +96,10 @@ export const collectRequiredReferences = (
 export const toReferenceMessages = (
     references: readonly StudioReferenceItem[]
 ): readonly StudioReferenceMessage[] =>
-    references.map((item) => ({ slot: item.slot, messageId: item.messageId }));
+    references.map((item) => ({
+        slot: item.slot,
+        messageId: item.messageId,
+        ...(item.mediaIndex === undefined ? {} : { mediaIndex: item.mediaIndex }),
+    }));
 
 export const hasOptions = (options: MutableStudioOptions): boolean => Object.keys(options).length > 0;

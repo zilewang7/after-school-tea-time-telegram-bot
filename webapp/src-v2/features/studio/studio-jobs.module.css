@@ -99,6 +99,11 @@
         animation: studio-progress-slide 1.4s ease-in-out infinite;
     }
 
+    .progressDeterminate {
+        background: var(--kob-live, var(--kob-accent));
+        transition: width 0.25s ease-out;
+    }
+
     .progressSucceeded {
         background: var(--kob-success);
     }

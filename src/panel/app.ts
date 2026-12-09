@@ -59,7 +59,7 @@ import { registerScheduledTaskRoutes } from './routes/scheduled-tasks.js';
 import { registerShareRoutes } from './routes/shares.js';
 import { registerStatsRoute } from './routes/stats.js';
 import { registerStatusRoute } from './routes/status.js';
-import { registerStudioRoutes, type StudioComfyClient } from './routes/studio.js';
+import { registerStudioRoutes, type StudioCloudClient, type StudioComfyClient } from './routes/studio.js';
 import { registerWorkspaceRoutes } from './routes/workspace.js';
 import { registerOpsRoutes, type OpsRouteDeps } from './routes/ops.js';
 import type { SavePreparedShareFn } from './share/prepared-message.js';
@@ -150,6 +150,8 @@ export interface PanelAppOptions {
     thinkingStream?: ThinkingStream;
     /** Optional ComfyUI client override for Studio routes (offline tests) */
     studioComfy?: StudioComfyClient;
+    /** Optional paid cloud image engine client override for Studio routes (offline tests) */
+    studioCloud?: StudioCloudClient;
     /** Optional Studio submit rate-limit override (offline tests) */
     studioRateLimit?: { limit: number; windowMs: number };
     /** Optional Studio background poll interval override in ms (offline tests) */
@@ -282,6 +284,7 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
         now,
         ...(options.eventBus !== undefined ? { bus: options.eventBus } : {}),
         ...(options.studioComfy !== undefined ? { comfy: options.studioComfy } : {}),
+        ...(options.studioCloud !== undefined ? { cloud: options.studioCloud } : {}),
         ...(options.studioRateLimit !== undefined ? { rateLimit: options.studioRateLimit } : {}),
         ...(options.studioPollIntervalMs !== undefined ? { pollIntervalMs: options.studioPollIntervalMs } : {}),
     });

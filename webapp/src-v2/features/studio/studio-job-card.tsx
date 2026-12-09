@@ -14,6 +14,7 @@ import {
     jobMeta,
     jobTitle,
     progressCancelled,
+    progressDeterminate,
     progressFailed,
     progressFill,
     progressQueued,
@@ -44,7 +45,26 @@ export interface StudioJobCardProps {
     readonly onCancel: (job: StudioGenerationItemView) => void;
 }
 
-/** One tracked job: status chip, elapsed time, indeterminate progress, result previews and cancel. */
+const determinateProgressOf = (job: StudioGenerationItemView): number | null => {
+    if (job.status !== 'running') return null;
+    if (typeof job.progress !== 'number' || !Number.isFinite(job.progress)) return null;
+    return Math.round(Math.max(0, Math.min(100, job.progress)));
+};
+
+const statusDetailOf = (job: StudioGenerationItemView, determinateProgress: number | null): string | null => {
+    if (job.status === 'queued' && typeof job.queuePosition === 'number' && job.queuePosition >= 1) {
+        return `排队第 ${job.queuePosition} 位`;
+    }
+    if (job.status === 'running') {
+        const parts: string[] = [];
+        if (determinateProgress !== null) parts.push(`${determinateProgress}%`);
+        if (typeof job.stage === 'string' && job.stage.trim() !== '') parts.push(job.stage.trim());
+        return parts.length > 0 ? parts.join(' · ') : null;
+    }
+    return null;
+};
+
+/** One tracked job: status chip, elapsed time, determinate/indeterminate progress, queue position, results and cancel. */
 export const StudioJobCard = ({ job, nowMs, cancelling, onCancel }: StudioJobCardProps) => {
     const handleCancel = useCallback(() => {
         onCancel(job);
@@ -53,6 +73,9 @@ export const StudioJobCard = ({ job, nowMs, cancelling, onCancel }: StudioJobCar
     const active = isActiveJobStatus(job.status);
     const kindLabel = job.kind === 'image' ? 'pic' : 'vid';
     const deliveryLabel = deliveryLabelOf(job);
+    const determinateProgress = determinateProgressOf(job);
+    const statusDetail = statusDetailOf(job, determinateProgress);
+    const ariaValueText = statusDetail === null ? jobStatusLabel(job.status) : `${jobStatusLabel(job.status)} · ${statusDetail}`;
 
     return (
         <li className={jobItem} data-job-id={job.jobId} data-job-status={job.status}>
@@ -63,15 +86,29 @@ export const StudioJobCard = ({ job, nowMs, cancelling, onCancel }: StudioJobCar
                 <span className={jobTitle} title={job.prompt}>
                     {truncateText(job.prompt, 60)}
                 </span>
+                {statusDetail !== null ? (
+                    <span className={jobMeta} data-testid="studio-job-progress-detail">
+                        {statusDetail}
+                    </span>
+                ) : null}
                 <span className={jobMeta}>{formatJobElapsed(job, nowMs)}</span>
             </div>
             <div
                 className={progressTrack}
                 role="progressbar"
                 aria-label={`${kindLabel} 任务进度`}
-                aria-valuetext={jobStatusLabel(job.status)}
+                aria-valuemin={determinateProgress === null ? undefined : 0}
+                aria-valuemax={determinateProgress === null ? undefined : 100}
+                aria-valuenow={determinateProgress === null ? undefined : determinateProgress}
+                aria-valuetext={ariaValueText}
             >
-                <span className={joinClassNames(progressFill, progressClassOf(job.status))} />
+                <span
+                    className={joinClassNames(
+                        progressFill,
+                        determinateProgress === null ? progressClassOf(job.status) : progressDeterminate
+                    )}
+                    style={determinateProgress === null ? undefined : { width: `${determinateProgress}%` }}
+                />
             </div>
             {job.status === 'failed' && job.errorMessage !== null ? (
                 <p className={jobError} role="alert">

@@ -1,5 +1,5 @@
 import { match } from 'ts-pattern';
-import type { StudioWorkflowView } from '../../contracts';
+import { isCloudStudioEngine, type StudioWorkflowView } from '../../contracts';
 import { checkOptionalShortText, checkOptionalSize } from './studio-field-validation';
 import { PIC_BATCH_RANGE, type PicFormState } from './studio-form-state';
 import { planPicReferenceSlots, selectActiveReferences } from './studio-reference';
@@ -28,9 +28,33 @@ const MAX_NEGATIVE_LENGTH = 10_000;
 export const buildPicRequest = ({ form, workflow, deliverToChat }: PicRequestInput): StudioBuildResult => {
     const collector = createBuildCollector();
     const { options } = collector;
+    const isCloud = isCloudStudioEngine(form.engine);
 
-    collectWorkflow(collector, workflow, '请选择画图工作流');
+    if (!isCloud) {
+        collectWorkflow(collector, workflow, '请选择画图工作流');
+    }
     const prompt = collectPrompt(collector, form.prompt, '请填写提示词');
+
+    if (isCloud) {
+        const slots = planPicReferenceSlots(workflow, form.engine);
+        const activeReferences = selectActiveReferences(form.references, slots);
+        if (collector.errors.length > 0) {
+            return { ok: false, errors: collector.errors };
+        }
+        return {
+            ok: true,
+            request: {
+                kind: 'image',
+                engine: form.engine,
+                workflowId: form.engine,
+                prompt,
+                spoiler: form.spoiler,
+                deliverToChat,
+                ...(activeReferences.length > 0 ? { referenceMessages: toReferenceMessages(activeReferences) } : {}),
+            },
+        };
+    }
+
     const negativePrompt = form.negativePrompt.trim();
     if (negativePrompt.length > MAX_NEGATIVE_LENGTH) {
         collector.errors.push(`负面提示词不能超过 ${MAX_NEGATIVE_LENGTH} 字`);
@@ -72,7 +96,7 @@ export const buildPicRequest = ({ form, workflow, deliverToChat }: PicRequestInp
         options.scheduler = value;
     });
 
-    const slots = planPicReferenceSlots(workflow);
+    const slots = planPicReferenceSlots(workflow, form.engine);
     const activeReferences = selectActiveReferences(form.references, slots);
     collectRequiredReferences(collector, slots, activeReferences);
 
