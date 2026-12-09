@@ -618,5 +618,93 @@ results.push(
     })
 );
 
+results.push(
+    await runCase('spoiler inline syntax ||![caption](ref)|| scans, renders tg-spoiler HTML, and cleans edge cases', async () => {
+        const scanned = scanInlineMarkers('前言。\n\n||![**剧透** & <x>](g1)||\n\n|| ![](g2) ||\n\n结尾。', { embed: true });
+        expect(scanned.cleanText === '前言。\n\n结尾。', `cleanText strips spoiler markers cleanly (got ${JSON.stringify(scanned.cleanText)})`);
+        expect(
+            scanned.assemblyText === '前言。\n\n⟦media:img1:spoiler⟧\n\n⟦media:img2:spoiler⟧\n\n结尾。',
+            `assemblyText uses spoiler sentinels (got ${JSON.stringify(scanned.assemblyText)})`
+        );
+        expect(scanned.placements.length === 2, 'two spoiler placements collected');
+        expect(scanned.placements[0]?.spoiler === true && scanned.placements[1]?.spoiler === true, 'both placements marked spoiler');
+
+        // Plain and spoiler uses of the same ref share one upload but render differently per position
+        const mixed = scanInlineMarkers('![明文](g1)\n\n中间\n\n||![剧透](g1)||', { embed: true });
+        expect(mixed.placements.length === 1 && mixed.placements[0]?.spoiler === true, 'same ref deduplicates and keeps spoiler for fallback');
+        const renderedMixed = replaceMediaSentinels(mixed.assemblyText, [{ id: 'img1', caption: '明文' }]);
+        expect(
+            renderedMixed ===
+                '![](tg://photo?id=img1 "明文")\n\n中间\n\n<figure><img src="tg://photo?id=img1" tg-spoiler/><figcaption>明文</figcaption></figure>',
+            `per-occurrence spoiler sentinel renders plain then spoiler (got ${JSON.stringify(renderedMixed)})`
+        );
+
+        // richMediaBlockOf with spoiler: empty vs formatted caption
+        expect(
+            richMediaBlockOf({ id: 'img1', caption: '', spoiler: true }) === '<img src="tg://photo?id=img1" tg-spoiler/>',
+            'bare spoiler block omits figure/figcaption'
+        );
+        expect(
+            richMediaBlockOf({ id: 'img1', caption: '**粗体** & <x> `code`', spoiler: true }) ===
+                '<figure><img src="tg://photo?id=img1" tg-spoiler/><figcaption><b>粗体</b> &amp; &lt;x&gt; <code>code</code></figcaption></figure>',
+            'spoiler caption renders inline markdown to Telegram Rich HTML'
+        );
+        expect(
+            richHtmlMediaBlockOf({ id: 'img1', caption: '说明', spoiler: true }) ===
+                '<figure><img src="tg://photo?id=img1" tg-spoiler/><figcaption>说明</figcaption></figure>',
+            'richHtmlMediaBlockOf carries tg-spoiler when requested'
+        );
+
+        // Failed resolution replaces spoiler sentinel with caption text
+        expect(
+            replaceSentinelsWithCaptionText(mediaSentinelOf('img1', true), new Map([['img1', '剧透图']])) === '（图片：剧透图）',
+            'failed spoiler picture falls back to caption text'
+        );
+
+        // Non-block / fenced / quote / details / inline uses must NOT become spoiler blocks
+        const fenced = scanInlineMarkers('```md\n||![代码](g1)||\n```', { embed: true });
+        expect(fenced.placements.length === 0 && fenced.cleanText.includes('||![代码](g1)||'), 'code fence keeps spoiler syntax literal');
+
+        const nonBlocks = scanInlineMarkers(
+            '> ||![引用](g1)||\n\n- ||![列表](g2)||\n\n前缀 ||![行内](g3)|| 后缀\n\n<details><summary>展开</summary>\n\n||![折叠](g4)||\n\n</details>',
+            { embed: true }
+        );
+        expect(nonBlocks.placements.length === 0, 'quote, list, inline, and details spoiler images are not embedded');
+
+        // embed: false strips internal spoiler markers cleanly without leaving stray ||
+        const disabled = scanInlineMarkers('前\n\n||![隐藏](g1)||\n\n后', { embed: false });
+        expect(disabled.cleanText === '前\n\n后' && !disabled.cleanText.includes('||'), 'embed:false removes internal spoiler marker cleanly');
+
+        // Partial streaming spoiler image strips leading || too
+        const partial = stripInlineMarkersForDisplay('前文\n\n||![正在写](g1', { embed: true });
+        expect(partial === '前文', `partial spoiler image strips leading || (got ${JSON.stringify(partial)})`);
+    })
+);
+
+results.push(
+    await runCase('deliverRichFinal embeds spoiler inline picture as tg-spoiler HTML and preserves spoiler metadata', async () => {
+        const { telegram, chatContext } = await deliverInlineAnswer(
+            '前文。\n\n||![剧透图注](g1)||\n\n||![](g2 "**粗体** 图注")||\n\n后文。',
+            ['g1', 'g2']
+        );
+        const markdown = richMarkdownOf(telegram);
+        expect(
+            markdown.includes('<figure><img src="tg://photo?id=img1" tg-spoiler/><figcaption>剧透图注</figcaption></figure>'),
+            `delivered rich markdown embeds alt tg-spoiler figure (got ${JSON.stringify(markdown)})`
+        );
+        expect(
+            markdown.includes('<figure><img src="tg://photo?id=img2" tg-spoiler/><figcaption><b>粗体</b> 图注</figcaption></figure>'),
+            `delivered rich markdown embeds formatted title tg-spoiler figure (got ${JSON.stringify(markdown)})`
+        );
+        expect(!chatContext.session.textBuffer.includes('||'), 'clean stored text contains no spoiler image syntax');
+        expect(chatContext.inlineImages?.[0]?.spoiler === true && chatContext.inlineImages?.[1]?.spoiler === true, 'resolved inlineImages carry spoiler:true');
+        const deliveredInline = chatContext.session.deliveredImages.filter((image) => image.placement === 'inline');
+        expect(
+            deliveredInline.length === 2 && deliveredInline.every((image) => image.spoiler === true),
+            'delivered inline records carry spoiler:true'
+        );
+    })
+);
+
 endOpenReplies();
 reportResults(results);

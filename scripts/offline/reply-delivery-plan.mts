@@ -306,4 +306,35 @@ results.push(
     })
 );
 
+results.push(
+    await runCase('planSettledPictures preserves inline spoiler flag on L2/L3 fallback attachments', async () => {
+        const fallbackImage = {
+            placement: 'inline' as const,
+            id: 'img1',
+            data: Buffer.from('spoiler-inline-img'),
+            mimeType: 'image/png',
+            caption: '剧透图注',
+            spoiler: true,
+        };
+        const baseResponse = {
+            text: 'ok',
+            thinkingText: '',
+            images: [],
+            imageCaptions: [],
+            imageSpoilers: [],
+            imageAsStickers: [],
+            groundingData: [],
+        };
+        const settled = planSettledPictures({
+            response: baseResponse,
+            richResult: { kind: 'delivered', fallback: { images: [fallbackImage] } },
+            inlineDelivery: 'attachments',
+            inlineImages: [fallbackImage],
+        });
+        expect(settled.pictures.length === 1, 'fallback image becomes attachment');
+        expect(settled.pictures[0]?.spoiler === true, 'fallback picture preserves spoiler:true');
+        expect(settled.response.imageSpoilers?.[0] === true, 'settled response imageSpoilers preserves true');
+    })
+);
+
 reportResults(results);

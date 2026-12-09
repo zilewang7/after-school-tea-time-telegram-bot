@@ -97,6 +97,7 @@ export const deliveredReplyPicturesOf = (
                     mimeType: inline.mimeType,
                     sizeBytes: inline.data.length,
                     ...(inline.caption === undefined || inline.caption === '' ? {} : { caption: inline.caption }),
+                    ...(inline.spoiler === true ? { spoiler: true } : {}),
                 });
                 inlineWrites.push({
                     mediaKey: inline.mediaKey,

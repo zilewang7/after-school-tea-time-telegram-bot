@@ -153,9 +153,12 @@ export interface PrepareInlineReplyOptions {
     readonly text?: string;
 }
 
-const mediaModelOf = (image: ReplyImageDelivery): { readonly id: string; readonly caption: string } => ({
+const mediaModelOf = (
+    image: ReplyImageDelivery
+): { readonly id: string; readonly caption: string; readonly spoiler?: boolean } => ({
     id: image.id ?? '',
     caption: image.caption ?? '',
+    ...(image.spoiler === true ? { spoiler: true } : {}),
 });
 
 /**
@@ -232,6 +235,7 @@ export const prepareInlineReply = async (
             data: bytes.data,
             mimeType: bytes.mimeType,
             ...(placement.caption === '' ? {} : { caption: placement.caption }),
+            ...(placement.spoiler === true ? { spoiler: true } : {}),
             id: placement.mediaId,
         });
     });
@@ -306,9 +310,11 @@ const beginFinalThinkingLink = async (holder: RichDeliveryHolder): Promise<boole
 const mediaNoteBlock = (count: number): string =>
     toRichHtml(italicText(`（另有 ${count} 张图未能内嵌发送）`));
 
-/** `![]()` media block occurrences: the number of photo blocks the body should deliver */
+/** Media block occurrences (`![]()` and HTML `<img>`): the number of photo blocks the body should deliver */
 const expectedPhotoBlocks = (markdown: string): number => {
-    const matched = markdown.match(/!\[\]\(tg:\/\/photo\?id=[^)]*\)/g);
+    const matched = markdown.match(
+        /!\[\]\(tg:\/\/photo\?id=[^)]*\)|<img\s+src="tg:\/\/photo\?id=[^"]*"[^>]*\/?>/g
+    );
     return matched?.length ?? 0;
 };
 

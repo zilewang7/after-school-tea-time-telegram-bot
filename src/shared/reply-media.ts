@@ -78,6 +78,8 @@ export interface StoredReplyMedia {
     sizeBytes: number;
     /** inline: the rich media block's caption source; attachment: the message caption */
     caption?: string;
+    /** Telegram spoiler overlay (blurred until tapped) */
+    spoiler?: boolean;
     /** Captured from the API response when available; not a source of truth */
     fileId?: string;
     fileUniqueId?: string;
@@ -89,6 +91,8 @@ export interface ReplyImageDelivery {
     data: Buffer;
     mimeType: string;
     caption?: string;
+    /** Telegram spoiler overlay (blurred until tapped) */
+    spoiler?: boolean;
     /** inline only */
     id?: string;
 }
@@ -111,6 +115,7 @@ export type DeliveredReplyImage =
           readonly data: Buffer;
           readonly mimeType: string;
           readonly caption?: string;
+          readonly spoiler?: boolean;
       }
     | {
           readonly placement: 'attachment';

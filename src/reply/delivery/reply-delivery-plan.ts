@@ -243,6 +243,7 @@ export const planSettledPictures = (input: PlanSettledPicturesInput): SettledPic
             (image): ReplyPicture => ({
                 data: image.data,
                 ...(image.caption === undefined ? {} : { caption: image.caption }),
+                ...(image.spoiler === true ? { spoiler: true } : {}),
             })
         ),
         ...pruned.pictures,

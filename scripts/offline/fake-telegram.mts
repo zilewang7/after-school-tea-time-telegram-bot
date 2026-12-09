@@ -62,21 +62,26 @@ const asRecord = (value: unknown): Record<string, unknown> =>
         ? Object.fromEntries(Object.entries(value))
         : {};
 
-/** One offline photo block per markdown media reference */
+/** One offline photo block per markdown or HTML media reference */
 const photoBlocksOf = (markdown: string): RichBlock[] => {
-    const ids = [...markdown.matchAll(/tg:\/\/photo\?id=([A-Za-z0-9_-]+)/g)].map((match) => match[1] ?? '');
-    return ids.map((id) => ({
-        type: 'photo',
-        photo: [
-            {
-                file_id: `offline-rich-file-${id}`,
-                file_unique_id: `offline-rich-unique-${id}`,
-                width: 800,
-                height: 600,
-                file_size: 4096,
-            },
-        ],
-    }));
+    const matches = [...markdown.matchAll(/tg:\/\/photo\?id=([A-Za-z0-9_-]+)("\s+tg-spoiler)?/g)];
+    return matches.map((match) => {
+        const id = match[1] ?? '';
+        const hasSpoiler = match[2] !== undefined;
+        return {
+            type: 'photo',
+            ...(hasSpoiler ? { has_spoiler: true as const } : {}),
+            photo: [
+                {
+                    file_id: `offline-rich-file-${id}`,
+                    file_unique_id: `offline-rich-unique-${id}`,
+                    width: 800,
+                    height: 600,
+                    file_size: 4096,
+                },
+            ],
+        };
+    });
 };
 
 const messageStub = (chatId: number, richMessage?: RichMessage) => {

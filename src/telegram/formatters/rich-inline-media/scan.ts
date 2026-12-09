@@ -20,7 +20,7 @@
  * only content is the image. Markers inside a quote, a list, a table, a heading,
  * a code block or inline code are cleaned as text, never embedded.
  */
-import { collectRichImages } from './collect.js';
+import { collectRichImages, type RichImageRef } from './collect.js';
 import { mediaSentinelOf } from './media-blocks.js';
 
 /** One picture the body embeds: what to resolve, and the id the body uses */
@@ -31,6 +31,8 @@ export interface InlineMediaPlacement {
     readonly ref: string;
     /** The caption source: the syntax's title if it has one, else its alt text */
     readonly caption: string;
+    /** True when any embedded occurrence of this ref requested a Telegram spoiler overlay */
+    readonly spoiler?: boolean;
 }
 
 export interface InlineScanOptions {
@@ -60,8 +62,8 @@ const KNOWN_REF = /^(?:g\d+|img\d+|s\d+|#\d{1,3}(?::\d+)?|https?:\/\/\S+)$/;
 /** A fence opening: up to three spaces, then three or more backticks or tildes */
 const FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
 
-/** A picture the model was still writing when the answer stopped: no closing paren */
-const PARTIAL_IMAGE = /!\[[^\]]*\]?\(?[^)\n]*$/;
+/** A picture the model was still writing when the answer stopped: no closing paren (with optional leading `||`) */
+const PARTIAL_IMAGE = /(?:\|\|[ \t]*)?!\[[^\]]*\]?\(?[^)\n]*$/;
 
 /** A picture syntax whose reference-style label has no definition */
 const UNDEFINED_REFERENCE_IMAGE = /!\[([^\]]*)\]\[[^\]]*\]/g;
@@ -90,13 +92,78 @@ const captionOf = (alt: string, title: string | undefined): string => (title ===
 const placementFor = (
     placements: Map<string, InlineMediaPlacement>,
     ref: string,
-    caption: string
+    caption: string,
+    spoiler: boolean
 ): InlineMediaPlacement => {
     const known = placements.get(ref);
-    if (known !== undefined) return known;
-    const placement: InlineMediaPlacement = { mediaId: `img${placements.size + 1}`, ref, caption };
+    if (known !== undefined) {
+        if (spoiler && known.spoiler !== true) {
+            const upgraded: InlineMediaPlacement = { ...known, spoiler: true };
+            placements.set(ref, upgraded);
+            return upgraded;
+        }
+        return known;
+    }
+    const placement: InlineMediaPlacement = {
+        mediaId: `img${placements.size + 1}`,
+        ref,
+        caption,
+        ...(spoiler ? { spoiler: true } : {}),
+    };
     placements.set(ref, placement);
     return placement;
+};
+
+/** Whether `offset` sits inside an unclosed `<details>` block (outside fenced code) */
+const isInsideDetails = (text: string, offset: number): boolean => {
+    let depth = 0;
+    let fence: FenceState | null = null;
+    for (const line of text.slice(0, offset).split('\n')) {
+        if (fence !== null) {
+            if (closesFence(line, fence)) fence = null;
+            continue;
+        }
+        const opening = opensFence(line);
+        if (opening !== null) {
+            fence = opening;
+            continue;
+        }
+        for (const tag of line.matchAll(/<(\/?)details\b[^>]*>/gi)) {
+            if (tag[1] === '/') depth = Math.max(0, depth - 1);
+            else depth += 1;
+        }
+    }
+    return depth > 0;
+};
+
+/**
+ * If a non-block image is actually a standalone top-level spoiler-wrapped
+ * paragraph (`||![图注](ref)||`), return the outer `||…||` span so it is
+ * embedded as a spoiler media block (or cleanly removed when not embeddable).
+ */
+const spoilerSpanOf = (text: string, image: RichImageRef): { readonly start: number; readonly end: number } | null => {
+    const lineStart = text.lastIndexOf('\n', image.start - 1) + 1;
+    const nlAfter = text.indexOf('\n', image.end);
+    const lineEnd = nlAfter === -1 ? text.length : nlAfter;
+    const beforeOnLine = text.slice(lineStart, image.start);
+    const afterOnLine = text.slice(image.end, lineEnd);
+    if (!/^ {0,3}\|\|[ \t]*$/.test(beforeOnLine) || !/^[ \t]*\|\|[ \t]*$/.test(afterOnLine)) {
+        return null;
+    }
+    if (lineStart > 0) {
+        const prevLineStart = text.lastIndexOf('\n', lineStart - 2) + 1;
+        if (text.slice(prevLineStart, lineStart - 1).trim() !== '') return null;
+    }
+    if (lineEnd < text.length) {
+        const nextNl = text.indexOf('\n', lineEnd + 1);
+        const nextLineEnd = nextNl === -1 ? text.length : nextNl;
+        if (text.slice(lineEnd + 1, nextLineEnd).trim() !== '') return null;
+    }
+    if (isInsideDetails(text, lineStart)) return null;
+    return {
+        start: lineStart + beforeOnLine.indexOf('||'),
+        end: image.end + afterOnLine.indexOf('||') + 2,
+    };
 };
 
 /** The edits one scan makes, and the placements it collects, in source order */
@@ -112,26 +179,31 @@ const planScan = (
         const ref = image.url.trim();
         // The model's own caption (title first); empty means a bare picture
         const caption = captionOf(image.alt, image.title).trim();
-        const embeddable = image.block && KNOWN_REF.test(ref);
+        const spoilerSpan = image.block ? null : spoilerSpanOf(text, image);
+        const isBlock = image.block || spoilerSpan !== null;
+        const isSpoiler = spoilerSpan !== null;
+        const start = spoilerSpan?.start ?? image.start;
+        const end = spoilerSpan?.end ?? image.end;
+        const embeddable = isBlock && KNOWN_REF.test(ref);
         if (embeddable && options.embed) {
-            const placement = placementFor(placements, ref, caption);
+            const placement = placementFor(placements, ref, caption, isSpoiler);
             edits.push({
-                start: image.start,
-                end: image.end,
+                start,
+                end,
                 clean: '',
-                assembly: mediaSentinelOf(placement.mediaId),
+                assembly: mediaSentinelOf(placement.mediaId, isSpoiler),
                 mediaId: placement.mediaId,
                 ref,
                 caption,
             });
             continue;
         }
-        if (image.block && INTERNAL_REF.test(ref)) {
+        if (isBlock && INTERNAL_REF.test(ref)) {
             // Not embeddable, but an internal id would be refused: hide the marker
-            edits.push({ start: image.start, end: image.end, clean: '', assembly: '' });
+            edits.push({ start, end, clean: '', assembly: '' });
             continue;
         }
-        if (!options.embed && /^https?:\/\//.test(ref)) {
+        if (!options.embed && !isSpoiler && /^https?:\/\//.test(ref)) {
             // Today's behaviour: a public picture URL is left for the rich
             // renderer to pass through (or the entities path to linkify)
             continue;

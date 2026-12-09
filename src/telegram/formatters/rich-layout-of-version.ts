@@ -60,8 +60,9 @@ export interface RichLayoutOfVersion {
     readonly bodyMissing: boolean;
 }
 
-/** A media block line: `![](tg://photo?id=img1 "caption")`, standalone by construction */
-const INLINE_MEDIA_BLOCK = /^!\[[^\]]*\]\(tg:\/\/photo\?id=([A-Za-z0-9_-]+)(?:\s+"[^"]*")?\)$/;
+/** A media block line (`![]()` or HTML `<img>` / `<figure>`), standalone by construction */
+const INLINE_MEDIA_BLOCK =
+    /^(?:!\[[^\]]*\]\(tg:\/\/photo\?id=([A-Za-z0-9_-]+)(?:\s+"[^"]*")?\)|<img\s+src="tg:\/\/photo\?id=([A-Za-z0-9_-]+)"[^>]*\/?>|<figure><img\s+src="tg:\/\/photo\?id=([A-Za-z0-9_-]+)"[^>]*\/?><figcaption>[\s\S]*<\/figcaption><\/figure>)$/;
 
 const inlineMediaOf = (version: ResponseVersion): StoredReplyMedia[] =>
     (version.media ?? []).filter((media) => media.placement === 'inline' && media.id !== undefined);
@@ -76,7 +77,8 @@ const stripInlineMediaBlocks = (markdown: string, missingIds: ReadonlySet<string
         .split('\n\n')
         .filter((paragraph) => {
             const matched = INLINE_MEDIA_BLOCK.exec(paragraph.trim());
-            return matched === null || !missingIds.has(matched[1] ?? '');
+            const id = matched?.[1] ?? matched?.[2] ?? matched?.[3] ?? '';
+            return matched === null || !missingIds.has(id);
         })
         .join('\n\n');
 

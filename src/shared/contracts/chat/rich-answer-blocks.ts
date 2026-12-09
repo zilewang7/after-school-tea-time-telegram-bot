@@ -36,6 +36,8 @@ export interface ParsedRichAnswerPhotoBlock {
     readonly mediaIndex: number;
     /** Raw caption title captured from the markdown block, before entity decoding */
     readonly captionTitle: string | null;
+    /** True when the photo block carries a Telegram spoiler overlay (`tg-spoiler`) */
+    readonly spoiler?: boolean;
 }
 
 export type ParsedRichAnswerBlock =
@@ -75,6 +77,33 @@ const DIVIDER = /^\s{0,3}(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const QUOTE_LINE = /^\s{0,3}>\s?(.*)$/;
 const LIST_ITEM = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
 const MEDIA_BLOCK = /^!\[\]\(tg:\/\/photo\?id=([A-Za-z0-9_-]+)(?:\s+"([^"]*)")?\)\s*$/;
+const HTML_FIGURE_MEDIA_BLOCK =
+    /^<figure><img\s+src="tg:\/\/photo\?id=([A-Za-z0-9_-]+)"(\s+tg-spoiler)?\/?><figcaption>([\s\S]*)<\/figcaption><\/figure>\s*$/;
+const HTML_IMG_MEDIA_BLOCK =
+    /^<img\s+src="tg:\/\/photo\?id=([A-Za-z0-9_-]+)"(\s+tg-spoiler)?\/?>\s*$/;
+
+interface MatchedMediaBlock {
+    readonly id: string;
+    readonly captionTitle: string | null;
+    readonly spoiler: boolean;
+}
+
+const matchRichMediaBlock = (line: string): MatchedMediaBlock | null => {
+    const md = MEDIA_BLOCK.exec(line);
+    if (md !== null) {
+        return { id: md[1] ?? '', captionTitle: md[2] ?? null, spoiler: false };
+    }
+    const figure = HTML_FIGURE_MEDIA_BLOCK.exec(line);
+    if (figure !== null) {
+        const caption = figure[3] ?? '';
+        return { id: figure[1] ?? '', captionTitle: caption === '' ? null : caption, spoiler: figure[2] !== undefined };
+    }
+    const img = HTML_IMG_MEDIA_BLOCK.exec(line);
+    if (img !== null) {
+        return { id: img[1] ?? '', captionTitle: null, spoiler: img[2] !== undefined };
+    }
+    return null;
+};
 const TABLE_SEPARATOR_CELL = /^:?-{1,}:?$/;
 
 /** The quote markers in front of a line (`> `, `>> `, up to three spaces indentation) */
@@ -117,7 +146,7 @@ const isTableStart = (lines: readonly string[], index: number): boolean => {
 const startsBlock = (lines: readonly string[], index: number): boolean => {
     const line = lines[index] ?? '';
     return (
-        MEDIA_BLOCK.test(line)
+        matchRichMediaBlock(line) !== null
         || FENCE_OPEN.test(line)
         || HEADING.test(line)
         || DIVIDER.test(line)
@@ -168,7 +197,7 @@ export const snapshotMediaIds = (markdown: string): string[] => {
             inFence = true;
             continue;
         }
-        const id = MEDIA_BLOCK.exec(line.replace(QUOTE_PREFIX, ''))?.[1];
+        const id = matchRichMediaBlock(line.replace(QUOTE_PREFIX, ''))?.id;
         if (id !== undefined && !ids.includes(id)) ids.push(id);
     }
     return ids;
@@ -259,12 +288,17 @@ const parseLines = (
             continue;
         }
 
-        const media = MEDIA_BLOCK.exec(line);
+        const media = matchRichMediaBlock(line);
         if (media !== null) {
-            const mediaIndex = resolveMediaIndex(media[1] ?? '');
-            const captionTitle = media[2] ?? null;
+            const mediaIndex = resolveMediaIndex(media.id);
+            const { captionTitle } = media;
             if (mediaIndex !== null) {
-                blocks.push({ kind: 'photo', mediaIndex, captionTitle });
+                blocks.push({
+                    kind: 'photo',
+                    mediaIndex,
+                    captionTitle,
+                    ...(media.spoiler ? { spoiler: true } : {}),
+                });
             } else {
                 const decoded = decodeRichMediaTitle(captionTitle);
                 if (decoded !== '') blocks.push({ kind: 'plain', text: decoded });

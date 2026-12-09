@@ -18,22 +18,27 @@
  * also decodes entities and keeps inline tags (`<b>`, `<code>`).
  */
 
-/** A picture the answer embeds: the media id and what its caption says */
+import { renderMarkdown, toRichHtml, withoutBlockEntities } from 'telegram-md-entities';
+
+/** A picture the answer embeds: the media id, caption, and optional Telegram spoiler overlay */
 export interface RichInlineMedia {
     /** The media id the body references: `img1`, `img2`, … */
     readonly id: string;
     /** The caption source; markdown inline formatting is kept */
     readonly caption: string;
+    /** Telegram spoiler overlay (blurred until tapped); emitted via HTML `tg-spoiler` */
+    readonly spoiler?: boolean;
 }
 
 /** Telegram accepted 520 characters in a probe; the design keeps a shorter caption */
 export const MAX_INLINE_CAPTION_LENGTH = 200;
 
 /** The paragraph a scan leaves where a media block goes */
-export const mediaSentinelOf = (id: string): string => `⟦media:${id}⟧`;
+export const mediaSentinelOf = (id: string, spoiler = false): string =>
+    spoiler ? `⟦media:${id}:spoiler⟧` : `⟦media:${id}⟧`;
 
-/** Any media sentinel of a body */
-const MEDIA_SENTINEL = /⟦media:([A-Za-z0-9_-]+)⟧/g;
+/** Any media sentinel of a body (optional `:spoiler` tag for per-occurrence spoiler) */
+const MEDIA_SENTINEL = /⟦media:([A-Za-z0-9_-]+)(:spoiler)?⟧/g;
 
 /** The caption as one line: a real newline inside the title silently drops it */
 const foldCaption = (caption: string): string => caption.replace(/\s*\n\s*/g, ' ').trim();
@@ -66,10 +71,34 @@ const escapeCaptionHtml = (caption: string): string =>
 /** The trailing part of a caption inside a title, cut and escaped */
 const titleTextOf = (caption: string): string => escapeCaptionTitle(truncateCaption(caption));
 
-/** One media block: `![](tg://photo?id=img1 "图注")`, or bare without a caption */
+/**
+ * Render one caption as Telegram Rich HTML for `<figcaption>` (which parses
+ * HTML rather than Markdown): inline formatting becomes `<b>`/`<code>`/etc.,
+ * and block constructs are flattened so the caption stays a single line.
+ */
+const renderFigcaptionHtml = (caption: string): string => {
+    const truncated = truncateCaption(foldCaption(caption));
+    if (truncated === '') return '';
+    const html = toRichHtml(withoutBlockEntities(renderMarkdown(truncated)));
+    const unwrapped = /^<p>([\s\S]*)<\/p>$/.exec(html);
+    return (unwrapped?.[1] ?? escapeCaptionHtml(truncated)).replace(/<br\s*\/?>/gi, ' ');
+};
+
+/**
+ * One media block: `![](tg://photo?id=img1 "图注")` for plain pictures, or
+ * Telegram Rich HTML with `tg-spoiler` when spoiler is requested (measured on
+ * Bot API 10.4: `InputMediaPhoto.has_spoiler` is ignored in rich markdown,
+ * while `<img src="tg://photo?id=…" tg-spoiler/>` sets `has_spoiler: true`).
+ */
 export const richMediaBlockOf = (media: RichInlineMedia): string => {
-    const title = titleTextOf(media.caption);
     const reference = `tg://photo?id=${media.id}`;
+    if (media.spoiler === true) {
+        const figcaption = renderFigcaptionHtml(media.caption);
+        return figcaption === ''
+            ? `<img src="${reference}" tg-spoiler/>`
+            : `<figure><img src="${reference}" tg-spoiler/><figcaption>${figcaption}</figcaption></figure>`;
+    }
+    const title = titleTextOf(media.caption);
     return title === '' ? `![](${reference})` : `![](${reference} "${title}")`;
 };
 
@@ -78,7 +107,7 @@ export const richMediaBlockOf = (media: RichInlineMedia): string => {
  * figcaption. It decodes the same entities and keeps inline tags.
  */
 export const richHtmlMediaBlockOf = (media: RichInlineMedia): string =>
-    `<figure><img src="tg://photo?id=${media.id}"/><figcaption>${escapeCaptionHtml(
+    `<figure><img src="tg://photo?id=${media.id}"${media.spoiler === true ? ' tg-spoiler' : ''}/><figcaption>${escapeCaptionHtml(
         truncateCaption(media.caption)
     )}</figcaption></figure>`;
 
@@ -94,9 +123,11 @@ export const replaceMediaSentinels = (
 ): string => {
     if (media.length === 0) return markdown;
     const byId = new Map(media.map((picture) => [picture.id, picture]));
-    return markdown.replace(MEDIA_SENTINEL, (_whole, id: string) => {
+    return markdown.replace(MEDIA_SENTINEL, (_whole, id: string, spoilerTag?: string) => {
         const picture = byId.get(id);
-        return picture === undefined ? '' : richMediaBlockOf(picture);
+        if (picture === undefined) return '';
+        const spoiler = spoilerTag === ':spoiler' || picture.spoiler === true;
+        return richMediaBlockOf(spoiler ? { ...picture, spoiler: true } : picture);
     });
 };
 

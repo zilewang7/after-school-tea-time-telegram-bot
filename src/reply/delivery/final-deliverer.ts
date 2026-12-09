@@ -152,6 +152,7 @@ const copyInlineToSession = (chatContext: ChatContext, richResult: RichFinalResu
                 data: image.data,
                 mimeType: image.mimeType,
                 ...(image.caption === undefined ? {} : { caption: image.caption }),
+                ...(image.spoiler === true ? { spoiler: true } : {}),
             });
         }
         if (inlineDelivered.length > 0) {

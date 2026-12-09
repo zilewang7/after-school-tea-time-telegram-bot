@@ -448,4 +448,33 @@ results.push(
     })
 );
 
+results.push(
+    await runCase('rich-answer-blocks parses HTML tg-spoiler photo blocks and extracts snapshotMediaIds', async () => {
+        const { parseRichAnswerBlocks, snapshotMediaIds } = await import(
+            '../../src/shared/contracts/chat/rich-answer-blocks.js'
+        );
+        const snapshot = [
+            '前文。',
+            '',
+            '<img src="tg://photo?id=img1" tg-spoiler/>',
+            '',
+            '<figure><img src="tg://photo?id=img2" tg-spoiler/><figcaption><b>剧透</b> 说明</figcaption></figure>',
+            '',
+            '![](tg://photo?id=img3 "普通图")',
+        ].join('\n');
+        const ids = snapshotMediaIds(snapshot);
+        expect(JSON.stringify(ids) === JSON.stringify(['img1', 'img2', 'img3']), `extracts all three ids (got ${JSON.stringify(ids)})`);
+        const blocks = parseRichAnswerBlocks(snapshot, [
+            { id: 'img1', placement: 'inline', caption: null },
+            { id: 'img2', placement: 'inline', caption: '**剧透** 说明' },
+            { id: 'img3', placement: 'inline', caption: '普通图' },
+        ]);
+        const photos = blocks.filter((b) => b.kind === 'photo');
+        expect(photos.length === 3, `three photo blocks parsed (got ${photos.length})`);
+        expect(photos[0]?.spoiler === true && photos[0]?.mediaIndex === 0, 'bare tg-spoiler img parsed with spoiler:true');
+        expect(photos[1]?.spoiler === true && photos[1]?.mediaIndex === 1, 'figure tg-spoiler parsed with spoiler:true');
+        expect(photos[2]?.spoiler === undefined && photos[2]?.mediaIndex === 2, 'plain markdown photo has no spoiler');
+    })
+);
+
 reportResults(results);
