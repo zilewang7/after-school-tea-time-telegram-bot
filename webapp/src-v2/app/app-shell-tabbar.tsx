@@ -2,7 +2,8 @@ import { useCallback } from 'react';
 import { Link } from 'react-router';
 import { useHostHaptics } from '../host';
 import { joinClassNames } from '../shared';
-import { tabBar, tabLabel, tabLink, tabLinkActive } from './app-shell.module.css';
+import { NavTabIcon } from './app-nav-icons';
+import { tabBar, tabIcon, tabLabel, tabLink, tabLinkActive } from './app-shell.module.css';
 import { isNavItemActive, type NavDomain, type NavItem, type NavMode } from './nav-model';
 
 export interface AppShellTabBarProps {
@@ -12,7 +13,7 @@ export interface AppShellTabBarProps {
     readonly navMode: NavMode;
 }
 
-/** Compact mobile (<768px) bottom TabBar supporting Global (4), Chat (5 or 4), and Ops (4) layouts. */
+/** Direction-A floating thumb-bar navigation on mobile (<768px) supporting Global (4), Chat (5 or 4), and Ops (4). */
 export const AppShellTabBar = ({ items, pathname, domain, navMode }: AppShellTabBarProps) => {
     const haptics = useHostHaptics();
     const handleTabSelect = useCallback(() => {
@@ -28,6 +29,7 @@ export const AppShellTabBar = ({ items, pathname, domain, navMode }: AppShellTab
             aria-label="底部导航"
             data-nav-domain={domain}
             data-nav-mode={navMode}
+            data-nav-style="floating-thumb"
             className={tabBar}
         >
             {items.map((item) => {
@@ -40,6 +42,7 @@ export const AppShellTabBar = ({ items, pathname, domain, navMode }: AppShellTab
                         className={joinClassNames(tabLink, active && tabLinkActive)}
                         onClick={handleTabSelect}
                     >
+                        <NavTabIcon itemId={item.id} className={tabIcon} />
                         <span className={tabLabel}>{item.label}</span>
                     </Link>
                 );

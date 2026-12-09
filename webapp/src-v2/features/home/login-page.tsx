@@ -4,7 +4,7 @@ import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { describeWriteError, isPanelApiError } from '../../api';
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
-import { Button, Card, Spinner } from '../../ui';
+import { Badge, Button, Card, MonoText, Spinner } from '../../ui';
 import { sanitizeNextPath } from './chat-helpers';
 import {
     centeredPage,
@@ -109,7 +109,9 @@ export const LoginPage = () => {
                     在浏览器中使用一次性身份码登录，与 Telegram 客户端面板共享同一份数据。
                 </p>
                 {safeNext !== null ? (
-                    <p className={subtitle}>登录成功后将自动返回：{safeNext}</p>
+                    <p className={subtitle}>
+                        登录成功后将自动返回：<MonoText>{safeNext}</MonoText>
+                    </p>
                 ) : null}
             </header>
 
@@ -125,7 +127,8 @@ export const LoginPage = () => {
                     <form className={stack} onSubmit={handleSubmit}>
                         <h3 className={sectionTitle}>用身份码登录</h3>
                         <p className={subtitle}>
-                            前往 Bot 私聊一键获取 8 位一次性身份码（5 分钟内有效），或手动发送 <code>/web</code>。
+                            前往 Bot 私聊一键获取 8 位一次性身份码（5 分钟内有效），或手动发送{' '}
+                            <MonoText as="code">/web</MonoText>。
                         </p>
 
                         {botStartWebUrl !== null ? (
@@ -189,11 +192,16 @@ export const LoginPage = () => {
             ) : null}
 
             <Card variant="subtle" padding="sm">
-                <div className={inlineActions}>
-                    <span className={subtitle}>无需登录也能使用 Markdown ⇄ Telegram 剪贴板工具</span>
-                    <Link to="/tools" className={linkButton}>
-                        免登使用剪贴板工具 →
-                    </Link>
+                <div className={stack}>
+                    <div className={inlineActions}>
+                        <Badge tone="success">免登可用</Badge>
+                        <span className={subtitle}>Markdown ⇄ Telegram 剪贴板工具无需登录即可使用</span>
+                    </div>
+                    <div className={inlineActions}>
+                        <Link to="/tools" className={linkButton}>
+                            免登使用剪贴板工具 →
+                        </Link>
+                    </div>
                 </div>
             </Card>
         </div>

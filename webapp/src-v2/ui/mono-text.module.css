@@ -1,0 +1,10 @@
+@layer primitives {
+    .mono-text {
+        font-family: var(--kob-font-mono);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .muted {
+        color: var(--kob-fg-secondary);
+    }
+}

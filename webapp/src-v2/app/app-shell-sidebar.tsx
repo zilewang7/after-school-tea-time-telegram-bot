@@ -5,11 +5,14 @@ import {
     drawerBackdrop,
     sidebar,
     sidebarBrand,
+    sidebarBrandSub,
+    sidebarBrandWrap,
     sidebarCollapseButton,
     sidebarCollapsed,
     sidebarDrawerOpen,
     sidebarGroup,
     sidebarGroupTitle,
+    sidebarGroupTitleOwner,
     sidebarHeader,
     sidebarLink,
     sidebarLinkActive,
@@ -25,6 +28,7 @@ export interface AppShellSidebarProps {
     readonly pathname: string;
     readonly collapsed: boolean;
     readonly drawerOpen: boolean;
+    readonly activeChatTitle?: string | null;
     readonly onToggleCollapsed: () => void;
     readonly onCloseDrawer: () => void;
 }
@@ -35,6 +39,7 @@ export const AppShellSidebar = ({
     pathname,
     collapsed,
     drawerOpen,
+    activeChatTitle = null,
     onToggleCollapsed,
     onCloseDrawer,
 }: AppShellSidebarProps) => {
@@ -59,7 +64,12 @@ export const AppShellSidebar = ({
                 className={asideClassName}
             >
                 <div className={sidebarHeader}>
-                    {!collapsed ? <span className={sidebarBrand}>k-on-bot v2</span> : null}
+                    {!collapsed ? (
+                        <div className={sidebarBrandWrap}>
+                            <span className={sidebarBrand}>k-on-bot</span>
+                            <span className={sidebarBrandSub}>v2 控制台</span>
+                        </div>
+                    ) : null}
                     <button
                         type="button"
                         aria-label={collapsed ? '展开侧边栏' : '折叠侧边栏'}
@@ -72,39 +82,54 @@ export const AppShellSidebar = ({
                 </div>
 
                 <nav aria-label="分组导航" className={sidebarNav}>
-                    {groups.map((group) => (
-                        <section
-                            key={group.id}
-                            aria-label={group.title}
-                            data-sidebar-group={group.id}
-                            className={sidebarGroup}
-                        >
-                            {!collapsed ? <h2 className={sidebarGroupTitle}>{group.title}</h2> : null}
-                            <ul className={sidebarList}>
-                                {group.items.map((item) => {
-                                    const active = isNavItemActive(pathname, item);
-                                    return (
-                                        <li key={item.id}>
-                                            <Link
-                                                to={item.to}
-                                                title={collapsed ? item.label : undefined}
-                                                aria-current={active ? 'page' : undefined}
-                                                className={joinClassNames(sidebarLink, active && sidebarLinkActive)}
-                                                onClick={onCloseDrawer}
-                                            >
-                                                <span aria-hidden="true" className={sidebarShortBadge}>
-                                                    {item.shortLabel}
-                                                </span>
-                                                {!collapsed ? (
-                                                    <span className={sidebarLinkLabel}>{item.label}</span>
-                                                ) : null}
-                                            </Link>
-                                        </li>
-                                    );
-                                })}
-                            </ul>
-                        </section>
-                    ))}
+                    {groups.map((group) => {
+                        const resolvedTitle =
+                            group.id === 'chat' && activeChatTitle !== null && activeChatTitle.length > 0
+                                ? activeChatTitle
+                                : group.title;
+                        return (
+                            <section
+                                key={group.id}
+                                aria-label={resolvedTitle}
+                                data-sidebar-group={group.id}
+                                className={sidebarGroup}
+                            >
+                                {!collapsed ? (
+                                    <h2
+                                        className={joinClassNames(
+                                            sidebarGroupTitle,
+                                            group.id === 'ops' && sidebarGroupTitleOwner
+                                        )}
+                                    >
+                                        {resolvedTitle}
+                                    </h2>
+                                ) : null}
+                                <ul className={sidebarList}>
+                                    {group.items.map((item) => {
+                                        const active = isNavItemActive(pathname, item);
+                                        return (
+                                            <li key={item.id}>
+                                                <Link
+                                                    to={item.to}
+                                                    title={collapsed ? item.label : undefined}
+                                                    aria-current={active ? 'page' : undefined}
+                                                    className={joinClassNames(sidebarLink, active && sidebarLinkActive)}
+                                                    onClick={onCloseDrawer}
+                                                >
+                                                    <span aria-hidden="true" className={sidebarShortBadge}>
+                                                        {item.shortLabel}
+                                                    </span>
+                                                    {!collapsed ? (
+                                                        <span className={sidebarLinkLabel}>{item.label}</span>
+                                                    ) : null}
+                                                </Link>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            </section>
+                        );
+                    })}
                 </nav>
             </aside>
         </>

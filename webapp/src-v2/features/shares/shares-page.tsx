@@ -12,7 +12,7 @@ import type {
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { copyPlainText, joinClassNames } from '../../shared';
-import { Badge, Button, Card, EmptyState, ErrorState, SectionHeader, Spinner } from '../../ui';
+import { Button, Card, EmptyState, ErrorState, ScopeBadge, SectionHeader, Spinner } from '../../ui';
 import { ShareItemCard } from './share-item-card';
 import {
     batchActions,
@@ -27,6 +27,7 @@ import {
     noticeError,
     noticeSuccess,
     page,
+    ruleNote,
     shareList,
     summaryCard,
     summaryGrid,
@@ -52,7 +53,7 @@ const STATUS_OPTIONS: readonly { readonly value: ShareStatusFilter; readonly lab
 const KIND_OPTIONS: readonly { readonly value: ShareKind | 'all'; readonly label: string }[] = [
     { value: 'all', label: '全部类型' },
     { value: 'reply', label: '单条回复' },
-    { value: 'conversation', label: '完整对话' },
+    { value: 'conversation', label: '整棵树' },
 ];
 
 const formatBatchRevokeSummary = (result: ShareBatchRevokeResponse): string => {
@@ -411,14 +412,18 @@ export const SharesPage = () => {
                 subtitle={headerCopy.subtitle}
                 action={
                     scope === 'all' ? (
-                        <Badge tone="accent">机主全站视图</Badge>
+                        <ScopeBadge scope="owner" label="仅机主 · 全站" />
                     ) : scope === 'chat' ? (
-                        <Badge tone="neutral">群内分享</Badge>
+                        <ScopeBadge scope="chat" label="群级" />
                     ) : (
-                        <Badge tone="neutral">个人创建</Badge>
+                        <ScopeBadge scope="personal" label="个人" />
                     )
                 }
             />
+
+            <p className={ruleNote}>
+                单条回复分享观察者也可创建；整棵树分享含成员名字与发言，仅群成员可创建。普通成员仅可撤销本人创建的分享，机主可撤销任意一条。
+            </p>
 
             <div className={summaryGrid} aria-label="分享汇总">
                 <div className={summaryCard}>

@@ -5,7 +5,7 @@ import { describeReadError, describeWriteError, isPanelApiError } from '../../ap
 import { useHost, useHostTheme, type ThemePreference } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { joinClassNames } from '../../shared';
-import { Badge, Button, Card, ErrorState, SectionHeader, Spinner } from '../../ui';
+import { Badge, Button, Card, ErrorState, ScopeBadge, SectionHeader, Spinner } from '../../ui';
 import { userDisplayName } from './chat-helpers';
 import {
     badgeRow,
@@ -13,18 +13,20 @@ import {
     factLabel,
     factValue,
     factsGrid,
-    filterChip,
-    filterChipActive,
     loadingBox,
     noticeError,
     page,
+    profileAvatar,
     profileHeader,
     profileIdentity,
+    profileLead,
     quickLink,
     quickList,
     sectionTitle,
     stack,
     subtitle,
+    themeOption,
+    themeOptionActive,
     themeOptions,
     title,
 } from './home.module.css';
@@ -40,9 +42,15 @@ const THEME_OPTIONS: readonly ThemeOptionItem[] = [
     { value: 'dark', label: '深色' },
 ];
 
+const avatarInitialOf = (name: string): string => {
+    const trimmed = name.trim();
+    if (trimmed.length === 0) return 'U';
+    return Array.from(trimmed)[0]?.toUpperCase() ?? 'U';
+};
+
 /**
  * `/account`: personal center aggregating user identity, theme preference,
- * quick navigation, and Fail-Closed Web logout (solving the owner topbar logout gap).
+ * quick navigation, and Fail-Closed Web logout.
  */
 export const AccountPage = () => {
     const host = useHost();
@@ -139,19 +147,33 @@ export const AccountPage = () => {
 
     return (
         <div className={page} data-testid="account-page">
-            <SectionHeader title="我的与偏好" subtitle="账号信息、界面外观与会话安全" />
+            <SectionHeader
+                title="我的与偏好"
+                subtitle="账号信息、界面外观与会话安全"
+                action={
+                    <ScopeBadge
+                        scope={me.isOwner ? 'owner' : 'personal'}
+                        label={me.isOwner ? '机主' : '个人'}
+                    />
+                }
+            />
 
             <Card>
                 <div className={stack}>
                     <div className={profileHeader}>
-                        <div className={profileIdentity}>
-                            <h2 className={title}>{displayName}</h2>
-                            {me.user.username !== null ? (
-                                <p className={subtitle}>@{me.user.username}</p>
-                            ) : null}
+                        <div className={profileLead}>
+                            <span className={profileAvatar} aria-hidden="true">
+                                {avatarInitialOf(displayName)}
+                            </span>
+                            <div className={profileIdentity}>
+                                <h2 className={title}>{displayName}</h2>
+                                {me.user.username !== null ? (
+                                    <p className={subtitle}>@{me.user.username}</p>
+                                ) : null}
+                            </div>
                         </div>
                         <div className={badgeRow}>
-                            <Badge tone={me.isOwner ? 'accent' : 'neutral'}>
+                            <Badge tone={me.isOwner ? 'warning' : 'neutral'}>
                                 {me.isOwner ? '机主 Owner' : '成员'}
                             </Badge>
                             <Badge tone="neutral">
@@ -185,12 +207,9 @@ export const AccountPage = () => {
 
             <Card>
                 <div className={stack}>
-                    <h3 className={sectionTitle}>外观与主题</h3>
+                    <h3 className={sectionTitle}>界面主题</h3>
                     {theme.canOverride ? (
                         <>
-                            <p className={subtitle}>
-                                当前实际配色：{theme.colorScheme === 'dark' ? '深色' : '浅色'}。
-                            </p>
                             <div className={themeOptions} role="radiogroup" aria-label="主题偏好">
                                 {THEME_OPTIONS.map((option) => (
                                     <button
@@ -199,8 +218,8 @@ export const AccountPage = () => {
                                         role="radio"
                                         aria-checked={theme.preference === option.value}
                                         className={joinClassNames(
-                                            filterChip,
-                                            theme.preference === option.value && filterChipActive
+                                            themeOption,
+                                            theme.preference === option.value && themeOptionActive
                                         )}
                                         onClick={() => handleSelectTheme(option.value)}
                                     >
@@ -208,6 +227,9 @@ export const AccountPage = () => {
                                     </button>
                                 ))}
                             </div>
+                            <p className={subtitle}>
+                                当前实际配色：{theme.colorScheme === 'dark' ? '深色' : '浅色'}。在 Telegram 内默认跟随客户端主题，浏览器中默认跟随系统。
+                            </p>
                         </>
                     ) : (
                         <p className={subtitle}>
@@ -219,7 +241,7 @@ export const AccountPage = () => {
 
             <Card>
                 <div className={stack}>
-                    <h3 className={sectionTitle}>常用入口</h3>
+                    <h3 className={sectionTitle}>个人入口</h3>
                     <ul className={quickList}>
                         {quickEntries.map((entry) => (
                             <li key={entry.to}>

@@ -13,6 +13,9 @@ export {
 export { Dialog, type DialogProps, type DialogRole } from './dialog';
 export { EmptyState, type EmptyStateProps } from './empty-state';
 export { ErrorState, type ErrorStateProps } from './error-state';
+export { MonoText, type MonoTextProps } from './mono-text';
+export { ReadOnlyBanner, type ReadOnlyBannerProps, type ReadOnlyReason } from './read-only-banner';
+export { ScopeBadge, type ScopeBadgeProps, type ScopeLevel } from './scope-badge';
 export { SectionHeader, type SectionHeaderProps } from './section-header';
 export { Sheet, type SheetProps } from './sheet';
 export { ShellFrame, type ShellFrameProps } from './shell-frame';

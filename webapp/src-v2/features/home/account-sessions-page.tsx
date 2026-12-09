@@ -6,10 +6,12 @@ import type { WebSessionView } from '../../contracts';
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { formatDateTime, formatRelativeTime, joinClassNames } from '../../shared';
-import { Badge, Button, Card, EmptyState, ErrorState, SectionHeader, Spinner } from '../../ui';
+import { Badge, Button, Card, EmptyState, ErrorState, ScopeBadge, SectionHeader, Spinner } from '../../ui';
 import {
     actionRow,
     badgeRow,
+    deviceIcon,
+    deviceLead,
     deviceTitle,
     layout,
     loadingBox,
@@ -47,9 +49,30 @@ const SessionCardRow = ({ session, revoking, disabled, onRevoke }: SessionCardRo
             className={joinClassNames(sessionCard, session.isCurrent && sessionCardCurrent)}
         >
             <div className={sessionHeader}>
-                <h3 className={deviceTitle}>{session.deviceLabel}</h3>
+                <div className={deviceLead}>
+                    <svg
+                        width="20"
+                        height="20"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                        className={deviceIcon}
+                    >
+                        <rect x="3" y="4" width="18" height="12" rx="2" />
+                        <path d="M8 20h8M12 16v4" />
+                    </svg>
+                    <h3 className={deviceTitle}>{session.deviceLabel}</h3>
+                </div>
                 <div className={badgeRow}>
-                    {session.isCurrent ? <Badge tone="accent">当前设备</Badge> : <Badge tone="neutral">其他设备</Badge>}
+                    {session.isCurrent ? (
+                        <Badge tone="success">当前设备</Badge>
+                    ) : (
+                        <Badge tone="neutral">其他设备</Badge>
+                    )}
                 </div>
             </div>
 
@@ -234,21 +257,24 @@ export const AccountSessionsPage = () => {
         <div className={page} data-testid="account-sessions-page">
             <SectionHeader
                 title="已登录设备"
-                subtitle={`当前共 ${sessions.length} 个活跃浏览器会话`}
+                subtitle={`当前共 ${sessions.length} 个活跃浏览器会话 · 新设备登录会私聊提醒你`}
                 action={
-                    otherSessionsCount > 0 ? (
-                        <Button
-                            variant="danger"
-                            size="sm"
-                            disabled={busy}
-                            loading={revokeOthersMutation.isPending}
-                            onClick={handleRevokeOthers}
-                        >
-                            {hasCurrentSession
-                                ? `下线其余全部 (${otherSessionsCount})`
-                                : `下线全部设备 (${otherSessionsCount})`}
-                        </Button>
-                    ) : null
+                    <div className={badgeRow}>
+                        <ScopeBadge scope="personal" />
+                        {otherSessionsCount > 0 ? (
+                            <Button
+                                variant="danger"
+                                size="sm"
+                                disabled={busy}
+                                loading={revokeOthersMutation.isPending}
+                                onClick={handleRevokeOthers}
+                            >
+                                {hasCurrentSession
+                                    ? `下线其余全部 (${otherSessionsCount})`
+                                    : `下线全部设备 (${otherSessionsCount})`}
+                            </Button>
+                        ) : null}
+                    </div>
                 }
             />
 

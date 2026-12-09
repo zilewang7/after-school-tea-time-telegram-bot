@@ -1,5 +1,7 @@
 export declare const actionRow: string;
 export declare const badgeRow: string;
+export declare const deviceIcon: string;
+export declare const deviceLead: string;
 export declare const deviceTitle: string;
 export declare const layout: string;
 export declare const loadingBox: string;

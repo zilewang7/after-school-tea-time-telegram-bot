@@ -7,7 +7,7 @@ import type { ChatSummary, StartTarget } from '../../contracts';
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { formatDateTime, formatRelativeTime, joinClassNames } from '../../shared';
-import { Badge, Button, Card, EmptyState, ErrorState, SectionHeader, Spinner } from '../../ui';
+import { Badge, Button, Card, EmptyState, ErrorState, ScopeBadge, SectionHeader, Spinner } from '../../ui';
 import {
     accessLabel,
     chatNameOf,
@@ -20,7 +20,13 @@ import {
     type ChatListFilter,
 } from './chat-helpers';
 import {
+    avatarAccent,
+    avatarJb,
+    avatarLive,
+    avatarNeutral,
+    avatarSuccess,
     badgeRow,
+    chatAvatar,
     chatGrid,
     chatItem,
     chatItemHead,
@@ -28,10 +34,12 @@ import {
     chatLink,
     chatLinkInner,
     chatTitle,
+    chatTitleGroup,
     chatTitleRow,
     chatUsername,
     filterChip,
     filterChipActive,
+    filterCount,
     filterRow,
     loadingBox,
     metaLine,
@@ -51,6 +59,20 @@ const startNoticeOf = (startTarget: StartTarget | null): string | null =>
         .with({ kind: 'chat', access: 'none' }, () => '你不是该聊天的成员')
         .otherwise(() => null);
 
+const AVATAR_TONES = [avatarAccent, avatarJb, avatarSuccess, avatarLive] as const;
+
+const avatarToneOf = (chat: ChatSummary): string => {
+    if (chat.access === 'observer') return avatarNeutral;
+    const index = Math.abs(chat.chatId) % AVATAR_TONES.length;
+    return AVATAR_TONES[index] ?? avatarAccent;
+};
+
+const initialCharOf = (label: string): string => {
+    const trimmed = label.trim();
+    if (trimmed.length === 0) return '#';
+    return Array.from(trimmed)[0]?.toUpperCase() ?? '#';
+};
+
 interface ChatCardRowProps {
     readonly chat: ChatSummary;
     readonly globalDefaultModel: string;
@@ -64,6 +86,8 @@ const ChatCardRow = ({ chat, globalDefaultModel, isOwner, pinned, onTogglePin }:
     const modelText = `${chat.model ?? globalDefaultModel} · ${followsGlobal ? '跟随全局' : '本聊天设置'}`;
     const username = chatUsernameOf(chat);
     const title = chatNameOf(chat);
+    const avatarInitial = initialCharOf(title);
+    const avatarClass = avatarToneOf(chat);
 
     const handlePinClick = useCallback(() => {
         onTogglePin(chat.chatId);
@@ -73,8 +97,13 @@ const ChatCardRow = ({ chat, globalDefaultModel, isOwner, pinned, onTogglePin }:
         <li className={joinClassNames(chatItem, pinned && chatItemPinned)}>
             <div className={chatItemHead}>
                 <div className={chatTitleRow}>
-                    <span className={chatTitle}>{title}</span>
-                    {username !== null ? <span className={chatUsername}>{username}</span> : null}
+                    <span className={joinClassNames(chatAvatar, avatarClass)} aria-hidden="true">
+                        {avatarInitial}
+                    </span>
+                    <div className={chatTitleGroup}>
+                        <span className={chatTitle}>{title}</span>
+                        {username !== null ? <span className={chatUsername}>{username}</span> : null}
+                    </div>
                 </div>
                 <button
                     type="button"
@@ -215,6 +244,7 @@ export const HomePage = () => {
             <SectionHeader
                 title="聊天列表"
                 subtitle={`共 ${chats.length} 个可访问聊天 · 全局默认模型 ${me.globalDefaultModel}`}
+                action={<ScopeBadge scope={me.isOwner ? 'owner' : 'personal'} label={me.isOwner ? '机主视图' : '全部聊天'} />}
             />
 
             {startNotice !== null ? <p className={noticeWarning}>{startNotice}</p> : null}
@@ -253,7 +283,7 @@ export const HomePage = () => {
                                 }}
                             >
                                 <span>{option.label}</span>
-                                <span>{option.count}</span>
+                                <span className={filterCount}>{option.count}</span>
                             </button>
                         ))}
                     </div>

@@ -4,14 +4,19 @@ import {
     MESSAGE_ENTITY_LIMIT,
     entityBudgetOf,
     markdownToRendered,
+    renderedToBotApiJson,
     renderedToClipboardPayload,
+    splitRenderedForCopy,
     withQuoteStyle,
 } from '../../../../tools-core/entity-convert';
 import { renderedToIosMarkdown, renderedToTelegramMarkdown } from '../../../../tools-core/telegram-markdown';
-import type { ChannelPlan, RenderedMarkdown } from '../../../../tools-core/types';
-import { joinClassNames } from '../../../shared';
-import { Card } from '../../../ui';
+import type { ChannelPlan, RenderedChunk, RenderedMarkdown } from '../../../../tools-core/types';
+import { useHost } from '../../../host';
+import { formatDateTime, joinClassNames } from '../../../shared';
+import { Button, Card } from '../../../ui';
 import {
+    draftActions,
+    draftStatus,
     errorText,
     hint,
     previewHead,
@@ -23,15 +28,18 @@ import {
     sectionTitle,
     splitGrid,
     stack,
+    utilityRow,
     warningNotice,
 } from '../tools.module.css';
 import { ChannelActions, type ChannelAction } from './channel-actions';
 import { ChannelStatus } from './channel-status';
+import { ChunkList } from './chunk-list';
 import { EntityJson } from './entity-json';
 import { MarkdownEditor, TELEGRAM_MAX_LENGTH } from './markdown-editor';
 import { PreviewBubble } from './preview-bubble';
 import { useCopyActions } from './use-copy-actions';
 import { useForwardPreview } from './use-entity-conversion';
+import { useLocalDraft } from './use-local-draft';
 
 const SAMPLE_MARKDOWN = [
     '**粗体**、*斜体*、__下划线__、~~删除线~~、`行内代码`、[链接](https://example.com)',
@@ -52,10 +60,28 @@ interface ForwardPanelProps {
     readonly plan: ChannelPlan;
 }
 
-/** Direction 1: Markdown -> Telegram entities, live preview, and clipboard channels. */
+/**
+ * Direction 1: Markdown -> Telegram entities, live preview, smart >4096 chunk copy,
+ * local draft persistence, and Bot API JSON export.
+ */
 export const ForwardPanel = ({ plan }: ForwardPanelProps) => {
-    const [markdown, setMarkdown] = useState(SAMPLE_MARKDOWN);
+    const host = useHost();
+    const draft = useLocalDraft(SAMPLE_MARKDOWN);
+    const [markdown, setMarkdown] = useState(() => draft.initialText);
     const [collapsedQuotes, setCollapsedQuotes] = useState(false);
+    const resetKey = `${markdown}\0${plan.platform}\0${String(collapsedQuotes)}`;
+    const [copiedChunkState, setCopiedChunkState] = useState<{
+        readonly key: string;
+        readonly index: number | null;
+    }>({ key: '', index: null });
+    const [utilityState, setUtilityState] = useState<{
+        readonly key: string;
+        readonly message: string | null;
+    }>({ key: '', message: null });
+
+    const copiedChunkIndex = copiedChunkState.key === resetKey ? copiedChunkState.index : null;
+    const utilityMessage = utilityState.key === resetKey ? utilityState.message : null;
+
     const preview = useForwardPreview(markdown, collapsedQuotes);
     const { status, copyRich, copyPlainText, reportFailure, clearStatus } = useCopyActions();
     const hasContent = markdown.trim() !== '';
@@ -74,12 +100,18 @@ export const ForwardPanel = ({ plan }: ForwardPanelProps) => {
         return {
             label: over ? `${textLength} 字符 · 约 ${budget.parts} 条` : `${textLength} 字符 · ${entities} 个实体`,
             over,
+            textLength,
             parts: budget.parts,
             entities,
             maxEntitiesPerPart: budget.maxEntitiesPerPart,
             entityRisk: budget.risk,
             entityOver: budget.over,
         };
+    }, [preview]);
+
+    const smartChunks = useMemo<readonly RenderedChunk[]>(() => {
+        if (preview.kind !== 'ready') return [];
+        return splitRenderedForCopy(preview.rendered);
     }, [preview]);
 
     const handleQuoteToggle = useCallback(
@@ -121,6 +153,87 @@ export const ForwardPanel = ({ plan }: ForwardPanelProps) => {
         }
     }, [markdown, copyPlainText, reportFailure]);
 
+    const handleCopyChunk = useCallback(
+        (chunk: RenderedChunk) => {
+            const chunkRendered: RenderedMarkdown = { text: chunk.text, entities: chunk.entities };
+            if (plan.recommended === 'markdown') {
+                const text =
+                    plan.markdownDialect === 'ios'
+                        ? renderedToIosMarkdown(chunkRendered)
+                        : renderedToTelegramMarkdown(chunkRendered);
+                copyPlainText(text, `第 ${chunk.index}/${chunk.total} 段（${dialectLabelOf(plan)}）`);
+            } else if (plan.recommended === 'plain') {
+                copyPlainText(chunk.text, `第 ${chunk.index}/${chunk.total} 段纯文本`);
+            } else {
+                const payload = renderedToClipboardPayload(chunkRendered, plan.target);
+                copyRich(payload.html, payload.plainText);
+            }
+            setCopiedChunkState({ key: resetKey, index: chunk.index });
+        },
+        [copyPlainText, copyRich, plan, resetKey]
+    );
+
+    const handleSaveDraft = useCallback(() => {
+        draft.saveDraft(markdown);
+        setUtilityState({ key: resetKey, message: '草稿已保存到本机浏览器' });
+    }, [draft, markdown, resetKey]);
+
+    const handleClearDraft = useCallback(() => {
+        draft.clearDraft();
+        setUtilityState({ key: resetKey, message: '已清除本地草稿' });
+    }, [draft, resetKey]);
+
+    const handleResetSample = useCallback(() => {
+        host.ui.haptic.selection();
+        setMarkdown(SAMPLE_MARKDOWN);
+    }, [host]);
+
+    const handleCopyBotApiJson = useCallback(
+        (json: string) => {
+            copyPlainText(json, 'Bot API JSON');
+        },
+        [copyPlainText]
+    );
+
+    const handleExportBotApiJson = useCallback(
+        (precomputedJson?: string) => {
+            if (markdown.trim() === '') return;
+            let json = precomputedJson;
+            if (json === undefined) {
+                try {
+                    const rendered = withQuoteChoice(markdownToRendered(markdown), collapsedQuotes);
+                    json = renderedToBotApiJson(rendered);
+                } catch {
+                    reportFailure('转换失败：无法生成 Bot API JSON。');
+                    return;
+                }
+            }
+            const jsonText = json;
+            void host.files
+                .download({
+                    kind: 'text-blob',
+                    text: jsonText,
+                    fileName: 'telegram-entities.json',
+                    mimeType: 'application/json',
+                })
+                .then((outcome) => {
+                    if (outcome.status === 'started') {
+                        host.ui.haptic.notify('success');
+                        setUtilityState({ key: resetKey, message: '已导出 telegram-entities.json' });
+                        return;
+                    }
+                    if (outcome.status === 'failed' && outcome.fallbackCopyRecommended) {
+                        copyPlainText(jsonText, 'Bot API JSON（当前环境不支持下载，已改为复制）');
+                    }
+                });
+        },
+        [collapsedQuotes, copyPlainText, host, markdown, reportFailure, resetKey]
+    );
+
+    const handleExportButtonClick = useCallback(() => {
+        handleExportBotApiJson();
+    }, [handleExportBotApiJson]);
+
     const actions = useMemo<readonly ChannelAction[]>(
         () => [
             {
@@ -158,7 +271,40 @@ export const ForwardPanel = ({ plan }: ForwardPanelProps) => {
     return (
         <div className={splitGrid}>
             <Card>
-                <MarkdownEditor value={markdown} onChange={setMarkdown} />
+                <div className={stack}>
+                    <MarkdownEditor value={markdown} onChange={setMarkdown} />
+                    <div className={draftActions}>
+                        <Button variant="secondary" size="sm" disabled={!hasContent} onClick={handleSaveDraft}>
+                            存为草稿
+                        </Button>
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            disabled={!hasContent}
+                            onClick={handleExportButtonClick}
+                        >
+                            导出 Bot API JSON
+                        </Button>
+                        {draft.hasSavedDraft ? (
+                            <Button variant="ghost" size="sm" onClick={handleClearDraft}>
+                                清除草稿
+                            </Button>
+                        ) : null}
+                        {markdown !== SAMPLE_MARKDOWN ? (
+                            <Button variant="ghost" size="sm" onClick={handleResetSample}>
+                                恢复示例
+                            </Button>
+                        ) : null}
+                    </div>
+                    {draft.savedAt !== null ? (
+                        <p className={draftStatus}>本机草稿保存于 {formatDateTime(draft.savedAt)}</p>
+                    ) : null}
+                    {utilityMessage !== null ? (
+                        <p role="status" className={utilityRow}>
+                            {utilityMessage}
+                        </p>
+                    ) : null}
+                </div>
             </Card>
             <Card>
                 <div className={stack}>
@@ -180,7 +326,19 @@ export const ForwardPanel = ({ plan }: ForwardPanelProps) => {
                         .with({ kind: 'ready' }, ({ rendered, previewHtml }) => (
                             <>
                                 <PreviewBubble html={previewHtml} />
-                                <EntityJson rendered={rendered} />
+                                {smartChunks.length > 1 ? (
+                                    <ChunkList
+                                        chunks={smartChunks}
+                                        totalLength={rendered.text.length}
+                                        copiedIndex={copiedChunkIndex}
+                                        onCopyChunk={handleCopyChunk}
+                                    />
+                                ) : null}
+                                <EntityJson
+                                    rendered={rendered}
+                                    onCopyJson={handleCopyBotApiJson}
+                                    onExportJson={handleExportBotApiJson}
+                                />
                             </>
                         ))
                         .exhaustive()}
@@ -200,8 +358,7 @@ export const ForwardPanel = ({ plan }: ForwardPanelProps) => {
                     ) : null}
                     {previewMetaView !== null && previewMetaView.over ? (
                         <p className={hint}>
-                            超过 {TELEGRAM_MAX_LENGTH} 字符，发送时客户端会自动拆成约 {previewMetaView.parts} 条消息，
-                            不用手动分条；拆分点处的格式会在每条消息里各自重新开始。
+                            超过 {TELEGRAM_MAX_LENGTH} 字符，可直接用上方分段逐段复制，或整段粘贴由客户端自动拆分。
                         </p>
                     ) : null}
                     {previewMetaView !== null && previewMetaView.entityRisk ? (

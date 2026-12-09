@@ -1,38 +1,45 @@
 @layer tokens {
     /*
-     * Three-layer Design Token architecture:
+     * Three-layer Design Token architecture (Direction-A Light/Dark + Telegram themeParams):
      *   L1: Host & browser fallback raw palette (--kob-raw-*)
-     *   L2: Semantic tokens bridging --tg-theme-* with L1 fallbacks (--kob-*)
+     *   L2: Semantic tokens bridging --tg-theme-* with L1 fallbacks (--kob-*, --font-mono)
      *   L3: Component & pointer-density tokens
      */
     :root {
-        /* --- L1: Browser Light Fallback Palette --- */
-        --kob-raw-bg-canvas: #efeff4;
+        /* --- L1: Browser Light Fallback Palette (Direction-A DS) --- */
+        --kob-raw-bg-canvas: #eff1f5;
         --kob-raw-bg-card: #ffffff;
         --kob-raw-bg-base: #ffffff;
         --kob-raw-bg-elevated: #ffffff;
-        --kob-raw-bg-subtle: rgba(15, 23, 42, 0.05);
-        --kob-raw-bg-bottom-bar: #f7f7fa;
-        --kob-raw-fg-primary: #111827;
-        --kob-raw-fg-secondary: #4b5563;
-        --kob-raw-fg-muted: #6b7280;
-        --kob-raw-fg-section: #6b7280;
-        --kob-raw-border-subtle: rgba(15, 23, 42, 0.1);
-        --kob-raw-border-strong: rgba(15, 23, 42, 0.22);
-        --kob-raw-accent: #1d74b8;
-        --kob-raw-accent-subtle: rgba(29, 116, 184, 0.12);
-        --kob-raw-button-bg: #2481cc;
+        --kob-raw-bg-subtle: rgba(15, 20, 25, 0.05);
+        --kob-raw-surface-chip: #f1f3f6;
+        --kob-raw-bg-bottom-bar: #eff1f5;
+        --kob-raw-fg-primary: #0f1419;
+        --kob-raw-fg-secondary: #5b6672;
+        --kob-raw-fg-muted: #5b6672;
+        --kob-raw-fg-section: #5b6672;
+        --kob-raw-border-subtle: #e1e5eb;
+        --kob-raw-border-strong: rgba(15, 20, 25, 0.22);
+        --kob-raw-accent: #1a62bf;
+        --kob-raw-accent-subtle: #e3eefb;
+        --kob-raw-button-bg: #1a62bf;
         --kob-raw-button-fg: #ffffff;
-        --kob-raw-danger: #d93025;
-        --kob-raw-danger-subtle: rgba(217, 48, 37, 0.1);
-        --kob-raw-warning: #b45309;
-        --kob-raw-warning-subtle: rgba(180, 83, 9, 0.11);
-        --kob-raw-success: #15803d;
-        --kob-raw-success-subtle: rgba(21, 128, 61, 0.11);
-        --kob-raw-code-bg: #f3f4f6;
-        --kob-raw-overlay-scrim: rgba(15, 23, 42, 0.42);
-        --kob-raw-shadow-elevated: 0 8px 24px rgba(15, 23, 42, 0.12);
-        --kob-raw-shadow-dialog: 0 18px 48px rgba(15, 23, 42, 0.22);
+        --kob-raw-danger: #c42b2b;
+        --kob-raw-danger-subtle: #fde8e8;
+        --kob-raw-warning: #a34b00;
+        --kob-raw-warning-subtle: #fdf0dc;
+        --kob-raw-success: #17723f;
+        --kob-raw-success-subtle: #dff3e7;
+        --kob-raw-jb: #7136b8;
+        --kob-raw-jb-subtle: #f1e9fb;
+        --kob-raw-dock: #151a21;
+        --kob-raw-dock-fg: #ffffff;
+        --kob-raw-dock-sub: #aab3bf;
+        --kob-raw-dock-shadow: 0 8px 24px rgba(15, 20, 25, 0.18);
+        --kob-raw-code-bg: #f1f3f6;
+        --kob-raw-overlay-scrim: rgba(15, 20, 25, 0.42);
+        --kob-raw-shadow-elevated: 0 8px 24px rgba(15, 20, 25, 0.12);
+        --kob-raw-shadow-dialog: 0 18px 48px rgba(15, 20, 25, 0.22);
 
         /* --- L2: Semantic Surface & Background Tokens --- */
         --kob-surface-canvas: var(--tg-theme-secondary-bg-color, var(--kob-raw-bg-canvas));
@@ -41,8 +48,9 @@
             var(--tg-theme-bg-color, var(--kob-raw-bg-card))
         );
         --kob-surface-base: var(--tg-theme-bg-color, var(--kob-raw-bg-base));
-        --kob-surface-elevated: color-mix(in srgb, var(--kob-surface-card) 94%, var(--kob-fg-primary) 6%);
+        --kob-surface-elevated: color-mix(in srgb, var(--kob-surface-card) 96%, var(--kob-fg-primary) 4%);
         --kob-surface-subtle: color-mix(in srgb, var(--kob-fg-primary) 6%, transparent);
+        --kob-surface-chip: var(--kob-raw-surface-chip);
         --kob-surface-header: var(--tg-theme-header-bg-color, var(--kob-surface-canvas));
         --kob-surface-bottom-bar: var(--tg-theme-bottom-bar-bg-color, var(--kob-raw-bg-bottom-bar));
 
@@ -86,22 +94,51 @@
         --kob-button-bg: var(--kob-accent-bg);
         --kob-button-text: var(--kob-accent-fg);
 
-        /* --- L2: Semantic Status Tokens (Danger / Warning / Success) --- */
+        /* --- L2: Semantic Status Tokens (Danger / Warning / Live / Success / JB) --- */
         --kob-danger: var(--tg-theme-destructive-text-color, var(--kob-raw-danger));
         --kob-danger-bg: var(--kob-danger);
         --kob-danger-fg: var(--kob-fg-on-danger);
-        --kob-danger-subtle: color-mix(in srgb, var(--kob-danger) 12%, transparent);
+        --kob-danger-subtle: var(--kob-raw-danger-subtle);
         --kob-destructive: var(--kob-danger);
         --kob-destructive-subtle: var(--kob-danger-subtle);
 
         --kob-warning: var(--kob-raw-warning);
-        --kob-warning-subtle: color-mix(in srgb, var(--kob-warning) 14%, transparent);
+        --kob-warning-subtle: var(--kob-raw-warning-subtle);
+        --kob-live: var(--kob-warning);
+        --kob-live-subtle: var(--kob-warning-subtle);
 
         --kob-success: var(--kob-raw-success);
-        --kob-success-subtle: color-mix(in srgb, var(--kob-success) 13%, transparent);
+        --kob-success-subtle: var(--kob-raw-success-subtle);
+
+        --kob-jb: var(--kob-raw-jb);
+        --kob-jb-subtle: var(--kob-raw-jb-subtle);
+
+        /* --- L2: Floating Thumb-Bar & Diff Dock Tokens --- */
+        --kob-dock-bg: var(--kob-raw-dock);
+        --kob-dock-fg: var(--kob-raw-dock-fg);
+        --kob-dock-sub: var(--kob-raw-dock-sub);
+        --kob-dock-shadow: var(--kob-raw-dock-shadow);
+        --kob-dock-height: 60px;
+        --kob-dock-radius: 30px;
+
+        --kob-diff-add: #7ee2a8;
+        --kob-diff-del: #ff9c9c;
+        --kob-diff-mod: #f5c26b;
+
+        /* --- L2: 5-Level Scope Badge Tokens (reply / tree / chat / personal / owner) --- */
+        --kob-scope-reply-fg: var(--kob-fg-secondary);
+        --kob-scope-reply-border: var(--kob-border-subtle);
+        --kob-scope-tree-fg: var(--kob-jb);
+        --kob-scope-tree-border: var(--kob-jb);
+        --kob-scope-chat-fg: var(--kob-accent);
+        --kob-scope-chat-border: var(--kob-accent);
+        --kob-scope-personal-fg: var(--kob-fg-secondary);
+        --kob-scope-personal-border: var(--kob-border-subtle);
+        --kob-scope-owner-fg: var(--kob-live);
+        --kob-scope-owner-border: var(--kob-live);
 
         /* --- L2: Code & Overlay Tokens --- */
-        --kob-code-bg: color-mix(in srgb, var(--kob-surface-canvas) 75%, var(--kob-fg-primary) 5%);
+        --kob-code-bg: var(--kob-raw-code-bg);
         --kob-code-text: var(--kob-fg-primary);
         --kob-overlay-scrim: var(--kob-raw-overlay-scrim);
 
@@ -127,14 +164,17 @@
 
         /* --- L2: Typography Tokens --- */
         --kob-font-sans:
-            -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, 'PingFang SC',
-            'Noto Sans CJK SC', sans-serif;
-        --kob-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, 'JetBrains Mono', monospace;
+            Inter, -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Noto Sans SC', 'PingFang SC',
+            'Noto Sans CJK SC', 'Segoe UI', Roboto, sans-serif;
+        --kob-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        --font-sans: var(--kob-font-sans);
+        --font-mono: var(--kob-font-mono);
         --kob-text-xs: 0.75rem;
         --kob-text-sm: 0.8125rem;
         --kob-text-base: 0.9375rem;
         --kob-text-lg: 1.0625rem;
         --kob-text-xl: 1.25rem;
+        --kob-text-2xl: 1.5rem;
         --kob-leading-tight: 1.35;
         --kob-leading-normal: 1.5;
 
@@ -148,10 +188,12 @@
         --kob-space-7: 32px;
         --kob-space-8: 40px;
 
-        /* --- L2: Radius Scale --- */
+        /* --- L2: Radius Scale (DS: badge 8, button 12, card 18, dock 30) --- */
         --kob-radius-sm: 8px;
         --kob-radius-md: 12px;
         --kob-radius-lg: 16px;
+        --kob-radius-card: 18px;
+        --kob-radius-xl: 20px;
         --kob-radius-pill: 9999px;
 
         /* --- L2: Z-Index Scale --- */
@@ -168,11 +210,11 @@
         --kob-tap-min: var(--kob-touch-min);
         --kob-control-height: 44px;
         --kob-control-height-sm: 34px;
-        --kob-control-radius: var(--kob-radius-sm);
+        --kob-control-radius: var(--kob-radius-md);
         --kob-card-padding: var(--kob-space-4);
-        --kob-card-radius: var(--kob-radius-md);
-        --kob-dialog-radius: var(--kob-radius-lg);
-        --kob-sheet-radius: var(--kob-radius-lg);
+        --kob-card-radius: var(--kob-radius-card);
+        --kob-dialog-radius: var(--kob-radius-xl);
+        --kob-sheet-radius: var(--kob-radius-xl);
         --kob-row-py: var(--kob-space-3);
         --kob-focus-ring: 0 0 0 2px var(--kob-surface-card), 0 0 0 4px var(--kob-border-focus);
         --kob-duration-fast: 140ms;
@@ -184,29 +226,36 @@
     /* --- L1: Dark Theme Fallback Palette (Explicit Attribute) --- */
     :root[data-color-scheme='dark'],
     :root[data-theme='dark'] {
-        --kob-raw-bg-canvas: #0f1419;
-        --kob-raw-bg-card: #18222d;
-        --kob-raw-bg-base: #17212b;
-        --kob-raw-bg-elevated: #202c38;
-        --kob-raw-bg-subtle: rgba(248, 250, 252, 0.07);
-        --kob-raw-bg-bottom-bar: #131b24;
-        --kob-raw-fg-primary: #f3f4f6;
-        --kob-raw-fg-secondary: #9ca3af;
-        --kob-raw-fg-muted: #7c8b99;
-        --kob-raw-fg-section: #8b9bb0;
-        --kob-raw-border-subtle: rgba(248, 250, 252, 0.12);
-        --kob-raw-border-strong: rgba(248, 250, 252, 0.24);
-        --kob-raw-accent: #6ab3f3;
-        --kob-raw-accent-subtle: rgba(106, 179, 243, 0.16);
-        --kob-raw-button-bg: #3b82c4;
-        --kob-raw-button-fg: #ffffff;
-        --kob-raw-danger: #f87171;
-        --kob-raw-danger-subtle: rgba(248, 113, 113, 0.16);
-        --kob-raw-warning: #fbbf24;
-        --kob-raw-warning-subtle: rgba(251, 191, 36, 0.16);
-        --kob-raw-success: #4ade80;
-        --kob-raw-success-subtle: rgba(74, 222, 128, 0.16);
-        --kob-raw-code-bg: #0d151e;
+        --kob-raw-bg-canvas: #0e1116;
+        --kob-raw-bg-card: #1a1f26;
+        --kob-raw-bg-base: #141920;
+        --kob-raw-bg-elevated: #212731;
+        --kob-raw-bg-subtle: rgba(233, 237, 242, 0.07);
+        --kob-raw-surface-chip: #232a33;
+        --kob-raw-bg-bottom-bar: #0e1116;
+        --kob-raw-fg-primary: #e9edf2;
+        --kob-raw-fg-secondary: #98a2ae;
+        --kob-raw-fg-muted: #98a2ae;
+        --kob-raw-fg-section: #98a2ae;
+        --kob-raw-border-subtle: #2a313a;
+        --kob-raw-border-strong: rgba(233, 237, 242, 0.22);
+        --kob-raw-accent: #5aa2f5;
+        --kob-raw-accent-subtle: #19304d;
+        --kob-raw-button-bg: #5aa2f5;
+        --kob-raw-button-fg: #06182e;
+        --kob-raw-danger: #ff8a8a;
+        --kob-raw-danger-subtle: #3d1a1a;
+        --kob-raw-warning: #f2b35a;
+        --kob-raw-warning-subtle: #3a2a12;
+        --kob-raw-success: #5acf8c;
+        --kob-raw-success-subtle: #143222;
+        --kob-raw-jb: #b992f5;
+        --kob-raw-jb-subtle: #2c2140;
+        --kob-raw-dock: #2a323d;
+        --kob-raw-dock-fg: #f2f5f8;
+        --kob-raw-dock-sub: #a3adb9;
+        --kob-raw-dock-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+        --kob-raw-code-bg: #232a33;
         --kob-raw-overlay-scrim: rgba(0, 0, 0, 0.62);
         --kob-raw-shadow-elevated: 0 10px 28px rgba(0, 0, 0, 0.45);
         --kob-raw-shadow-dialog: 0 20px 56px rgba(0, 0, 0, 0.6);
@@ -215,29 +264,36 @@
     /* --- L1: Dark Theme Fallback Palette (OS Preference when not forced light) --- */
     @media (prefers-color-scheme: dark) {
         :root:not([data-color-scheme='light']):not([data-theme='light']) {
-            --kob-raw-bg-canvas: #0f1419;
-            --kob-raw-bg-card: #18222d;
-            --kob-raw-bg-base: #17212b;
-            --kob-raw-bg-elevated: #202c38;
-            --kob-raw-bg-subtle: rgba(248, 250, 252, 0.07);
-            --kob-raw-bg-bottom-bar: #131b24;
-            --kob-raw-fg-primary: #f3f4f6;
-            --kob-raw-fg-secondary: #9ca3af;
-            --kob-raw-fg-muted: #7c8b99;
-            --kob-raw-fg-section: #8b9bb0;
-            --kob-raw-border-subtle: rgba(248, 250, 252, 0.12);
-            --kob-raw-border-strong: rgba(248, 250, 252, 0.24);
-            --kob-raw-accent: #6ab3f3;
-            --kob-raw-accent-subtle: rgba(106, 179, 243, 0.16);
-            --kob-raw-button-bg: #3b82c4;
-            --kob-raw-button-fg: #ffffff;
-            --kob-raw-danger: #f87171;
-            --kob-raw-danger-subtle: rgba(248, 113, 113, 0.16);
-            --kob-raw-warning: #fbbf24;
-            --kob-raw-warning-subtle: rgba(251, 191, 36, 0.16);
-            --kob-raw-success: #4ade80;
-            --kob-raw-success-subtle: rgba(74, 222, 128, 0.16);
-            --kob-raw-code-bg: #0d151e;
+            --kob-raw-bg-canvas: #0e1116;
+            --kob-raw-bg-card: #1a1f26;
+            --kob-raw-bg-base: #141920;
+            --kob-raw-bg-elevated: #212731;
+            --kob-raw-bg-subtle: rgba(233, 237, 242, 0.07);
+            --kob-raw-surface-chip: #232a33;
+            --kob-raw-bg-bottom-bar: #0e1116;
+            --kob-raw-fg-primary: #e9edf2;
+            --kob-raw-fg-secondary: #98a2ae;
+            --kob-raw-fg-muted: #98a2ae;
+            --kob-raw-fg-section: #98a2ae;
+            --kob-raw-border-subtle: #2a313a;
+            --kob-raw-border-strong: rgba(233, 237, 242, 0.22);
+            --kob-raw-accent: #5aa2f5;
+            --kob-raw-accent-subtle: #19304d;
+            --kob-raw-button-bg: #5aa2f5;
+            --kob-raw-button-fg: #06182e;
+            --kob-raw-danger: #ff8a8a;
+            --kob-raw-danger-subtle: #3d1a1a;
+            --kob-raw-warning: #f2b35a;
+            --kob-raw-warning-subtle: #3a2a12;
+            --kob-raw-success: #5acf8c;
+            --kob-raw-success-subtle: #143222;
+            --kob-raw-jb: #b992f5;
+            --kob-raw-jb-subtle: #2c2140;
+            --kob-raw-dock: #2a323d;
+            --kob-raw-dock-fg: #f2f5f8;
+            --kob-raw-dock-sub: #a3adb9;
+            --kob-raw-dock-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+            --kob-raw-code-bg: #232a33;
             --kob-raw-overlay-scrim: rgba(0, 0, 0, 0.62);
             --kob-raw-shadow-elevated: 0 10px 28px rgba(0, 0, 0, 0.45);
             --kob-raw-shadow-dialog: 0 20px 56px rgba(0, 0, 0, 0.6);

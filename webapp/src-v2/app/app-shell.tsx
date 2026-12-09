@@ -16,10 +16,12 @@ import {
     headerButton,
     headerLeading,
     headerLoginLink,
+    headerOpsPill,
     headerTitle,
     main,
     mainWithTabBar,
     shell,
+    shellWithTabBar,
     workspace,
 } from './app-shell.module.css';
 import {
@@ -61,10 +63,10 @@ const themePreferenceLabel = (preference: ThemePreference): string =>
         .exhaustive();
 
 /**
- * Dual-Shell Single-Route responsive AppShell (Part 1 §2):
- * - Mobile (<768px): compact bottom TabBar (Global 4 / Chat 5-or-4 / Ops 4)
+ * Dual-Shell Single-Route responsive AppShell (Direction-A):
+ * - Mobile (<768px): floating thumb-bar pill dock (Global 4 / Chat 5-or-4 / Ops 4), hidden on drill-down pages
  * - Tablet (768px-1023px): slide-over navigation drawer
- * - Desktop (>=1024px): collapsible grouped left sidebar + top header + workspace slot
+ * - Desktop (>=1024px): collapsible grouped left sidebar + top header + wide workbench workspace
  * - Integrates host.navigation BackButton, host.theme toggle (when canOverride), and `?ui=v1` escape hatch.
  */
 export const AppShell = ({
@@ -105,6 +107,11 @@ export const AppShell = ({
         [isPublicGuest, pathname]
     );
     const chatId = useMemo(() => extractChatId(pathname), [pathname]);
+    const activeChatTitle = useMemo(() => {
+        if (chatId === null || meQuery.data === undefined) return null;
+        const found = meQuery.data.chats.find((chat) => String(chat.chatId) === chatId);
+        return found?.title ?? null;
+    }, [chatId, meQuery.data]);
     const logicalBackTarget = useMemo(() => resolveLogicalBackTarget(pathname), [pathname]);
     const routeTitle = useMemo(() => resolveRouteTitle(pathname), [pathname]);
     const v1EscapeHref = useMemo(() => buildV1EscapeHref(pathname, location.search), [pathname, location.search]);
@@ -155,9 +162,9 @@ export const AppShell = ({
         };
     }, [host, logicalBackTarget, navigate]);
 
-    // Sync Telegram bottom bar chrome color (>= 7.10) with whether the mobile TabBar is shown
+    // Sync Telegram bottom bar chrome color (>= 7.10) with canvas/floating dock backdrop
     useEffect(() => {
-        host.theme.setBottomBarColor(mobileTabs.length > 0 ? 'bottom_bar_bg_color' : 'bg_color');
+        host.theme.setBottomBarColor(mobileTabs.length > 0 ? 'secondary_bg_color' : 'bg_color');
     }, [host, mobileTabs.length]);
 
     // Wire site-wide Telegram SettingsButton (>= 7.0) outside /ops/* (OpsOwnerGuard owns /ops/*)
@@ -206,24 +213,30 @@ export const AppShell = ({
         backButton.trigger();
     }, [backButton]);
 
-    const mainClassName = useMemo(
-        () => joinClassNames(main, mobileTabs.length > 0 && mainWithTabBar),
-        [mobileTabs.length]
+    const hasMobileTabBar = mobileTabs.length > 0;
+    const shellClassName = useMemo(
+        () => joinClassNames(shell, hasMobileTabBar && shellWithTabBar),
+        [hasMobileTabBar]
     );
-
+    const mainClassName = useMemo(
+        () => joinClassNames(main, hasMobileTabBar && mainWithTabBar),
+        [hasMobileTabBar]
+    );
     const drawerButtonClassName = useMemo(
         () => joinClassNames(headerButton, drawerToggleButton),
         []
     );
+    const showHeaderOpsPill = effectiveIsOwner && domain === 'global' && !isPublicGuest;
 
     return (
-        <div className={shell} data-nav-domain={domain} data-nav-mode={navMode}>
+        <div className={shellClassName} data-nav-domain={domain} data-nav-mode={navMode}>
             {domain !== 'public' ? (
                 <AppShellSidebar
                     groups={sidebarGroups}
                     pathname={pathname}
                     collapsed={sidebarCollapsed}
                     drawerOpen={drawerOpen}
+                    activeChatTitle={activeChatTitle}
                     onToggleCollapsed={handleToggleSidebarCollapsed}
                     onCloseDrawer={handleCloseDrawer}
                 />
@@ -257,6 +270,11 @@ export const AppShell = ({
                     </div>
 
                     <div className={headerActions}>
+                        {showHeaderOpsPill ? (
+                            <Link to="/ops/status" className={headerOpsPill}>
+                                运维舱
+                            </Link>
+                        ) : null}
                         {isPublicGuest ? (
                             <Link to={loginHref} className={headerLoginLink}>
                                 登录面板

@@ -1,0 +1,35 @@
+@layer primitives {
+    .banner {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        padding: 12px 14px;
+        border-radius: 14px;
+        font-size: var(--kob-text-sm);
+        line-height: 1.45;
+    }
+
+    .reason-locked {
+        background-color: var(--kob-live-subtle);
+        color: var(--kob-live);
+    }
+
+    .reason-observer {
+        background-color: var(--kob-surface-chip);
+        color: var(--kob-fg-secondary);
+    }
+
+    .reason-readonly {
+        background-color: var(--kob-surface-chip);
+        color: var(--kob-fg-secondary);
+    }
+
+    .title {
+        font-weight: 600;
+    }
+
+    .message {
+        font-size: var(--kob-text-xs);
+        opacity: 0.92;
+    }
+}

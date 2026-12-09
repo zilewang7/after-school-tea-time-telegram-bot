@@ -22,6 +22,29 @@ export interface RenderedMarkdown {
     entities: MessageEntity[];
 }
 
+/** One smart-split message chunk ready for per-chunk copy or Bot API export */
+export interface RenderedChunk {
+    /** 1-based part number */
+    index: number;
+    /** Total number of parts */
+    total: number;
+    text: string;
+    entities: MessageEntity[];
+    /** Single-line summary snippet for UI display */
+    snippet: string;
+}
+
+/** Bot API sendMessage payload shape (`text` + `entities`) */
+export interface BotApiMessagePayload {
+    text: string;
+    entities: MessageEntity[];
+}
+
+/** Bot API multi-message JSON export envelope */
+export interface BotApiExportDocument {
+    messages: BotApiMessagePayload[];
+}
+
 /** What a rich copy writes to the clipboard */
 export interface ClipboardPayload {
     html: string;

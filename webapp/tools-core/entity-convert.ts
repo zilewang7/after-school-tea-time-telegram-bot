@@ -4,11 +4,25 @@
  * Forward: markdown -> rendered entities -> clipboard HTML (+ plain text).
  * Reverse: clipboard HTML -> text + entities -> markdown.
  */
-import { DEFAULT_MAX_LENGTH, entitiesToMarkdown, renderMarkdown, toPreviewHtml } from 'telegram-md-entities';
-import type { MessageEntity } from 'telegram-md-entities';
+import {
+    DEFAULT_MAX_LENGTH,
+    entitiesToMarkdown,
+    renderMarkdown,
+    splitMessage,
+    toPreviewHtml,
+    type MessageEntity,
+    type SplitOptions,
+} from 'telegram-md-entities';
 import { entitiesToClipboardHtml } from './clipboard-html';
 import { parseClipboardHtml, trimBlockEntityNewlines } from './clipboard-parse';
-import type { ClipboardConversion, ClipboardPayload, ClipboardTarget, RenderedMarkdown } from './types';
+import type {
+    BotApiExportDocument,
+    ClipboardConversion,
+    ClipboardPayload,
+    ClipboardTarget,
+    RenderedChunk,
+    RenderedMarkdown,
+} from './types';
 
 /**
  * Telegram keeps at most about 100 entities per message and drops the rest
@@ -19,6 +33,8 @@ export const MESSAGE_ENTITY_LIMIT = 100;
 
 /** Warn from here: server-side auto entities eat into the headroom */
 export const MESSAGE_ENTITY_WARN_LIMIT = 90;
+
+const CHUNK_SNIPPET_MAX_CHARS = 52;
 
 /** Lenient markdown -> plain text plus Bot API entities */
 export const markdownToRendered = (markdown: string): RenderedMarkdown => {
@@ -50,6 +66,68 @@ export const renderedToClipboardPayload = (
 
 /** Telegram-like preview bubble for the tool page (complete HTML, styles included) */
 export const renderedToPreviewHtml = (rendered: RenderedMarkdown): string => toPreviewHtml(rendered);
+
+const snippetOf = (text: string): string => {
+    const lines = text
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line !== '');
+    const first = lines[0] ?? '';
+    if (first.length <= CHUNK_SNIPPET_MAX_CHARS) {
+        return lines.length > 1 ? `${first} …` : first;
+    }
+    return `${Array.from(first).slice(0, CHUNK_SNIPPET_MAX_CHARS).join('')}…`;
+};
+
+/**
+ * Splits a rendered document into Telegram-safe chunks respecting paragraph and
+ * code-block boundaries as well as UTF-16 length (4096), entity count, and URL budgets.
+ */
+export const splitRenderedForCopy = (
+    rendered: RenderedMarkdown,
+    options?: SplitOptions
+): RenderedChunk[] => {
+    if (rendered.text.trim() === '') return [];
+    const parts = splitMessage({ text: rendered.text, entities: [...rendered.entities] }, options);
+    const total = parts.length;
+    return parts.map((part, idx) => ({
+        index: idx + 1,
+        total,
+        text: part.text,
+        entities: part.entities,
+        snippet: snippetOf(part.text),
+    }));
+};
+
+/** Builds a Telegram Bot API export envelope with smart-split chunks ready for sendMessage. */
+export const renderedToBotApiExport = (
+    rendered: RenderedMarkdown,
+    options?: SplitOptions
+): BotApiExportDocument => {
+    const chunks = splitRenderedForCopy(rendered, options);
+    return {
+        messages: chunks.map((chunk) => ({
+            text: chunk.text,
+            entities: chunk.entities,
+        })),
+    };
+};
+
+/**
+ * Serializes rendered output to formatted Bot API JSON:
+ * - Single chunk -> `{ text, entities }` directly usable in `sendMessage`
+ * - Multiple chunks -> `{ messages: [{ text, entities }, ...] }`
+ */
+export const renderedToBotApiJson = (
+    rendered: RenderedMarkdown,
+    options?: SplitOptions
+): string => {
+    const doc = renderedToBotApiExport(rendered, options);
+    if (doc.messages.length === 1) {
+        return JSON.stringify(doc.messages[0], null, 2);
+    }
+    return JSON.stringify(doc, null, 2);
+};
 
 /** Clipboard HTML from any Telegram client -> markdown for the user to reuse */
 export const clipboardHtmlToMarkdown = (html: string): ClipboardConversion => {

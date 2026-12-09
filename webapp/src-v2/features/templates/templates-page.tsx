@@ -5,13 +5,14 @@ import type { PromptTemplateDetail, PromptTemplateSummary, PromptTemplateVisibil
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { joinClassNames } from '../../shared';
-import { Button, Card, EmptyState, ErrorState, SectionHeader, Spinner } from '../../ui';
+import { Button, Card, EmptyState, ErrorState, ScopeBadge, SectionHeader, Spinner } from '../../ui';
 import { TemplateEditor } from './template-editor';
 import { TemplateRow } from './template-row';
 import {
     filterPromptTemplates,
     promptTemplateDeleteMessage,
     summarizeTemplates,
+    type TemplateCategoryFilter,
     type TemplateEnabledFilter,
 } from './template-rules';
 import {
@@ -19,15 +20,20 @@ import {
     chipActive,
     chipRow,
     errorBanner,
+    headerActions,
     hint,
     input,
     list,
     loadingBox,
     page,
+    policyPrefix,
     rulesBody,
     rulesDetails,
     rulesSummary,
     searchRow,
+    segmentButton,
+    segmentButtonActive,
+    segmentedRow,
     stack,
     statCard,
     statLabel,
@@ -41,6 +47,12 @@ type EditorState =
     | { readonly kind: 'closed' }
     | { readonly kind: 'create' }
     | { readonly kind: 'edit'; readonly templateId: number };
+
+const CATEGORY_FILTERS: readonly { readonly value: TemplateCategoryFilter; readonly label: string }[] = [
+    { value: 'all', label: '全部' },
+    { value: 'mine', label: '我的' },
+    { value: 'policy', label: 'policy: 策略' },
+];
 
 const VISIBILITY_FILTERS: readonly { readonly value: PromptTemplateVisibility | 'all'; readonly label: string }[] = [
     { value: 'all', label: '全部可见性' },
@@ -57,7 +69,7 @@ const ENABLED_FILTERS: readonly { readonly value: TemplateEnabledFilter; readonl
 
 /**
  * `/templates`: prompt templates management with collapsed-by-default rules explanation,
- * summary metrics, keyword & visibility filters, and Fail-Closed delete confirmation.
+ * summary metrics, `policy:` `/jb` policy highlighting, filters, and Fail-Closed delete confirmation.
  */
 export const TemplatesPage = () => {
     const host = useHost();
@@ -65,6 +77,7 @@ export const TemplatesPage = () => {
     const queryClient = useQueryClient();
 
     const [query, setQuery] = useState('');
+    const [categoryFilter, setCategoryFilter] = useState<TemplateCategoryFilter>('all');
     const [visibility, setVisibility] = useState<PromptTemplateVisibility | 'all'>('all');
     const [enabledFilter, setEnabledFilter] = useState<TemplateEnabledFilter>('all');
     const [editor, setEditor] = useState<EditorState>({ kind: 'closed' });
@@ -193,15 +206,24 @@ export const TemplatesPage = () => {
 
     const handleResetFilters = useCallback(() => {
         setQuery('');
+        setCategoryFilter('all');
         setVisibility('all');
         setEnabledFilter('all');
     }, []);
 
     const templates = useMemo(() => templatesQuery.data?.templates ?? [], [templatesQuery.data?.templates]);
     const stats = useMemo(() => summarizeTemplates(templates), [templates]);
+    const currentUserId = meQuery.data?.user.id ?? null;
     const filteredTemplates = useMemo(
-        () => filterPromptTemplates(templates, { query, visibility, enabledFilter }),
-        [templates, query, visibility, enabledFilter]
+        () =>
+            filterPromptTemplates(templates, {
+                query,
+                visibility,
+                enabledFilter,
+                categoryFilter,
+                currentUserId,
+            }),
+        [templates, query, visibility, enabledFilter, categoryFilter, currentUserId]
     );
     const isOwner = meQuery.data?.isOwner === true;
     const availableModels = useMemo(() => meQuery.data?.models ?? [], [meQuery.data?.models]);
@@ -211,23 +233,30 @@ export const TemplatesPage = () => {
         <div className={page} data-testid="templates-page">
             <SectionHeader
                 title="提示词模板"
-                subtitle="在任意聊天的「设置 → 提示词模板」中手动启用或按模型规则自动加载"
+                subtitle="在群设置中手动勾选或按模型规则自动加载；policy: 前缀模板用于 /jb 树级策略"
                 action={
-                    <Button variant="primary" size="sm" onClick={handleCreate}>
-                        新建模板
-                    </Button>
+                    <div className={headerActions}>
+                        <ScopeBadge scope="personal" label="个人资产" />
+                        <Button variant="primary" size="sm" onClick={handleCreate}>
+                            新建模板
+                        </Button>
+                    </div>
                 }
             />
 
             {/* Rules explanation collapsed by default */}
             <details className={rulesDetails} data-testid="templates-rules-details">
                 <summary className={rulesSummary}>
-                    <span>可见性与自动加载说明</span>
+                    <span>可见性、自动加载与 /jb 策略说明</span>
                     <span className={hint}>点击展开</span>
                 </summary>
                 <div className={rulesBody}>
                     <p className={hint}>
-                        模板可在会话设置里手动启用，或在该会话开启「按模型匹配自动加载」后按加载规则自动生效；未设置加载规则的模板只能手动启用。
+                        模板可在会话设置里手动启用（每群最多 10 个），或在该会话开启「按模型匹配自动加载」后按加载规则自动生效；未设置加载规则的模板只能手动启用。
+                    </p>
+                    <p className={hint}>
+                        名称以 <span className={policyPrefix}>policy:</span> 开头的模板是{' '}
+                        <span className={policyPrefix}>/jb</span> 树级策略（7 天滑动 TTL），不参与按模型自动加载。
                     </p>
                     <p className={hint}>
                         「全局可见」所有面板用户都能看到并启用；「同群可见」仅对与创建者同群的面板用户可见；「完全隐藏」只有自己可见且只能在私聊里启用。
@@ -265,6 +294,26 @@ export const TemplatesPage = () => {
                 <div className={stack}>
                     <Card padding="sm">
                         <div className={stack}>
+                            <div className={segmentedRow} role="group" aria-label="模板分类">
+                                {CATEGORY_FILTERS.map((item) => (
+                                    <button
+                                        key={item.value}
+                                        type="button"
+                                        aria-pressed={categoryFilter === item.value}
+                                        className={joinClassNames(
+                                            segmentButton,
+                                            categoryFilter === item.value && segmentButtonActive
+                                        )}
+                                        onClick={() => {
+                                            host.ui.haptic.selection();
+                                            setCategoryFilter(item.value);
+                                        }}
+                                    >
+                                        {item.label}
+                                    </button>
+                                ))}
+                            </div>
+
                             <div className={searchRow}>
                                 <input
                                     type="search"

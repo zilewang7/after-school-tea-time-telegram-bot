@@ -6,20 +6,23 @@ import type { ReferenceSkillItem, ReferenceSkillScope, ReferenceStickerItem } fr
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { copyPlainText, joinClassNames } from '../../shared';
-import { Badge, Button, Card, EmptyState, ErrorState, SectionHeader, Spinner } from '../../ui';
+import { Badge, Button, Card, EmptyState, ErrorState, MonoText, ScopeBadge, SectionHeader, Spinner } from '../../ui';
 import {
     badgeRow,
     detailHeader,
     detailStack,
     loadingBox,
     noticeSuccess,
+    packNote,
     page,
     searchInput,
     searchRow,
     skillButton,
     skillButtonActive,
+    skillButtonHead,
     skillDesc,
     skillList,
+    skillMeta,
     skillName,
     skillsSplit,
     specPreview,
@@ -40,7 +43,7 @@ type CatalogTab = 'skills' | 'stickers';
 
 const scopeLabelOf = (scope: ReferenceSkillScope): string =>
     match(scope)
-        .with('all', () => '全部场景')
+        .with('all', () => '全部聊天')
         .with('group', () => '仅群聊')
         .with('private', () => '仅私聊')
         .exhaustive();
@@ -48,9 +51,9 @@ const scopeLabelOf = (scope: ReferenceSkillScope): string =>
 const formatStickerIndex = (packIndex: number): string => String(packIndex).padStart(2, '0');
 
 /**
- * `/catalog`: read-only reference catalog displaying repository `skills/`
- * specifications and the `STICKER_CATALOG` grid with keyword search and
- * click-to-copy names.
+ * `/catalog`: read-only reference catalog displaying all repository `skills/`
+ * specifications (applicable across chats) and the 72-sticker `ColorfulHachimi`
+ * grid with keyword search and click-to-copy names.
  */
 export const CatalogPage = () => {
     const host = useHost();
@@ -157,8 +160,8 @@ export const CatalogPage = () => {
         <div className={page} data-testid="catalog-page">
             <SectionHeader
                 title="技能与贴纸图鉴"
-                subtitle={`只读能力速查 · ${data.skills.length} 项技能规范 · ${data.stickerPackName} (${data.stickers.length} 张)`}
-                action={<Badge tone="neutral">只读参考</Badge>}
+                subtitle={`查看模型可调用的 ${data.skills.length} 项技能规范与 ${data.stickerPackName} (${data.stickers.length} 张) 贴纸；这里不修改任何配置`}
+                action={<ScopeBadge scope="personal" label="全局 · 只读" />}
             />
 
             <Card padding="sm">
@@ -231,6 +234,10 @@ export const CatalogPage = () => {
                         <ul className={skillList} aria-label="技能目录">
                             {filteredSkills.map((skill) => {
                                 const isActive = selectedSkill?.name === skill.name;
+                                const toolsText =
+                                    skill.requiredTools.length > 0
+                                        ? `需要 ${skill.requiredTools.join(' + ')}`
+                                        : '无额外工具门槛';
                                 return (
                                     <li key={skill.name}>
                                         <button
@@ -245,8 +252,14 @@ export const CatalogPage = () => {
                                                 setSelectedSkillName(skill.name);
                                             }}
                                         >
-                                            <span className={skillName}>{skill.name}</span>
+                                            <span className={skillButtonHead}>
+                                                <span className={skillName}>{skill.name}</span>
+                                                <span className={skillMeta}>v{skill.version}</span>
+                                            </span>
                                             <p className={skillDesc}>{skill.description}</p>
+                                            <span className={skillMeta}>
+                                                {scopeLabelOf(skill.scope)} · {toolsText}
+                                            </span>
                                         </button>
                                     </li>
                                 );
@@ -276,13 +289,15 @@ export const CatalogPage = () => {
                                     </div>
 
                                     <div className={badgeRow}>
-                                        <Badge tone="neutral">v{selectedSkill.version}</Badge>
+                                        <Badge tone="neutral" mono>
+                                            v{selectedSkill.version}
+                                        </Badge>
                                         <Badge tone="accent">{scopeLabelOf(selectedSkill.scope)}</Badge>
                                         {selectedSkill.ownerOnly ? (
                                             <Badge tone="warning">仅机主</Badge>
                                         ) : null}
                                         {selectedSkill.triggers.map((trigger) => (
-                                            <Badge key={trigger} tone="neutral">
+                                            <Badge key={trigger} tone="neutral" mono>
                                                 {trigger}
                                             </Badge>
                                         ))}
@@ -304,33 +319,40 @@ export const CatalogPage = () => {
                     />
                 </Card>
             ) : (
-                <ul className={stickerGrid} data-testid="catalog-stickers-grid" aria-label="贴纸图鉴">
-                    {filteredStickers.map((sticker) => {
-                        const key = `sticker:${sticker.packIndex}`;
-                        const code = formatStickerIndex(sticker.packIndex);
-                        const copyValue = `${code}${sticker.label}`;
-                        return (
-                            <li key={sticker.packIndex}>
-                                <button
-                                    type="button"
-                                    className={joinClassNames(
-                                        stickerTile,
-                                        copiedKey === key && stickerTileCopied
-                                    )}
-                                    onClick={() => handleCopy(key, copyValue, copyValue)}
-                                >
-                                    <span className={stickerTop}>
-                                        <span className={stickerIndex}>#{code}</span>
+                <>
+                    <p className={packNote}>
+                        贴纸包 <MonoText>{data.stickerPackName}</MonoText> · 共{' '}
+                        <MonoText>{data.stickers.length}</MonoText> 张 · 点击复制编号与名称，模型通过{' '}
+                        <MonoText as="code">send_sticker</MonoText> 按编号发送。
+                    </p>
+                    <ul className={stickerGrid} data-testid="catalog-stickers-grid" aria-label="贴纸图鉴">
+                        {filteredStickers.map((sticker) => {
+                            const key = `sticker:${sticker.packIndex}`;
+                            const code = formatStickerIndex(sticker.packIndex);
+                            const copyValue = `${code}${sticker.label}`;
+                            return (
+                                <li key={sticker.packIndex}>
+                                    <button
+                                        type="button"
+                                        className={joinClassNames(
+                                            stickerTile,
+                                            copiedKey === key && stickerTileCopied
+                                        )}
+                                        onClick={() => handleCopy(key, copyValue, copyValue)}
+                                    >
+                                        <span className={stickerTop}>
+                                            <span className={stickerIndex}>#{code}</span>
+                                        </span>
                                         <span className={stickerEmoji} aria-hidden="true">
                                             {sticker.emoji}
                                         </span>
-                                    </span>
-                                    <span className={stickerLabel}>{sticker.label}</span>
-                                </button>
-                            </li>
-                        );
-                    })}
-                </ul>
+                                        <span className={stickerLabel}>{sticker.label}</span>
+                                    </button>
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </>
             )}
         </div>
     );

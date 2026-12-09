@@ -3,16 +3,21 @@
         display: inline-flex;
         align-items: center;
         gap: 6px;
-        padding: 2px var(--kob-space-2);
-        border-radius: var(--kob-radius-pill);
+        padding: 3px 9px;
+        border-radius: var(--kob-radius-sm);
         font-size: var(--kob-text-xs);
-        font-weight: 500;
-        line-height: 1.4;
+        font-weight: 600;
+        line-height: 1.35;
         white-space: nowrap;
     }
 
+    .mono {
+        font-family: var(--kob-font-mono);
+        font-variant-numeric: tabular-nums;
+    }
+
     .tone-neutral {
-        background-color: var(--kob-surface-subtle);
+        background-color: var(--kob-surface-chip);
         color: var(--kob-fg-secondary);
     }
 
@@ -34,6 +39,11 @@
     .tone-danger {
         background-color: var(--kob-danger-subtle);
         color: var(--kob-danger);
+    }
+
+    .tone-jb {
+        background-color: var(--kob-jb-subtle);
+        color: var(--kob-jb);
     }
 
     .pulse-dot {

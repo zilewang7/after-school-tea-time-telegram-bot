@@ -2,16 +2,19 @@ import { useCallback } from 'react';
 import { Link } from 'react-router';
 import type { ShareListItem } from '../../contracts';
 import { formatDateTime, formatRelativeTime, joinClassNames } from '../../shared';
-import { Badge, Button } from '../../ui';
+import { Badge, Button, ScopeBadge } from '../../ui';
 import {
     badgeRow,
     checkbox,
     itemActions,
+    metaMono,
     metaRow,
     shareHeader,
     shareItem,
+    shareItemReply,
     shareItemRevoked,
     shareItemSelected,
+    shareItemTree,
     shareTitleContent,
     shareTitleGroup,
     shareTitleLink,
@@ -41,7 +44,7 @@ const inAppTargetPathOf = (item: ShareListItem): string | null => {
     return null;
 };
 
-/** Single share link row/card with view metrics, one-click copy, and revokable selection. */
+/** Single share link row/card with clear tree vs single-reply distinction, view metrics, copy, and revoke. */
 export const ShareItemCard = ({
     item,
     showChatTitle,
@@ -54,6 +57,7 @@ export const ShareItemCard = ({
     onRevoke,
 }: ShareItemCardProps) => {
     const isRevoked = item.revokedAt !== null;
+    const isTreeShare = item.kind === 'conversation';
     const targetPath = inAppTargetPathOf(item);
     const chatLabel = item.chatTitle ?? `聊天 ${item.chatId}`;
 
@@ -76,8 +80,10 @@ export const ShareItemCard = ({
     return (
         <li
             data-testid={`share-item-${item.token}`}
+            data-share-kind={item.kind}
             className={joinClassNames(
                 shareItem,
+                isTreeShare ? shareItemTree : shareItemReply,
                 selected && shareItemSelected,
                 isRevoked && shareItemRevoked
             )}
@@ -103,9 +109,10 @@ export const ShareItemCard = ({
                                 <span className={shareTitleLink}>{item.targetLabel}</span>
                             )}
                             <div className={badgeRow}>
-                                <Badge tone={item.kind === 'reply' ? 'accent' : 'neutral'}>
-                                    {item.kind === 'reply' ? '单条回复' : '完整对话'}
+                                <Badge tone={isTreeShare ? 'jb' : 'accent'}>
+                                    {isTreeShare ? '整棵树 · 完整对话' : '单条回复'}
                                 </Badge>
+                                <ScopeBadge scope={isTreeShare ? 'tree' : 'reply'} />
                                 <Badge tone={item.source === 'system' ? 'warning' : 'neutral'}>
                                     {item.source === 'system' ? '系统回退' : '用户创建'}
                                 </Badge>
@@ -117,16 +124,16 @@ export const ShareItemCard = ({
                         <div className={metaRow}>
                             {showChatTitle ? <span>群聊：{chatLabel}</span> : null}
                             <span>创建者：{item.createdByName}</span>
-                            <span>浏览 {item.viewCount} 次</span>
-                            <span>
+                            <span className={metaMono}>浏览 {item.viewCount} 次</span>
+                            <span className={metaMono}>
                                 最近浏览：
                                 {item.lastViewedAt !== null
                                     ? `${formatRelativeTime(item.lastViewedAt)}（${formatDateTime(item.lastViewedAt)}）`
                                     : '暂无'}
                             </span>
-                            <span>创建于：{formatDateTime(item.createdAt)}</span>
+                            <span className={metaMono}>创建于：{formatDateTime(item.createdAt)}</span>
                             {item.revokedAt !== null ? (
-                                <span>撤销于：{formatDateTime(item.revokedAt)}</span>
+                                <span className={metaMono}>撤销于：{formatDateTime(item.revokedAt)}</span>
                             ) : null}
                         </div>
                     </div>

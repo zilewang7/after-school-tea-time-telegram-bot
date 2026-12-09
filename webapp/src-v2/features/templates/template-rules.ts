@@ -169,20 +169,33 @@ export const matchingModelsOf = (
 };
 
 export type TemplateEnabledFilter = 'all' | 'enabled' | 'disabled';
+export type TemplateCategoryFilter = 'all' | 'mine' | 'policy';
+
+/** Identifies `/jb` tree-level policy templates (prefixed with `policy:`). */
+export const isPolicyTemplateName = (name: string): boolean =>
+    name.trim().toLowerCase().startsWith('policy:');
 
 export interface TemplateListFilters {
     readonly query: string;
     readonly visibility: PromptTemplateVisibility | 'all';
     readonly enabledFilter: TemplateEnabledFilter;
+    readonly categoryFilter?: TemplateCategoryFilter;
+    readonly currentUserId?: number | null;
 }
 
-/** Filters prompt templates by search keyword, visibility, and enabled status. */
+/** Filters prompt templates by search keyword, visibility, category, and enabled status. */
 export const filterPromptTemplates = (
     templates: readonly PromptTemplateSummary[],
     filters: TemplateListFilters
 ): readonly PromptTemplateSummary[] => {
     const needle = filters.query.trim().toLowerCase();
+    const category = filters.categoryFilter ?? 'all';
+    const currentUserId = filters.currentUserId ?? null;
     return templates.filter((template) => {
+        if (category === 'policy' && !isPolicyTemplateName(template.name)) return false;
+        if (category === 'mine' && currentUserId !== null && template.createdBy !== currentUserId) {
+            return false;
+        }
         if (filters.visibility !== 'all' && template.visibility !== filters.visibility) return false;
         if (filters.enabledFilter === 'enabled' && !template.enabled) return false;
         if (filters.enabledFilter === 'disabled' && template.enabled) return false;

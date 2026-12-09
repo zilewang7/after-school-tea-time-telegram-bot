@@ -44,7 +44,7 @@
     }
 
     .sessionCardCurrent {
-        border-color: var(--kob-accent);
+        border-color: var(--kob-success);
     }
 
     .sessionHeader {
@@ -53,6 +53,18 @@
         align-items: center;
         justify-content: space-between;
         gap: var(--kob-space-2);
+    }
+
+    .deviceLead {
+        display: flex;
+        align-items: center;
+        gap: var(--kob-space-2);
+        min-width: 0;
+    }
+
+    .deviceIcon {
+        color: var(--kob-fg-secondary);
+        flex-shrink: 0;
     }
 
     .deviceTitle {
@@ -65,6 +77,7 @@
     .badgeRow {
         display: flex;
         flex-wrap: wrap;
+        align-items: center;
         gap: var(--kob-space-1);
     }
 
@@ -80,8 +93,8 @@
         flex-direction: column;
         gap: 2px;
         padding: var(--kob-space-2) var(--kob-space-3);
-        border-radius: var(--kob-radius-sm);
-        background: var(--kob-surface-subtle);
+        border-radius: 10px;
+        background: var(--kob-surface-chip);
     }
 
     .metaLabel {
@@ -91,8 +104,10 @@
 
     .metaValue {
         margin: 0;
+        font-family: var(--kob-font-mono);
+        font-variant-numeric: tabular-nums;
         font-size: var(--kob-text-xs);
-        font-weight: 600;
+        font-weight: 500;
         color: var(--kob-fg-primary);
         overflow-wrap: anywhere;
     }
@@ -107,7 +122,7 @@
     .noticeSuccess {
         margin: 0;
         padding: var(--kob-space-3);
-        border-radius: var(--kob-radius-sm);
+        border-radius: 14px;
         background: var(--kob-success-subtle);
         color: var(--kob-success);
         font-size: var(--kob-text-sm);
@@ -117,7 +132,7 @@
     .noticeError {
         margin: 0;
         padding: var(--kob-space-3);
-        border-radius: var(--kob-radius-sm);
+        border-radius: 14px;
         background: var(--kob-danger-subtle);
         color: var(--kob-danger);
         font-size: var(--kob-text-sm);

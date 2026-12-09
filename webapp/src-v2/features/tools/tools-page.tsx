@@ -5,12 +5,22 @@ import { channelPlanOf } from '../../../tools-core/platform-channel';
 import { isPanelApiError } from '../../api';
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
-import { Card } from '../../ui';
+import { Badge, Card } from '../../ui';
 import { DirectionSwitch, type ToolDirection } from './direction-switch';
 import { ForwardPanel } from './md-entities/forward-panel';
 import { ReversePanel } from './md-entities/reverse-panel';
 import { PlatformHint } from './platform-hint';
-import { guestBanner, guestLink, hint, introHeader, introText, page, pageTitle } from './tools.module.css';
+import {
+    catalogLink,
+    guestBanner,
+    guestLink,
+    hint,
+    introHeader,
+    introText,
+    introTitleRow,
+    page,
+    pageTitle,
+} from './tools.module.css';
 import { usePlatformInfo } from './use-platform-info';
 
 /**
@@ -54,10 +64,13 @@ export const ToolsPage = () => {
         <div className={page} data-testid="tools-page">
             <header className={introHeader}>
                 <div className={introText}>
-                    <h2 className={pageTitle}>剪贴板转换</h2>
-                    <p className={hint}>Markdown 与 Telegram 富文本互相转换；内容只在本机处理，不会上传服务器。</p>
+                    <div className={introTitleRow}>
+                        <h2 className={pageTitle}>剪贴板转换</h2>
+                        <Badge tone="success">免登可用</Badge>
+                    </div>
+                    <p className={hint}>Markdown 与 Telegram 富文本互相转换；支持智能分段复制、本机草稿与 Bot API JSON 导出。</p>
                 </div>
-                <Link to="/catalog" className={guestLink}>
+                <Link to="/catalog" className={catalogLink}>
                     技能与贴纸图鉴 ›
                 </Link>
             </header>

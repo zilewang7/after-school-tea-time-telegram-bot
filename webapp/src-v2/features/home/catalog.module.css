@@ -12,24 +12,28 @@
     }
 
     .tabRow {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--kob-space-2);
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 4px;
+        padding: 4px;
+        border-radius: 14px;
+        background: var(--kob-surface-chip);
     }
 
     .tabButton {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-height: var(--kob-control-height-sm);
+        min-height: 40px;
         padding: 0 var(--kob-space-3);
-        border: 1px solid var(--kob-border-subtle);
-        border-radius: var(--kob-radius-pill);
-        background: var(--kob-surface-card);
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
         color: var(--kob-fg-secondary);
         font-size: var(--kob-text-sm);
         font-weight: 600;
         cursor: pointer;
+        transition: background-color var(--kob-duration-fast) ease, color var(--kob-duration-fast) ease;
     }
 
     .tabButton:focus-visible {
@@ -38,9 +42,8 @@
     }
 
     .tabButtonActive {
-        background: var(--kob-accent-subtle);
-        border-color: var(--kob-accent);
-        color: var(--kob-accent);
+        background: var(--kob-fg-primary);
+        color: var(--kob-surface-card);
     }
 
     .searchRow {
@@ -55,7 +58,7 @@
         min-height: var(--kob-control-height);
         padding: 0 var(--kob-space-3);
         border: 1px solid var(--kob-border-subtle);
-        border-radius: var(--kob-radius-sm);
+        border-radius: var(--kob-radius-md);
         background: var(--kob-surface-base);
         color: var(--kob-fg-primary);
         font-size: 15px;
@@ -76,10 +79,17 @@
     .noticeSuccess {
         margin: 0;
         padding: var(--kob-space-3);
-        border-radius: var(--kob-radius-sm);
+        border-radius: 14px;
         background: var(--kob-success-subtle);
         color: var(--kob-success);
         font-size: var(--kob-text-sm);
+    }
+
+    .packNote {
+        margin: 0;
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-secondary);
+        line-height: var(--kob-leading-normal);
     }
 
     .skillsSplit {
@@ -90,7 +100,7 @@
 
     @media (min-width: 960px) {
         .skillsSplit {
-            grid-template-columns: minmax(260px, 340px) minmax(0, 1fr);
+            grid-template-columns: minmax(280px, 360px) minmax(0, 1fr);
             align-items: start;
         }
     }
@@ -109,7 +119,7 @@
         text-align: left;
         display: flex;
         flex-direction: column;
-        gap: var(--kob-space-1);
+        gap: 4px;
         padding: var(--kob-space-3);
         border: 1px solid var(--kob-border-subtle);
         border-radius: var(--kob-card-radius);
@@ -128,11 +138,24 @@
         background: var(--kob-accent-subtle);
     }
 
+    .skillButtonHead {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--kob-space-2);
+    }
+
     .skillName {
         font-family: var(--kob-font-mono);
         font-size: var(--kob-text-sm);
-        font-weight: 700;
+        font-weight: 600;
         color: var(--kob-fg-primary);
+    }
+
+    .skillMeta {
+        font-family: var(--kob-font-mono);
+        font-size: 0.6875rem;
+        color: var(--kob-fg-muted);
     }
 
     .skillDesc {
@@ -166,8 +189,8 @@
         margin: 0;
         padding: var(--kob-space-3);
         border: 1px solid var(--kob-border-subtle);
-        border-radius: var(--kob-radius-sm);
-        background: var(--kob-surface-subtle);
+        border-radius: 12px;
+        background: var(--kob-surface-chip);
         color: var(--kob-fg-primary);
         font-family: var(--kob-font-mono);
         font-size: var(--kob-text-xs);
@@ -183,22 +206,30 @@
         margin: 0;
         padding: 0;
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: var(--kob-space-2);
+    }
+
+    @media (min-width: 640px) {
+        .stickerGrid {
+            grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+        }
     }
 
     .stickerTile {
         width: 100%;
+        min-height: 92px;
         display: flex;
         flex-direction: column;
-        align-items: flex-start;
-        gap: var(--kob-space-1);
-        padding: var(--kob-space-3);
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        padding: var(--kob-space-2);
         border: 1px solid var(--kob-border-subtle);
-        border-radius: var(--kob-card-radius);
+        border-radius: 14px;
         background: var(--kob-surface-card);
         color: var(--kob-fg-primary);
-        text-align: left;
+        text-align: center;
         cursor: pointer;
     }
 
@@ -214,6 +245,7 @@
     .stickerTileCopied {
         border-color: var(--kob-accent);
         background: var(--kob-accent-subtle);
+        box-shadow: 0 0 0 1px var(--kob-accent);
     }
 
     .stickerTop {
@@ -226,19 +258,20 @@
 
     .stickerIndex {
         font-family: var(--kob-font-mono);
-        font-size: var(--kob-text-xs);
+        font-size: 0.6875rem;
         color: var(--kob-fg-muted);
     }
 
     .stickerEmoji {
-        font-size: 20px;
+        font-size: 24px;
         line-height: 1;
     }
 
     .stickerLabel {
-        font-size: var(--kob-text-sm);
+        font-size: var(--kob-text-xs);
         font-weight: 600;
         color: var(--kob-fg-primary);
+        line-height: 1.3;
     }
 
     .loadingBox {
