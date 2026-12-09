@@ -167,6 +167,7 @@ export class OpenAIPlatform extends BasePlatform {
                 signal,
                 timeout: config.timeout,
                 maxRetries: config.maxRetries,
+                imageOutput: config.imageOutput,
                 usageSink: config.usageSink,
                 sendWithRetry: (operation, options) => this.sendWithRetry(operation, options),
             });

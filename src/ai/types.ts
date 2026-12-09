@@ -223,15 +223,18 @@ export interface ToolStatus {
     readonly chatAction: ToolChatAction;
 }
 
-/** Background alpha mode for image models that support native transparency (Nano Banana 3) */
+/** Background alpha mode for image models that support native transparency (Nano Banana 3, GPT Image) */
 export type ImageBackground = 'auto' | 'transparent' | 'opaque';
+export type ImageQuality = 'low' | 'medium' | 'high' | 'auto';
 
 // Image output knobs for image models
 export interface ImageOutputOptions {
     aspectRatio?: string;
     imageSize?: '1K' | '2K' | '4K';
-    /** Native background transparency mode (Gemini Nano Banana 3) */
+    /** Native background transparency mode (Nano Banana 3, GPT Image) */
     background?: ImageBackground;
+    /** Rendering quality (GPT Image: low / medium / high / auto) */
+    quality?: ImageQuality;
     /** Replaces the default image-model system instruction for this request */
     instruction?: string;
 }

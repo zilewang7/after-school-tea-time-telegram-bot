@@ -8,7 +8,11 @@
 import {
     DEFAULT_IMAGE_MODEL_CHOICE,
     IMAGE_MODEL_CHOICES,
+    IMAGE_QUALITIES,
+    IMAGE_RESOLUTIONS,
     type ImageModelChoice,
+    type ImageQualityChoice,
+    type ImageResolution,
 } from '../../ai/image-generation/generate-image.js';
 import { isJsonObject } from '../../shared/json-object.js';
 
@@ -31,6 +35,9 @@ export const IMAGE_ASPECT_RATIOS = [
 
 export type ImageAspectRatio = (typeof IMAGE_ASPECT_RATIOS)[number];
 
+/** Extreme ratios (>3:1) supported by Nano Banana 3 but outside GPT Image's 1:3..3:1 range */
+const BANANA_ONLY_ASPECT_RATIOS: ReadonlySet<ImageAspectRatio> = new Set(['1:4', '4:1', '1:8', '8:1']);
+
 export interface ImageReferenceArg {
     /** `#N` of the message holding the image */
     readonly message: number;
@@ -52,7 +59,11 @@ export interface GenerateImageArgs {
     /** Web pictures to follow, resolved by the tool from the reply's media state */
     readonly webReferences: readonly ImageWebReferenceArg[];
     readonly aspectRatio: ImageAspectRatio | undefined;
-    /** Request native RGBA transparent background (banana only) */
+    /** Output resolution tier (1K default / 2K / 4K) */
+    readonly resolution: ImageResolution | undefined;
+    /** Rendering quality (gpt only: low / medium / high) */
+    readonly quality: ImageQualityChoice | undefined;
+    /** Request native RGBA transparent background (banana & gpt) */
     readonly transparent: boolean;
     /** Which image model draws it; banana unless the call asks for gpt */
     readonly model: ImageModelChoice;
@@ -152,6 +163,24 @@ const parseModel = (value: unknown): Field<ImageModelChoice> => {
         : valid(matched);
 };
 
+const parseResolution = (value: unknown): Field<ImageResolution | undefined> => {
+    if (isAbsent(value)) return valid(undefined);
+    const text = typeof value === 'string' ? value.trim().toUpperCase() : '';
+    const matched = IMAGE_RESOLUTIONS.find((allowed) => allowed === text);
+    return matched === undefined
+        ? invalid(`resolution 只能是 ${IMAGE_RESOLUTIONS.join('、')} 之一`)
+        : valid(matched);
+};
+
+const parseQuality = (value: unknown): Field<ImageQualityChoice | undefined> => {
+    if (isAbsent(value)) return valid(undefined);
+    const text = typeof value === 'string' ? value.trim().toLowerCase() : '';
+    const matched = IMAGE_QUALITIES.find((allowed) => allowed === text);
+    return matched === undefined
+        ? invalid(`quality 只能是 ${IMAGE_QUALITIES.join('、')} 之一`)
+        : valid(matched);
+};
+
 const parseTransparent = (value: unknown): Field<boolean> => {
     if (isAbsent(value)) return valid(false);
     if (typeof value !== 'boolean') return invalid('transparent 只能是 true 或 false');
@@ -163,12 +192,36 @@ export const parseGenerateImageArgs = (args: Readonly<Record<string, unknown>>):
     const references = parseReferences(args.references);
     const webReferences = parseWebReferences(args.web_references);
     const aspectRatio = parseAspectRatio(args.aspect_ratio);
+    const resolution = parseResolution(args.resolution);
+    const quality = parseQuality(args.quality);
     const transparent = parseTransparent(args.transparent);
     const model = parseModel(args.model);
 
-    if (prompt.ok && references.ok && webReferences.ok && aspectRatio.ok && transparent.ok && model.ok) {
-        if (transparent.value && model.value === 'gpt') {
-            return { ok: false, error: '参数有误：\n- transparent 仅 banana 支持，gpt 不支持透明背景' };
+    if (
+        prompt.ok &&
+        references.ok &&
+        webReferences.ok &&
+        aspectRatio.ok &&
+        resolution.ok &&
+        quality.ok &&
+        transparent.ok &&
+        model.ok
+    ) {
+        if (
+            model.value === 'gpt' &&
+            aspectRatio.value !== undefined &&
+            BANANA_ONLY_ASPECT_RATIOS.has(aspectRatio.value)
+        ) {
+            return {
+                ok: false,
+                error: `参数有误：\n- aspect_ratio=${aspectRatio.value} 仅 banana 支持，gpt 支持 1:1 至 21:9（1:3~3:1 范围内）`,
+            };
+        }
+        if (model.value === 'banana' && quality.value !== undefined) {
+            return {
+                ok: false,
+                error: '参数有误：\n- quality 仅 gpt 支持，banana 请用 resolution（1K/2K/4K）',
+            };
         }
         return {
             ok: true,
@@ -177,14 +230,16 @@ export const parseGenerateImageArgs = (args: Readonly<Record<string, unknown>>):
                 references: references.value,
                 webReferences: webReferences.value,
                 aspectRatio: aspectRatio.value,
+                resolution: resolution.value,
+                quality: quality.value,
                 transparent: transparent.value,
                 model: model.value,
             },
         };
     }
 
-    const problems = [prompt, references, webReferences, aspectRatio, transparent, model].flatMap((field) =>
-        field.ok ? [] : field.problems
+    const problems = [prompt, references, webReferences, aspectRatio, resolution, quality, transparent, model].flatMap(
+        (field) => (field.ok ? [] : field.problems)
     );
     return { ok: false, error: `参数有误：\n${problems.map((problem) => `- ${problem}`).join('\n')}` };
 };

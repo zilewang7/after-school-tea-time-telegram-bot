@@ -29,6 +29,7 @@ const { convertToStickerWebp } = await import('../../src/services/tgs-client.js'
 const { sendReplyImageMessage } = await import('../../src/telegram/reply-image-send.js');
 const { sendReplyImagesMessage } = await import('../../src/telegram/reply-images-send.js');
 const { imageToolSuccess } = await import('../../src/reply/tools/image-tool-result.js');
+const { resolveOpenAIImageParams } = await import('../../src/ai/platforms/openai/openai-image.js');
 
 const PNG = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlZkAAAAASUVORK5CYII=',
@@ -98,11 +99,56 @@ results.push(
 );
 
 results.push(
-    await runCase('generate_image args reject transparent=true on gpt model', async () => {
-        const parsed = parseGenerateImageArgs({ prompt: 'sticker', model: 'gpt', transparent: true });
-        expect(!parsed.ok, 'gpt + transparent=true should be rejected');
-        if (parsed.ok) return;
-        expect(parsed.error.includes('banana'), `error should mention banana: ${parsed.error}`);
+    await runCase('generate_image args support gpt ratio/resolution/quality/transparent and guard extremes', async () => {
+        const gptOk = parseGenerateImageArgs({
+            prompt: 'sticker',
+            model: 'gpt',
+            aspect_ratio: '16:9',
+            resolution: '2k',
+            quality: 'HIGH',
+            transparent: true,
+        });
+        expect(gptOk.ok, 'gpt should accept 16:9, 2K, high, transparent=true');
+        if (gptOk.ok) {
+            expect(gptOk.args.aspectRatio === '16:9', 'expected 16:9');
+            expect(gptOk.args.resolution === '2K', 'expected normalized 2K');
+            expect(gptOk.args.quality === 'high', 'expected normalized high');
+            expect(gptOk.args.transparent === true, 'expected transparent=true');
+        }
+
+        const gptExtreme = parseGenerateImageArgs({ prompt: 'banner', model: 'gpt', aspect_ratio: '1:8' });
+        expect(!gptExtreme.ok, 'gpt should reject 1:8 extreme ratio');
+        if (!gptExtreme.ok) {
+            expect(gptExtreme.error.includes('banana'), `error should mention banana: ${gptExtreme.error}`);
+        }
+
+        const bananaQuality = parseGenerateImageArgs({ prompt: 'cat', model: 'banana', quality: 'high' });
+        expect(!bananaQuality.ok, 'banana should reject quality');
+
+        const banana4k = parseGenerateImageArgs({ prompt: 'cat', resolution: '4K' });
+        expect(banana4k.ok && banana4k.args.resolution === '4K', 'banana should accept resolution=4K');
+    })
+);
+
+results.push(
+    await runCase('resolveOpenAIImageParams maps aspect ratios, resolutions, quality, and transparent', async () => {
+        const auto = resolveOpenAIImageParams(undefined);
+        expect(auto.size === 'auto' && auto.fallbackSize === undefined, 'default stays auto');
+
+        const wide1k = resolveOpenAIImageParams({ aspectRatio: '16:9', background: 'transparent', quality: 'high' });
+        expect(wide1k.size === '1536x864', `expected 1536x864, got ${wide1k.size}`);
+        expect(wide1k.fallbackSize === '1536x1024', `expected 1536x1024 fallback, got ${String(wide1k.fallbackSize)}`);
+        expect(wide1k.background === 'transparent' && wide1k.outputFormat === 'png', 'transparent sets png output_format');
+        expect(wide1k.quality === 'high', 'quality forwarded');
+
+        const stdPortrait = resolveOpenAIImageParams({ aspectRatio: '2:3', imageSize: '1K' });
+        expect(stdPortrait.size === '1024x1536' && stdPortrait.fallbackSize === undefined, '2:3 1K uses standard 1024x1536');
+
+        const ultraWide4k = resolveOpenAIImageParams({ aspectRatio: '16:9', imageSize: '4K' });
+        expect(ultraWide4k.size === '3840x2160' && ultraWide4k.fallbackSize === '1536x1024', '16:9 4K maps to 3840x2160');
+
+        const square2k = resolveOpenAIImageParams({ imageSize: '2K' });
+        expect(square2k.size === '2048x2048' && square2k.fallbackSize === '1024x1024', '2K without ratio maps to 2048x2048');
     })
 );
 
@@ -114,6 +160,8 @@ results.push(
                 prompt: 'cute cat sticker',
                 model: 'banana',
                 aspectRatio: '1:1',
+                resolution: undefined,
+                quality: undefined,
                 transparent: true,
                 references: [],
                 webReferences: [],

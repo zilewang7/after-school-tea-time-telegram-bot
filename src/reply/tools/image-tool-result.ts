@@ -86,7 +86,9 @@ export const describeGenerateImageArgument = (
     traceParts(
         traceQuote(args.prompt, TRACE_PROMPT_CHARS),
         args.model === 'gpt' ? 'gpt' : null,
-        args.model === 'banana' && args.aspectRatio !== undefined ? args.aspectRatio : null,
+        args.aspectRatio ?? null,
+        args.resolution !== undefined && args.resolution !== '1K' ? args.resolution : null,
+        args.quality ?? null,
         args.transparent ? '透明背景' : null,
         referenceCount > 0 ? `参考 ${referenceCount} 张` : null
     );

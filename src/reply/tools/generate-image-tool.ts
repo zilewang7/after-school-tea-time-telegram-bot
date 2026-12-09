@@ -14,6 +14,8 @@ import { sendMessage } from '../../ai/platform-factory.js';
 import {
     generateImage,
     IMAGE_MODEL_CHOICES,
+    IMAGE_QUALITIES,
+    IMAGE_RESOLUTIONS,
     type ImageGenerationOptions,
     type ImageModelChoice,
     type ImageReference,
@@ -71,14 +73,14 @@ import { GENERATE_IMAGE_TOOL_NAME } from './tool-names.js';
 export { IMAGE_ASPECT_RATIOS } from './image-tool-args.js';
 
 const descriptionOf = (hasSticker: boolean): string =>
-    `生图或改图，返回 g1/g2…（不自动发出，用 send_image 发送，每回复最多10张；最多生成 ${MAX_GENERATED_IMAGES} 张）。` +
-    `上下文图（含预览/历史，GIF取首帧）用 references；本回复图用 web_references（g1/img1/sN${hasSticker ? '/贴纸' : ''}）。` +
-    '默认 banana（支持 aspect_ratio、transparent 透明底/抠图与 Google 图片参考）；gpt 不支持这些项。';
+    `生图/改图返回 gN（需 send_image 发送，限 ${MAX_GENERATED_IMAGES} 张）。` +
+    `上下文图用 references，本轮图用 web_references（gN/imgN/sN${hasSticker ? '/贴纸' : ''}）。` +
+    'banana/gpt 均支持比例/分辨率/透明底；1:4~8:1 仅 banana，quality 仅 gpt。';
 
 const MODEL_SCHEMA = {
     type: 'string',
     enum: IMAGE_MODEL_CHOICES,
-    description: 'banana（默认）/ gpt（不支持比例与搜图参考）',
+    description: 'banana（默认）/ gpt',
 };
 
 const inputSchemaOf = (hasSticker: boolean) => ({
@@ -86,31 +88,31 @@ const inputSchemaOf = (hasSticker: boolean) => ({
     properties: {
         prompt: {
             type: 'string',
-            description: '画面描述（中英文）；多图按特征指代，画面文字原样写出',
+            description: '画面描述，文字原样写出',
         },
         references: {
             type: 'array',
-            description: '上下文参考图（含链接预览）',
+            description: '上下文图',
             items: {
                 type: 'object',
                 properties: {
-                    message: { type: 'integer', minimum: 1, description: '消息编号 #N' },
-                    image: { type: 'integer', minimum: 1, description: '第几张图（默认全取）' },
+                    message: { type: 'integer', minimum: 1, description: '#N' },
+                    image: { type: 'integer', minimum: 1, description: '第几张' },
                 },
                 required: ['message'],
             },
         },
         web_references: {
             type: 'array',
-            description: hasSticker ? '额外参考图（gN/sN/imgN/贴纸）' : '额外参考图（gN/sN/imgN）',
+            description: hasSticker ? '本轮图/贴纸' : '本轮图',
             items: {
                 type: 'object',
                 properties: {
-                    search_id: { type: 'string', description: '候选 sN' },
-                    image_id: { type: 'string', description: 'gN 或 imgN' },
+                    search_id: { type: 'string', description: 'sN' },
+                    image_id: { type: 'string', description: 'gN/imgN' },
                     ...(hasSticker
                         ? {
-                              sticker: { type: 'string', description: 'stN/序号/画面名' },
+                              sticker: { type: 'string', description: 'stN/序号/名' },
                           }
                         : {}),
                 },
@@ -120,11 +122,21 @@ const inputSchemaOf = (hasSticker: boolean) => ({
         aspect_ratio: {
             type: 'string',
             enum: IMAGE_ASPECT_RATIOS,
-            description: '画面比例（仅 banana）',
+            description: '比例',
+        },
+        resolution: {
+            type: 'string',
+            enum: IMAGE_RESOLUTIONS,
+            description: '分辨率',
+        },
+        quality: {
+            type: 'string',
+            enum: IMAGE_QUALITIES,
+            description: '质量(gpt)',
         },
         transparent: {
             type: 'boolean',
-            description: '透明背景 PNG（仅 banana，适合贴纸）',
+            description: '透明底',
         },
     },
     required: ['prompt'],
@@ -445,6 +457,8 @@ export const createGenerateImageTool = (
                     prompt: args.prompt,
                     references: referenceImages,
                     aspectRatio: args.aspectRatio,
+                    resolution: args.resolution,
+                    quality: args.quality,
                     transparent: args.transparent,
                     model: args.model,
                 },
@@ -455,8 +469,11 @@ export const createGenerateImageTool = (
                     ...options.generationOptions,
                 }
             );
-            // The ratio only reaches the Gemini side; logging it for gpt would lie
-            const aspectNote = args.model === 'banana' ? ` aspect=${args.aspectRatio ?? 'auto'}${args.transparent ? ' transparent=true' : ''}` : '';
+            const aspectNote =
+                ` aspect=${args.aspectRatio ?? 'auto'}` +
+                (args.resolution === undefined ? '' : ` res=${args.resolution}`) +
+                (args.quality === undefined ? '' : ` quality=${args.quality}`) +
+                (args.transparent ? ' transparent=true' : '');
             const durMs = Date.now() - startedAt;
             if (!outcome.ok) {
                 const httpStatus = failureHttpStatusOf(outcome.failure);

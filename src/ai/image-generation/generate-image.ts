@@ -21,6 +21,7 @@ import { GEMINI_IMAGE_MODEL, OPENAI_IMAGE_MODEL } from '../../config/models.js';
 import type {
     GroundingData,
     ImageOutputOptions,
+    ImageQuality,
     PlatformConfig,
     StreamChunk,
     UnifiedContentPart,
@@ -66,6 +67,12 @@ export const IMAGE_MODEL_CHOICES = ['banana', 'gpt'] as const;
 
 export type ImageModelChoice = (typeof IMAGE_MODEL_CHOICES)[number];
 
+export const IMAGE_RESOLUTIONS = ['1K', '2K', '4K'] as const;
+export type ImageResolution = (typeof IMAGE_RESOLUTIONS)[number];
+
+export const IMAGE_QUALITIES = ['low', 'medium', 'high'] as const;
+export type ImageQualityChoice = (typeof IMAGE_QUALITIES)[number];
+
 /** Nano-banana draws unless the call says otherwise */
 export const DEFAULT_IMAGE_MODEL_CHOICE: ImageModelChoice = 'banana';
 
@@ -81,7 +88,11 @@ export interface ImageGenerationRequest {
     readonly references: readonly ImageReference[];
     /** Undefined: square from scratch, the source's shape when editing */
     readonly aspectRatio?: string;
-    /** True: request native RGBA transparent background (Gemini Nano Banana 3 only) */
+    /** Output resolution tier (1K default / 2K / 4K) */
+    readonly resolution?: ImageResolution;
+    /** Rendering quality (GPT Image: low / medium / high) */
+    readonly quality?: ImageQualityChoice;
+    /** True: request native RGBA transparent background (banana & gpt) */
     readonly transparent?: boolean;
     /** Undefined: nano-banana */
     readonly model?: ImageModelChoice;
@@ -146,22 +157,32 @@ const buildRequestMessages = (request: ImageGenerationRequest): UnifiedMessage[]
     return [{ role: 'user', content: [...referenceParts, { type: 'text', text: request.prompt }] }];
 };
 
-const imageOutputFor = (request: ImageGenerationRequest): ImageOutputOptions => {
+const bananaImageOutputFor = (request: ImageGenerationRequest): ImageOutputOptions => {
     const aspectRatio =
         request.aspectRatio ?? (request.references.length === 0 ? DEFAULT_ASPECT_RATIO : undefined);
     return {
         ...(aspectRatio === undefined ? {} : { aspectRatio }),
         ...(request.transparent === true ? { background: 'transparent' } : {}),
-        imageSize: '1K',
+        imageSize: request.resolution ?? '1K',
         instruction: IMAGE_INSTRUCTION,
     };
 };
 
+const gptImageOutputFor = (request: ImageGenerationRequest): ImageOutputOptions | undefined => {
+    const quality: ImageQuality | undefined = request.quality;
+    const output: ImageOutputOptions = {
+        ...(request.aspectRatio === undefined ? {} : { aspectRatio: request.aspectRatio }),
+        ...(request.resolution === undefined ? {} : { imageSize: request.resolution }),
+        ...(request.transparent === true ? { background: 'transparent' } : {}),
+        ...(quality === undefined ? {} : { quality }),
+    };
+    return Object.keys(output).length > 0 ? output : undefined;
+};
+
 /**
- * The platform config of the chosen model. Only Gemini reads the output knobs;
- * the OpenAI platform answers an image model through images.generate/edit and
- * keeps the ratio and grounding to itself. Both take maxRetries: 1 so this
- * orchestrator owns the single bounded retry.
+ * The platform config of the chosen model. Both models receive output knobs
+ * (aspectRatio, resolution, transparent, and gpt quality); both take
+ * maxRetries: 1 so this orchestrator owns the single bounded retry.
  */
 const requestConfig = (
     choice: ImageModelChoice,
@@ -169,24 +190,28 @@ const requestConfig = (
     signal: AbortSignal,
     timeoutMs: number,
     usageSink: UsageSink | undefined
-): PlatformConfig =>
-    choice === 'gpt'
-        ? {
-              model: OPENAI_IMAGE_MODEL,
-              signal,
-              maxRetries: 1,
-              timeout: timeoutMs,
-              ...(usageSink === undefined ? {} : { usageSink }),
-          }
-        : {
-              model: GEMINI_IMAGE_MODEL,
-              signal,
-              maxRetries: 1,
-              // The platform's per-attempt timeout must not undercut the deadline
-              timeout: timeoutMs,
-              imageOutput: imageOutputFor(request),
-              ...(usageSink === undefined ? {} : { usageSink }),
-          };
+): PlatformConfig => {
+    if (choice === 'gpt') {
+        const imageOutput = gptImageOutputFor(request);
+        return {
+            model: OPENAI_IMAGE_MODEL,
+            signal,
+            maxRetries: 1,
+            timeout: timeoutMs,
+            ...(imageOutput === undefined ? {} : { imageOutput }),
+            ...(usageSink === undefined ? {} : { usageSink }),
+        };
+    }
+    return {
+        model: GEMINI_IMAGE_MODEL,
+        signal,
+        maxRetries: 1,
+        // The platform's per-attempt timeout must not undercut the deadline
+        timeout: timeoutMs,
+        imageOutput: bananaImageOutputFor(request),
+        ...(usageSink === undefined ? {} : { usageSink }),
+    };
+};
 
 const sleepAbortable = (ms: number, signal: AbortSignal): Promise<boolean> =>
     new Promise((resolve) => {

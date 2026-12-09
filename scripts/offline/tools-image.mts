@@ -800,17 +800,20 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 `the Tools line names the model when it is not the default (got ${json(drawn.record?.searchQueries)})`
             );
 
-            // The ratio is a Gemini knob; the GPT request must not carry one
+            // GPT now accepts aspect_ratio, resolution, quality, and transparent
             const wideModel = stubImageModel();
             await runTool(toolFor(tree.contextIndex, wideModel), {
                 prompt: '改成狗',
                 references: [{ message: 2 }],
                 aspect_ratio: '16:9',
+                resolution: '2K',
+                quality: 'high',
                 model: 'gpt',
             });
             expect(
-                wideModel.requests[0]?.config.imageOutput === undefined,
-                'an aspect ratio is not forwarded to the GPT path'
+                json(wideModel.requests[0]?.config.imageOutput) ===
+                    json({ aspectRatio: '16:9', imageSize: '2K', quality: 'high' }),
+                `aspect_ratio/resolution/quality reach the GPT path (got ${json(wideModel.requests[0]?.config.imageOutput)})`
             );
 
             const explicitBanana = stubImageModel();
