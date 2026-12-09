@@ -1,11 +1,17 @@
-import { useCallback, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
-import { describeWriteError, isPanelApiError } from '../../api';
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { Badge, Button, Card, MonoText, Spinner } from '../../ui';
 import { sanitizeNextPath } from './chat-helpers';
+import {
+    LOGIN_CODE_PARAM,
+    describeLoginError,
+    readLoginLinkCode,
+    searchWithoutLoginCode,
+    stripLoginCodeFromBrowserUrl,
+} from './login-link-code';
 import {
     centeredPage,
     codeInput,
@@ -22,18 +28,39 @@ import {
     title,
 } from './home.module.css';
 
+interface LoginAttempt {
+    readonly code: string;
+    /** True for the automatic attempt with the `?code=` of the login link */
+    readonly fromLink: boolean;
+}
+
 /**
  * `/login`: standalone browser login page using 8-char one-time code issued via `/start web`.
  * Supports sanitized `?next=` redirect back, routes Telegram links through `HostBridge.navigation.openUrl`,
  * and offers a direct escape link to public `/tools`.
+ *
+ * `/login?code=<CODE>` (the copyable link `/web` sends) strips the code from the
+ * address bar at once, then signs in with it when nobody is logged in yet; a
+ * failed code stays in the field for a manual retry.
  */
 export const LoginPage = () => {
     const host = useHost();
     const api = usePanelApi();
     const queryClient = useQueryClient();
     const navigate = useNavigate();
-    const [searchParams] = useSearchParams();
-    const [code, setCode] = useState('');
+    const [searchParams, setSearchParams] = useSearchParams();
+    // Captured once: the code leaves the URL right after the first render
+    const [linkCode] = useState(() => readLoginLinkCode(searchParams));
+    const [code, setCode] = useState(() => linkCode ?? '');
+    const autoSubmittedRef = useRef(false);
+    const hasCodeParam = searchParams.has(LOGIN_CODE_PARAM);
+
+    // Layout effect: runs before the page's first requests, so no Referer carries the code
+    useLayoutEffect(() => {
+        if (!hasCodeParam) return;
+        stripLoginCodeFromBrowserUrl(window);
+        setSearchParams((current) => searchWithoutLoginCode(current), { replace: true });
+    }, [hasCodeParam, setSearchParams]);
 
     const safeNext = useMemo(() => sanitizeNextPath(searchParams.get('next')), [searchParams]);
     const destination = safeNext ?? '/';
@@ -50,7 +77,7 @@ export const LoginPage = () => {
     });
 
     const loginMutation = useMutation({
-        mutationFn: (rawCode: string) => api.webLogin(rawCode),
+        mutationFn: (attempt: LoginAttempt) => api.webLogin(attempt.code),
         onSuccess: async () => {
             host.ui.haptic.notify('success');
             await queryClient.invalidateQueries({ queryKey: panelQueryKeys.me() });
@@ -61,6 +88,22 @@ export const LoginPage = () => {
         },
     });
 
+    const { mutate: submitLogin, isPending: loginPending } = loginMutation;
+    const submittedFromLink = loginMutation.variables?.fromLink === true;
+    const botUsername = configQuery.data?.botUsername ?? null;
+    const miniAppUrl = configQuery.data?.miniAppUrl ?? null;
+    const webLoginEnabled = configQuery.data?.webLoginEnabled ?? false;
+    const loggedIn = meQuery.data !== undefined;
+    const waitingForSessionCheck = meQuery.isPending;
+
+    // Auto sign-in with the link's code, once, and only when no session exists yet
+    useEffect(() => {
+        if (linkCode === null || autoSubmittedRef.current) return;
+        if (waitingForSessionCheck || loggedIn || !webLoginEnabled) return;
+        autoSubmittedRef.current = true;
+        submitLogin({ code: linkCode, fromLink: true });
+    }, [linkCode, loggedIn, submitLogin, waitingForSessionCheck, webLoginEnabled]);
+
     const handleCodeChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
         setCode(event.target.value.toUpperCase());
     }, []);
@@ -69,15 +112,12 @@ export const LoginPage = () => {
         (event: FormEvent<HTMLFormElement>) => {
             event.preventDefault();
             const trimmed = code.trim();
-            if (trimmed === '' || loginMutation.isPending) return;
-            loginMutation.mutate(trimmed);
+            if (trimmed === '' || loginPending) return;
+            submitLogin({ code: trimmed, fromLink: false });
         },
-        [code, loginMutation]
+        [code, loginPending, submitLogin]
     );
 
-    const botUsername = configQuery.data?.botUsername ?? null;
-    const miniAppUrl = configQuery.data?.miniAppUrl ?? null;
-    const webLoginEnabled = configQuery.data?.webLoginEnabled ?? false;
     const botStartWebUrl = botUsername === null ? null : `https://t.me/${botUsername}?start=web`;
 
     const handleOpenBotStartWeb = useCallback(() => {
@@ -90,14 +130,12 @@ export const LoginPage = () => {
         host.navigation.openUrl(miniAppUrl);
     }, [host, miniAppUrl]);
 
-    const submitError = useMemo(() => {
-        if (!loginMutation.isError) return null;
-        return isPanelApiError(loginMutation.error)
-            ? describeWriteError(loginMutation.error).message
-            : '登录失败，请检查身份码后重试';
-    }, [loginMutation.error, loginMutation.isError]);
+    const submitError = useMemo(
+        () => (loginMutation.isError ? describeLoginError(loginMutation.error, submittedFromLink) : null),
+        [loginMutation.error, loginMutation.isError, submittedFromLink]
+    );
 
-    if (meQuery.data !== undefined) {
+    if (loggedIn) {
         return <Navigate to={destination} replace />;
     }
 
@@ -153,19 +191,26 @@ export const LoginPage = () => {
                                 autoCapitalize="characters"
                                 spellCheck={false}
                                 inputMode="text"
-                                disabled={loginMutation.isPending}
+                                disabled={loginPending}
                                 onChange={handleCodeChange}
                             />
                         </div>
+
+                        {loginPending && submittedFromLink ? (
+                            <div className={loadingBox} role="status">
+                                <Spinner size="sm" label="正在用登录链接登录" />
+                                <span>正在用登录链接中的身份码登录…</span>
+                            </div>
+                        ) : null}
 
                         <Button
                             type="submit"
                             variant="primary"
                             fullWidth
-                            loading={loginMutation.isPending}
+                            loading={loginPending}
                             disabled={code.trim() === ''}
                         >
-                            {loginMutation.isPending ? '登录中…' : '登录'}
+                            {loginPending ? '登录中…' : submitError !== null ? '重新登录' : '登录'}
                         </Button>
 
                         {submitError !== null ? (

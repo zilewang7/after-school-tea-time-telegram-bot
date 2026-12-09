@@ -5,6 +5,7 @@
  * - missing `ctx.from` guard
  * - private chat 8-char grouped Crockford code issuance (Telegram entities,
  *   zero legacy parse_mode, with and without `miniAppUrl` / `WEBAPP_PUBLIC_URL`)
+ * - a copyable `<public>/login?code=<CODE>` URL in its own monospace entity
  * - rate-limit `retryAfterSeconds` response
  * - security invariant: issued login code reply is NEVER persisted to `telegram_messages`
  *
@@ -230,6 +231,23 @@ results.push(
                     /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/.test(code),
                     `issued 8-char grouped Crockford code as code entity (got ${JSON.stringify(code)} in ${JSON.stringify(text)})`
                 );
+                const codeSpans = entities
+                    .filter((entity) => entity.type === 'code')
+                    .map((entity) => text.slice(entity.offset, entity.offset + entity.length));
+                const loginUrl = codeSpans.find((span) => span.includes('/login?code='));
+                expect(
+                    loginUrl === `https://panel.example.test/login?code=${code.replace('-', '')}`,
+                    `the login URL carries the raw code in its own monospace entity (got ${JSON.stringify(loginUrl)})`
+                );
+                expect(
+                    !entities.some((entity) => entity.type === 'url' || entity.type === 'text_link'),
+                    'the login URL is not a clickable link entity'
+                );
+                expect(text.includes('点按复制下面的登录链接'), 'tells the user to tap to copy the login URL');
+                expect(
+                    loginUrl !== undefined && text.indexOf(code) < text.indexOf(loginUrl),
+                    'the short code stays visible above the login URL'
+                );
                 expect(entities.some((entity) => entity.type === 'bold'), 'formats label as bold entity');
                 expect(!entities.some((entity) => entity.type === 'italic'), 'underscores in BOT_USER_NAME never become italic');
                 expect(text.includes('https://panel.example.test'), 'includes trimmed public URL');
@@ -266,7 +284,8 @@ results.push(
                     /^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$/.test(code),
                     `issued grouped code without miniAppUrl (got ${JSON.stringify(text)})`
                 );
-                expect(text.includes('浏览器打开 控制面板'), 'falls back to 控制面板 when WEBAPP_PUBLIC_URL is empty');
+                expect(text.includes('浏览器打开控制面板'), 'falls back to 控制面板 when WEBAPP_PUBLIC_URL is empty');
+                expect(!text.includes('/login?code='), 'no login URL without WEBAPP_PUBLIC_URL');
                 expect(!text.includes('也可以直接在 Telegram 里打开面板'), 'omits miniAppUrl line when BOT_USER_NAME is unset');
             }
         );

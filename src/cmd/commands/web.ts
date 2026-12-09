@@ -18,16 +18,32 @@ import { replyMarkdown } from '../../telegram/markdown-message.js';
 
 const CODE_TTL_MINUTES = 5;
 
+/**
+ * `<public>/login?code=<CODE>`: the login page reads the code, strips it from
+ * the address bar and signs in. Null when WEBAPP_PUBLIC_URL is not configured.
+ */
+export const webLoginUrlOf = (publicUrl: string, code: string): string | null =>
+    publicUrl === '' ? null : `${publicUrl}/login?code=${encodeURIComponent(code)}`;
+
 const loginMessage = (code: string): RenderedMessage => {
     const publicUrl = webLoginPublicUrl();
     const miniAppUrl = webLoginMiniAppLink();
+    const loginUrl = webLoginUrlOf(publicUrl, code);
     const parts: Array<RenderedMessage | string> = [
         boldText('网页版登录码：'),
         codeText(formatWebLoginCode(code)),
-        plainText(`（${CODE_TTL_MINUTES} 分钟内有效，一次性）\n\n浏览器打开 `),
-        plainText(publicUrl === '' ? '控制面板' : publicUrl),
-        plainText(' 输入它即可登录。'),
+        plainText(`（${CODE_TTL_MINUTES} 分钟内有效，一次性）\n\n`),
     ];
+    if (loginUrl === null) {
+        parts.push(plainText('浏览器打开控制面板，输入它即可登录。'));
+    } else {
+        // Monospace so a tap copies the whole URL; pasting it into a browser signs in
+        parts.push(
+            plainText('点按复制下面的登录链接，粘贴到浏览器打开即可直接登录：\n'),
+            codeText(loginUrl),
+            plainText(`\n\n也可以浏览器打开 ${publicUrl} 手动输入登录码。`)
+        );
+    }
     if (miniAppUrl !== null) {
         parts.push(plainText(`\n\n也可以直接在 Telegram 里打开面板：${miniAppUrl}`));
     }
