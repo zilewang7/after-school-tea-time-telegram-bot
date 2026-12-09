@@ -50,13 +50,5 @@ export const getSkillsDir = (): string | undefined => {
 
 export const getDefaultModelEnv = (): string | undefined => process.env.DEFAULT_MODEL;
 
-export type PanelUiVersion = 'v1' | 'v2';
-
-/** Default Mini App UI variant (`PANEL_UI_DEFAULT`); falls back to `'v1'` when unset or invalid. */
-export const getPanelUiDefault = (): PanelUiVersion => {
-    const raw = process.env.PANEL_UI_DEFAULT?.trim();
-    return raw === 'v2' ? 'v2' : 'v1';
-};
-
 /** Circuit breaker for panel SSE streams (`PANEL_SSE_ENABLED=0` disables SSE cleanly). */
 export const isPanelSseEnabled = (): boolean => (process.env.PANEL_SSE_ENABLED ?? '').trim() !== '0';

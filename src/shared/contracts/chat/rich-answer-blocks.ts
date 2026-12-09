@@ -3,7 +3,7 @@
  * answer snapshot (`richAnswerMarkdown`).
  *
  * Consumed by both the SSR share/fold renderer (`src/telegram/formatters/rich-answer-html.ts`)
- * and the Mini App internal reader (`webapp/src/rich/rich-answer.ts`) so the
+ * and the Mini App reader (`webapp/src/ui/rich/rich-answer-model.ts`) so the
  * block dialect (fences, headings, nested lists, quotes, tables, dividers,
  * paragraphs, media blocks outside fences, block-level `<p>` unwrapping,
  * dangling hard breaks) and picture-id mapping stay a single source of truth.

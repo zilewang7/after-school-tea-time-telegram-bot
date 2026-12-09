@@ -1,5 +1,5 @@
 /**
- * The panel's Telegram-style rendering of bot replies (`webapp/src-v2/ui/rich/`):
+ * The panel's Telegram-style rendering of bot replies (`webapp/src/ui/rich/`):
  * - model: telegram-md-entities' renderMarkdown → node tree, matching the
  *   server's share-page HTML (`markdownToHtml`) in text and links
  * - every Telegram entity renders: bold, italic, underline, strikethrough,
@@ -23,7 +23,7 @@ import { extractCssModuleExports } from '../lib/check-css.mts';
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const WEBAPP_SOURCE = 'webapp/src-v2';
+const WEBAPP_SOURCE = 'webapp/src';
 
 interface ReactRuntime {
     createElement: (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]) => unknown;

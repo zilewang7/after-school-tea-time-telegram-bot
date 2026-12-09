@@ -20,7 +20,7 @@ type BlockKind = 'at-rule' | 'style' | 'skip';
 
 const CONTAINER_AT_RULES = new Set(['@layer', '@media', '@supports', '@container', '@scope', '@starting-style', '@document']);
 const VALID_JS_IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
-const TOOLS_QUOTE_WHITELIST_PREFIX = 'webapp/src-v2/features/tools/md-entities/';
+const TOOLS_QUOTE_WHITELIST_PREFIX = 'webapp/src/features/tools/md-entities/';
 const TOOLS_QUOTE_CLASS = /^tools-quote-[a-z0-9-]+$/;
 const WILDCARD_CSS_MODULE_DECL = /declare\s+module\s+['"]\*(?:\.module)?\.css['"]/;
 
@@ -159,7 +159,7 @@ const isWhitelistedBareClassName = (repoPath: string, rawClassName: string): boo
     return tokens.every((token) => TOOLS_QUOTE_CLASS.test(token));
 };
 
-/** Rejects unregistered static string `className="..."` literals in v2 TSX files. */
+/** Rejects unregistered static string `className="..."` literals in webapp TSX files. */
 export const findBareClassNameLiterals = (repoPath: string, sourceText: string): CssViolation[] => {
     const sourceFile = ts.createSourceFile(repoPath, sourceText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
     const violations: CssViolation[] = [];
@@ -182,7 +182,7 @@ export const findBareClassNameLiterals = (repoPath: string, sourceText: string):
                     path: repoPath,
                     line: line + 1,
                     message:
-                        `bare string className="${literalValue}" is forbidden in webapp/src-v2; ` +
+                        `bare string className="${literalValue}" is forbidden in webapp/src; ` +
                         'import typed classes from a sibling *.module.css file instead',
                 });
             }
@@ -203,7 +203,7 @@ export const findWildcardCssModuleDeclarations = (repoPath: string, dtsText: str
             violations.push({
                 path: repoPath,
                 line: index + 1,
-                message: 'wildcard `declare module "*.css"` is forbidden in webapp/src-v2; use sibling *.module.css.d.ts files',
+                message: 'wildcard `declare module "*.css"` is forbidden in webapp/src; use sibling *.module.css.d.ts files',
             });
         }
     }
@@ -225,11 +225,11 @@ const walkFiles = (rootDir: string, relativeDir: string, collected: string[]): v
     }
 };
 
-export const checkWebappV2Css = (
+export const checkWebappCss = (
     repositoryRoot: string,
     options: { targetDir?: string; write?: boolean } = {}
 ): CssCheckResult => {
-    const targetDir = options.targetDir ?? 'webapp/src-v2';
+    const targetDir = options.targetDir ?? 'webapp/src';
     const write = options.write ?? false;
     const allFiles: string[] = [];
     walkFiles(repositoryRoot, targetDir, allFiles);

@@ -1,207 +1,28 @@
-*,
-*::before,
-*::after {
-    box-sizing: border-box;
-}
+@layer base {
+    body {
+        min-height: var(--kob-viewport-h);
+        background-color: var(--kob-bg-canvas);
+        color: var(--kob-fg-primary);
+        font-family: var(--kob-font-sans);
+        font-size: var(--kob-text-base);
+        line-height: var(--kob-leading-normal);
+        -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
+    }
 
-html {
-    /* The two direction panels differ in height; reserve the scrollbar gutter
-     * so switching them does not shift the page sideways. */
-    scrollbar-gutter: stable;
-}
+    :focus-visible {
+        outline: 2px solid var(--kob-border-focus);
+        outline-offset: 2px;
+    }
 
-html,
-body {
-    margin: 0;
-    background: var(--color-page-bg);
-    color: var(--color-text);
-    font: 15px/1.45 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Noto Sans CJK SC',
-        'Microsoft YaHei', sans-serif;
-    -webkit-text-size-adjust: 100%;
-    -webkit-tap-highlight-color: transparent;
-}
-
-a {
-    color: var(--color-link);
-}
-
-p {
-    margin: 0;
-}
-
-.app {
-    min-height: 100vh;
-    padding: var(--sticky-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
-}
-
-/* Solid strip behind the status bar and Telegram's buttons in fullscreen, so scrolled rows do not show through */
-.app::before {
-    content: '';
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    z-index: 20;
-    height: var(--sticky-top);
-    background: var(--color-page-bg);
-    pointer-events: none;
-}
-
-.page {
-    max-width: 720px;
-    margin: 0 auto;
-    padding: 12px 12px 32px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.page-header h1 {
-    margin: 4px 4px 2px;
-    font-size: 20px;
-    font-weight: 600;
-    overflow-wrap: anywhere;
-}
-
-.page-header > p {
-    margin: 0 4px;
-}
-
-.banner {
-    position: sticky;
-    top: var(--sticky-top);
-    z-index: 10;
-    padding: 8px 12px;
-    background: var(--color-warning);
-    color: #ffffff;
-    text-align: center;
-    font-size: 14px;
-}
-
-/* Tab layers: a header that scrolls away, then a sticky tab bar */
-
-.layer-header {
-    margin: 4px 4px 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-}
-
-.layer-header h1 {
-    margin: 0;
-    font-size: 20px;
-    font-weight: 600;
-}
-
-.layer-header-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-}
-
-.ops-capsule {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 6px 12px;
-    border-radius: 999px;
-    background: var(--color-section-bg);
-    border: 1px solid var(--color-separator);
-    color: var(--color-accent);
-    font-size: 13px;
-    font-weight: 600;
-    text-decoration: none;
-    white-space: nowrap;
-}
-
-.ops-header h1 {
-    color: var(--color-accent);
-}
-
-.header-logout {
-    flex-shrink: 0;
-    padding: 6px 12px;
-    font-size: 13px;
-    white-space: nowrap;
-}
-
-.tab-bar {
-    position: sticky;
-    top: var(--sticky-top);
-    z-index: 5;
-    /* Full width inside .page's padding, and closer to the header than the usual gap */
-    margin: -6px -12px 0;
-    background: var(--color-page-bg);
-    border-bottom: 1px solid var(--color-separator);
-}
-
-.tab-scroller {
-    position: relative;
-    display: flex;
-    gap: 4px;
-    padding: 0 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
-}
-
-.tab-scroller::-webkit-scrollbar {
-    display: none;
-}
-
-.tab {
-    flex: none;
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 10px 8px 11px;
-    border: none;
-    background: none;
-    color: var(--color-hint);
-    font: inherit;
-    font-weight: 500;
-    white-space: nowrap;
-    cursor: pointer;
-}
-
-.tab[aria-selected='true'] {
-    color: var(--color-accent);
-}
-
-.tab[aria-selected='true']::after {
-    content: '';
-    position: absolute;
-    left: 6px;
-    right: 6px;
-    bottom: 0;
-    height: 3px;
-    border-radius: 3px 3px 0 0;
-    background: var(--color-accent);
-}
-
-.tab-count {
-    min-width: 18px;
-    padding: 0 5px;
-    border-radius: 9px;
-    font-size: 12px;
-    font-weight: 600;
-    line-height: 18px;
-    text-align: center;
-    background: var(--color-hint);
-    color: var(--color-bg);
-}
-
-.tab[aria-selected='true'] .tab-count {
-    background: var(--color-accent);
-    color: var(--color-button-text);
-}
-
-.tab-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--color-accent);
+    @media (prefers-reduced-motion: reduce) {
+        *,
+        *::before,
+        *::after {
+            animation-duration: 0.01ms !important;
+            animation-iteration-count: 1 !important;
+            transition-duration: 0.01ms !important;
+            scroll-behavior: auto !important;
+        }
+    }
 }

@@ -11,7 +11,7 @@
     },
     "overrides": [
         {
-            "files": ["webapp/src/**", "webapp/src-v2/**"],
+            "files": ["webapp/src/**"],
             "plugins": ["react"],
             "rules": {
                 "react/exhaustive-deps": "error",

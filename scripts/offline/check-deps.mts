@@ -364,7 +364,7 @@ results.push(
                 ...CLEAN_TREE,
                 'src/config/allowed.ts': `export const token = (): string => process.env.BOT_TOKEN ?? '';\n`,
                 'scripts/tool.mts': `export const ok = process.env.BOT_TOKEN;\n`,
-                'webapp/src/app.ts': `export const mode = process.env.NODE_ENV;\n`,
+                'webapp/src/shared/mode.ts': `export const mode = process.env.NODE_ENV;\n`,
                 'src/services/direct.ts': [
                     `const a = process.env.FOO;`,
                     `const b = globalThis.process.env.BAR;`,
@@ -381,7 +381,7 @@ results.push(
         );
         expect(findings.directEnvReads.has('src/config/allowed.ts') === false, 'src/config/ is exempt');
         expect(findings.directEnvReads.has('scripts/tool.mts') === false, 'scripts/ is exempt');
-        expect(findings.directEnvReads.has('webapp/src/app.ts') === false, 'webapp/src/ is exempt');
+        expect(findings.directEnvReads.has('webapp/src/shared/mode.ts') === false, 'webapp/src/ is exempt');
         expect(
             findings.directEnvReads.get('src/services/direct.ts')?.join(',') === '1,2,3,4,5,6,8',
             'detects process.env, globalThis.process.env, bracket access and destructuring; ignores typeof process.env',

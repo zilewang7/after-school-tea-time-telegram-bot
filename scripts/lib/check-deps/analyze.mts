@@ -1,10 +1,10 @@
 import { findDbBoundaryViolations } from './db-boundary.mts';
 import type { FileFacts } from './file-facts.mts';
 import { findImportCycles } from './import-cycles.mts';
-import { buildImportGraph, buildWebappV2ImportGraph, isSrcFile } from './import-graph.mts';
+import { buildImportGraph, buildWebappImportGraph, isSrcFile } from './import-graph.mts';
 import { findUnlistedEntries, findUpwardImports } from './layering.mts';
 import { compareText, type KeyedViolation, type LinesByFile } from './violation.mts';
-import { findWebappV2LayerViolations, findWebappV2UnlistedEntries, isWebappV2File } from './webapp-layers.mts';
+import { findWebappLayerViolations, findWebappUnlistedEntries, isWebappFile } from './webapp-layers.mts';
 
 /** Everything the rules found in one set of files, before the baseline is applied */
 export interface Findings {
@@ -38,21 +38,21 @@ const nonEmpty = (factsByPath: ReadonlyMap<string, FileFacts>, pick: (facts: Fil
  */
 export const analyzeFacts = (factsByPath: ReadonlyMap<string, FileFacts>): Findings => {
     const srcEdges = buildImportGraph(factsByPath);
-    const v2Edges = buildWebappV2ImportGraph(factsByPath);
+    const webappEdges = buildWebappImportGraph(factsByPath);
     const srcCycles = findImportCycles(srcEdges);
-    const v2Cycles = findImportCycles(v2Edges);
+    const webappCycles = findImportCycles(webappEdges);
     const allPaths = [...factsByPath.keys()];
     return {
         fileCount: factsByPath.size,
-        cycleCount: srcCycles.cycleCount + v2Cycles.cycleCount,
-        importCycles: [...srcCycles.violations, ...v2Cycles.violations].sort((left, right) => compareText(left.key, right.key)),
-        upwardImports: [...findUpwardImports(srcEdges), ...findWebappV2LayerViolations(v2Edges)].sort((left, right) =>
+        cycleCount: srcCycles.cycleCount + webappCycles.cycleCount,
+        importCycles: [...srcCycles.violations, ...webappCycles.violations].sort((left, right) => compareText(left.key, right.key)),
+        upwardImports: [...findUpwardImports(srcEdges), ...findWebappLayerViolations(webappEdges)].sort((left, right) =>
             compareText(left.key, right.key)
         ),
         dbBoundary: findDbBoundaryViolations(factsByPath),
         unlistedEntries: [
             ...findUnlistedEntries(allPaths.filter(isSrcFile)),
-            ...findWebappV2UnlistedEntries(allPaths.filter(isWebappV2File)),
+            ...findWebappUnlistedEntries(allPaths.filter(isWebappFile)),
         ].sort((left, right) => compareText(left.key, right.key)),
         indexFileCode: nonEmpty(factsByPath, (facts) => facts.indexFileCode),
         typeAssertions: nonEmpty(factsByPath, (facts) => facts.typeAssertions),

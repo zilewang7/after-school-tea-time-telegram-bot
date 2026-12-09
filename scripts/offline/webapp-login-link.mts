@@ -23,7 +23,7 @@ import { extractCssModuleExports } from '../lib/check-css.mts';
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const WEBAPP_SOURCE = 'webapp/src-v2';
+const WEBAPP_SOURCE = 'webapp/src';
 
 interface ReactRuntime {
     createElement: (type: unknown, props?: Record<string, unknown> | null, ...children: unknown[]) => unknown;
@@ -44,8 +44,8 @@ interface MemoryRouterLike {
 }
 
 interface AppExports {
-    readonly V2App: unknown;
-    readonly createV2MemoryRouter: (initialEntries: readonly string[]) => MemoryRouterLike;
+    readonly PanelApp: unknown;
+    readonly createPanelMemoryRouter: (initialEntries: readonly string[]) => MemoryRouterLike;
 }
 
 interface HostExports {
@@ -212,7 +212,7 @@ const createLoginServerStub = (validCodes: readonly string[], options: { readonl
 
 const renderLoginApp = async (entry: string, server: LoginServerStub) => {
     domWindow.happyDOM.setURL(`https://miniapp.example.test${entry}`);
-    const router = app.createV2MemoryRouter([entry]);
+    const router = app.createPanelMemoryRouter([entry]);
     const queryClient = queryMod.createPanelQueryClient({ maxRetries: 0 });
     const api = apiMod.createPanelApiClient({ fetchImpl: server.fetchImpl });
     const bridge = hostMod.createBrowserHostBridge({ window: domWindow, document: domWindow.document });
@@ -221,7 +221,7 @@ const renderLoginApp = async (entry: string, server: LoginServerStub) => {
     const root = ReactDomClient.createRoot(container);
     await React.act(async () => {
         root.render(
-            React.createElement(app.V2App, { bridge, api, queryClient, router, autoReady: false, autoStartThemeSync: false })
+            React.createElement(app.PanelApp, { bridge, api, queryClient, router, autoReady: false, autoStartThemeSync: false })
         );
     });
     const dispose = async (): Promise<void> => {
@@ -320,7 +320,7 @@ try {
                         alert.textContent.includes('/web'),
                     `explains the expired link code (got ${alert?.textContent ?? 'no alert'})`
                 );
-                const input = view.container.querySelector('#v2-web-login-code');
+                const input = view.container.querySelector('#kob-web-login-code');
                 expect(input instanceof domWindow.HTMLInputElement && input.value === 'EXPIRED1', 'the failed code stays in the field');
 
                 await flushTicks(4);

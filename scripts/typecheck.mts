@@ -27,7 +27,6 @@ const PROJECTS: readonly Project[] = [
     { name: 'scripts-dom', config: 'tsconfig.scripts-dom.json' },
     { name: 'sidecars', config: 'tsconfig.sidecars.json' },
     { name: 'webapp', config: 'webapp/tsconfig.json' },
-    { name: 'webapp-v2', config: 'webapp/tsconfig.v2.json' },
 ];
 
 const COMPILER = join(REPOSITORY_ROOT, 'node_modules', '.bin', 'tsc');

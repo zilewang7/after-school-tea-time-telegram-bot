@@ -3,7 +3,7 @@
  * (single-source-of-truth shared contracts under `src/shared/contracts/`):
  *
  * - `tool-groups`: canonical keys, order, labels, hints, guard, and alignment
- *   between backend (`services/tool-overrides`) and frontend (`webapp/src/tool-groups`).
+ *   between backend (`services/tool-overrides`) and frontend (`webapp/src/contracts`).
  * - `thinking-effort`: graded order, closed values, labels, normalization, and
  *   alignment with `config/model-capabilities` and `services/thinking-effort-values`.
  * - `chat-settings`: canonical keys, labels, guard, and alignment with
@@ -37,7 +37,7 @@ const thinkingUrls = await import('../../src/panel/thinking/thinking-urls.js');
 const miniAppLink = await import('../../src/cmd/commands/mini-app-link.js');
 const widgetLinkFallback = await import('../../src/reply/widget-link-fallback.js');
 const issueNotify = await import('../../src/services/harness-issue-notify.js');
-const webappToolGroups = await import('../../webapp/src/tool-groups.ts');
+const webappToolGroups = await import('../../webapp/src/contracts/index.ts');
 
 type StartParamTarget = import('../../src/shared/contracts/index.js').StartParamTarget;
 

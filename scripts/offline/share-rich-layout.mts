@@ -1,7 +1,7 @@
 /**
  * Offline cases for the SSR share page's rich-answer renderer (v5.3 design
  * 2026-1116-0310 §三.2/§五.6/§八 M2): `src/telegram/formatters/rich-answer-html.ts` is
- * the server port of the panel's `parseRichAnswer` (`webapp/src-v2/ui/rich/`), because the public page
+ * the server port of the panel's `parseRichAnswer` (`webapp/src/ui/rich/`), because the public page
  * must stay readable without JavaScript. Both consume the shared fixtures of
  * `fixtures/rich-snapshot-fixtures.mts`, and for every block this test compares
  * the rendered **text, link hrefs and picture captions** — not only the block
@@ -22,8 +22,8 @@ import {
     richInlineOf,
     type RichAnswerBlock as WebappBlock,
     type RichInline,
-} from '../../webapp/src-v2/ui/rich/rich-answer-model.ts';
-import { linkUrlsOfNodes, plainTextOfNodes } from '../../webapp/src-v2/ui/rich/telegram-nodes-model.ts';
+} from '../../webapp/src/ui/rich/rich-answer-model.ts';
+import { linkUrlsOfNodes, plainTextOfNodes } from '../../webapp/src/ui/rich/telegram-nodes-model.ts';
 import {
     RICH_SNAPSHOT_FIXTURES,
     type RichSnapshotFixture,

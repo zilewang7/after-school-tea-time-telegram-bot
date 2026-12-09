@@ -1,28 +1,96 @@
 /**
- * Offline cases for the Mini App's rich-answer parser (v5.1 design
- * 2026-1115-2355 §三/§五): a rich reply's stored snapshot (`richAnswerMarkdown`)
+ * Offline cases for the panel's rich-answer model (`webapp/src/ui/rich/
+ * rich-answer-model.ts`): a rich reply's stored snapshot (`richAnswerMarkdown`)
  * is split into display blocks so its pictures sit where the model put them,
- * and the inline markdown is rendered through telegram-md-entities' own
- * `renderMarkdown`/`styleSegments` (the parser maintains no inline state
- * machine of its own).
+ * and every inline segment is rendered through telegram-md-entities'
+ * `renderMarkdown` into a Telegram node tree (no inline state machine of its
+ * own).
  *
  * The fixtures are shaped like a real snapshot: headings, lists with depth,
  * inline bold/code/links, quotes with hard line breaks, a fenced code block, a
  * table, a divider, two inline picture blocks and a repeated picture id.
+ * The cases read the node tree as flat runs (`text` + the entity types around
+ * it, `text_link:<url>` for links), the way a reader sees the styles.
  *
  * Run: npx tsx scripts/offline/webapp-rich-answer.mts
  */
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
-import type { MediaAttachment } from '../../webapp/src/api/types.ts';
+import type { MediaAttachment } from '../../src/shared/contracts/core/common.ts';
 import {
-    inlineRuns,
-    isSafeLinkUrl,
-    parseRichAnswer,
-    referencedMediaIndexes,
-    unreferencedMediaIndexes,
-    type RichAnswerBlock,
-    type RichAnswerRun,
-} from '../../webapp/src/rich/rich-answer.ts';
+    referencedRichMediaIndexes as referencedMediaIndexes,
+    unreferencedRichMediaIndexes as unreferencedMediaIndexes,
+} from '../../src/shared/contracts/chat/rich-answer-blocks.ts';
+import {
+    parseRichAnswer as parseRichAnswerNodes,
+    richInlineOf,
+    type RichAnswerBlock as RichAnswerNodeBlock,
+    type RichAnswerMedia,
+} from '../../webapp/src/ui/rich/rich-answer-model.ts';
+import { isSafeRichLinkUrl as isSafeLinkUrl, type TelegramNode } from '../../webapp/src/ui/rich/telegram-nodes-model.ts';
+
+/** A flat reading of the node tree: one run per text leaf, with every style around it */
+interface RichAnswerRun {
+    readonly text: string;
+    readonly styles: readonly string[];
+}
+
+const runsOf = (nodes: readonly TelegramNode[], styles: readonly string[] = []): RichAnswerRun[] =>
+    nodes.flatMap((node): RichAnswerRun[] => {
+        if (node.kind === 'text') return node.text === '' ? [] : [{ text: node.text, styles }];
+        const style = node.type === 'text_link' ? `text_link:${node.url ?? ''}` : node.type;
+        return runsOf(node.children, [...styles, style]);
+    });
+
+type RichAnswerBlock =
+    | { readonly kind: 'paragraph'; readonly runs: readonly RichAnswerRun[] }
+    | { readonly kind: 'heading'; readonly size: number; readonly runs: readonly RichAnswerRun[] }
+    | { readonly kind: 'pre'; readonly language: string | null; readonly text: string }
+    | {
+          readonly kind: 'list';
+          readonly ordered: boolean;
+          readonly start?: number;
+          readonly items: readonly { readonly depth: number; readonly runs: readonly RichAnswerRun[] }[];
+      }
+    | { readonly kind: 'quote'; readonly blocks: readonly RichAnswerBlock[] }
+    | {
+          readonly kind: 'table';
+          readonly header?: readonly (readonly RichAnswerRun[])[];
+          readonly rows: readonly (readonly (readonly RichAnswerRun[])[])[];
+      }
+    | { readonly kind: 'divider' }
+    | { readonly kind: 'photo'; readonly mediaIndex: number }
+    | { readonly kind: 'plain'; readonly text: string };
+
+const toRunBlock = (block: RichAnswerNodeBlock): RichAnswerBlock => {
+    switch (block.kind) {
+        case 'paragraph':
+            return { kind: 'paragraph', runs: runsOf(block.nodes) };
+        case 'heading':
+            return { kind: 'heading', size: block.size, runs: runsOf(block.nodes) };
+        case 'list':
+            return {
+                kind: 'list',
+                ordered: block.ordered,
+                ...(block.start === undefined ? {} : { start: block.start }),
+                items: block.items.map((item) => ({ depth: item.depth, runs: runsOf(item.nodes) })),
+            };
+        case 'quote':
+            return { kind: 'quote', blocks: block.blocks.map(toRunBlock) };
+        case 'table':
+            return {
+                kind: 'table',
+                ...(block.header === undefined ? {} : { header: block.header.map((cell) => runsOf(cell)) }),
+                rows: block.rows.map((row) => row.map((cell) => runsOf(cell))),
+            };
+        default:
+            return block;
+    }
+};
+
+const parseRichAnswer = (markdown: string, media: readonly RichAnswerMedia[]): RichAnswerBlock[] =>
+    parseRichAnswerNodes(markdown, media).map(toRunBlock);
+
+const inlineRuns = (text: string): RichAnswerRun[] => runsOf(richInlineOf(text));
 
 /** One attachment the panel hands the page (signed URL, optional v5.1 facts) */
 const mediaItem = (index: number, overrides: Partial<MediaAttachment> = {}): MediaAttachment => ({

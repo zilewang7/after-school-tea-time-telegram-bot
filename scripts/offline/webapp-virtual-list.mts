@@ -18,7 +18,7 @@ import { extractCssModuleExports } from '../lib/check-css.mts';
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
-const WEBAPP_SOURCE_DIR = join(REPOSITORY_ROOT, 'webapp/src-v2');
+const WEBAPP_SOURCE_DIR = join(REPOSITORY_ROOT, 'webapp/src');
 const CONVERSATIONS_CSS = join(WEBAPP_SOURCE_DIR, 'features/conversations/conversations.module.css');
 const VIEWPORT_HEIGHT_PX = 720;
 const ROW_HEIGHT_PX = 112;

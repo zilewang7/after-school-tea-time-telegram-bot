@@ -1,14 +1,11 @@
 /**
- * The bot's clock as seen through the Date header of API responses.
- * auth_date is stamped by Telegram, whose clock is right; a device clock that
- * runs ahead would otherwise make fresh initData look expired, and one that
- * lags would hide real expiry until the server says 401.
+ * Server clock offset tracked via the HTTP Date response header.
+ * Keeps client-side expiry checks aligned with the bot clock.
  */
 
-/** Device time minus server time; 0 until a response has been seen */
 let clockSkewMs = 0;
 
-/** Note the server time from a response's Date header (1s resolution, good enough for a 30s margin) */
+/** Record server time from an HTTP Date header. */
 export const recordServerDate = (dateHeader: string | null): void => {
     if (dateHeader === null) return;
     const serverMs = Date.parse(dateHeader);
@@ -16,5 +13,10 @@ export const recordServerDate = (dateHeader: string | null): void => {
     clockSkewMs = Date.now() - serverMs;
 };
 
-/** Now, on the server's clock */
+/** Current time on the server's clock in epoch milliseconds. */
 export const serverNowMs = (): number => Date.now() - clockSkewMs;
+
+/** Reset recorded skew (intended for isolated tests). */
+export const resetServerClock = (): void => {
+    clockSkewMs = 0;
+};

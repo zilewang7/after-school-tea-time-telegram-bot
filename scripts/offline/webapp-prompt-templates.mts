@@ -1,12 +1,12 @@
 /**
- * Offline cases for the Mini App prompt template form validation backed by
+ * Offline cases for the panel's prompt template form validation (`webapp/src/features/templates/template-rules.ts`) backed by
  * `src/shared/contracts/prompt-templates.ts`.
  *
  * Run: npx tsx scripts/offline/webapp-prompt-templates.mts
  */
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
 import { MODEL_PATTERN_MAX_LENGTH } from '../../src/shared/contracts/prompt-templates.js';
-import { validatePromptTemplateDraft } from '../../webapp/src/pages/prompt-templates/prompt-template-rules.ts';
+import { validatePromptTemplateDraft } from '../../webapp/src/features/templates/template-rules.ts';
 
 const results: CaseResult[] = [];
 

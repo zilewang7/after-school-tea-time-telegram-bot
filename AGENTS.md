@@ -228,7 +228,8 @@ is rehearsed with `bash scripts/deploy/rehearse.sh`, never on production.
 ## Easy to forget
 
 - A new tool is also registered in the Mini App tool groups
-  (`webapp/src/tool-groups.ts`), or the panel cannot show or override it.
+  (`src/shared/contracts/chat/tool-groups.ts`), or the panel cannot show or
+  override it.
 - A new dependency in `webapp/` ships with the updated `pnpm-lock.yaml`.
 - pnpm settings live in `pnpm-workspace.yaml` (overrides, `allowBuilds`), not
   in `package.json`. A new dependency that has an install script fails the

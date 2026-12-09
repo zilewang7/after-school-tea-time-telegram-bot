@@ -1,26 +1,34 @@
-export type { ApiFailure, ApiResult, TextResult } from './client';
-export { getConnectivityBanner, subscribeConnectivity } from './connectivity';
-export { AUDIT_PAGE_SIZE, CONVERSATION_PAGE_SIZE, createApi } from './endpoints';
-export type {
-    AuditQuery,
-    ExportFormat,
-    IssueListQuery,
-    ModelViewQuery,
-    PanelApi,
-    ShareQuery,
-} from './endpoints';
 export {
-    describeExclusionFailure,
-    describeExportFailure,
-    describeIssueCreateFailure,
-    describeIssueReadFailure,
-    describeReadFailure,
-    describeShareFailure,
-    describeSpliceFailure,
-    describeWriteFailure,
-    REOPEN_PANEL_MESSAGE,
-} from './failure-messages';
-export type { WriteFailureView } from './failure-messages';
-export { getWithRetry } from './get-with-retry';
-export { serverNowMs } from './server-clock';
-export type * from './types';
+    createAbortedApiError,
+    createNetworkApiError,
+    describeReadError,
+    describeWriteError,
+    isPanelApiError,
+    PanelApiError,
+    parseContractVersionHeader,
+    parsePanelErrorBody,
+    parseRetryAfterSeconds,
+    readResponseAsApiError,
+    UNREACHABLE_STATUSES,
+    type ParsedPanelErrorBody,
+} from './api-error';
+export type {
+    ApiErrorEnvelope,
+    AuditListQuery,
+    FetchLike,
+    HttpMethod,
+    IssueListQuery,
+    NotepadListQuery,
+    PanelApiClientOptions,
+    PanelApiErrorDetail,
+    PanelApiFailureKind,
+    PanelRequestOptions,
+    PanelStreamOptions,
+    PatchChatSettingsOptions,
+    ShareListQuery,
+    TextDownloadResult,
+    WriteFailureView,
+} from './api-types';
+export { EtagCache, formatWeakEtagFromIso, parseEtagTimestampMs, type CachedEtagEntry } from './etag';
+export { createPanelApiClient, PanelApiClient } from './panel-api-client';
+export { recordServerDate, resetServerClock, serverNowMs } from './server-clock';

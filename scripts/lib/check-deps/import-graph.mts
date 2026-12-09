@@ -1,6 +1,6 @@
 import type { FileFacts } from './file-facts.mts';
 import { resolveImport } from './resolve-import.mts';
-import { isWebappV2File } from './webapp-layers.mts';
+import { isWebappFile } from './webapp-layers.mts';
 
 /** An import from one file to another within the same checked root */
 export interface ImportEdge {
@@ -33,6 +33,6 @@ const buildImportGraphFor = (
 export const buildImportGraph = (factsByPath: ReadonlyMap<string, FileFacts>): ImportEdge[] =>
     buildImportGraphFor(factsByPath, isSrcFile);
 
-/** Import edges between webapp/src-v2/ files */
-export const buildWebappV2ImportGraph = (factsByPath: ReadonlyMap<string, FileFacts>): ImportEdge[] =>
-    buildImportGraphFor(factsByPath, isWebappV2File);
+/** Import edges between webapp/src/ files */
+export const buildWebappImportGraph = (factsByPath: ReadonlyMap<string, FileFacts>): ImportEdge[] =>
+    buildImportGraphFor(factsByPath, isWebappFile);

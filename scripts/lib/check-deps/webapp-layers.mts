@@ -2,7 +2,7 @@ import type { ImportEdge } from './import-graph.mts';
 import { compareText, edgeKey, uniqueByKey, type KeyedViolation } from './violation.mts';
 
 /**
- * Unidirectional frontend layer order inside webapp/src-v2/, lowest first:
+ * Unidirectional frontend layer order inside webapp/src/, lowest first:
  *
  *   F0  contracts, shared               zero-dependency shared contracts and pure helpers
  *   F1  host, api, realtime, query      host bridge, HTTP I/O, SSE/polling, query cache
@@ -37,21 +37,21 @@ const F2_FORBIDDEN_F1_TARGETS = new Set(['api', 'realtime', 'query']);
 const TYPE_ONLY_SUFFIX = ' (type)';
 
 export const WEBAPP_LAYER_TABLE_FILE = 'scripts/lib/check-deps/webapp-layers.mts';
-export const WEBAPP_V2_PREFIX = 'webapp/src-v2/';
+export const WEBAPP_PREFIX = 'webapp/src/';
 
-export const isWebappV2File = (path: string): boolean => path.startsWith(WEBAPP_V2_PREFIX);
+export const isWebappFile = (path: string): boolean => path.startsWith(WEBAPP_PREFIX);
 
-/** `webapp/src-v2/features/home/a.tsx` -> `features`, `webapp/src-v2/main.tsx` -> `main.tsx` */
-export const webappV2EntryOf = (path: string): string | undefined => {
-    if (!isWebappV2File(path)) return undefined;
-    const rest = path.slice(WEBAPP_V2_PREFIX.length);
+/** `webapp/src/features/home/a.tsx` -> `features`, `webapp/src/main.tsx` -> `main.tsx` */
+export const webappEntryOf = (path: string): string | undefined => {
+    if (!isWebappFile(path)) return undefined;
+    const rest = path.slice(WEBAPP_PREFIX.length);
     const slashIndex = rest.indexOf('/');
     return slashIndex === -1 ? rest : rest.slice(0, slashIndex);
 };
 
-/** `webapp/src-v2/features/home/a.tsx` -> `home`; undefined outside `features/<domain>/` */
-export const webappV2FeatureDomainOf = (path: string): string | undefined => {
-    const prefix = `${WEBAPP_V2_PREFIX}features/`;
+/** `webapp/src/features/home/a.tsx` -> `home`; undefined outside `features/<domain>/` */
+export const webappFeatureDomainOf = (path: string): string | undefined => {
+    const prefix = `${WEBAPP_PREFIX}features/`;
     if (!path.startsWith(prefix)) return undefined;
     const rest = path.slice(prefix.length);
     const slashIndex = rest.indexOf('/');
@@ -59,22 +59,22 @@ export const webappV2FeatureDomainOf = (path: string): string | undefined => {
     return rest.slice(0, slashIndex);
 };
 
-export const webappV2LayerOf = (path: string): number | undefined => {
-    const entry = webappV2EntryOf(path);
+export const webappLayerOf = (path: string): number | undefined => {
+    const entry = webappEntryOf(path);
     return entry === undefined ? undefined : WEBAPP_LAYER_BY_ENTRY.get(entry);
 };
 
-const describeV2 = (path: string): string => {
-    const entry = webappV2EntryOf(path) ?? path;
-    const layer = webappV2LayerOf(path);
+const describeWebapp = (path: string): string => {
+    const entry = webappEntryOf(path) ?? path;
+    const layer = webappLayerOf(path);
     return `${entry} (F${layer ?? '?'})`;
 };
 
 const classifyEdgeViolation = (edge: ImportEdge): { message: string; includeTypeSuffix: boolean } | undefined => {
-    const fromEntry = webappV2EntryOf(edge.from);
-    const toEntry = webappV2EntryOf(edge.to);
-    const fromLayer = webappV2LayerOf(edge.from);
-    const toLayer = webappV2LayerOf(edge.to);
+    const fromEntry = webappEntryOf(edge.from);
+    const toEntry = webappEntryOf(edge.to);
+    const fromLayer = webappLayerOf(edge.from);
+    const toLayer = webappLayerOf(edge.to);
     if (fromEntry === undefined || toEntry === undefined || fromLayer === undefined || toLayer === undefined) {
         return undefined;
     }
@@ -84,7 +84,7 @@ const classifyEdgeViolation = (edge: ImportEdge): { message: string; includeType
         return {
             includeTypeSuffix: true,
             message:
-                `webapp/src-v2 ${describeV2(edge.from)} imports ${edge.typeOnly ? 'a type from ' : ''}${describeV2(edge.to)} via ${edge.to}; ` +
+                `webapp/src ${describeWebapp(edge.from)} imports ${edge.typeOnly ? 'a type from ' : ''}${describeWebapp(edge.to)} via ${edge.to}; ` +
                 (edge.typeOnly
                     ? 'move the shared type down to a layer at or below the importer'
                     : 'move the code down to a layer at or below the importer, or move the importer up'),
@@ -98,7 +98,7 @@ const classifyEdgeViolation = (edge: ImportEdge): { message: string; includeType
             return {
                 includeTypeSuffix: true,
                 message:
-                    `webapp/src-v2 ${describeV2(edge.from)} cannot import ${describeV2(edge.to)} via ${edge.to}; ` +
+                    `webapp/src ${describeWebapp(edge.from)} cannot import ${describeWebapp(edge.to)} via ${edge.to}; ` +
                     'keep F1 acyclic (host and api stay independent; realtime -> api; query -> api/realtime)',
             };
         }
@@ -109,20 +109,20 @@ const classifyEdgeViolation = (edge: ImportEdge): { message: string; includeType
         return {
             includeTypeSuffix: true,
             message:
-                `webapp/src-v2 ${describeV2(edge.from)} cannot import ${describeV2(edge.to)} via ${edge.to}; ` +
+                `webapp/src ${describeWebapp(edge.from)} cannot import ${describeWebapp(edge.to)} via ${edge.to}; ` +
                 'F2 components stay decoupled from API/query/realtime and accept data through props',
         };
     }
 
     // 4. F3 cross-feature isolation: features/A may never import features/B
     if (fromEntry === 'features' && toEntry === 'features') {
-        const fromDomain = webappV2FeatureDomainOf(edge.from);
-        const toDomain = webappV2FeatureDomainOf(edge.to);
+        const fromDomain = webappFeatureDomainOf(edge.from);
+        const toDomain = webappFeatureDomainOf(edge.to);
         if (fromDomain !== undefined && toDomain !== undefined && fromDomain !== toDomain) {
             return {
                 includeTypeSuffix: true,
                 message:
-                    `webapp/src-v2 feature "${fromDomain}" imports ${edge.typeOnly ? 'a type from ' : ''}feature "${toDomain}" via ${edge.to}; ` +
+                    `webapp/src feature "${fromDomain}" imports ${edge.typeOnly ? 'a type from ' : ''}feature "${toDomain}" via ${edge.to}; ` +
                     'cross-feature imports are forbidden — share contracts/helpers via F0/F1/F2 instead',
             };
         }
@@ -130,11 +130,11 @@ const classifyEdgeViolation = (edge: ImportEdge): { message: string; includeType
 
     // 5. F4 (app) must only lazy-load F3 (features/*) via dynamic import(), never statically import values
     if (fromEntry === 'app' && toEntry === 'features' && !edge.dynamic && !edge.typeOnly) {
-        const toDomain = webappV2FeatureDomainOf(edge.to) ?? edge.to;
+        const toDomain = webappFeatureDomainOf(edge.to) ?? edge.to;
         return {
             includeTypeSuffix: false,
             message:
-                `webapp/src-v2 app (F4) statically imports feature "${toDomain}" via ${edge.to}; ` +
+                `webapp/src app (F4) statically imports feature "${toDomain}" via ${edge.to}; ` +
                 'use dynamic import() / lazy() so feature chunks stay out of initial entry',
         };
     }
@@ -142,8 +142,8 @@ const classifyEdgeViolation = (edge: ImportEdge): { message: string; includeType
     return undefined;
 };
 
-/** Layering, cross-feature, F1 DAG, F2 isolation, and F4 lazy-loading checks for webapp/src-v2/. */
-export const findWebappV2LayerViolations = (edges: readonly ImportEdge[]): KeyedViolation[] => {
+/** Layering, cross-feature, F1 DAG, F2 isolation, and F4 lazy-loading checks for webapp/src/. */
+export const findWebappLayerViolations = (edges: readonly ImportEdge[]): KeyedViolation[] => {
     const selected = new Map<string, { edge: ImportEdge; message: string; includeTypeSuffix: boolean }>();
     for (const edge of edges) {
         const classification = classifyEdgeViolation(edge);
@@ -165,17 +165,17 @@ export const findWebappV2LayerViolations = (edges: readonly ImportEdge[]): Keyed
         .sort((left, right) => compareText(left.key, right.key));
 };
 
-/** Top-level webapp/src-v2/ entries missing from the F0-F4 layer table. Never baselined. */
-export const findWebappV2UnlistedEntries = (paths: Iterable<string>): KeyedViolation[] => {
+/** Top-level webapp/src/ entries missing from the F0-F4 layer table. Never baselined. */
+export const findWebappUnlistedEntries = (paths: Iterable<string>): KeyedViolation[] => {
     const violations: KeyedViolation[] = [];
     for (const path of paths) {
-        const entry = webappV2EntryOf(path);
-        if (entry === undefined || webappV2LayerOf(path) !== undefined) continue;
+        const entry = webappEntryOf(path);
+        if (entry === undefined || webappLayerOf(path) !== undefined) continue;
         violations.push({
-            key: `${WEBAPP_V2_PREFIX}${entry}`,
+            key: `${WEBAPP_PREFIX}${entry}`,
             path,
             line: 1,
-            message: `${WEBAPP_V2_PREFIX}${entry} has no F0-F4 layer; place it in an F0-F4 directory or register it in ${WEBAPP_LAYER_TABLE_FILE}`,
+            message: `${WEBAPP_PREFIX}${entry} has no F0-F4 layer; place it in an F0-F4 directory or register it in ${WEBAPP_LAYER_TABLE_FILE}`,
         });
     }
     return uniqueByKey(violations);

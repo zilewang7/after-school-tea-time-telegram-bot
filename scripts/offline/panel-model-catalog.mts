@@ -4,8 +4,7 @@
  * `GET /api/model-catalog` as the panel's Hono app sees it — auth, the owner
  * gate, the payload shape, normalized capabilities, disabled rows, the pending
  * proposal count, the catalogVersion = /api/health invariant and the guarantee
- * that no secret is in the answer. The page's pure formatting module is covered
- * by scripts/offline/webapp-model-catalog.mts.
+ * that no secret is in the answer.
  *
  * Driven through `app.request()` with self-signed initData and the scratch
  * database: no browser, no network, no real file system outside a temp static
