@@ -1,0 +1,287 @@
+@layer features {
+    .galleryCard {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-3);
+        padding: var(--kob-space-3) var(--kob-space-4);
+        border-radius: var(--kob-card-radius);
+        background: var(--kob-surface-card);
+        border: 1px solid var(--kob-border-subtle);
+    }
+
+    .galleryHeader {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--kob-space-2);
+    }
+
+    .galleryTitle {
+        margin: 0;
+        font-size: var(--kob-text-base);
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .galleryNote {
+        margin-left: auto;
+        color: var(--kob-fg-secondary);
+        font-size: var(--kob-text-xs);
+    }
+
+    .galleryFilters {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .filterChip {
+        min-height: var(--kob-control-height-sm);
+        padding: 0 var(--kob-space-3);
+        border-radius: var(--kob-radius-pill);
+        border: 1px solid var(--kob-border-subtle);
+        background: var(--kob-surface-base);
+        color: var(--kob-fg-primary);
+        font-family: inherit;
+        font-size: var(--kob-text-xs);
+        font-weight: 500;
+        cursor: pointer;
+    }
+
+    .filterChip:focus-visible,
+    .thumbButton:focus-visible,
+    .pickerItem:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .filterChipActive {
+        background: var(--kob-fg-primary);
+        border-color: var(--kob-fg-primary);
+        color: var(--kob-surface-base);
+        font-weight: 600;
+    }
+
+    .galleryGrid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--kob-space-3);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .galleryItem {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+    }
+
+    .thumbButton {
+        position: relative;
+        display: block;
+        width: 100%;
+        aspect-ratio: 4 / 3;
+        padding: 0;
+        border: 0;
+        border-radius: var(--kob-radius-md);
+        overflow: hidden;
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        cursor: pointer;
+    }
+
+    .thumbMedia {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+
+    .thumbBlurred {
+        filter: blur(18px);
+        transform: scale(1.08);
+    }
+
+    .thumbOverlay {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: var(--kob-space-2);
+        background: color-mix(in srgb, var(--kob-overlay-scrim) 65%, transparent);
+        color: var(--kob-fg-on-accent);
+        font-size: var(--kob-text-xs);
+        font-weight: 600;
+        text-align: center;
+    }
+
+    .thumbPlaceholder {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        color: var(--kob-fg-secondary);
+        font-size: var(--kob-text-xs);
+    }
+
+    .itemPrompt {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-primary);
+    }
+
+    .itemMeta {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: var(--kob-fg-secondary);
+        font-family: var(--kob-font-mono, ui-monospace, monospace);
+        font-size: 10px;
+    }
+
+    .loadMoreRow {
+        display: flex;
+        justify-content: center;
+    }
+
+    .detailStack {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-3);
+    }
+
+    .recipeList {
+        display: grid;
+        grid-template-columns: minmax(72px, auto) minmax(0, 1fr);
+        gap: 6px var(--kob-space-3);
+        margin: 0;
+        font-size: var(--kob-text-xs);
+    }
+
+    .recipeRow {
+        display: contents;
+    }
+
+    .recipeKey {
+        color: var(--kob-fg-secondary);
+    }
+
+    .recipeValue {
+        margin: 0;
+        color: var(--kob-fg-primary);
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+    }
+
+    .recipeMono {
+        font-family: var(--kob-font-mono, ui-monospace, monospace);
+    }
+
+    .detailActions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--kob-space-2);
+    }
+
+    .pickerSection {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-2);
+    }
+
+    .pickerHeading {
+        margin: 0;
+        font-size: var(--kob-text-sm);
+        font-weight: 600;
+        color: var(--kob-fg-primary);
+    }
+
+    .pickerGrid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: var(--kob-space-2);
+    }
+
+    .pickerItem {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--kob-fg-primary);
+        font-family: inherit;
+        text-align: left;
+        cursor: pointer;
+    }
+
+    .pickerThumb {
+        width: 100%;
+        aspect-ratio: 1 / 1;
+        border-radius: var(--kob-radius-md);
+        object-fit: cover;
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+    }
+
+    .pickerLabel {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: var(--kob-fg-secondary);
+        font-family: var(--kob-font-mono, ui-monospace, monospace);
+        font-size: 10px;
+    }
+
+    .manualRow {
+        display: flex;
+        gap: var(--kob-space-2);
+    }
+
+    .manualInput {
+        flex: 1;
+        min-width: 0;
+        min-height: var(--kob-control-height);
+        padding: var(--kob-space-2) var(--kob-space-3);
+        border-radius: var(--kob-control-radius);
+        border: 1px solid var(--kob-border-subtle);
+        background: var(--kob-surface-base);
+        color: var(--kob-fg-primary);
+        font-family: inherit;
+        font-size: var(--kob-text-sm);
+    }
+
+    .manualInput:focus-visible {
+        outline: none;
+        border-color: var(--kob-border-focus);
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .pickerError {
+        margin: 0;
+        color: var(--kob-danger);
+        font-size: var(--kob-text-xs);
+    }
+
+    .pickerHint {
+        margin: 0;
+        color: var(--kob-fg-secondary);
+        font-size: 11px;
+        line-height: var(--kob-leading-normal);
+    }
+
+    @media (min-width: 1024px) {
+        .galleryGrid {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+
+        .pickerGrid {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+    }
+}

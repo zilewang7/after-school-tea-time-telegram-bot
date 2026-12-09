@@ -1,0 +1,215 @@
+@layer features {
+    .jobsCard {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-3);
+        padding: var(--kob-space-3) var(--kob-space-4);
+        border-radius: var(--kob-card-radius);
+        background: var(--kob-surface-card);
+        border: 1px solid var(--kob-border-subtle);
+    }
+
+    .jobsHeader {
+        display: flex;
+        align-items: center;
+        gap: var(--kob-space-2);
+    }
+
+    .jobsTitle {
+        margin: 0;
+        font-size: var(--kob-text-base);
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .liveLabel {
+        margin-left: auto;
+        color: var(--kob-fg-secondary);
+        font-size: var(--kob-text-xs);
+    }
+
+    .jobList {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-3);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .jobItem {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-2);
+        padding-bottom: var(--kob-space-3);
+        border-bottom: 1px solid var(--kob-border-subtle);
+    }
+
+    .jobItem:last-child {
+        padding-bottom: 0;
+        border-bottom: 0;
+    }
+
+    .jobHead {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--kob-space-2);
+    }
+
+    .jobTitle {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-size: var(--kob-text-sm);
+        color: var(--kob-fg-primary);
+    }
+
+    .jobMeta {
+        color: var(--kob-fg-secondary);
+        font-family: var(--kob-font-mono, ui-monospace, monospace);
+        font-size: 11px;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .progressTrack {
+        position: relative;
+        height: 6px;
+        border-radius: var(--kob-radius-pill);
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        overflow: hidden;
+    }
+
+    .progressFill {
+        position: absolute;
+        inset: 0;
+        border-radius: var(--kob-radius-pill);
+    }
+
+    .progressQueued {
+        width: 6%;
+        background: var(--kob-fg-muted);
+    }
+
+    .progressRunning {
+        width: 40%;
+        background: var(--kob-live, var(--kob-accent));
+        animation: studio-progress-slide 1.4s ease-in-out infinite;
+    }
+
+    .progressSucceeded {
+        background: var(--kob-success);
+    }
+
+    .progressFailed {
+        background: var(--kob-danger);
+    }
+
+    .progressCancelled {
+        background: var(--kob-warning);
+    }
+
+    .jobError {
+        margin: 0;
+        color: var(--kob-danger);
+        font-size: var(--kob-text-xs);
+        line-height: var(--kob-leading-normal);
+        overflow-wrap: anywhere;
+    }
+
+    .jobFooter {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--kob-space-2);
+        color: var(--kob-fg-secondary);
+        font-size: 11px;
+    }
+
+    .jobFooterSpacer {
+        flex: 1;
+    }
+
+    .emptyJobs {
+        margin: 0;
+        color: var(--kob-fg-secondary);
+        font-size: var(--kob-text-xs);
+    }
+
+    .mediaGrid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--kob-space-2);
+    }
+
+    .mediaTile {
+        position: relative;
+        aspect-ratio: 1 / 1;
+        border-radius: var(--kob-radius-md);
+        overflow: hidden;
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+    }
+
+    .mediaElement {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+
+    .mediaBlurred {
+        filter: blur(18px);
+        transform: scale(1.08);
+    }
+
+    .spoilerCover {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 0;
+        background: color-mix(in srgb, var(--kob-overlay-scrim) 70%, transparent);
+        color: var(--kob-fg-on-accent);
+        font-family: inherit;
+        font-size: var(--kob-text-xs);
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .spoilerCover:focus-visible {
+        outline: none;
+        box-shadow: inset var(--kob-focus-ring);
+    }
+
+    .expiredNote {
+        margin: 0;
+        color: var(--kob-warning);
+        font-size: var(--kob-text-xs);
+    }
+
+    @keyframes studio-progress-slide {
+        0% {
+            transform: translateX(-100%);
+        }
+
+        100% {
+            transform: translateX(250%);
+        }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .progressRunning {
+            animation: none;
+            width: 60%;
+        }
+    }
+
+    @media (min-width: 1024px) {
+        .mediaGrid {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+    }
+}

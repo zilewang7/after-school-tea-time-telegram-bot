@@ -1,0 +1,370 @@
+@layer features {
+    .formCard {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-3);
+        padding: var(--kob-space-4);
+        border-radius: var(--kob-card-radius);
+        background: var(--kob-surface-card);
+        border: 1px solid var(--kob-border-subtle);
+    }
+
+    .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        min-width: 0;
+    }
+
+    .fieldLabelRow {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: var(--kob-space-2);
+    }
+
+    .fieldLabel {
+        color: var(--kob-fg-secondary);
+        font-size: var(--kob-text-xs);
+        font-weight: 600;
+    }
+
+    .fieldHint {
+        margin: 0;
+        color: var(--kob-fg-muted);
+        font-size: 11px;
+        line-height: var(--kob-leading-normal);
+    }
+
+    .warningText {
+        margin: 0;
+        color: var(--kob-warning);
+        font-size: 11px;
+        line-height: var(--kob-leading-normal);
+    }
+
+    .input,
+    .textarea {
+        width: 100%;
+        min-height: var(--kob-control-height);
+        padding: var(--kob-space-2) var(--kob-space-3);
+        border-radius: var(--kob-control-radius);
+        border: 1px solid var(--kob-border-subtle);
+        background: var(--kob-surface-base);
+        color: var(--kob-fg-primary);
+        font-family: inherit;
+        font-size: var(--kob-text-sm);
+        line-height: var(--kob-leading-normal);
+        box-sizing: border-box;
+    }
+
+    .input:focus-visible,
+    .textarea:focus-visible {
+        outline: none;
+        border-color: var(--kob-border-focus);
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .input:disabled,
+    .textarea:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+    }
+
+    .inputInvalid {
+        border-color: var(--kob-danger);
+    }
+
+    .inputMono {
+        font-family: var(--kob-font-mono, ui-monospace, monospace);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .textarea {
+        min-height: 96px;
+        resize: vertical;
+    }
+
+    .chipRow {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .chip {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 34px;
+        padding: 0 var(--kob-space-3);
+        border-radius: var(--kob-radius-md);
+        border: 1px solid transparent;
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        color: var(--kob-fg-primary);
+        font-family: inherit;
+        font-size: var(--kob-text-xs);
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .chip:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .chip:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+
+    .chipActive {
+        background: var(--kob-accent-subtle);
+        border-color: color-mix(in srgb, var(--kob-accent) 40%, transparent);
+        color: var(--kob-accent);
+    }
+
+    .chipMono {
+        font-family: var(--kob-font-mono, ui-monospace, monospace);
+        font-weight: 500;
+    }
+
+    .chipGrow {
+        flex: 1;
+    }
+
+    .inlineRow {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: var(--kob-space-2);
+    }
+
+    .rowSpacer {
+        flex: 1;
+    }
+
+    .stepper {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--kob-space-2);
+    }
+
+    .stepperButton {
+        width: var(--kob-tap-min, 44px);
+        height: var(--kob-tap-min, 44px);
+        border: 0;
+        border-radius: var(--kob-radius-md);
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        color: var(--kob-fg-primary);
+        font-family: inherit;
+        font-size: var(--kob-text-lg);
+        cursor: pointer;
+    }
+
+    .stepperButton:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .stepperButton:focus-visible,
+    .iconButton:focus-visible,
+    .advancedToggle:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .stepperValue {
+        min-width: 24px;
+        text-align: center;
+        font-family: var(--kob-font-mono, ui-monospace, monospace);
+        font-size: var(--kob-text-lg);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .advancedToggle {
+        align-self: flex-start;
+        min-height: 40px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: var(--kob-accent);
+        font-family: inherit;
+        font-size: var(--kob-text-sm);
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .advancedPanel {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-3);
+        padding-top: var(--kob-space-3);
+        border-top: 1px solid var(--kob-border-subtle);
+    }
+
+    .advancedGrid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--kob-space-2);
+    }
+
+    .seedRow {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .iconButton {
+        flex-shrink: 0;
+        min-width: 44px;
+        height: var(--kob-control-height);
+        padding: 0 10px;
+        border-radius: var(--kob-control-radius);
+        border: 1px solid var(--kob-border-subtle);
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        color: var(--kob-fg-primary);
+        font-family: inherit;
+        font-size: var(--kob-text-xs);
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .iconButtonActive {
+        background: var(--kob-accent-subtle);
+        border-color: color-mix(in srgb, var(--kob-accent) 40%, transparent);
+        color: var(--kob-accent);
+    }
+
+    .sliderRow {
+        display: flex;
+        align-items: center;
+        gap: var(--kob-space-3);
+    }
+
+    .slider {
+        flex: 1;
+        accent-color: var(--kob-accent);
+    }
+
+    .sliderValue {
+        min-width: 36px;
+        text-align: right;
+        font-family: var(--kob-font-mono, ui-monospace, monospace);
+        font-size: var(--kob-text-sm);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .sizeRow {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .sizeSeparator {
+        color: var(--kob-fg-muted);
+        font-size: var(--kob-text-sm);
+    }
+
+    .engineNote {
+        margin: 0;
+        color: var(--kob-fg-secondary);
+        font-size: 11px;
+        line-height: var(--kob-leading-normal);
+    }
+
+    .submitBar {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-2);
+        padding-top: var(--kob-space-3);
+        border-top: 1px solid var(--kob-border-subtle);
+    }
+
+    .submitHint {
+        margin: 0;
+        color: var(--kob-fg-secondary);
+        font-size: 11px;
+    }
+
+    .errorBox {
+        margin: 0;
+        padding: var(--kob-space-2) var(--kob-space-3);
+        border-radius: var(--kob-radius-md);
+        border: 1px solid color-mix(in srgb, var(--kob-danger) 35%, transparent);
+        background: var(--kob-danger-subtle);
+        color: var(--kob-danger);
+        font-size: var(--kob-text-xs);
+        line-height: var(--kob-leading-normal);
+        list-style: none;
+    }
+
+    .slotGroup {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .slotRow {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--kob-space-2);
+    }
+
+    .referenceTile {
+        position: relative;
+        width: 64px;
+        height: 64px;
+        border-radius: var(--kob-radius-md);
+        overflow: hidden;
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        border: 1px solid var(--kob-border-subtle);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .referenceThumb {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+
+    .referenceTileLabel {
+        font-family: var(--kob-font-mono, ui-monospace, monospace);
+        font-size: 11px;
+        color: var(--kob-fg-secondary);
+    }
+
+    .referenceRemove {
+        position: absolute;
+        top: 2px;
+        right: 2px;
+        width: 22px;
+        height: 22px;
+        border: 0;
+        border-radius: 50%;
+        background: var(--kob-overlay-scrim);
+        color: var(--kob-fg-on-accent);
+        font-size: 12px;
+        line-height: 22px;
+        cursor: pointer;
+    }
+
+    .referenceAdd {
+        width: 64px;
+        height: 64px;
+        border-radius: var(--kob-radius-md);
+        border: 1px dashed var(--kob-border-strong);
+        background: transparent;
+        color: var(--kob-fg-secondary);
+        font-family: inherit;
+        font-size: var(--kob-text-xs);
+        cursor: pointer;
+    }
+
+    .referenceAdd:focus-visible,
+    .referenceRemove:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+}
