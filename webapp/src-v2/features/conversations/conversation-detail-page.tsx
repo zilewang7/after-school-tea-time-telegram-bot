@@ -17,7 +17,7 @@ import type {
     TreeNode,
 } from '../../contracts';
 import { useHost } from '../../host';
-import { panelQueryKeys, usePanelApi } from '../../query';
+import { panelQueryKeys, usePanelApi, usePanelRealtime } from '../../query';
 import { useLiveResource, type RealtimeManager } from '../../realtime';
 import { formatDateTime, joinClassNames } from '../../shared';
 import { Badge, Button, Card, EmptyState, ErrorState, Spinner } from '../../ui';
@@ -77,6 +77,7 @@ import {
 import { ExportMenu } from './export-menu';
 import { FlatNodeRow } from './flat-node-row';
 import { LinksForm } from './links-form';
+import { LiveModeBadge } from './live-mode-badge';
 import { ModelViewPanel } from './model-view-panel';
 import { NodeActionMenu } from './node-action-menu';
 import { ReplyDetailContent } from './reply-detail-content';
@@ -92,7 +93,6 @@ import {
     type TreeRow,
 } from './tree-layout';
 import { TreeNodeRow } from './tree-node-row';
-import { useConversationRealtimeManager } from './use-conversation-realtime';
 import { useIsDesktopMasterDetail } from './use-media-query';
 import { VirtualizableList } from './virtualizable-list';
 import { WorkspacePanel } from './workspace-panel';
@@ -150,7 +150,8 @@ export const ConversationDetailPage = ({
     const api = usePanelApi();
     const host = useHost();
     const queryClient = useQueryClient();
-    const manager = useConversationRealtimeManager(api, realtimeManager);
+    const sharedRealtimeManager = usePanelRealtime();
+    const manager = realtimeManager ?? sharedRealtimeManager;
     const isDesktopMasterDetail = useIsDesktopMasterDetail();
 
     const chatId = chatIdProp ?? parseChatIdParam(params['chatId']);
@@ -279,7 +280,7 @@ export const ConversationDetailPage = ({
         void queryClient.invalidateQueries({ queryKey: treeQueryKey });
     }, [queryClient, treeQueryKey]);
 
-    useLiveResource({
+    const treeLive = useLiveResource({
         manager,
         topic: 'reply',
         chatId,
@@ -749,6 +750,9 @@ export const ConversationDetailPage = ({
                         <Badge tone="warning" pulse>
                             有回复正在生成 · 自动刷新
                         </Badge>
+                    ) : null}
+                    {tree.generating ? (
+                        <LiveModeBadge mode={treeLive.mode} />
                     ) : null}
                     {member ? (
                         <Button

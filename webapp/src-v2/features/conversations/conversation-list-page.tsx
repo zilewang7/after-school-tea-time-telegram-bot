@@ -13,7 +13,7 @@ import {
     type ConversationRoot,
 } from '../../contracts';
 import { useHost } from '../../host';
-import { panelQueryKeys, usePanelApi } from '../../query';
+import { panelQueryKeys, usePanelApi, usePanelRealtime } from '../../query';
 import { useLiveResource, type RealtimeManager } from '../../realtime';
 import { formatDateTime, joinClassNames } from '../../shared';
 import { Badge, Button, EmptyState, ErrorState, Spinner } from '../../ui';
@@ -59,7 +59,7 @@ import {
     toolbar,
 } from './conversations.module.css';
 import { GeneratingBanner } from './generating-banner';
-import { useConversationRealtimeManager } from './use-conversation-realtime';
+import { LiveModeBadge } from './live-mode-badge';
 
 const ACTIVE_REPLIES_POLL_INTERVAL_MS = 3_000;
 const ACTIVE_REPLIES_MAX_POLL_INTERVAL_MS = 15_000;
@@ -134,7 +134,8 @@ export const ConversationListPage = ({
     const api = usePanelApi();
     const host = useHost();
     const queryClient = useQueryClient();
-    const manager = useConversationRealtimeManager(api, realtimeManager);
+    const sharedRealtimeManager = usePanelRealtime();
+    const manager = realtimeManager ?? sharedRealtimeManager;
 
     const chatId = chatIdProp ?? parseChatIdParam(params['chatId']);
     const safeChatId = chatId ?? 0;
@@ -214,7 +215,7 @@ export const ConversationListPage = ({
         void queryClient.invalidateQueries({ queryKey: listQueryKey });
     }, [queryClient, listQueryKey]);
 
-    useLiveResource({
+    const activeRepliesLive = useLiveResource({
         manager,
         topic: 'reply',
         chatId,
@@ -408,6 +409,7 @@ export const ConversationListPage = ({
             {/* Stream Section Header + Status Filter Chips */}
             <div className={streamHeaderRow}>
                 <h3 className={streamSectionTitle}>对话树</h3>
+                {hasGenerating ? <LiveModeBadge mode={activeRepliesLive.mode} /> : null}
                 <div role="tablist" aria-label="按状态筛选对话树" style={{ display: 'flex', gap: '4px' }}>
                     {STREAM_FILTERS.map((entry) => {
                         const active = streamFilter === entry.id;

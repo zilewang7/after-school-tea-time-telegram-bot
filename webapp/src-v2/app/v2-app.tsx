@@ -4,6 +4,7 @@ import { RouterProvider } from 'react-router';
 import { createPanelApiClient, type PanelApiClient } from '../api';
 import { HostProvider, useHost, type HostBridge } from '../host';
 import { PanelQueryProvider, createPanelQueryClient } from '../query';
+import type { RealtimeManager } from '../realtime';
 import { AppErrorBoundary } from './app-error-boundary';
 import { HostConfirmBridge } from './host-confirm-bridge';
 import type { NavMode } from './nav-model';
@@ -15,6 +16,8 @@ export interface V2AppProps {
     readonly bridge?: HostBridge;
     readonly api?: PanelApiClient;
     readonly queryClient?: QueryClient;
+    /** Shared realtime transport override (tests); PanelQueryProvider creates one otherwise. */
+    readonly realtimeManager?: RealtimeManager;
     readonly navMode?: NavMode;
     readonly isOwner?: boolean;
     readonly initialSidebarCollapsed?: boolean;
@@ -28,6 +31,7 @@ export interface V2AppProps {
 interface V2AppRuntimeProps {
     readonly api?: PanelApiClient;
     readonly queryClient?: QueryClient;
+    readonly realtimeManager?: RealtimeManager;
     readonly navMode: NavMode;
     readonly isOwner: boolean;
     readonly initialSidebarCollapsed: boolean;
@@ -38,6 +42,7 @@ interface V2AppRuntimeProps {
 const V2AppRuntime = ({
     api,
     queryClient,
+    realtimeManager,
     navMode,
     isOwner,
     initialSidebarCollapsed,
@@ -72,7 +77,11 @@ const V2AppRuntime = ({
     }, [initialEntries, initialSidebarCollapsed, isOwner, navMode, router]);
 
     return (
-        <PanelQueryProvider queryClient={resolvedQueryClient} api={resolvedApi}>
+        <PanelQueryProvider
+            queryClient={resolvedQueryClient}
+            api={resolvedApi}
+            realtimeManager={realtimeManager}
+        >
             <HostConfirmBridge />
             <RouterProvider router={resolvedRouter} />
         </PanelQueryProvider>
@@ -87,6 +96,7 @@ export const V2App = ({
     bridge,
     api,
     queryClient,
+    realtimeManager,
     navMode = 'five-tab-hub',
     isOwner = true,
     initialSidebarCollapsed = false,
@@ -104,6 +114,7 @@ export const V2App = ({
             <V2AppRuntime
                 api={api}
                 queryClient={queryClient}
+                realtimeManager={realtimeManager}
                 navMode={navMode}
                 isOwner={isOwner}
                 initialSidebarCollapsed={initialSidebarCollapsed}

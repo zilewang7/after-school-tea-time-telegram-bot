@@ -19,14 +19,15 @@ export interface UseLiveResourceOptions {
 
 export interface LiveResourceHandle {
     readonly state: RealtimeConnectionState;
+    /** How this topic's data arrives right now (poll-only topics report 'polling' while SSE is up). */
     readonly mode: RealtimeMode;
     readonly snapshot: RealtimeSnapshot;
     readonly refreshNow: () => void;
 }
 
 /**
- * Subscribe a feature view to live updates (SSE in Phase 3, automatic
- * visibility-aware polling fallback in Phase 1-2 or on SSE failure).
+ * Subscribe a feature view to live updates: SSE for SSE-backed topics, visibility-aware
+ * polling otherwise or on SSE failure. `pollIntervalMs: 0` listens for events only.
  */
 export const useLiveResource = (options: UseLiveResourceOptions): LiveResourceHandle => {
     const {
@@ -81,9 +82,11 @@ export const useLiveResource = (options: UseLiveResourceOptions): LiveResourceHa
         manager.refreshNow();
     }, [manager]);
 
+    const mode = manager.isSseBackedTopic(topic) || snapshot.mode === 'idle' ? snapshot.mode : 'polling';
+
     return {
         state: snapshot.state,
-        mode: snapshot.mode,
+        mode,
         snapshot,
         refreshNow,
     };

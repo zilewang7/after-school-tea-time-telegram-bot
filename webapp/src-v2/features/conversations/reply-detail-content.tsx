@@ -4,7 +4,7 @@ import { Link } from 'react-router';
 import { match } from 'ts-pattern';
 import type { ReplyAttachment, ReplyDetail, ReplyVersion, SourceView } from '../../contracts';
 import { useHost } from '../../host';
-import { usePanelApi } from '../../query';
+import { usePanelApi, usePanelRealtime } from '../../query';
 import { useLiveResource, type RealtimeManager } from '../../realtime';
 import { formatBytes, formatDateTime, joinClassNames } from '../../shared';
 import { Badge, Button, Card, EmptyState, ErrorState, Spinner } from '../../ui';
@@ -30,6 +30,7 @@ import {
 } from './conversations.module.css';
 import { ExternalLink } from './external-link';
 import { FoldableText } from './foldable-text';
+import { LiveModeBadge } from './live-mode-badge';
 import { MediaAttachmentView } from './media-attachment';
 import {
     compactList,
@@ -52,7 +53,6 @@ import { ReplyTraceWaterfall } from './reply-trace-waterfall';
 import { RichAnswerView } from './rich-answer-view';
 import { ShareBar } from './share-bar';
 import type { ShareTarget } from './share-helpers';
-import { useConversationRealtimeManager } from './use-conversation-realtime';
 import { WidgetView } from './widget-view';
 
 const THINKING_SUMMARY_CHARS = 10_000;
@@ -230,7 +230,8 @@ export const ReplyDetailContent = ({
     const api = usePanelApi();
     const host = useHost();
     const queryClient = useQueryClient();
-    const manager = useConversationRealtimeManager(api, realtimeManager);
+    const sharedRealtimeManager = usePanelRealtime();
+    const manager = realtimeManager ?? sharedRealtimeManager;
 
     const queryKey = useMemo(
         () => conversationQueryKeys.replyDetail(chatId, firstMessageId),
@@ -469,6 +470,7 @@ export const ReplyDetailContent = ({
                         <Badge tone="warning" pulse>
                             正在生成中 · 实时更新
                         </Badge>
+                        <LiveModeBadge mode={live.mode} />
                         {elapsedSeconds > 0 ? (
                             <span className={joinClassNames(hintText, monoText)}>
                                 已等待 {formatElapsed(elapsedSeconds * 1000)}

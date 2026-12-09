@@ -22,6 +22,7 @@ import {
     PANEL_CONTRACT_VERSION,
     PANEL_CONTRACT_VERSION_HEADER,
     PANEL_ERROR_CODES,
+    PANEL_SSE_TOPICS,
     type ChatDetailResponse,
     type ChatSettings,
     type ChatSettingsPatch,
@@ -873,8 +874,10 @@ results.push(
                 random: () => 0.5,
             };
 
+            // Every topic SSE-backed: exercises the transport state machine (hybrid lanes have their own file)
             const manager = createRealtimeManager({
                 api: api404,
+                sseBackedTopics: PANEL_SSE_TOPICS,
                 minResumeGapMs: 1_500,
                 unsubscribeDelayMs: 0,
                 jitterRatio: 0,
@@ -965,7 +968,12 @@ results.push(
             const api501 = createPanelApiClient({
                 fetchImpl: async () => new Response('Not Implemented', { status: 501 }),
             });
-            const manager501 = createRealtimeManager({ api: api501, unsubscribeDelayMs: 0, env });
+            const manager501 = createRealtimeManager({
+                api: api501,
+                sseBackedTopics: PANEL_SSE_TOPICS,
+                unsubscribeDelayMs: 0,
+                env,
+            });
             try {
                 const unsub = manager501.subscribe({
                     topic: 'ops',
@@ -1027,6 +1035,7 @@ results.push(
 
             const manager = createRealtimeManager({
                 api,
+                sseBackedTopics: PANEL_SSE_TOPICS,
                 unsubscribeDelayMs: 0,
                 minResumeGapMs: 1_500,
                 heartbeatTimeoutMs: 35_000,

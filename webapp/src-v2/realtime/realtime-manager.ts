@@ -1,14 +1,20 @@
-import type { PanelApiClient } from '../api';
+import { parsePanelErrorBody, type PanelApiClient } from '../api';
 import type { PanelSseEnvelope, PanelSseTopic } from '../contracts';
 import {
     realtimeModeOf,
+    SSE_BACKED_TOPICS,
     type RealtimeConnectionState,
     type RealtimeEnvironment,
     type RealtimeSnapshot,
     type RealtimeSubscription,
     type SseEventFrame,
 } from './realtime-types';
-import { createSseFrameParser, parseServerShutdownRetryMs, parseSseEnvelope } from './sse-parser';
+import {
+    createSseFrameParser,
+    parseServerShutdownRetryMs,
+    parseSseEnvelope,
+    parseSyncRequiredTopics,
+} from './sse-parser';
 
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 35_000;
 export const DEFAULT_HIDDEN_GRACE_MS = 5_000;
@@ -43,8 +49,10 @@ const createDefaultEnvironment = (): RealtimeEnvironment => ({
 
 export interface RealtimeManagerOptions {
     readonly api: PanelApiClient;
-    /** Set false in Phase 1-2 to skip probing /api/events and poll immediately (default true). */
+    /** Set false to skip probing /api/events and poll immediately (default true). */
     readonly sseEnabled?: boolean;
+    /** Topics delivered over SSE (default `SSE_BACKED_TOPICS`); other topics always poll. */
+    readonly sseBackedTopics?: readonly PanelSseTopic[];
     readonly eventsPath?: string;
     readonly heartbeatTimeoutMs?: number;
     readonly hiddenGraceMs?: number;
@@ -63,6 +71,8 @@ interface InternalSubscriber {
     readonly id: number;
     readonly topic: PanelSseTopic;
     readonly chatId: number | null;
+    /** False: the backend never pushes this topic, so the subscriber polls even while SSE is up. */
+    readonly sseBacked: boolean;
     readonly pollIntervalMs: number;
     readonly maxPollIntervalMs: number;
     readonly immediatePoll: boolean;
@@ -77,12 +87,24 @@ interface InternalSubscriber {
     lastPollAt: number | null;
 }
 
-const isPollingState = (state: RealtimeConnectionState): boolean =>
+const isFallbackPollingState = (state: RealtimeConnectionState): boolean =>
     state === 'degraded_polling' || state === 'evicted_passive';
 
+const isStreamingState = (state: RealtimeConnectionState): boolean =>
+    state === 'connecting' || state === 'connected_sse';
+
+const isFeatureDisabledResponse = async (response: Response): Promise<boolean> => {
+    try {
+        return parsePanelErrorBody(await response.json())?.detailCode === 'feature_disabled';
+    } catch {
+        return false;
+    }
+};
+
 /**
- * Shared single-connection realtime transport manager with SSE + Page Visibility
- * pausing + exponential-backoff polling fallback.
+ * Shared single-connection realtime transport: SSE for SSE-backed topics, polling for
+ * the rest, Page Visibility pausing and exponential-backoff polling fallback. Inert
+ * while it has no subscribers (no DOM listeners, no timers).
  */
 export class RealtimeManager {
     private readonly api: PanelApiClient;
@@ -96,6 +118,7 @@ export class RealtimeManager {
     private readonly sseDegradeThreshold: number;
     private readonly sseRecoveryProbeMs: number;
     private readonly jitterRatio: number;
+    private readonly sseBackedTopics: ReadonlySet<PanelSseTopic>;
     private readonly env: RealtimeEnvironment;
 
     private readonly subscribers = new Map<number, InternalSubscriber>();
@@ -118,13 +141,14 @@ export class RealtimeManager {
     private cancelRecoveryProbeTimer: (() => void) | null = null;
     private cancelResumeTimer: (() => void) | null = null;
 
-    private readonly unsubscribeVisibility: () => void;
-    private readonly unsubscribeOnline: () => void;
+    private detachListeners: (() => void) | null = null;
+    private connectQueued = false;
     private snapshot: RealtimeSnapshot;
 
     constructor(options: RealtimeManagerOptions) {
         this.api = options.api;
         this.sseAvailable = options.sseEnabled ?? true;
+        this.sseBackedTopics = new Set(options.sseBackedTopics ?? SSE_BACKED_TOPICS);
         this.eventsPath = options.eventsPath ?? '/api/events';
         this.heartbeatTimeoutMs = options.heartbeatTimeoutMs ?? DEFAULT_HEARTBEAT_TIMEOUT_MS;
         this.hiddenGraceMs = options.hiddenGraceMs ?? DEFAULT_HIDDEN_GRACE_MS;
@@ -135,24 +159,8 @@ export class RealtimeManager {
         this.sseDegradeThreshold = options.sseDegradeThreshold ?? DEFAULT_SSE_DEGRADE_THRESHOLD;
         this.sseRecoveryProbeMs = options.sseRecoveryProbeMs ?? DEFAULT_SSE_RECOVERY_PROBE_MS;
         this.jitterRatio = options.jitterRatio ?? 0.2;
-
-        const baseEnv = createDefaultEnvironment();
-        this.env = {
-            now: options.env?.now ?? baseEnv.now,
-            isVisible: options.env?.isVisible ?? baseEnv.isVisible,
-            subscribeVisibility: options.env?.subscribeVisibility ?? baseEnv.subscribeVisibility,
-            subscribeOnline: options.env?.subscribeOnline ?? baseEnv.subscribeOnline,
-            scheduleTimeout: options.env?.scheduleTimeout ?? baseEnv.scheduleTimeout,
-            random: options.env?.random ?? baseEnv.random,
-        };
-
+        this.env = { ...createDefaultEnvironment(), ...options.env };
         this.snapshot = this.buildSnapshot();
-        this.unsubscribeVisibility = this.env.subscribeVisibility(() => {
-            this.handleVisibilityChange();
-        });
-        this.unsubscribeOnline = this.env.subscribeOnline(() => {
-            this.handleOnline();
-        });
     }
 
     getSnapshot = (): RealtimeSnapshot => this.snapshot;
@@ -164,20 +172,23 @@ export class RealtimeManager {
         };
     };
 
+    /** Whether `topic` arrives over SSE; subscribers of other topics keep polling. */
+    isSseBackedTopic = (topic: PanelSseTopic): boolean => this.sseBackedTopics.has(topic);
+
     subscribe(subscription: RealtimeSubscription): () => void {
         if (this.disposed) return () => {};
         this.clearIdleDelayTimer();
+        this.attachListeners();
 
         const id = this.nextSubscriberId++;
-        const maxPollIntervalMs =
-            subscription.maxPollIntervalMs ?? Math.max(subscription.pollIntervalMs * 4, 30_000);
-
         const internal: InternalSubscriber = {
             id,
             topic: subscription.topic,
             chatId: subscription.chatId ?? null,
+            sseBacked: this.isSseBackedTopic(subscription.topic),
             pollIntervalMs: subscription.pollIntervalMs,
-            maxPollIntervalMs,
+            maxPollIntervalMs:
+                subscription.maxPollIntervalMs ?? Math.max(subscription.pollIntervalMs * 4, 30_000),
             immediatePoll: subscription.immediatePoll ?? false,
             filter: subscription.filter,
             onEvent: subscription.onEvent,
@@ -192,19 +203,8 @@ export class RealtimeManager {
 
         this.subscribers.set(id, internal);
         this.publishSnapshot();
-
-        if (!this.env.isVisible()) {
-            this.setState('paused_hidden');
-        } else if (this.state === 'idle') {
-            this.startTransport();
-        } else if (isPollingState(this.state)) {
-            this.startSubscriberPolling(internal, internal.immediatePoll);
-        } else if (this.state === 'connected_sse' || this.state === 'connecting') {
-            const desiredKey = this.buildStreamPath();
-            if (desiredKey !== this.activeStreamKey) {
-                this.connectSse();
-            }
-        }
+        this.startSubscriberPolling(internal, internal.immediatePoll);
+        this.settleTransport();
 
         return () => {
             this.unsubscribeSubscriber(id);
@@ -213,25 +213,23 @@ export class RealtimeManager {
 
     /** Trigger an immediate refresh poll for all active subscribers (used by manual Refresh button). */
     refreshNow(): void {
-        if (this.disposed || this.subscribers.size === 0) return;
+        if (this.disposed) return;
         for (const subscriber of this.subscribers.values()) {
-            void this.runSubscriberPoll(subscriber, false);
+            void this.runSubscriberPoll(subscriber);
         }
+    }
+
+    /** Close the transport now, skipping the unsubscribe grace delay, when nobody listens. */
+    closeIfIdle(): void {
+        if (this.subscribers.size === 0) this.transitionToIdle();
     }
 
     /** Cleanly tear down SSE, all timers, and DOM listeners. */
     dispose(): void {
         if (this.disposed) return;
+        this.transitionToIdle();
         this.disposed = true;
-        this.unsubscribeVisibility();
-        this.unsubscribeOnline();
-        this.abortSse();
-        this.clearAllManagerTimers();
-        for (const subscriber of this.subscribers.values()) {
-            this.stopSubscriberPolling(subscriber);
-        }
         this.subscribers.clear();
-        this.setState('idle');
     }
 
     private buildSnapshot(): RealtimeSnapshot {
@@ -258,47 +256,83 @@ export class RealtimeManager {
         this.publishSnapshot();
     }
 
+    private attachListeners(): void {
+        if (this.detachListeners !== null) return;
+        const offVisibility = this.env.subscribeVisibility(() => {
+            this.handleVisibilityChange();
+        });
+        const offOnline = this.env.subscribeOnline(() => {
+            this.handleOnline();
+        });
+        this.detachListeners = () => {
+            offVisibility();
+            offOnline();
+        };
+    }
+
+    private hasSseBackedSubscriber(): boolean {
+        for (const subscriber of this.subscribers.values()) {
+            if (subscriber.sseBacked) return true;
+        }
+        return false;
+    }
+
     private unsubscribeSubscriber(id: number): void {
         const subscriber = this.subscribers.get(id);
         if (subscriber === undefined) return;
         this.stopSubscriberPolling(subscriber);
         this.subscribers.delete(id);
         this.publishSnapshot();
+        this.clearIdleDelayTimer();
 
-        if (this.subscribers.size === 0) {
-            if (this.state === 'connected_sse' && this.unsubscribeDelayMs > 0) {
-                this.clearIdleDelayTimer();
-                this.cancelIdleDelayTimer = this.env.scheduleTimeout(() => {
-                    this.cancelIdleDelayTimer = null;
-                    if (this.subscribers.size === 0 && !this.disposed) {
-                        this.transitionToIdle();
-                    }
-                }, this.unsubscribeDelayMs);
-            } else {
-                this.transitionToIdle();
-            }
+        if (this.state === 'connected_sse' && this.unsubscribeDelayMs > 0) {
+            // Keep the stream briefly so route changes do not churn connections
+            this.cancelIdleDelayTimer = this.env.scheduleTimeout(() => {
+                this.cancelIdleDelayTimer = null;
+                this.settleTransport();
+            }, this.unsubscribeDelayMs);
             return;
         }
+        this.settleTransport();
+    }
 
-        if (this.state === 'connected_sse') {
-            const desiredKey = this.buildStreamPath();
-            if (desiredKey !== this.activeStreamKey) {
-                this.clearIdleDelayTimer();
-                if (this.unsubscribeDelayMs > 0) {
-                    this.cancelIdleDelayTimer = this.env.scheduleTimeout(() => {
-                        this.cancelIdleDelayTimer = null;
-                        if (!this.disposed && this.subscribers.size > 0 && this.state === 'connected_sse') {
-                            const latestKey = this.buildStreamPath();
-                            if (latestKey !== this.activeStreamKey) {
-                                this.connectSse();
-                            }
-                        }
-                    }, this.unsubscribeDelayMs);
-                } else {
-                    this.connectSse();
-                }
-            }
+    /** Align the transport with the current subscribers: SSE only while an SSE-backed topic needs it. */
+    private settleTransport(): void {
+        if (this.disposed) return;
+        if (this.subscribers.size === 0) {
+            this.transitionToIdle();
+            return;
         }
+        const needsSse = this.hasSseBackedSubscriber();
+        if (!this.env.isVisible()) {
+            if (this.state === 'idle' || !needsSse) this.pauseHidden();
+            return;
+        }
+        if (!needsSse) {
+            this.abortSse();
+            this.clearTransportTimers();
+            this.setState('polling');
+            return;
+        }
+        if (!this.sseAvailable && (this.state === 'idle' || this.state === 'polling')) {
+            this.enterPollingMode('degraded_polling', false);
+        } else if (this.streamOutdated()) {
+            // Coalesce subscriptions made in one tick (one React commit) into a single request
+            this.connectQueued = true;
+            queueMicrotask(() => {
+                this.connectQueued = false;
+                if (this.streamOutdated()) this.connectSse();
+            });
+        }
+    }
+
+    private streamOutdated(): boolean {
+        return (
+            !this.connectQueued &&
+            (this.state === 'idle' ||
+                this.state === 'polling' ||
+                (isStreamingState(this.state) && this.buildStreamPath() !== this.activeStreamKey))
+        );
     }
 
     private transitionToIdle(): void {
@@ -306,22 +340,15 @@ export class RealtimeManager {
         this.clearAllManagerTimers();
         this.stopAllSubscriberPolling();
         this.setState('idle');
+        this.detachListeners?.();
+        this.detachListeners = null;
     }
 
-    private startTransport(): void {
-        if (this.disposed || this.subscribers.size === 0) {
-            this.transitionToIdle();
-            return;
-        }
-        if (!this.env.isVisible()) {
-            this.setState('paused_hidden');
-            return;
-        }
-        if (!this.sseAvailable) {
-            this.enterPollingMode('degraded_polling', false);
-            return;
-        }
-        this.connectSse();
+    private pauseHidden(): void {
+        this.abortSse();
+        this.clearAllManagerTimers();
+        this.stopAllSubscriberPolling();
+        this.setState('paused_hidden');
     }
 
     private buildStreamPath(): string {
@@ -350,11 +377,11 @@ export class RealtimeManager {
     }
 
     private connectSse(): void {
-        if (this.disposed || this.subscribers.size === 0 || !this.env.isVisible()) return;
-        this.stopAllSubscriberPolling();
-        this.clearReconnectTimer();
-        this.clearRecoveryProbeTimer();
-        this.clearResumeTimer();
+        if (this.disposed || !this.hasSseBackedSubscriber() || !this.env.isVisible()) return;
+        for (const subscriber of this.subscribers.values()) {
+            if (subscriber.sseBacked) this.stopSubscriberPolling(subscriber);
+        }
+        this.clearTransportTimers();
         this.abortSse();
 
         const path = this.buildStreamPath();
@@ -363,6 +390,8 @@ export class RealtimeManager {
         const controller = new AbortController();
         this.streamController = controller;
         this.setState('connecting');
+        // The watchdog also bounds a request that never answers
+        this.armWatchdog(controller, generation);
 
         void this.driveSseStream(path, controller, generation);
     }
@@ -375,30 +404,27 @@ export class RealtimeManager {
                 lastEventId: this.lastEventId,
             });
         } catch {
-            if (this.isStaleStream(generation, controller)) return;
-            this.handleSseFailure();
+            if (!this.isStaleStream(generation, controller)) this.handleSseFailure();
             return;
         }
 
         if (this.isStaleStream(generation, controller)) return;
 
-        if (SSE_UNSUPPORTED_STATUSES.has(response.status)) {
+        const status = response.status;
+        if (SSE_UNSUPPORTED_STATUSES.has(status)) {
+            // No events endpoint on this deployment: poll for the rest of the session
             this.sseAvailable = false;
             this.publishSnapshot();
             this.enterPollingMode('degraded_polling', false);
             return;
         }
-        if (response.status === 429) {
-            this.enterPollingMode('degraded_polling', true);
+        if ((status >= 400 && status < 500) || (status === 503 && (await isFeatureDisabledResponse(response)))) {
+            // Auth, rate limit or a switched-off bus: poll and probe again only slowly
+            if (!this.isStaleStream(generation, controller)) this.enterPollingMode('degraded_polling', true);
             return;
         }
-        if (!response.ok || response.body === null) {
-            this.handleSseFailure();
-            return;
-        }
-
         const contentType = response.headers.get('Content-Type') ?? '';
-        if (!contentType.toLowerCase().includes('text/event-stream')) {
+        if (!response.ok || response.body === null || !contentType.toLowerCase().includes('text/event-stream')) {
             this.handleSseFailure();
             return;
         }
@@ -410,33 +436,29 @@ export class RealtimeManager {
         const parser = createSseFrameParser();
         const decoder = new TextDecoder();
         const reader = response.body.getReader();
+        // Fetch doubles may ignore the abort signal; release the reader explicitly
+        controller.signal.addEventListener(
+            'abort',
+            () => {
+                void reader.cancel().catch(() => {});
+            },
+            { once: true }
+        );
 
         try {
             while (true) {
                 const { done, value } = await reader.read();
                 if (this.isStaleStream(generation, controller)) return;
-                if (done) break;
-                this.armWatchdog(controller, generation);
-                const text = decoder.decode(value, { stream: true });
-                const frames = parser.push(text);
+                if (!done) this.armWatchdog(controller, generation);
+                const frames = done ? parser.flush() : parser.push(decoder.decode(value, { stream: true }));
                 for (const frame of frames) {
-                    if (frame.kind === 'comment') continue;
-                    const lifecycleAction = this.handleSseEventFrame(frame);
-                    if (lifecycleAction !== 'continue') {
-                        await reader.cancel().catch(() => {});
-                        return;
-                    }
+                    // Lifecycle frames abort this stream themselves
+                    if (frame.kind === 'event' && this.handleSseEventFrame(frame) === 'stop_stream') return;
                 }
-            }
-            const remaining = parser.flush();
-            for (const frame of remaining) {
-                if (frame.kind === 'comment') continue;
-                const lifecycleAction = this.handleSseEventFrame(frame);
-                if (lifecycleAction !== 'continue') return;
+                if (done) break;
             }
         } catch {
-            if (this.isStaleStream(generation, controller)) return;
-            this.handleSseFailure();
+            if (!this.isStaleStream(generation, controller)) this.handleSseFailure();
             return;
         } finally {
             if (this.streamGeneration === generation) {
@@ -444,8 +466,7 @@ export class RealtimeManager {
             }
         }
 
-        if (this.isStaleStream(generation, controller)) return;
-        this.handleSseFailure();
+        if (!this.isStaleStream(generation, controller)) this.handleSseFailure();
     }
 
     private isStaleStream(generation: number, controller: AbortController): boolean {
@@ -468,33 +489,27 @@ export class RealtimeManager {
         }
 
         if (frame.event === 'server.shutdown') {
-            // Graceful server shutdown: do not count as error; wait retryAfterMs then reconnect
-            const retryMs = parseServerShutdownRetryMs(frame.data);
+            // Graceful server shutdown: not an error; wait retryAfterMs then reconnect
             this.abortSse();
             this.setState('reconnecting');
-            this.clearReconnectTimer();
-            this.cancelReconnectTimer = this.env.scheduleTimeout(() => {
-                this.cancelReconnectTimer = null;
-                if (!this.disposed && this.subscribers.size > 0 && this.env.isVisible()) {
-                    this.connectSse();
-                }
-            }, retryMs);
+            this.scheduleReconnect(parseServerShutdownRetryMs(frame.data));
             return 'stop_stream';
         }
 
         if (frame.event === 'evicted') {
             // Exceeded per-user 3-connection cap: drop to passive polling, never fight for SSE
-            this.abortSse();
             this.enterPollingMode('evicted_passive', false);
             return 'stop_stream';
         }
 
         if (frame.event === 'sync.required') {
+            const topics = parseSyncRequiredTopics(frame.data);
             for (const subscriber of this.subscribers.values()) {
+                if (topics !== null && !topics.includes(subscriber.topic)) continue;
                 if (subscriber.onSyncRequired !== undefined) {
                     subscriber.onSyncRequired();
                 } else {
-                    void this.runSubscriberPoll(subscriber, false);
+                    void this.runSubscriberPoll(subscriber);
                 }
             }
             return 'continue';
@@ -520,13 +535,20 @@ export class RealtimeManager {
         this.cancelWatchdogTimer = this.env.scheduleTimeout(() => {
             this.cancelWatchdogTimer = null;
             if (this.isStaleStream(generation, controller)) return;
-            this.abortSse();
             this.handleSseFailure();
         }, this.heartbeatTimeoutMs);
     }
 
+    private scheduleReconnect(delayMs: number): void {
+        this.clearReconnectTimer();
+        this.cancelReconnectTimer = this.env.scheduleTimeout(() => {
+            this.cancelReconnectTimer = null;
+            this.connectSse();
+        }, delayMs);
+    }
+
     private handleSseFailure(): void {
-        if (this.disposed || this.subscribers.size === 0) return;
+        if (this.disposed || !this.hasSseBackedSubscriber()) return;
         this.abortSse();
         this.consecutiveSseFailures += 1;
         this.publishSnapshot();
@@ -546,23 +568,21 @@ export class RealtimeManager {
             this.sseReconnectBaseMs * 2 ** (this.consecutiveSseFailures - 1)
         );
         const jitterFactor = 1 + (this.env.random() * 2 - 1) * this.jitterRatio;
-        const delayMs = Math.max(0, Math.round(baseDelay * jitterFactor));
-
         this.setState('reconnecting');
-        this.clearReconnectTimer();
-        this.cancelReconnectTimer = this.env.scheduleTimeout(() => {
-            this.cancelReconnectTimer = null;
-            if (!this.disposed && this.subscribers.size > 0 && this.env.isVisible()) {
-                this.connectSse();
-            }
-        }, delayMs);
+        this.scheduleReconnect(Math.max(0, Math.round(baseDelay * jitterFactor)));
     }
 
-    private enterPollingMode(modeState: 'degraded_polling' | 'evicted_passive', scheduleRecoveryProbe: boolean): void {
+    /**
+     * Fallback polling for SSE-backed subscribers (poll-only subscribers keep their own
+     * schedule). `resume` debounces by last poll time instead of honoring `immediatePoll`.
+     */
+    private enterPollingMode(
+        modeState: 'degraded_polling' | 'evicted_passive',
+        scheduleRecoveryProbe: boolean,
+        resume = false
+    ): void {
         this.abortSse();
-        this.clearReconnectTimer();
-        this.clearHiddenGraceTimer();
-        this.clearRecoveryProbeTimer();
+        this.clearTransportTimers();
 
         if (!this.env.isVisible()) {
             this.setState('paused_hidden');
@@ -571,28 +591,50 @@ export class RealtimeManager {
 
         this.setState(modeState);
         for (const subscriber of this.subscribers.values()) {
-            this.startSubscriberPolling(subscriber, subscriber.immediatePoll);
+            if (resume) {
+                this.resumeSubscriberPolling(subscriber);
+            } else if (subscriber.sseBacked) {
+                this.startSubscriberPolling(subscriber, subscriber.immediatePoll);
+            }
         }
 
         if (scheduleRecoveryProbe && this.sseAvailable && modeState === 'degraded_polling') {
             this.cancelRecoveryProbeTimer = this.env.scheduleTimeout(() => {
                 this.cancelRecoveryProbeTimer = null;
-                if (!this.disposed && this.subscribers.size > 0 && this.env.isVisible() && this.sseAvailable) {
-                    this.consecutiveSseFailures = 0;
-                    this.connectSse();
-                }
+                this.consecutiveSseFailures = 0;
+                this.connectSse();
             }, this.sseRecoveryProbeMs);
         }
     }
 
+    private shouldPoll(subscriber: InternalSubscriber): boolean {
+        return (
+            !this.disposed &&
+            subscriber.pollIntervalMs > 0 &&
+            this.subscribers.has(subscriber.id) &&
+            this.env.isVisible() &&
+            (!subscriber.sseBacked || isFallbackPollingState(this.state))
+        );
+    }
+
     private startSubscriberPolling(subscriber: InternalSubscriber, runImmediately: boolean): void {
         this.clearSubscriberPollTimer(subscriber);
-        if (this.disposed || !this.env.isVisible() || !isPollingState(this.state)) return;
-
+        if (!this.shouldPoll(subscriber)) return;
         if (runImmediately) {
-            void this.runSubscriberPoll(subscriber, true);
+            void this.runSubscriberPoll(subscriber);
         } else {
             this.scheduleNextSubscriberPoll(subscriber, this.nextPollDelayMs(subscriber));
+        }
+    }
+
+    /** Debounce rapid hide/show: poll now only when the last poll is older than minResumeGapMs. */
+    private resumeSubscriberPolling(subscriber: InternalSubscriber): void {
+        const elapsed =
+            subscriber.lastPollAt === null ? this.minResumeGapMs : this.env.now() - subscriber.lastPollAt;
+        if (elapsed >= this.minResumeGapMs) {
+            this.startSubscriberPolling(subscriber, true);
+        } else {
+            this.scheduleNextSubscriberPoll(subscriber, this.minResumeGapMs - elapsed);
         }
     }
 
@@ -604,14 +646,14 @@ export class RealtimeManager {
 
     private scheduleNextSubscriberPoll(subscriber: InternalSubscriber, delayMs: number): void {
         this.clearSubscriberPollTimer(subscriber);
-        if (this.disposed || !this.env.isVisible() || !isPollingState(this.state)) return;
+        if (!this.shouldPoll(subscriber)) return;
         subscriber.pollTimerCancel = this.env.scheduleTimeout(() => {
             subscriber.pollTimerCancel = null;
-            void this.runSubscriberPoll(subscriber, true);
+            void this.runSubscriberPoll(subscriber);
         }, Math.max(0, delayMs));
     }
 
-    private async runSubscriberPoll(subscriber: InternalSubscriber, rescheduleAfter: boolean): Promise<void> {
+    private async runSubscriberPoll(subscriber: InternalSubscriber): Promise<void> {
         if (this.disposed || subscriber.pollInFlight) return;
         if (!this.subscribers.has(subscriber.id)) return;
 
@@ -630,13 +672,8 @@ export class RealtimeManager {
             subscriber.pollInFlight = false;
             subscriber.pollController = null;
             subscriber.lastPollAt = this.env.now();
-            if (
-                rescheduleAfter &&
-                !this.disposed &&
-                this.subscribers.has(subscriber.id) &&
-                this.env.isVisible() &&
-                isPollingState(this.state)
-            ) {
+            // Keep exactly one pending poll while polling applies (a manual refresh leaves the timer alone)
+            if (subscriber.pollTimerCancel === null && this.shouldPoll(subscriber)) {
                 this.scheduleNextSubscriberPoll(subscriber, this.nextPollDelayMs(subscriber));
             }
         }
@@ -663,89 +700,57 @@ export class RealtimeManager {
         }
     }
 
+    private resumeAllPolling(): void {
+        for (const subscriber of this.subscribers.values()) {
+            this.resumeSubscriberPolling(subscriber);
+        }
+    }
+
     private handleVisibilityChange(): void {
         if (this.disposed || this.subscribers.size === 0) return;
 
         if (!this.env.isVisible()) {
-            this.clearResumeTimer();
-            this.clearReconnectTimer();
-            this.clearRecoveryProbeTimer();
-
-            if (this.state === 'connected_sse' || this.state === 'connecting') {
-                this.clearHiddenGraceTimer();
-                if (this.hiddenGraceMs <= 0) {
-                    this.abortSse();
-                    this.setState('paused_hidden');
-                } else {
-                    this.cancelHiddenGraceTimer = this.env.scheduleTimeout(() => {
-                        this.cancelHiddenGraceTimer = null;
-                        if (!this.disposed && !this.env.isVisible()) {
-                            this.abortSse();
-                            this.setState('paused_hidden');
-                        }
-                    }, this.hiddenGraceMs);
-                }
+            this.stopAllSubscriberPolling();
+            this.clearTransportTimers();
+            if (isStreamingState(this.state) && this.hiddenGraceMs > 0) {
+                // A brief app switch keeps the stream; a longer absence pauses it
+                this.cancelHiddenGraceTimer = this.env.scheduleTimeout(() => {
+                    this.cancelHiddenGraceTimer = null;
+                    if (!this.env.isVisible()) this.pauseHidden();
+                }, this.hiddenGraceMs);
                 return;
             }
-
-            // Polling / reconnecting / evicted_passive pause timers immediately when hidden
-            this.stopAllSubscriberPolling();
-            this.setState('paused_hidden');
+            this.pauseHidden();
             return;
         }
 
-        // Page became visible again
         this.clearHiddenGraceTimer();
-
-        if (this.state === 'connected_sse' || this.state === 'connecting') {
+        if (isStreamingState(this.state)) {
+            // The stream survived the grace window; only poll-only subscribers need to resume
+            this.resumeAllPolling();
             return;
         }
+        if (this.state !== 'paused_hidden') return;
 
-        if (this.state === 'evicted_passive') {
-            // Re-evaluate SSE gently after debounce when the evicted tab regains visibility
+        if (!this.hasSseBackedSubscriber()) {
+            this.setState('polling');
+            this.resumeAllPolling();
+            return;
+        }
+        if (this.sseAvailable && this.consecutiveSseFailures < this.sseDegradeThreshold) {
+            this.resumeAllPolling();
             this.clearResumeTimer();
             this.cancelResumeTimer = this.env.scheduleTimeout(() => {
                 this.cancelResumeTimer = null;
-                if (!this.disposed && this.subscribers.size > 0 && this.env.isVisible() && this.sseAvailable) {
-                    this.connectSse();
-                }
+                this.connectSse();
             }, this.minResumeGapMs);
             return;
         }
-
-        if (this.state === 'paused_hidden') {
-            if (this.sseAvailable && this.consecutiveSseFailures < this.sseDegradeThreshold) {
-                this.clearResumeTimer();
-                if (this.minResumeGapMs <= 0) {
-                    this.connectSse();
-                } else {
-                    this.cancelResumeTimer = this.env.scheduleTimeout(() => {
-                        this.cancelResumeTimer = null;
-                        if (!this.disposed && this.subscribers.size > 0 && this.env.isVisible()) {
-                            this.connectSse();
-                        }
-                    }, this.minResumeGapMs);
-                }
-                return;
-            }
-
-            // Resume degraded polling with per-subscriber minResumeGapMs debounce
-            this.setState('degraded_polling');
-            const now = this.env.now();
-            for (const subscriber of this.subscribers.values()) {
-                const elapsed = subscriber.lastPollAt === null ? this.minResumeGapMs : now - subscriber.lastPollAt;
-                if (elapsed >= this.minResumeGapMs) {
-                    void this.runSubscriberPoll(subscriber, true);
-                } else {
-                    this.scheduleNextSubscriberPoll(subscriber, this.minResumeGapMs - elapsed);
-                }
-            }
-        }
+        this.enterPollingMode('degraded_polling', true, true);
     }
 
     private handleOnline(): void {
-        if (this.disposed || this.subscribers.size === 0 || !this.env.isVisible()) return;
-        if (this.state === 'degraded_polling' && this.sseAvailable) {
+        if (this.state === 'degraded_polling' && this.sseAvailable && this.env.isVisible()) {
             this.consecutiveSseFailures = 0;
             this.connectSse();
         }
@@ -803,13 +808,18 @@ export class RealtimeManager {
         }
     }
 
-    private clearAllManagerTimers(): void {
-        this.clearWatchdogTimer();
+    /** Timers that drive the SSE transport (not the unsubscribe grace delay or the watchdog). */
+    private clearTransportTimers(): void {
         this.clearReconnectTimer();
         this.clearHiddenGraceTimer();
-        this.clearIdleDelayTimer();
         this.clearRecoveryProbeTimer();
         this.clearResumeTimer();
+    }
+
+    private clearAllManagerTimers(): void {
+        this.clearTransportTimers();
+        this.clearWatchdogTimer();
+        this.clearIdleDelayTimer();
     }
 }
 

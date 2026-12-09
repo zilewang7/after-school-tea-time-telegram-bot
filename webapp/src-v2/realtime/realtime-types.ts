@@ -4,9 +4,20 @@ import type { PanelSseEnvelope, PanelSseTopic } from '../contracts';
 /** Simplified transport mode exposed to UI badges and early v2 stubs. */
 export type RealtimeMode = 'idle' | 'sse' | 'polling';
 
+/**
+ * Topics the backend actually pushes over `/api/events`. As of 793f3ad the only
+ * emitter is `studio.job` (`src/panel/routes/studio.ts`); `reply.*`, `task.changed`
+ * and `ops.status` exist in the contract but nothing emits them, so subscribers of
+ * those topics keep polling even while SSE is connected. Add a topic once its
+ * backend emitter ships.
+ */
+export const SSE_BACKED_TOPICS: readonly PanelSseTopic[] = ['studio'];
+
 /** Full RealtimeManager state machine per architecture spec §1.2(3) & M1. */
 export type RealtimeConnectionState =
     | 'idle'
+    /** No subscriber needs SSE: every subscriber polls by design. */
+    | 'polling'
     | 'connecting'
     | 'connected_sse'
     | 'reconnecting'
@@ -23,7 +34,7 @@ export const realtimeModeOf = (state: RealtimeConnectionState): RealtimeMode =>
         .returnType<RealtimeMode>()
         .with('idle', 'paused_hidden', () => 'idle')
         .with('connecting', 'connected_sse', 'reconnecting', () => 'sse')
-        .with('degraded_polling', 'evicted_passive', () => 'polling')
+        .with('polling', 'degraded_polling', 'evicted_passive', () => 'polling')
         .exhaustive();
 
 export interface RealtimeSnapshot {
@@ -47,6 +58,7 @@ export interface RealtimeEnvironment {
 export interface RealtimeSubscription {
     readonly topic: PanelSseTopic;
     readonly chatId?: number | null;
+    /** `0` subscribes to events only (another subscriber polls the same data). */
     readonly pollIntervalMs: number;
     readonly maxPollIntervalMs?: number;
     /** Run an immediate poll when entering degraded polling (default false). */

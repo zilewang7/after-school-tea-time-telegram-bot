@@ -1,4 +1,4 @@
-import { isPanelSseTopic, type PanelSseEnvelope } from '../contracts';
+import { isPanelSseTopic, type PanelSseEnvelope, type PanelSseTopic } from '../contracts';
 import type { SseEventFrame, SseFrame } from './realtime-types';
 
 const RETRY_DIGITS_PATTERN = /^\d{1,8}$/;
@@ -159,4 +159,18 @@ export const parseServerShutdownRetryMs = (data: string, fallbackMs = DEFAULT_SH
         // Ignore malformed payload and fall back to default
     }
     return fallbackMs;
+};
+
+/** Topics named by a `sync.required` payload, or null when every subscriber should refresh. */
+export const parseSyncRequiredTopics = (data: string): readonly PanelSseTopic[] | null => {
+    try {
+        const parsed: unknown = JSON.parse(data);
+        const topics = isRecord(parsed) ? parsed['topics'] : null;
+        if (Array.isArray(topics) && topics.length > 0) {
+            return topics.filter((topic): topic is PanelSseTopic => typeof topic === 'string' && isPanelSseTopic(topic));
+        }
+    } catch {
+        // Malformed payload: refresh everything
+    }
+    return null;
 };

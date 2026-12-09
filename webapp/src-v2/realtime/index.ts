@@ -14,6 +14,7 @@ export {
 export {
     PANEL_SSE_SYSTEM_EVENTS,
     realtimeModeOf,
+    SSE_BACKED_TOPICS,
     type PanelSseSystemEvent,
     type RealtimeConnectionState,
     type RealtimeEnvironment,
@@ -28,6 +29,7 @@ export {
     createSseFrameParser,
     parseServerShutdownRetryMs,
     parseSseEnvelope,
+    parseSyncRequiredTopics,
     type SseFrameParser,
 } from './sse-parser';
 export { useLiveResource, type LiveResourceHandle, type UseLiveResourceOptions } from './use-live-resource';

@@ -40,6 +40,7 @@ export {
     PanelQueryProvider,
     useConnectivitySnapshot,
     usePanelApi,
+    usePanelRealtime,
     usePatchChatSettingsMutation,
     type PanelQueryProviderProps,
     type UsePatchChatSettingsMutationOptions,

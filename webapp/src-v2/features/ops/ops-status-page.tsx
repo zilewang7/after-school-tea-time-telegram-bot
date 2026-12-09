@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { match } from 'ts-pattern';
 import { describeReadError, describeWriteError, isPanelApiError } from '../../api';
 import type { OpsWidgetProbeRequest, OpsWidgetProbeResponse } from '../../contracts';
 import { useHost, useHostHaptics } from '../../host';
-import { usePanelApi } from '../../query';
+import { usePanelApi, usePanelRealtime } from '../../query';
+import type { RealtimeManager, RealtimeMode } from '../../realtime';
 import { formatShortTime } from '../../shared';
 import { Button, Card, ErrorState, Spinner } from '../../ui';
 import {
@@ -23,6 +24,7 @@ import {
     OpsWidgetProbeCard,
 } from './ops-diagnostics-sections';
 import { formatOpsBytes, formatOpsCount, formatOpsElapsed, formatOpsUptime } from './ops-format';
+import { OpsHomeScreenEntry } from './ops-home-screen-entry';
 import { OpsOwnerGuard } from './ops-owner-guard';
 import {
     banner,
@@ -57,10 +59,17 @@ import {
     stack,
 } from './ops-shared.module.css';
 import { OpsActiveRepliesCard, OpsProcessCard, OpsRecentErrorsCard } from './ops-status-sections';
+import { useOpsStatusLive } from './use-ops-status-live';
 
-const STATUS_POLL_INTERVAL_MS = 5_000;
 const DEPENDENCIES_STALE_TIME_MS = 30_000;
 const CONFIG_SUMMARY_STALE_TIME_MS = 60_000;
+
+const liveStatusTextOf = (mode: RealtimeMode): string =>
+    match(mode)
+        .with('sse', () => '实时推送中')
+        .with('polling', () => '快状态每 5 秒自动轮询')
+        .with('idle', () => '后台已暂停自动刷新')
+        .exhaustive();
 
 interface AbortNotice {
     readonly tone: 'success' | 'info' | 'warning' | 'danger';
@@ -71,33 +80,22 @@ export interface OpsStatusPageProps {
     /** Optional override for Decision 4A emergency abort (useful in tests or custom wiring). */
     readonly onAbortReply?: AbortActiveReplyHandler;
     readonly showSubnav?: boolean;
+    /** Realtime transport override (tests); defaults to the app-wide manager. */
+    readonly realtimeManager?: RealtimeManager;
 }
 
-const useDocumentVisible = (): boolean => {
-    const [visible, setVisible] = useState<boolean>(() =>
-        typeof document === 'undefined' ? true : document.visibilityState !== 'hidden'
-    );
+interface OpsStatusContentProps {
+    readonly onAbortReply?: AbortActiveReplyHandler;
+    readonly realtimeManager?: RealtimeManager;
+}
 
-    useEffect(() => {
-        if (typeof document === 'undefined') return undefined;
-        const onChange = (): void => {
-            setVisible(document.visibilityState !== 'hidden');
-        };
-        document.addEventListener('visibilitychange', onChange);
-        return () => {
-            document.removeEventListener('visibilitychange', onChange);
-        };
-    }, []);
-
-    return visible;
-};
-
-const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiveReplyHandler }) => {
+const OpsStatusContent = ({ onAbortReply, realtimeManager }: OpsStatusContentProps) => {
     const api = usePanelApi();
     const host = useHost();
     const haptics = useHostHaptics();
     const queryClient = useQueryClient();
-    const isVisible = useDocumentVisible();
+    const sharedRealtimeManager = usePanelRealtime();
+    const manager = realtimeManager ?? sharedRealtimeManager;
 
     const [abortingKey, setAbortingKey] = useState<string | null>(null);
     const [abortNotice, setAbortNotice] = useState<AbortNotice | null>(null);
@@ -107,11 +105,7 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
     const [widgetProbeError, setWidgetProbeError] = useState<string | null>(null);
     const [widgetProbeResult, setWidgetProbeResult] = useState<OpsWidgetProbeResponse | null>(null);
 
-    const statusQuery = useQuery({
-        queryKey: opsQueryKeys.status(),
-        queryFn: ({ signal }) => api.getStatus(signal),
-        refetchInterval: isVisible ? STATUS_POLL_INTERVAL_MS : false,
-    });
+    const { statusQuery, liveMode } = useOpsStatusLive(manager);
 
     const dependenciesQuery = useQuery({
         queryKey: opsQueryKeys.dependencies(),
@@ -386,6 +380,8 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
                 </div>
             </header>
 
+            <OpsHomeScreenEntry />
+
             {statusQuery.isError ? (
                 <div role="status" className={`${banner} ${bannerWarning}`}>
                     <span>自动刷新失败，当前显示上次成功同步的状态。</span>
@@ -436,8 +432,7 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
 
             <div className={rowBetween}>
                 <p className={hintText}>
-                    服务器时间 {formatShortTime(data.serverTime)} ·{' '}
-                    {isVisible ? '快状态每 5 秒自动刷新' : '后台已暂停自动刷新'}
+                    服务器时间 {formatShortTime(data.serverTime)} · {liveStatusTextOf(liveMode)}
                 </p>
             </div>
 
@@ -503,8 +498,8 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
 };
 
 /** `/ops/status`: owner full-stack diagnostics center, dependencies, storage, config, widget probe, and Decision 4A stop. */
-export const OpsStatusPage = ({ onAbortReply, showSubnav = true }: OpsStatusPageProps = {}) => (
+export const OpsStatusPage = ({ onAbortReply, showSubnav = true, realtimeManager }: OpsStatusPageProps = {}) => (
     <OpsOwnerGuard showSubnav={showSubnav}>
-        {() => <OpsStatusContent onAbortReply={onAbortReply} />}
+        {() => <OpsStatusContent onAbortReply={onAbortReply} realtimeManager={realtimeManager} />}
     </OpsOwnerGuard>
 );
