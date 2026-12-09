@@ -89,6 +89,21 @@ interface MemoryRouterLike {
 interface AppExports {
     readonly AppErrorBoundary: unknown;
     readonly PanelApp: unknown;
+    readonly CHUNK_RELOAD_COOLDOWN_MS: number;
+    readonly isChunkLoadError: (thrown: unknown) => boolean;
+    readonly tryRecoverChunkLoadError: (options?: {
+        readonly now?: () => number;
+        readonly storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void } | null;
+        readonly reload?: () => void;
+    }) => boolean;
+    readonly installChunkPreloadErrorRecovery: (
+        target?: EventTarget,
+        options?: {
+            readonly now?: () => number;
+            readonly storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void } | null;
+            readonly reload?: () => void;
+        }
+    ) => () => void;
     readonly createPanelMemoryRouter: (
         initialEntries: readonly string[],
         options?: { readonly navMode?: 'five-tab-hub' | 'four-tab'; readonly isOwner?: boolean }
@@ -761,6 +776,106 @@ try {
                     recovered !== null && recovered.textContent === '页面已恢复',
                     'clicking Retry resets boundary and renders recovered child'
                 );
+            } finally {
+                console.error = originalConsoleError;
+                await dom.dispose();
+            }
+        })
+    );
+
+    results.push(
+        await runCase('chunk recovery detects stale module errors, enforces reload cooldown, and hooks vite:preloadError', async () => {
+            expect(
+                app.isChunkLoadError(new TypeError('Importing a module script failed.')),
+                'matches Safari dynamic import error'
+            );
+            expect(
+                app.isChunkLoadError(new TypeError('Failed to fetch dynamically imported module: https://x/assets/a.js')),
+                'matches Chrome dynamic import error'
+            );
+            expect(
+                app.isChunkLoadError(new Error('error loading dynamically imported module')),
+                'matches Firefox dynamic import error'
+            );
+            expect(!app.isChunkLoadError(new Error('ordinary runtime error')), 'ignores non-chunk errors');
+
+            const store = new Map<string, string>();
+            const storage = {
+                getItem: (key: string) => store.get(key) ?? null,
+                setItem: (key: string, value: string) => {
+                    store.set(key, value);
+                },
+            };
+            let currentTime = 1_000_000;
+            let reloadCount = 0;
+            const opts = {
+                now: () => currentTime,
+                storage,
+                reload: () => {
+                    reloadCount += 1;
+                },
+            };
+
+            expect(app.tryRecoverChunkLoadError(opts) === true, 'first chunk error triggers reload');
+            expect(reloadCount === 1, 'reload called once');
+
+            currentTime += 1_000;
+            expect(app.tryRecoverChunkLoadError(opts) === false, 'repeat within cooldown skips reload');
+            expect(reloadCount === 1, 'reload count unchanged inside cooldown');
+
+            currentTime += app.CHUNK_RELOAD_COOLDOWN_MS + 1;
+            const dispose = app.installChunkPreloadErrorRecovery(undefined, opts);
+            try {
+                const evt = new Event('vite:preloadError', { cancelable: true });
+                window.dispatchEvent(evt);
+                expect(evt.defaultPrevented === true, 'vite:preloadError prevented when reload triggered');
+                expect(reloadCount === 2, 'vite:preloadError triggers reload after cooldown');
+            } finally {
+                dispose();
+            }
+        })
+    );
+
+    results.push(
+        await runCase('AppErrorBoundary renders refresh action and invokes onReload for chunk load errors', async () => {
+            const dom = createDomHarness();
+            let reloadTriggered = 0;
+
+            const StaleChunkChild = () => {
+                throw new TypeError('Importing a module script failed.');
+            };
+
+            const originalConsoleError = console.error;
+            console.error = () => {};
+            try {
+                await dom.render(
+                    React.createElement(
+                        app.AppErrorBoundary,
+                        {
+                            onReload: () => {
+                                reloadTriggered += 1;
+                            },
+                        },
+                        React.createElement(StaleChunkChild)
+                    )
+                );
+
+                const alertEl = dom.container.querySelector('[role="alert"]');
+                expect(
+                    alertEl !== null &&
+                        alertEl.textContent?.includes('页面已更新') === true &&
+                        alertEl.textContent?.includes('刷新页面') === true,
+                    'AppErrorBoundary shows friendly update copy and refresh button for chunk errors'
+                );
+
+                const refreshBtn = [...dom.container.querySelectorAll('button')].find(
+                    (btn) => btn.textContent?.trim() === '刷新页面'
+                );
+                expect(refreshBtn !== undefined, 'ErrorState exposes Refresh button');
+                if (refreshBtn !== undefined) {
+                    await clickElement(dom.window, refreshBtn);
+                }
+                expect(reloadTriggered === 1, 'clicking Refresh triggers onReload');
             } finally {
                 console.error = originalConsoleError;
                 await dom.dispose();

@@ -28,3 +28,12 @@ export {
     type PanelRouterOptions,
 } from './routes';
 export { PanelApp, type PanelAppProps, type PanelRouter } from './panel-app';
+export {
+    CHUNK_RELOAD_COOLDOWN_MS,
+    CHUNK_RELOAD_STORAGE_KEY,
+    installChunkPreloadErrorRecovery,
+    isChunkLoadError,
+    reloadPageForChunkRecovery,
+    tryRecoverChunkLoadError,
+    type ChunkRecoveryOptions,
+} from './chunk-recovery';

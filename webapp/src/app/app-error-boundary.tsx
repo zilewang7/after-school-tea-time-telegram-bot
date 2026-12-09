@@ -1,6 +1,7 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { ErrorState } from '../ui';
 import { boundaryInner, boundaryWrapper } from './app-error-boundary.module.css';
+import { isChunkLoadError, reloadPageForChunkRecovery } from './chunk-recovery';
 
 export interface AppErrorBoundaryProps {
     readonly title?: string;
@@ -8,6 +9,7 @@ export interface AppErrorBoundaryProps {
     readonly retryLabel?: string;
     readonly onError?: (error: Error, info: ErrorInfo) => void;
     readonly onReset?: () => void;
+    readonly onReload?: () => void;
     readonly children: ReactNode;
 }
 
@@ -23,7 +25,7 @@ const normalizeThrownError = (thrown: unknown): Error => {
 
 /**
  * Top-level and route-level React error boundary rendering the F2 `<ErrorState>` primitive
- * with a deterministic retry action.
+ * with a deterministic retry action (or full-page reload for stale deployment chunks).
  */
 export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorBoundaryState> {
     constructor(props: AppErrorBoundaryProps) {
@@ -40,6 +42,10 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
     }
 
     private readonly handleRetry = (): void => {
+        if (this.state.error !== null && isChunkLoadError(this.state.error)) {
+            reloadPageForChunkRecovery(this.props.onReload);
+            return;
+        }
         this.setState({ error: null });
         this.props.onReset?.();
     };
@@ -47,17 +53,25 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
     override render(): ReactNode {
         const { error } = this.state;
         if (error !== null) {
-            const message =
-                error.message.trim().length > 0
-                    ? error.message
-                    : (this.props.fallbackMessage ?? '页面发生未知错误，请稍后重试。');
+            const chunkError = isChunkLoadError(error);
+            const title = chunkError
+                ? (this.props.title ?? '页面已更新')
+                : (this.props.title ?? '页面遇到错误');
+            const message = chunkError
+                ? '页面脚本加载失败（可能是刚刚发布了新版本），请刷新页面后重试。'
+                : error.message.trim().length > 0
+                  ? error.message
+                  : (this.props.fallbackMessage ?? '页面发生未知错误，请稍后重试。');
+            const retryLabel = chunkError
+                ? (this.props.retryLabel ?? '刷新页面')
+                : (this.props.retryLabel ?? '重试');
             return (
                 <div className={boundaryWrapper}>
                     <div className={boundaryInner}>
                         <ErrorState
-                            title={this.props.title ?? '页面遇到错误'}
+                            title={title}
                             message={message}
-                            retryLabel={this.props.retryLabel ?? '重试'}
+                            retryLabel={retryLabel}
                             onRetry={this.handleRetry}
                         />
                     </div>
