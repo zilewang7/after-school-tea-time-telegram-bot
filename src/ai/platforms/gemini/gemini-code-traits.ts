@@ -31,6 +31,7 @@ const GEMINI_SEARCH_ONLY_MODELS: ReadonlySet<string> = new Set([
 ]);
 
 const GEMINI_IMAGE_SEARCH_GROUNDING_MODELS: ReadonlySet<string> = new Set([
+    'gemini-nano-banana-3',
     'gemini-nano-banana-2.1',
     'gemini-3.1-flash-image',
 ]);

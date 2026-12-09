@@ -320,6 +320,18 @@ export const SEED_SPECS: readonly SeedSpec[] = [
             },
         ],
     },
+    // Text output 7.50, image output 30; a 1K image is ~1120 tokens ≈ $0.0336 (price parity with 2.1)
+    {
+        model: 'gemini-nano-banana-3',
+        inputPerM: 1.5,
+        cachedInputPerM: 0.15,
+        outputPerM: 7.5,
+        imageOutputPerM: 30,
+        perImageUsd: 0.0336,
+        priority: { inputPerM: 2.7, cachedInputPerM: 0.27, outputPerM: 13.5 },
+        sourceUrl: GEMINI_PRICING,
+        checkedOn: '2026-12-09',
+    },
     // Text output 7.50, image output 30; a 1K image is ~1120 tokens ≈ $0.0336
     {
         model: 'gemini-nano-banana-2.1',

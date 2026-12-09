@@ -335,13 +335,13 @@ results.push(
 // ---------------------------------------------------------------------------
 
 results.push(
-    await runCase('the seed covers the 15 snapshot ids and normalizes without warnings', async () => {
+    await runCase('the seed covers the 16 snapshot ids and normalizes without warnings', async () => {
         const ids = capabilitySeedIds();
-        expect(ids.length === 15, `15 seeded ids (got ${ids.length})`);
+        expect(ids.length === 16, `16 seeded ids (got ${ids.length})`);
         const menuIds = seedModelCatalogEntries().map((entry) => entry.id);
         expect(menuIds.every((id) => ids.includes(id)), 'every menu id is seeded');
         expect(
-            ['gemini-nano-banana-2.1', 'gpt-image-2.5-dev', 'gemini-3.8-flash'].every((id) => ids.includes(id)),
+            ['gemini-nano-banana-3', 'gemini-nano-banana-2.1', 'gpt-image-2.5-dev', 'gemini-3.8-flash'].every((id) => ids.includes(id)),
             'the image models and gemini-3.8-flash are seeded'
         );
         for (const id of ids) {

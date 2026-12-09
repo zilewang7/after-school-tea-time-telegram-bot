@@ -1022,7 +1022,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 'neither image model is in the menu'
             );
             expect(
-                GEMINI_IMAGE_MODEL === 'gemini-nano-banana-2.1' && OPENAI_IMAGE_MODEL === 'gpt-image-2.5-dev',
+                GEMINI_IMAGE_MODEL === 'gemini-nano-banana-3' && OPENAI_IMAGE_MODEL === 'gpt-image-2.5-dev',
                 'the image constants /picbanana, /picgpt and generate_image use are unchanged'
             );
 

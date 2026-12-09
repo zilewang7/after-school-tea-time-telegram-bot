@@ -567,10 +567,12 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
     {
         // The Nano Banana ids carry no "image": the substring rule alone sent
         // 2.1 the chat persona and urlContext, which it answers with 400
-        name: 'image models are recognised by id, including Nano Banana 2.1',
+        name: 'image models are recognised by id, including Nano Banana 3 and 2.1',
         body: async () => {
-            expect(GEMINI_IMAGE_MODEL === 'gemini-nano-banana-2.1', 'the picbanana constant is 2.1');
-            expect(isImageOutputModel('gemini-nano-banana-2.1'), 'gemini-nano-banana-2.1 is an image model');
+            expect(GEMINI_IMAGE_MODEL === 'gemini-nano-banana-3', 'the picbanana constant is 3');
+            expect(isImageOutputModel('gemini-nano-banana-3'), 'gemini-nano-banana-3 is an image model');
+            expect(isImageOutputModel('Gemini-Nano-Banana-3'), 'case does not matter for 3');
+            expect(isImageOutputModel('gemini-nano-banana-2.1'), 'gemini-nano-banana-2.1 is still an image model');
             expect(isImageOutputModel('Gemini-Nano-Banana-2.1'), 'case does not matter');
             expect(isImageOutputModel('gemini-3-pro-image'), 'the previous image model still is one');
             expect(isImageOutputModel(OPENAI_IMAGE_MODEL), 'so is the OpenAI image model');

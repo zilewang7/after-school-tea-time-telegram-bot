@@ -7,7 +7,7 @@ export interface ModelConfig {
 /** GPT image generation: /picgpt and the gpt half of generate_image */
 export const OPENAI_IMAGE_MODEL = "gpt-image-2.5-dev";
 /** Gemini image generation: /picbanana and generate_image */
-export const GEMINI_IMAGE_MODEL = "gemini-nano-banana-2.1";
+export const GEMINI_IMAGE_MODEL = "gemini-nano-banana-3";
 /** xAI image generation: /picgrok (a one-shot images API call, not a chat platform) */
 export const GROK_IMAGE_MODEL = "grok-imagine-image-quality";
 
