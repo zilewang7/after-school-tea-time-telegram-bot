@@ -1368,10 +1368,17 @@
         background: #8b5cf6;
     }
 
+    /*
+     * The scroll viewport of long (>= 60 rows) lists. It needs a definite height:
+     * size containment (`contain: strict` / `contain: size`) ignores the content,
+     * so a container with only max-height collapses to 0px once the lazy list
+     * replaces the Suspense fallback.
+     */
     .virtualContainer {
-        max-height: 72vh;
+        height: min(72vh, 720px);
+        min-height: 360px;
         overflow-y: auto;
-        contain: strict;
+        contain: layout style;
     }
 
     .virtualInner {
