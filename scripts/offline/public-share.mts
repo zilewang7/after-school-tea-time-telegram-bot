@@ -606,7 +606,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'SSR /s/:token redirects web-logged-in group members, supports ?snapshot=1 & ?from=miniapp, and /share/:token 302s',
+        name: 'SSR /s/:token keeps web-logged-in members on the share page with a panel button, supports ?from=miniapp, and /share/:token 302s',
         body: async () => {
             const webAuth = createWebAuthRuntime(() => clockMs);
             const webApp = createPanelApp({
@@ -628,37 +628,77 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             ]);
             const aliceSession = await webAuth.sessions.create(ALICE.id);
             const bobSession = await webAuth.sessions.create(BOB.id);
+            const panelReplyPath = `/c/${GROUP}/replies/${messageId}?focus=widget`;
 
-            // Logged-in member gets 302 to live panel page with ?focus=widget
+            // A logged-in member stays on the share page (no redirect) and gets the panel button
             const memberRes = await webApp.request(`/s/${share.token}`, {
                 headers: { Cookie: `kob_web=${aliceSession.token}` },
             });
-            expect(memberRes.status === 302, `member redirects 302 (got ${memberRes.status})`);
+            expect(memberRes.status === 200, `member stays on the share page 200 (got ${memberRes.status})`);
+            expect(memberRes.headers.get('Location') === null, 'member is not redirected');
+            expect(memberRes.headers.get('Vary') === 'Cookie', 'the page varies on Cookie');
             expect(
-                memberRes.headers.get('Location') === `/c/${GROUP}/replies/${messageId}?focus=widget`,
-                `member redirects to live reply with focus=widget (got ${memberRes.headers.get('Location')})`
-            );
-            expect(memberRes.headers.get('Vary') === 'Cookie', 'redirect varies on Cookie');
-
-            // ?snapshot=1 opts out of redirect and renders the SSR snapshot
-            const snapshotRes = await webApp.request(`/s/${share.token}?snapshot=1`, {
-                headers: { Cookie: `kob_web=${aliceSession.token}` },
-            });
-            expect(snapshotRes.status === 200, `snapshot=1 renders 200 (got ${snapshotRes.status})`);
-            expect(
-                !(snapshotRes.headers.get('Content-Security-Policy') ?? '').includes("frame-ancestors 'none'"),
+                !(memberRes.headers.get('Content-Security-Policy') ?? '').includes("frame-ancestors 'none'"),
                 'SHARE_PAGE_CSP omits frame-ancestors none'
             );
+            const memberHtml = await memberRes.text();
+            expect(
+                memberHtml.includes(`<a class="panel-link" href="${panelReplyPath.replace('&', '&amp;')}">在管理面板中打开</a>`),
+                'member sees the panel button pointing at the live reply with focus=widget'
+            );
+            expect(memberHtml.includes('<main>'), 'member still sees the share content');
 
-            // ?from=miniapp hides the loop-back Mini App button
-            const fromMiniAppHtml = await (await webApp.request(`/s/${share.token}?from=miniapp`)).text();
-            expect(!fromMiniAppHtml.includes('在 Telegram 打开 Mini App'), 'from=miniapp hides Mini App button');
+            // The preview page for browsers carries the same button for a member
+            const memberPreviewHtml = await (
+                await webApp.request(`/s/${share.token}/preview`, {
+                    headers: { Cookie: `kob_web=${aliceSession.token}` },
+                })
+            ).text();
+            expect(memberPreviewHtml.includes('class="panel-link"'), 'member sees the panel button on /preview');
 
-            // Logged-in non-member stays on SSR snapshot (200)
+            // A conversation share links to the conversation tree
+            const rootId = takeMessageId();
+            await saveMessage(GROUP, rootId, ALICE.id, '会话');
+            const conversation = await service.createUserShare({
+                kind: 'conversation',
+                chatId: GROUP,
+                rootId,
+                createdBy: ALICE.id,
+            });
+            if (!conversation.ok) throw new Error('could not create the conversation share');
+            const conversationRes = await webApp.request(`/s/${conversation.share.token}`, {
+                headers: { Cookie: `kob_web=${aliceSession.token}` },
+            });
+            expect(conversationRes.status === 200, 'conversation share stays on the page for a member');
+            expect(
+                (await conversationRes.text()).includes(`<a class="panel-link" href="/c/${GROUP}/conv/${rootId}">`),
+                'conversation share button points at /c/:chatId/conv/:rootId'
+            );
+
+            // Anonymous readers and logged-in non-members see the public page with no internal link
+            const anonymousHtml = await (await webApp.request(`/s/${share.token}`)).text();
             const strangerRes = await webApp.request(`/s/${share.token}`, {
                 headers: { Cookie: `kob_web=${bobSession.token}` },
             });
             expect(strangerRes.status === 200, `stranger stays on SSR 200 (got ${strangerRes.status})`);
+            const strangerHtml = await strangerRes.text();
+            const invalidSessionHtml = await (
+                await webApp.request(`/s/${share.token}`, { headers: { Cookie: 'kob_web=not-a-session' } })
+            ).text();
+            for (const [label, html] of [
+                ['anonymous', anonymousHtml],
+                ['stranger', strangerHtml],
+                ['invalid session', invalidSessionHtml],
+            ] as const) {
+                expect(!html.includes('class="panel-link"'), `${label} reader sees no panel button`);
+                expect(!html.includes(`/c/${GROUP}`), `${label} reader's page leaks no internal panel URL`);
+                expect(!html.includes(String(GROUP)), `${label} reader's page leaks no chat id`);
+            }
+            expect(strangerHtml === anonymousHtml, 'a logged-in non-member gets exactly the anonymous page');
+
+            // ?from=miniapp hides the loop-back Mini App button
+            const fromMiniAppHtml = await (await webApp.request(`/s/${share.token}?from=miniapp`)).text();
+            expect(!fromMiniAppHtml.includes('在 Telegram 打开 Mini App'), 'from=miniapp hides Mini App button');
 
             // Legacy /share/:token 302s to /s/:token; malformed token gets 404
             const legacyRes = await webApp.request(`/share/${share.token}`);

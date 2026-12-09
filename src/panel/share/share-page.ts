@@ -103,7 +103,12 @@ body {
   font-weight: 700; font-size: 15px; letter-spacing: .02em; color: var(--text);
   background: var(--card); border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px;
 }
-.chat-title { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-title { color: var(--muted); font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.panel-link {
+  margin-left: auto; flex-shrink: 0; font-size: 13px; font-weight: 600; color: #fff; background: var(--accent);
+  border-radius: 999px; padding: 5px 12px; text-decoration: none; white-space: nowrap;
+}
+.panel-link:hover { opacity: .9; }
 .bubble {
   border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-bottom: 14px;
   box-shadow: 0 1px 2px rgba(0,0,0,.04);
@@ -275,6 +280,11 @@ export interface SharePageInput {
     miniAppLink: string | null;
     /** True when the page was already opened from inside the Mini App (`?from=miniapp`), hiding the loop-back button */
     hideMiniAppButton?: boolean;
+    /**
+     * Same-origin panel path of the shared reply/conversation; set only for a
+     * reader whose web session can open the chat, null/absent for everyone else
+     */
+    panelLink?: string | null;
     /** Defaults to `page` */
     mode?: SharePageMode;
 }
@@ -666,6 +676,12 @@ const renderConversationBody = (input: SharePageInput, content: ShareConversatio
         .join('');
 };
 
+/** The header button to the live panel page; empty for readers without access */
+const panelLinkOf = (input: SharePageInput): string =>
+    input.panelLink === null || input.panelLink === undefined
+        ? ''
+        : `<a class="panel-link" href="${escapeHtml(input.panelLink)}">在管理面板中打开</a>`;
+
 const footerOf = (input: SharePageInput, content: ShareContent): string => {
     const label = content.kind === 'reply' ? '这条回复' : '这段对话';
     const shareUrl = `${input.baseUrl}/s/${input.token}`;
@@ -695,6 +711,7 @@ export const renderSharePage = (input: SharePageInput): string => {
         '<header class="page-header">',
         `<span class="brand">${BOT_NAME}</span>`,
         chatTitle === null ? '' : `<span class="chat-title">${escapeHtml(chatTitle)}</span>`,
+        panelLinkOf(input),
         '</header>',
         '<main>',
         body,

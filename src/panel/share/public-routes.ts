@@ -1,6 +1,8 @@
 /**
  * The public share routes (design §5.6): `/s/<token>` and the resources its
- * page needs. No initData, no cookies — the token is the permission. Every
+ * page needs. No initData — the token is the permission; a `kob_web` session
+ * cookie only adds a button to the panel view for readers who can open the
+ * chat (the page never redirects). Every
  * response is `noindex`, and a token that is unknown, revoked or malformed
  * gets the same 404 page (never a hint about which).
  *
@@ -109,6 +111,8 @@ const pageResponse = (body: string, alternateJsonUrl?: string): Response =>
             'Cache-Control': 'no-store',
             'Content-Security-Policy': SHARE_PAGE_CSP,
             'X-Robots-Tag': NOINDEX,
+            // The panel button depends on the reader's session cookie
+            Vary: 'Cookie',
             ...(alternateJsonUrl === undefined
                 ? {}
                 : { Link: `<${alternateJsonUrl}>; rel="alternate"; type="application/json"` }),
@@ -157,36 +161,25 @@ export interface SharePublicRouteOptions {
     enabled: boolean;
     now?: () => number;
     rateLimit?: { limit: number; windowMs: number };
-    /** Browser sessions; when paired with `checker`, group members with `kob_web` redirect to the live panel view */
+    /** Browser sessions; when paired with `checker`, readers with `kob_web` who can open the chat get a link to the panel view */
     webSessions?: WebSessionStore | null;
     /** Membership checker paired with `webSessions` */
     checker?: MembershipChecker;
 }
 
-const memberPanelRedirectResponse = (location: string): Response =>
-    new Response(null, {
-        status: 302,
-        headers: {
-            Location: location,
-            'Cache-Control': 'no-store',
-            Vary: 'Cookie',
-            'X-Robots-Tag': NOINDEX,
-        },
-    });
-
 /**
- * When a browser reader holds a valid `kob_web` session and can open the
- * share's chat (`member` or `observer`), send them to the live internal panel
- * page instead of the static snapshot. `?snapshot=1` opts out so a member can
- * still inspect the frozen snapshot; Telegram 429 falls back silently to SSR.
+ * The internal panel page of a share, for a browser reader who holds a valid
+ * `kob_web` session and can open the share's chat (`member` or `observer`).
+ * The reader stays on the share page; the page only shows a button to it.
+ * Anyone else (no session, no access, Telegram 429) gets null, so the page
+ * never reveals a chat id or an internal URL to them.
  */
-const resolveMemberPanelRedirect = async (
+const resolveMemberPanelLink = async (
     context: Context<PanelEnv>,
     share: PublicShare,
     webSessions: WebSessionStore | null | undefined,
     checker: MembershipChecker | undefined
 ): Promise<string | null> => {
-    if (context.req.query('snapshot') === '1') return null;
     if (webSessions === null || webSessions === undefined || checker === undefined) return null;
     const sessionToken = getCookie(context, WEB_SESSION_COOKIE);
     if (sessionToken === undefined || sessionToken === '') return null;
@@ -226,8 +219,7 @@ export const registerSharePublicRoutes = (app: Hono<PanelEnv>, options: SharePub
         if (blocked !== null) return blocked;
         const share = await loadPublicShare(context.req.param('token'));
         if (share === null) return notFoundResponse(context);
-        const redirectLocation = await resolveMemberPanelRedirect(context, share, options.webSessions, options.checker);
-        if (redirectLocation !== null) return memberPanelRedirectResponse(redirectLocation);
+        const panelLink = await resolveMemberPanelLink(context, share, options.webSessions, options.checker);
         recordSharePageView(share.row.token);
         const baseUrl = baseUrlOfRequest(context.req.url);
         // The footer button opens the share itself in the Mini App; /api/me
@@ -247,6 +239,7 @@ export const registerSharePublicRoutes = (app: Hono<PanelEnv>, options: SharePub
                 preview,
                 miniAppLink,
                 hideMiniAppButton: context.req.query('from') === 'miniapp',
+                panelLink,
             }),
             jsonAlternateUrlOf(baseUrl, share.row.token)
         );
@@ -266,8 +259,7 @@ export const registerSharePublicRoutes = (app: Hono<PanelEnv>, options: SharePub
             if (share.row.previewImageBase64 === null) return context.text('Not Found', 404);
             return pngResponse(Buffer.from(share.row.previewImageBase64, 'base64'), 'no-store');
         }
-        const redirectLocation = await resolveMemberPanelRedirect(context, share, options.webSessions, options.checker);
-        if (redirectLocation !== null) return memberPanelRedirectResponse(redirectLocation);
+        const panelLink = await resolveMemberPanelLink(context, share, options.webSessions, options.checker);
         const baseUrl = baseUrlOfRequest(context.req.url);
         const preview =
             share.row.previewImageBase64 === null
@@ -281,6 +273,7 @@ export const registerSharePublicRoutes = (app: Hono<PanelEnv>, options: SharePub
                 preview,
                 miniAppLink: miniAppShareLink(share.row.token),
                 hideMiniAppButton: context.req.query('from') === 'miniapp',
+                panelLink,
                 mode: 'preview',
             })
         );
