@@ -10,6 +10,7 @@ import {
     formatTokens,
     formatUsd,
     outcomeLabel,
+    pricingLabel,
     pricingNoteOf,
     thinkingEffortTextOf,
 } from './conversation-format';
@@ -21,6 +22,12 @@ import {
     factsMono,
     factsTerm,
     factsValue,
+    metricsKpiGrid,
+    metricsKpiItem,
+    metricsKpiLabel,
+    metricsKpiSub,
+    metricsKpiValue,
+    resumableNotice,
 } from './reply-detail.module.css';
 
 export interface ReplyMetricsPanelProps {
@@ -31,6 +38,13 @@ interface MetricFactRow {
     readonly label: string;
     readonly value: string;
     readonly mono?: boolean;
+}
+
+interface KpiCell {
+    readonly key: string;
+    readonly label: string;
+    readonly value: string;
+    readonly sub: string;
 }
 
 const tokenValueOf = (promptTokens: number | null, cachedTokens: number | null): string => {
@@ -53,15 +67,86 @@ const priorityTextOf = (metrics: ReplyMetric): string | null => {
     return priorityRounds > 0 ? `未请求，却有 ${priorityRounds} 轮按优先档服务` : null;
 };
 
+const attachmentSummaryOf = (metrics: ReplyMetric): { readonly primary: string; readonly sub: string } => {
+    const parts: string[] = [];
+    if (metrics.hasSticker) parts.push('贴纸');
+    if (metrics.hasFile) parts.push('文件');
+    if (metrics.imageCount > 0) parts.push(`图片 ${metrics.imageCount}`);
+    return {
+        primary: parts.length > 0 ? parts.join(' · ') : '—',
+        sub: metrics.imageGenerations > 0 ? `生图 ${metrics.imageGenerations}` : '无生图',
+    };
+};
+
 /**
- * Displays one reply version's metrics and runtime diagnostics, including
- * `capabilityEvents`, `resumedRounds`, `checkpointRounds`, `roundRetries`, and `catalogVersion`.
+ * Displays one reply version's Direction-A 3-column monospace KPI matrix, resumable checkpoint
+ * vs retry distinction, capability event pills, and full runtime diagnostics facts.
  */
 export const ReplyMetricsPanel = ({ metrics }: ReplyMetricsPanelProps) => {
     const capabilityViews = useMemo(
         () => metrics.capabilityEvents.map((event) => capabilityEventViewOf(event)),
         [metrics.capabilityEvents]
     );
+
+    const kpiCells = useMemo<readonly KpiCell[]>(() => {
+        const attachment = attachmentSummaryOf(metrics);
+        return [
+            {
+                key: 'duration',
+                label: '总耗时',
+                value: formatMs(metrics.durationMs),
+                sub: `首字 ${formatMs(metrics.firstChunkMs)}`,
+            },
+            {
+                key: 'rounds',
+                label: '轮次',
+                value: metrics.rounds === null ? '—' : String(metrics.rounds),
+                sub: `重试 ${metrics.roundRetries ?? 0}`,
+            },
+            {
+                key: 'cost',
+                label: '费用',
+                value: formatUsd(metrics.costUsd),
+                sub: pricingLabel(metrics.pricing),
+            },
+            {
+                key: 'input',
+                label: '输入',
+                value: formatTokens(metrics.promptTokens),
+                sub: `缓存 ${formatTokens(metrics.cachedTokens)}`,
+            },
+            {
+                key: 'output',
+                label: '输出',
+                value: formatTokens(metrics.outputTokens),
+                sub: `思考 ${formatTokens(metrics.thoughtsTokens)}`,
+            },
+            {
+                key: 'context',
+                label: '上下文',
+                value: metrics.contextMessages === null ? '—' : `${metrics.contextMessages} 条`,
+                sub: `图片 ${metrics.contextImages ?? 0}`,
+            },
+            {
+                key: 'tools',
+                label: '工具',
+                value: String(metrics.toolCalls),
+                sub: `失败 ${metrics.toolFailures}`,
+            },
+            {
+                key: 'trigger',
+                label: '触发',
+                value: metrics.commandType,
+                sub: metrics.isRetry ? '重试触发' : outcomeLabel(metrics.outcome),
+            },
+            {
+                key: 'attachments',
+                label: '附件',
+                value: attachment.primary,
+                sub: attachment.sub,
+            },
+        ];
+    }, [metrics]);
 
     const rows = useMemo<MetricFactRow[]>(() => {
         const list: MetricFactRow[] = [{ label: '结果', value: outcomeLabel(metrics.outcome) }];
@@ -124,6 +209,24 @@ export const ReplyMetricsPanel = ({ metrics }: ReplyMetricsPanelProps) => {
 
     return (
         <>
+            <div className={metricsKpiGrid} aria-label="回复核心指标">
+                {kpiCells.map((cell) => (
+                    <div key={cell.key} className={metricsKpiItem}>
+                        <span className={metricsKpiLabel}>{cell.label}</span>
+                        <span className={metricsKpiValue}>{cell.value}</span>
+                        <span className={metricsKpiSub}>{cell.sub}</span>
+                    </div>
+                ))}
+            </div>
+
+            {metrics.checkpointRounds !== null && metrics.checkpointRounds > 0 ? (
+                <div className={resumableNotice} role="status">
+                    <span>
+                        已保存 {metrics.checkpointRounds} 轮断点：在 Telegram 这条消息下方点「继续」即可从断点续跑；面板仅展示状态，不提供续写按钮。
+                    </span>
+                </div>
+            ) : null}
+
             {capabilityViews.length > 0 ? (
                 <div className={diagnosticsSection}>
                     <p className={hintText}>能力降级与运行时事件（{capabilityViews.length} 项）</p>

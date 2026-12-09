@@ -5,6 +5,67 @@
         gap: var(--kob-space-3);
     }
 
+    .workspaceHeader {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .workspaceTitleRow {
+        display: flex;
+        align-items: center;
+        gap: var(--kob-space-2);
+        flex-wrap: wrap;
+    }
+
+    .workspaceTitle {
+        margin: 0;
+        font-size: var(--kob-text-lg);
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .scopePillTree {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 6px;
+        border-radius: 6px;
+        border: 1px solid var(--kob-scope-tree-border, var(--kob-jb, #7136b8));
+        color: var(--kob-scope-tree-fg, var(--kob-jb, #7136b8));
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .quotaCardsGrid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--kob-space-2);
+    }
+
+    .quotaCard {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 10px 12px;
+        border-radius: 14px;
+        border: 1px solid var(--kob-border-subtle);
+        background: var(--kob-surface-card);
+    }
+
+    .quotaCardLabel {
+        font-size: 11px;
+        color: var(--kob-fg-secondary);
+    }
+
+    .quotaCardValue {
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
+        font-size: var(--kob-text-base);
+        font-weight: 600;
+        color: var(--kob-fg-primary);
+        font-variant-numeric: tabular-nums;
+    }
+
     .quotaBox {
         display: flex;
         flex-direction: column;
@@ -62,6 +123,10 @@
         display: flex;
         flex-direction: column;
         gap: var(--kob-space-2);
+        padding: 12px 14px;
+        border-radius: 16px;
+        background: var(--kob-accent-subtle);
+        border: 1px solid color-mix(in srgb, var(--kob-accent) 24%, transparent);
     }
 
     .handoffHeader {
@@ -150,7 +215,30 @@
 
     .fileButtonActive {
         border-color: var(--kob-accent);
-        background: var(--kob-surface-subtle);
+        background: var(--kob-accent-subtle);
+    }
+
+    .fileRowInner {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        width: 100%;
+    }
+
+    .fileIcon {
+        width: 18px;
+        height: 18px;
+        color: var(--kob-fg-secondary);
+        flex-shrink: 0;
+        margin-top: 2px;
+    }
+
+    .fileTextCol {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        flex: 1;
+        min-width: 0;
     }
 
     .fileHeader {

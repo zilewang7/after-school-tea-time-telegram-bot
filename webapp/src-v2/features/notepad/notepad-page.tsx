@@ -12,7 +12,7 @@ import {
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi, usePatchChatSettingsMutation } from '../../query';
 import { clampNumber, formatDateTime, joinClassNames } from '../../shared';
-import { Badge, Button, Card, EmptyState, ErrorState, SectionHeader, Spinner, Toggle } from '../../ui';
+import { Badge, Button, Card, EmptyState, ErrorState, Spinner, Toggle } from '../../ui';
 import {
     clearNotepadEntries,
     createNotepadEntry,
@@ -27,29 +27,42 @@ import {
     banner,
     bannerDanger,
     bannerWarning,
+    breadcrumb,
     buttonRow,
     chip,
     chipActive,
     contentBlock,
     entriesList,
     entryCard,
+    entryFooter,
     entryHead,
     entryKey,
     entryTitle,
+    entryTitleRow,
     errorText,
     hint,
     input,
     linkAction,
     loadingBox,
+    monoMeta,
     page,
+    pageHeader,
+    pageHeaderLeft,
+    pageTitle,
+    pinIcon,
     quotaFill,
     quotaFillWarn,
     quotaGrid,
     quotaHead,
     quotaMetric,
     quotaTrack,
+    quotaValue,
+    scopePillChat,
+    sourceModelPill,
+    sourceUserPill,
     stack,
     tagScroll,
+    titleRow,
 } from './notepad.module.css';
 
 const CHAT_ID_PATTERN = /^-?\d+$/;
@@ -71,28 +84,28 @@ const useDebouncedValue = <T,>(value: T, delayMs: number): T => {
     return debounced;
 };
 
+const formatCompactQuota = (value: number): string =>
+    value >= 10_000 ? `${(value / 1000).toFixed(1)}k` : String(value);
+
 const QuotaStrip = ({ quota }: { readonly quota: NotepadQuotaView }) => {
     const items = useMemo(
         () => [
             {
                 key: 'entries',
                 label: '条目',
-                used: quota.count,
-                max: quota.maxEntries,
+                display: `${quota.count}/${quota.maxEntries}`,
                 ratio: quota.maxEntries > 0 ? quota.count / quota.maxEntries : 0,
             },
             {
                 key: 'pinned',
                 label: '置顶',
-                used: quota.pinnedCount,
-                max: quota.maxPinned,
+                display: `${quota.pinnedCount}/${quota.maxPinned}`,
                 ratio: quota.maxPinned > 0 ? quota.pinnedCount / quota.maxPinned : 0,
             },
             {
                 key: 'chars',
-                label: '总字数',
-                used: quota.totalChars,
-                max: quota.maxChatChars,
+                label: '字数',
+                display: `${formatCompactQuota(quota.totalChars)}/${formatCompactQuota(quota.maxChatChars)}`,
                 ratio: quota.maxChatChars > 0 ? quota.totalChars / quota.maxChatChars : 0,
             },
         ],
@@ -100,16 +113,14 @@ const QuotaStrip = ({ quota }: { readonly quota: NotepadQuotaView }) => {
     );
 
     return (
-        <div className={quotaGrid}>
+        <div className={quotaGrid} aria-label="小本本配额">
             {items.map((item) => {
                 const warn = item.ratio >= NOTEPAD_SOFT_WARN_RATIO;
                 return (
                     <div key={item.key} className={quotaMetric}>
                         <div className={quotaHead}>
                             <span>{item.label}</span>
-                            <span>
-                                {item.used}/{item.max}
-                            </span>
+                            <span className={quotaValue}>{item.display}</span>
                         </div>
                         <div className={quotaTrack}>
                             <div
@@ -407,25 +418,32 @@ export const NotepadPage = () => {
 
     return (
         <section className={page} aria-label="小本本">
-            <SectionHeader
-                title="小本本"
-                subtitle={subtitle}
-                action={
-                    writable ? (
-                        <Button variant="primary" size="sm" disabled={busy} onClick={openCreate}>
-                            新建条目
-                        </Button>
-                    ) : null
-                }
-            />
+            <header className={pageHeader}>
+                <div className={pageHeaderLeft}>
+                    <Link to={`/c/${chatId}/hub`} className={breadcrumb}>
+                        {subtitle} › 能力
+                    </Link>
+                    <div className={titleRow}>
+                        <h2 className={pageTitle}>小本本</h2>
+                        <span className={scopePillChat}>群级 · 按聊天隔离</span>
+                    </div>
+                </div>
+                {writable ? (
+                    <Button variant="primary" size="sm" disabled={busy} onClick={openCreate}>
+                        新建条目
+                    </Button>
+                ) : null}
+            </header>
 
             {isObserver ? (
                 <div className={`${banner} ${bannerWarning}`}>
-                    <p className={hint}>当前为只读观察者模式，不可修改小本本条目。</p>
+                    <p className={hint}>当前为观察者只读模式，成员及机主观察视角均不可修改小本本条目。</p>
                 </div>
             ) : !writable ? (
                 <div className={`${banner} ${bannerWarning}`}>
-                    <p className={hint}>本聊天设置已被机主锁定，小本本当前只读。</p>
+                    <p className={hint}>
+                        机主已锁定设置（settingsLocked）· 小本本对成员只读，写操作会返回 403 locked。
+                    </p>
                 </div>
             ) : null}
 
@@ -457,13 +475,13 @@ export const NotepadPage = () => {
                         </div>
                     ) : null}
 
+                    <QuotaStrip quota={notepadQuery.data.quota} />
+
                     <Card variant="default" padding="md">
                         <div className={stack}>
-                            <QuotaStrip quota={notepadQuery.data.quota} />
-
                             <Toggle
-                                label="模型只读模式"
-                                description="开启后模型仍可查阅小本本，但禁止自动写入、修改或删除"
+                                label="模型只读（notepadReadOnly）"
+                                description="开启后模型只能读，不能新增、修改或删除条目（不影响有权限的成员在此手动编辑）"
                                 checked={notepadQuery.data.readOnly}
                                 disabled={!writable || busy}
                                 pending={readOnlyMutation.isPending}
@@ -475,7 +493,7 @@ export const NotepadPage = () => {
                                 className={input}
                                 value={searchText}
                                 onChange={handleSearchChange}
-                                placeholder="搜索 key、标题、正文或标签（300ms 防抖）…"
+                                placeholder="搜标题、内容、key 或标签（300ms 防抖）…"
                                 aria-label="搜索小本本"
                             />
 
@@ -488,7 +506,7 @@ export const NotepadPage = () => {
                                         className={joinClassNames(chip, selectedTag === '' && chipActive)}
                                         onClick={() => setSelectedTag('')}
                                     >
-                                        全部标签
+                                        全部
                                     </button>
                                     {notepadQuery.data.allTags.map((tag) => {
                                         const active = selectedTag === tag;
@@ -569,36 +587,52 @@ export const NotepadPage = () => {
                             {notepadQuery.data.entries.map((entry) => (
                                 <li key={entry.id} className={entryCard}>
                                     <div className={entryHead}>
-                                        <div>
+                                        <div className={entryTitleRow}>
+                                            {entry.pinned ? (
+                                                <svg
+                                                    className={pinIcon}
+                                                    viewBox="0 0 24 24"
+                                                    fill="none"
+                                                    stroke="currentColor"
+                                                    strokeWidth={2}
+                                                    strokeLinecap="round"
+                                                    strokeLinejoin="round"
+                                                    aria-label="已置顶"
+                                                    role="img"
+                                                >
+                                                    <path d="M9 3h6l-1 6 4 4H6l4-4zM12 13v8" />
+                                                </svg>
+                                            ) : null}
                                             <h3 className={entryTitle}>{entry.title}</h3>
-                                            <span className={entryKey}>{entry.key}</span>
                                         </div>
-                                        <div className={badgesRow}>
-                                            {entry.pinned ? <Badge tone="accent">置顶</Badge> : null}
-                                            <Badge tone="neutral">
-                                                {entry.source === 'model' ? '模型' : '人工'} · v{entry.version}
-                                            </Badge>
-                                        </div>
+                                        <span className={entryKey}>{entry.key}</span>
                                     </div>
 
-                                    <p className={hint}>
-                                        更新 {formatDateTime(entry.updatedAt)}
-                                        {entry.expiresAt !== null
-                                            ? ` · 过期 ${formatDateTime(entry.expiresAt)}`
-                                            : ''}
-                                    </p>
+                                    <pre className={contentBlock}>{entry.content}</pre>
 
-                                    {entry.tags.length > 0 ? (
+                                    <div className={entryFooter}>
                                         <div className={badgesRow}>
+                                            <span
+                                                className={
+                                                    entry.source === 'model'
+                                                        ? sourceModelPill
+                                                        : sourceUserPill
+                                                }
+                                            >
+                                                {entry.source === 'model' ? '模型' : '成员'} · v{entry.version}
+                                            </span>
                                             {entry.tags.map((tag) => (
                                                 <Badge key={tag} tone="neutral">
                                                     #{tag}
                                                 </Badge>
                                             ))}
                                         </div>
-                                    ) : null}
-
-                                    <pre className={contentBlock}>{entry.content}</pre>
+                                        <span className={monoMeta}>
+                                            {entry.expiresAt !== null
+                                                ? `过期 ${formatDateTime(entry.expiresAt)}`
+                                                : `长期 · ${formatDateTime(entry.updatedAt)}`}
+                                        </span>
+                                    </div>
 
                                     {writable ? (
                                         <div className={buttonRow}>

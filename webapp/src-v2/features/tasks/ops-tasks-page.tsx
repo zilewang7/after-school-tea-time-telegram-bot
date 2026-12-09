@@ -10,7 +10,7 @@ import type {
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { formatRelativeTime, joinClassNames } from '../../shared';
-import { Badge, Button, Card, EmptyState, ErrorState, SectionHeader, Spinner } from '../../ui';
+import { Badge, Button, Card, EmptyState, ErrorState, Spinner } from '../../ui';
 import {
     STATUS_FILTER_OPTIONS,
     formatIsoInTimeZone,
@@ -33,15 +33,26 @@ import {
     linkAction,
     loadMoreRow,
     loadingBox,
+    modePillAgent,
+    modePillStatic,
+    nextRunHighlight,
+    nextRunRow,
     opsFilterRow,
     opsSelect,
     page,
+    pageHeader,
+    pageHeaderLeft,
+    pageTitle,
     payloadBox,
+    quotaMono,
     quotaSummary,
+    ruleMono,
+    scopePillOwner,
     taskCard,
     taskHead,
     taskList,
     taskTitle,
+    titleRow,
 } from './tasks.module.css';
 
 const MODE_FILTER_OPTIONS: readonly { readonly value: ScheduleMode | null; readonly label: string }[] = [
@@ -77,20 +88,29 @@ const OpsTaskCard = ({
                     #{task.id} · {task.title}
                 </h3>
                 <div className={badgesRow}>
-                    <Badge tone="neutral">{modeLabelOf(task.mode)}</Badge>
+                    <span className={task.mode === 'agent' ? modePillAgent : modePillStatic}>
+                        {modeLabelOf(task.mode)}
+                    </span>
                     <Badge tone={statusMeta.tone} pulse={statusMeta.pulse}>
                         {statusMeta.label}
                     </Badge>
                 </div>
             </div>
 
-            <p className={hint}>
+            <p className={ruleMono}>
                 <Link to={`/c/${task.chatId}/tasks`} className={linkAction}>
                     {task.chatTitle ?? `聊天 ${task.chatId}`}
                 </Link>
                 {' · '}
-                {scheduleLabelOf(task)} · {formattedRunTime}（{task.timezone}，{relativeRunTime}）
+                {scheduleLabelOf(task)}
             </p>
+
+            <div className={nextRunRow}>
+                <span className={nextRunHighlight}>
+                    下次 {formattedRunTime}（{relativeRunTime}）
+                </span>
+                <span className={hint}>{task.timezone}</span>
+            </div>
 
             {task.creatorName !== undefined && task.creatorName !== null ? (
                 <p className={hint}>
@@ -311,20 +331,23 @@ export const OpsTasksPage = () => {
 
     return (
         <section className={page} aria-label="全站定时任务">
-            <SectionHeader
-                title="全站定时任务总览"
-                subtitle="跨群调度配额水位、触发计划与机主紧急取消"
-                action={
-                    <Button
-                        variant="secondary"
-                        size="sm"
-                        loading={tasksQuery.isFetching && !tasksQuery.isPending}
-                        onClick={handleRefresh}
-                    >
-                        刷新
-                    </Button>
-                }
-            />
+            <header className={pageHeader}>
+                <div className={pageHeaderLeft}>
+                    <div className={titleRow}>
+                        <h2 className={pageTitle}>全站定时任务总览</h2>
+                        <span className={scopePillOwner}>仅机主</span>
+                    </div>
+                    <p className={hint}>跨群调度配额水位、触发计划与机主紧急取消</p>
+                </div>
+                <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={tasksQuery.isFetching && !tasksQuery.isPending}
+                    onClick={handleRefresh}
+                >
+                    刷新
+                </Button>
+            </header>
 
             <div className={filterBar}>
                 <div className={chipGroup} role="radiogroup" aria-label="任务状态筛选">
@@ -409,9 +432,10 @@ export const OpsTasksPage = () => {
             ) : (
                 <>
                     <div className={quotaSummary}>
-                        <Badge tone="accent">
+                        <span className={quotaMono}>
                             全站待执行 {tasksQuery.data.globalActiveCount} / {tasksQuery.data.maxGlobal}
-                        </Badge>
+                        </span>
+                        <span>·</span>
                         <span>当前展示 {allTasks.length} 条任务</span>
                     </div>
 

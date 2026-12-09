@@ -2,6 +2,7 @@ import { useLocation, useParams } from 'react-router';
 import type { RealtimeManager } from '../../realtime';
 import { ConversationDetailPage } from './conversation-detail-page';
 import { ConversationListPage } from './conversation-list-page';
+import { JailbreakIndexPage } from './jailbreak-index-page';
 import { ReplyDetailPage } from './reply-detail-page';
 
 export interface ConversationsPageProps {
@@ -10,9 +11,8 @@ export interface ConversationsPageProps {
 
 /**
  * Route-aware conversations domain entry dispatching `/c/:chatId/conv`,
- * `/c/:chatId/conv/:rootId`, `/c/:chatId/conv/:rootId/workspace`, and
- * `/c/:chatId/replies/:firstMessageId` cleanly while individual pages are
- * also exported for direct route wiring.
+ * `/c/:chatId/conv/:rootId`, `/c/:chatId/conv/:rootId/workspace`,
+ * `/c/:chatId/jailbreak`, and `/c/:chatId/replies/:firstMessageId`.
  */
 export const ConversationsPage = ({ realtimeManager }: ConversationsPageProps = {}) => {
     const params = useParams();
@@ -28,6 +28,9 @@ export const ConversationsPage = ({ realtimeManager }: ConversationsPageProps = 
                 realtimeManager={realtimeManager}
             />
         );
+    }
+    if (/\/jailbreak\/?$/.test(location.pathname)) {
+        return <JailbreakIndexPage />;
     }
     return <ConversationListPage realtimeManager={realtimeManager} />;
 };

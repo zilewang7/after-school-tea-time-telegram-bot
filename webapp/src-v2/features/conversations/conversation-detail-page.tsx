@@ -32,28 +32,43 @@ import {
 import { parseChatIdParam, parsePositiveIntParam } from './conversation-format';
 import { ConversationStatsPanel } from './conversation-stats-panel';
 import {
+    breadcrumbLink,
     detailInlineLink,
     detailPane,
     detailPaneActions,
     detailPaneHeader,
+    detailPaneTab,
+    detailPaneTabActive,
+    detailPaneTabs,
     detailPaneTitle,
     errorText,
     headerBadges,
     headerTitleGroup,
+    inlineRow,
+    jbBanner,
+    jbBannerHint,
+    jbBannerMono,
+    jbBannerTitle,
+    jbLink,
     loadingRow,
     masterDetailActive,
     masterDetailLayout,
     masterPane,
+    monoText,
     noticeBox,
     noticeWarning,
     pageStack,
     pageSubtitle,
     pageTitle,
+    scopeTag,
+    scopeTagReply,
+    scopeTagTree,
     searchBox,
     searchMeta,
     segmentBar,
     segmentButton,
     segmentButtonActive,
+    shortcutFooter,
     textInput,
     toolbar,
     toolbarActions,
@@ -84,6 +99,7 @@ import { WorkspacePanel } from './workspace-panel';
 
 export type ConversationSegment = 'tree' | 'flat' | 'workspace' | 'stats' | 'model';
 type OpenToolPanel = 'none' | 'links' | 'export' | 'share';
+type WorkbenchDetailTab = 'reply' | 'trace' | 'files';
 
 const CONV_VIEW_MODE_STORAGE_KEY = 'kob:v2:conv-view-mode' as const;
 const LIVE_TREE_POLL_INTERVAL_MS = 5_000;
@@ -155,11 +171,13 @@ export const ConversationDetailPage = ({
     const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<number>>(() => new Set<number>());
     const [activeMenuNodeId, setActiveMenuNodeId] = useState<number | null>(null);
     const [selectedReplyId, setSelectedReplyId] = useState<number | null>(null);
+    const [detailTab, setDetailTab] = useState<WorkbenchDetailTab>('reply');
     const [searchQuery, setSearchQuery] = useState('');
     const [activeMatchIndex, setActiveMatchIndex] = useState(0);
     const [highlightedMessageId, setHighlightedMessageId] = useState<number | null>(null);
     const [scrollToIndex, setScrollToIndex] = useState<number | null>(null);
     const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const searchInputRef = useRef<HTMLInputElement | null>(null);
 
     useEffect(
         () => () => {
@@ -412,12 +430,75 @@ export const ConversationDetailPage = ({
             if (isDesktopMasterDetail && (segment === 'tree' || segment === 'flat')) {
                 host.ui.haptic.selection();
                 setSelectedReplyId(firstMessageId);
+                setDetailTab((current) => (current === 'files' ? 'reply' : current));
                 return;
             }
             void navigate(`/c/${chatId}/replies/${firstMessageId}`);
         },
         [chatId, isDesktopMasterDetail, segment, host, navigate]
     );
+
+    const botMessageIds = useMemo(
+        () =>
+            (tree?.nodes ?? [])
+                .filter((node) => node.kind === 'bot' && node.reply.versionCount > 0)
+                .map((node) => node.messageId),
+        [tree]
+    );
+
+    // Desktop D-Workbench keyboard shortcuts: J/K step through bot replies, / focuses search, Esc closes drawer
+    useEffect(() => {
+        if (!isDesktopMasterDetail || selecting || (segment !== 'tree' && segment !== 'flat')) {
+            return undefined;
+        }
+        const handleWindowKeyDown = (event: globalThis.KeyboardEvent) => {
+            const target = event.target;
+            const isEditable =
+                target instanceof HTMLElement &&
+                (target.tagName === 'INPUT' ||
+                    target.tagName === 'TEXTAREA' ||
+                    target.tagName === 'SELECT' ||
+                    target.isContentEditable);
+
+            if (event.key === 'Escape') {
+                if (searchQuery !== '') {
+                    setSearchQuery('');
+                } else if (selectedReplyId !== null) {
+                    setSelectedReplyId(null);
+                }
+                return;
+            }
+
+            if (isEditable || event.metaKey || event.ctrlKey || event.altKey) return;
+
+            if (event.key === '/') {
+                event.preventDefault();
+                searchInputRef.current?.focus();
+                return;
+            }
+
+            if ((event.key === 'j' || event.key === 'k') && botMessageIds.length > 0) {
+                event.preventDefault();
+                const delta = event.key === 'j' ? 1 : -1;
+                const currentIdx =
+                    selectedReplyId === null ? -1 : botMessageIds.indexOf(selectedReplyId);
+                const nextIdx =
+                    currentIdx < 0
+                        ? delta > 0
+                            ? 0
+                            : botMessageIds.length - 1
+                        : (currentIdx + delta + botMessageIds.length) % botMessageIds.length;
+                const nextId = botMessageIds[nextIdx];
+                if (nextId !== undefined) {
+                    setSelectedReplyId(nextId);
+                    setDetailTab((current) => (current === 'files' ? 'reply' : current));
+                    jumpToMessage(nextId);
+                }
+            }
+        };
+        window.addEventListener('keydown', handleWindowKeyDown);
+        return () => window.removeEventListener('keydown', handleWindowKeyDown);
+    }, [isDesktopMasterDetail, selecting, segment, searchQuery, selectedReplyId, botMessageIds, jumpToMessage]);
 
     // Single event-delegated click handler for all tree/flat nodes (zero per-row listeners)
     const handleDelegatedNodeClick = useCallback(
@@ -635,19 +716,37 @@ export const ConversationDetailPage = ({
     const isStreamSegment = segment === 'tree' || segment === 'flat';
     const showMasterDetail = isStreamSegment && !selecting;
     const skippedLines = batchResult === null ? [] : skippedLinesOf(batchResult);
+    const effectiveDetailTab: WorkbenchDetailTab =
+        (!member && detailTab === 'files') || (!isOwner && detailTab === 'trace')
+            ? 'reply'
+            : detailTab;
+    const settingsLocked = chatDetailQuery.data?.settings.settingsLocked === true;
+    const roleLabel = !member
+        ? '观察者只读'
+        : isOwner
+          ? '机主'
+          : settingsLocked
+            ? '成员 · 设置已锁定'
+            : '成员';
 
     return (
         <div className={pageStack}>
             <header className={topHeader}>
                 <div className={headerTitleGroup}>
-                    <h2 className={pageTitle}>{title}</h2>
-                    <p className={pageSubtitle}>
-                        {chatName} · {tree.nodes.length} 条消息
+                    <Link to={`/c/${chatId}/conv`} className={breadcrumbLink}>
+                        {chatName} › 对话树 <span className={monoText}>#{tree.rootId}</span>
+                    </Link>
+                    <div className={inlineRow}>
+                        <h2 className={pageTitle}>{title}</h2>
+                        <span className={joinClassNames(scopeTag, scopeTagTree)}>树级</span>
+                    </div>
+                    <p className={joinClassNames(pageSubtitle, monoText)}>
+                        {tree.nodes.length} 条消息 · {botMessageIds.length} 回复 · {roleLabel}
                     </p>
                 </div>
                 <div className={headerBadges}>
                     {tree.generating ? (
-                        <Badge tone="accent" pulse>
+                        <Badge tone="warning" pulse>
                             有回复正在生成 · 自动刷新
                         </Badge>
                     ) : null}
@@ -662,6 +761,20 @@ export const ConversationDetailPage = ({
                     ) : null}
                 </div>
             </header>
+
+            {/* Tree-level /jb scope note (domain truth: (chatId, rootMessageId) 7d sliding TTL) */}
+            <div className={jbBanner}>
+                <span className={jbBannerTitle}>/jb 策略 · 树级隔离</span>
+                <span className={jbBannerMono}>
+                    root #{tree.rootId} · 7 天滑动 TTL
+                </span>
+                <span className={jbBannerHint}>
+                    /jb 仅作用于当前对话树，不影响兄弟树与群设置
+                </span>
+                <Link to={`/c/${chatId}/jailbreak`} className={jbLink}>
+                    策略索引 ›
+                </Link>
+            </div>
 
             {member && openPanel === 'share' && shareTarget !== null ? (
                 <ShareBar
@@ -734,6 +847,7 @@ export const ConversationDetailPage = ({
                 <div className={toolbar}>
                     <div className={searchBox}>
                         <input
+                            ref={searchInputRef}
                             type="search"
                             className={textInput}
                             value={searchQuery}
@@ -894,34 +1008,108 @@ export const ConversationDetailPage = ({
 
                             {showMasterDetail ? (
                                 <aside className={detailPane} aria-label="回复详情与诊断面板">
-                                    {selectedReplyId === null ? (
+                                    <div className={detailPaneHeader}>
+                                        <div className={inlineRow}>
+                                            <h3 className={joinClassNames(detailPaneTitle, monoText)}>
+                                                {effectiveDetailTab === 'files'
+                                                    ? `工作区 #${tree.rootId}`
+                                                    : selectedReplyId !== null
+                                                      ? `回复 #${selectedReplyId}`
+                                                      : '工作台详情'}
+                                            </h3>
+                                            <span
+                                                className={joinClassNames(
+                                                    scopeTag,
+                                                    effectiveDetailTab === 'files'
+                                                        ? scopeTagTree
+                                                        : scopeTagReply
+                                                )}
+                                            >
+                                                {effectiveDetailTab === 'files' ? '树级 · 仅成员' : '回复级'}
+                                            </span>
+                                        </div>
+
+                                        <div
+                                            className={detailPaneTabs}
+                                            role="tablist"
+                                            aria-label="右侧详情视图"
+                                        >
+                                            <button
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={effectiveDetailTab === 'reply'}
+                                                className={joinClassNames(
+                                                    detailPaneTab,
+                                                    effectiveDetailTab === 'reply' && detailPaneTabActive
+                                                )}
+                                                onClick={() => setDetailTab('reply')}
+                                            >
+                                                回复
+                                            </button>
+                                            {isOwner ? (
+                                                <button
+                                                    type="button"
+                                                    role="tab"
+                                                    aria-selected={effectiveDetailTab === 'trace'}
+                                                    className={joinClassNames(
+                                                        detailPaneTab,
+                                                        effectiveDetailTab === 'trace' &&
+                                                            detailPaneTabActive
+                                                    )}
+                                                    onClick={() => setDetailTab('trace')}
+                                                >
+                                                    追踪
+                                                </button>
+                                            ) : null}
+                                            {member ? (
+                                                <button
+                                                    type="button"
+                                                    role="tab"
+                                                    aria-selected={effectiveDetailTab === 'files'}
+                                                    className={joinClassNames(
+                                                        detailPaneTab,
+                                                        effectiveDetailTab === 'files' &&
+                                                            detailPaneTabActive
+                                                    )}
+                                                    onClick={() => setDetailTab('files')}
+                                                >
+                                                    {workspaceFileCount > 0
+                                                        ? `文件 ${workspaceFileCount}`
+                                                        : '文件'}
+                                                </button>
+                                            ) : null}
+                                        </div>
+                                    </div>
+
+                                    {effectiveDetailTab === 'files' && member ? (
+                                        <WorkspacePanel
+                                            chatId={chatId}
+                                            rootId={tree.rootId}
+                                            member={member}
+                                        />
+                                    ) : selectedReplyId === null ? (
                                         <Card variant="outlined">
                                             <EmptyState
                                                 title="未选择回复"
-                                                description="点击左侧任意 bot 回复，在这里查看完整版本、工具调用、Widget 与运行时诊断。"
+                                                description="点击左侧任意 bot 回复（或按 J / K 切换），在这里查看完整版本、耗时瀑布图、工具调用、Widget 与运行时诊断。"
                                             />
                                         </Card>
                                     ) : (
                                         <>
-                                            <div className={detailPaneHeader}>
-                                                <h3 className={detailPaneTitle}>
-                                                    回复 #{selectedReplyId}
-                                                </h3>
-                                                <div className={detailPaneActions}>
-                                                    <Link
-                                                        className={detailInlineLink}
-                                                        to={`/c/${chatId}/replies/${selectedReplyId}`}
-                                                    >
-                                                        全屏展开 ↗
-                                                    </Link>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        onClick={closeDetailPane}
-                                                    >
-                                                        关闭
-                                                    </Button>
-                                                </div>
+                                            <div className={detailPaneActions}>
+                                                <Link
+                                                    className={detailInlineLink}
+                                                    to={`/c/${chatId}/replies/${selectedReplyId}`}
+                                                >
+                                                    全屏展开 ↗
+                                                </Link>
+                                                <Button
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={closeDetailPane}
+                                                >
+                                                    关闭
+                                                </Button>
                                             </div>
                                             <ReplyDetailContent
                                                 key={`${chatId}:${selectedReplyId}`}
@@ -929,7 +1117,11 @@ export const ConversationDetailPage = ({
                                                 firstMessageId={selectedReplyId}
                                                 chatName={chatName}
                                                 isOwner={isOwner}
+                                                member={member}
                                                 showParentConversationLink={false}
+                                                paneMode={
+                                                    effectiveDetailTab === 'trace' ? 'trace' : 'full'
+                                                }
                                                 realtimeManager={realtimeManager}
                                             />
                                         </>
@@ -940,6 +1132,12 @@ export const ConversationDetailPage = ({
                     )
                 )
                 .exhaustive()}
+
+            {showMasterDetail ? (
+                <p className={shortcutFooter}>
+                    J / K 切换回复节点 · / 搜索节点 · Esc 收起 · 节点超过 60 条自动启用虚拟滚动
+                </p>
+            ) : null}
 
             <NodeActionMenu
                 node={activeMenuNode}

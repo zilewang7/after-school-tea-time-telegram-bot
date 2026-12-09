@@ -2,8 +2,161 @@
     .page {
         display: flex;
         flex-direction: column;
-        gap: var(--kob-space-4);
-        padding-bottom: calc(var(--kob-bottom-bar-clearance) + var(--kob-space-4));
+        gap: var(--kob-space-3);
+        padding-bottom: calc(var(--kob-bottom-bar-clearance) + var(--kob-space-5));
+    }
+
+    .pageHeader {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: var(--kob-space-2);
+    }
+
+    .pageHeaderLeft {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+    }
+
+    .breadcrumb {
+        color: var(--kob-fg-secondary);
+        font-size: var(--kob-text-xs);
+        text-decoration: none;
+    }
+
+    .breadcrumb:hover {
+        color: var(--kob-accent);
+        text-decoration: underline;
+    }
+
+    .titleRow {
+        display: flex;
+        align-items: center;
+        gap: var(--kob-space-2);
+        flex-wrap: wrap;
+    }
+
+    .pageTitle {
+        margin: 0;
+        font-size: var(--kob-text-xl);
+        line-height: 1.3;
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .scopePillChat {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 6px;
+        border-radius: 6px;
+        border: 1px solid var(--kob-scope-chat-border, var(--kob-accent));
+        color: var(--kob-scope-chat-fg, var(--kob-accent));
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .scopePillOwner {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 6px;
+        border-radius: 6px;
+        border: 1px solid var(--kob-scope-owner-border, var(--kob-live, var(--kob-warning)));
+        color: var(--kob-scope-owner-fg, var(--kob-live, var(--kob-warning)));
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .segmentControl {
+        display: flex;
+        align-items: center;
+        gap: 2px;
+        padding: 4px;
+        border-radius: 14px;
+        background: var(--kob-surface-card);
+        border: 1px solid var(--kob-border-subtle);
+    }
+
+    .segmentButton {
+        flex: 1;
+        min-height: 38px;
+        padding: 0 var(--kob-space-3);
+        border: 0;
+        border-radius: 10px;
+        background: transparent;
+        color: var(--kob-fg-secondary);
+        font-family: inherit;
+        font-size: var(--kob-text-sm);
+        font-weight: 600;
+        cursor: pointer;
+    }
+
+    .segmentButton:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .segmentButtonActive {
+        background: var(--kob-fg-primary);
+        color: var(--kob-surface-base);
+    }
+
+    .modePillAgent {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 7px;
+        border-radius: 6px;
+        background: var(--kob-jb-subtle, color-mix(in srgb, #7136b8 12%, transparent));
+        color: var(--kob-jb, #7136b8);
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .modePillStatic {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 7px;
+        border-radius: 6px;
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        color: var(--kob-fg-secondary);
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+
+    .ruleMono {
+        margin: 0;
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-secondary);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .nextRunRow {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        font-size: var(--kob-text-xs);
+    }
+
+    .nextRunHighlight {
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
+        font-weight: 600;
+        color: var(--kob-live, var(--kob-warning));
+        font-variant-numeric: tabular-nums;
+    }
+
+    .quotaMono {
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-secondary);
+        font-variant-numeric: tabular-nums;
     }
 
     .loadingBox {
@@ -299,8 +452,8 @@
         gap: var(--kob-space-2);
         padding: var(--kob-space-3);
         border-radius: var(--kob-radius-md);
-        border: 1px solid var(--kob-border-subtle);
-        background: var(--kob-surface-subtle);
+        border: 1px solid color-mix(in srgb, var(--kob-accent) 26%, transparent);
+        background: var(--kob-accent-subtle);
     }
 
     .previewHead {
@@ -308,6 +461,7 @@
         align-items: center;
         justify-content: space-between;
         gap: var(--kob-space-2);
+        color: var(--kob-accent);
     }
 
     .previewList {
@@ -316,7 +470,7 @@
         padding: 0;
         display: flex;
         flex-direction: column;
-        gap: var(--kob-space-2);
+        gap: var(--kob-space-1);
     }
 
     .previewRow {
@@ -324,8 +478,10 @@
         flex-wrap: wrap;
         align-items: center;
         gap: var(--kob-space-2);
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
         font-size: var(--kob-text-xs);
         color: var(--kob-fg-primary);
+        font-variant-numeric: tabular-nums;
     }
 
     .memberPickerBox {

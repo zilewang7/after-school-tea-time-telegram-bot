@@ -6,7 +6,7 @@ import type { ScheduledTaskView, ScheduleStatusFilter } from '../../contracts';
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { formatRelativeTime, joinClassNames } from '../../shared';
-import { Badge, Button, EmptyState, ErrorState, SectionHeader, Spinner } from '../../ui';
+import { Badge, Button, EmptyState, ErrorState, Spinner } from '../../ui';
 import { TaskEditorSheet } from './task-editor-sheet';
 import {
     STATUS_FILTER_OPTIONS,
@@ -22,23 +22,35 @@ import {
     bannerDanger,
     bannerTitle,
     bannerWarning,
-    chip,
-    chipActive,
-    chipGroup,
+    breadcrumb,
     errorNote,
     errorText,
     headerActions,
     hint,
     linkAction,
     loadingBox,
+    modePillAgent,
+    modePillStatic,
+    nextRunHighlight,
+    nextRunRow,
     page,
+    pageHeader,
+    pageHeaderLeft,
+    pageTitle,
     payloadBox,
+    quotaMono,
     quotaSummary,
+    ruleMono,
+    scopePillChat,
+    segmentButton,
+    segmentButtonActive,
+    segmentControl,
     stack,
     taskCard,
     taskHead,
     taskList,
     taskTitle,
+    titleRow,
 } from './tasks.module.css';
 
 const CHAT_ID_PATTERN = /^-?\d+$/;
@@ -99,26 +111,33 @@ const TaskItemCard = ({ task, cancelling, onEdit, onCancel }: TaskItemCardProps)
                     #{task.id} · {task.title}
                 </h3>
                 <div className={badgesRow}>
-                    <Badge tone="neutral">{modeLabelOf(task.mode)}</Badge>
+                    <span className={task.mode === 'agent' ? modePillAgent : modePillStatic}>
+                        {modeLabelOf(task.mode)}
+                    </span>
                     <Badge tone={statusMeta.tone} pulse={statusMeta.pulse}>
                         {statusMeta.label}
                     </Badge>
                 </div>
             </div>
 
-            <p className={hint}>
-                {scheduleLabelOf(task)} · {formattedRunTime}（{task.timezone}，{relativeRunTime}）
+            <p className={ruleMono}>
+                {scheduleLabelOf(task)}
+                {task.scheduleKind !== 'once'
+                    ? ` · 已跑 ${task.runCount}${task.maxRuns !== null ? `/${task.maxRuns}` : ''} 次`
+                    : ''}
             </p>
 
-            {task.scheduleKind !== 'once' ? (
-                <p className={hint}>
-                    已执行 {task.runCount}
-                    {task.maxRuns !== null ? ` / ${task.maxRuns}` : ''} 次
-                    {task.expiresAt !== null
-                        ? ` · 截止 ${formatIsoInTimeZone(task.expiresAt, task.timezone)}`
-                        : ''}
-                </p>
-            ) : null}
+            <div className={nextRunRow}>
+                <span className={nextRunHighlight}>
+                    下次 {formattedRunTime}（{relativeRunTime}）
+                </span>
+                <span className={hint}>{task.timezone}</span>
+                {task.expiresAt !== null ? (
+                    <span className={hint}>
+                        截止 {formatIsoInTimeZone(task.expiresAt, task.timezone)}
+                    </span>
+                ) : null}
+            </div>
 
             {metaParts.length > 0 ? <p className={hint}>{metaParts.join(' · ')}</p> : null}
 
@@ -286,29 +305,39 @@ export const TasksPage = () => {
 
     return (
         <section className={page} aria-label="定时任务">
-            <SectionHeader
-                title="定时任务"
-                subtitle={subtitle}
-                action={
-                    <div className={headerActions}>
-                        {canCreate ? (
-                            <Button variant="primary" size="sm" onClick={handleOpenCreate}>
-                                + 新建任务
-                            </Button>
+            <header className={pageHeader}>
+                <div className={pageHeaderLeft}>
+                    <Link to={`/c/${chatId}/hub`} className={breadcrumb}>
+                        {subtitle} › 能力
+                    </Link>
+                    <div className={titleRow}>
+                        <h2 className={pageTitle}>定时任务</h2>
+                        <span className={scopePillChat}>群级</span>
+                        {tasksQuery.data !== undefined ? (
+                            <span className={quotaMono}>
+                                活跃 {tasksQuery.data.activeCount}/{tasksQuery.data.maxPerChat}
+                            </span>
                         ) : null}
-                        <Button
-                            variant="secondary"
-                            size="sm"
-                            loading={tasksQuery.isFetching && !tasksQuery.isPending}
-                            onClick={handleRefresh}
-                        >
-                            刷新
-                        </Button>
                     </div>
-                }
-            />
+                </div>
+                <div className={headerActions}>
+                    {canCreate ? (
+                        <Button variant="primary" size="sm" onClick={handleOpenCreate}>
+                            + 新建任务
+                        </Button>
+                    ) : null}
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={tasksQuery.isFetching && !tasksQuery.isPending}
+                        onClick={handleRefresh}
+                    >
+                        刷新
+                    </Button>
+                </div>
+            </header>
 
-            <div className={chipGroup} role="radiogroup" aria-label="筛选定时任务状态">
+            <div className={segmentControl} role="radiogroup" aria-label="筛选定时任务状态">
                 {STATUS_FILTER_OPTIONS.map((option) => {
                     const active = filter === option.value;
                     return (
@@ -317,7 +346,7 @@ export const TasksPage = () => {
                             type="button"
                             role="radio"
                             aria-checked={active}
-                            className={joinClassNames(chip, active && chipActive)}
+                            className={joinClassNames(segmentButton, active && segmentButtonActive)}
                             onClick={() => {
                                 setCancelError(null);
                                 setFilter(option.value);
@@ -354,28 +383,34 @@ export const TasksPage = () => {
                     {!tasksQuery.data.enabled ? (
                         <div className={`${banner} ${bannerWarning}`}>
                             <div className={stack}>
-                                <p className={bannerTitle}>本聊天未开启定时任务工具</p>
+                                <p className={bannerTitle}>本群没开「定时任务」工具</p>
                                 <p className={hint}>
-                                    开启后即可在此可视化新建/编辑提醒与周期任务，或在群内让 bot 设置。
+                                    已有任务照常执行，模型不能新建；开启后模型与成员均可创建周期与 Cron 提醒。
                                 </p>
                             </div>
                             <Link
                                 to={`/c/${chatId}/settings/tools?highlight=scheduler`}
                                 className={linkAction}
                             >
-                                前往工具页开启 ›
+                                去开启 ›
                             </Link>
                         </div>
                     ) : null}
 
+                    {tasksQuery.data.settingsLocked ? (
+                        <div className={`${banner} ${bannerWarning}`}>
+                            <p className={hint}>
+                                设置已锁定：不能新建，成员仅可编辑或取消自己创建的任务。
+                            </p>
+                        </div>
+                    ) : null}
+
                     <div className={quotaSummary}>
-                        <Badge tone="accent">
+                        <span className={quotaMono}>
                             待执行 {tasksQuery.data.activeCount} / {tasksQuery.data.maxPerChat}
-                        </Badge>
-                        <Badge tone="neutral">默认时区 {defaultTimeZone}</Badge>
-                        {tasksQuery.data.settingsLocked ? (
-                            <Badge tone="warning">设置已锁定（仅创建者或机主可编辑/取消）</Badge>
-                        ) : null}
+                        </span>
+                        <span>·</span>
+                        <span className={quotaMono}>时间按 {defaultTimeZone}</span>
                     </div>
 
                     {tasksQuery.data.tasks.length === 0 ? (

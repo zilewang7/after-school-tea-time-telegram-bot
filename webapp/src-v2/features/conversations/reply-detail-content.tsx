@@ -26,13 +26,18 @@ import {
     hintText,
     inlineRow,
     loadingRow,
+    monoText,
 } from './conversations.module.css';
 import { ExternalLink } from './external-link';
 import { FoldableText } from './foldable-text';
 import { MediaAttachmentView } from './media-attachment';
 import {
     compactList,
+    quickActionPill,
+    quickActionPillNeutral,
+    quickActionRow,
     replyStack,
+    resumableNotice,
     skeletonLine,
     skeletonLineShort,
     skeletonStack,
@@ -43,6 +48,7 @@ import {
 } from './reply-detail.module.css';
 import { ReplyMetricsPanel } from './reply-metrics-panel';
 import { hasToolRecords, ReplyToolsPanel } from './reply-tools-panel';
+import { ReplyTraceWaterfall } from './reply-trace-waterfall';
 import { RichAnswerView } from './rich-answer-view';
 import { ShareBar } from './share-bar';
 import type { ShareTarget } from './share-helpers';
@@ -143,7 +149,7 @@ const ReplyVersionBody = ({ version, focusWidget, isOwner }: ReplyVersionBodyPro
 
             {isOwner && hasToolRecords(version.tools) ? (
                 <CollapsiblePanel
-                    title="工具"
+                    title="工具调用"
                     summary={`${version.tools.toolUsage.reduce((total, tool) => total + tool.count, 0)} 次调用`}
                 >
                     <ReplyToolsPanel tools={version.tools} />
@@ -177,7 +183,11 @@ const ReplyVersionBody = ({ version, focusWidget, isOwner }: ReplyVersionBodyPro
             {version.errorMessage !== null ? (
                 <p className={errorText}>⚠ {version.errorMessage}</p>
             ) : null}
-            {version.wasStoppedByUser ? <p className={hintText}>这一版被用户停止</p> : null}
+            {version.wasStoppedByUser ? (
+                <p className={hintText}>
+                    这一版被用户停止（若未保留断点，请在 Telegram 原消息下方点「重试」重新生成）
+                </p>
+            ) : null}
             {isOwner && version.hasModelParts ? (
                 <p className={hintText}>含模型签名 part（不回放）</p>
             ) : null}
@@ -190,14 +200,18 @@ export interface ReplyDetailContentProps {
     readonly firstMessageId: number;
     readonly chatName: string;
     readonly isOwner: boolean;
+    /** Whether the current viewer is a member of this chat (workspace links are member-only). */
+    readonly member?: boolean;
     readonly focusWidget?: boolean;
     readonly showParentConversationLink?: boolean;
+    /** `'trace'` renders focused timing waterfall & tool trace for Desktop D-Workbench's Trace tab. */
+    readonly paneMode?: 'full' | 'trace';
     readonly realtimeManager?: RealtimeManager;
 }
 
 /**
  * Full Reply Detail experience shared by standalone `/c/:chatId/replies/:firstMessageId`
- * and Desktop Master-Detail right pane.
+ * and Desktop `D-Workbench` Master-Detail right pane.
  *
  * Fixes Bug #4: subscribes via `useLiveResource` whenever `reply.generating === true`,
  * automatically polling until terminal state and preserving manual version selection.
@@ -207,8 +221,10 @@ export const ReplyDetailContent = ({
     firstMessageId,
     chatName,
     isOwner,
+    member = false,
     focusWidget = false,
     showParentConversationLink = true,
+    paneMode = 'full',
     realtimeManager,
 }: ReplyDetailContentProps) => {
     const api = usePanelApi();
@@ -379,16 +395,84 @@ export const ReplyDetailContent = ({
         );
     }
 
+    // Desktop D-Workbench Trace tab: Owner-only timing waterfall + tool call log
+    if (paneMode === 'trace') {
+        if (!isOwner) {
+            return (
+                <div className={replyStack}>
+                    <Card>
+                        <EmptyState
+                            title="耗时追踪仅机主可见"
+                            description="底层耗时瀑布图、工具调用与运行时诊断仅向机主开放。"
+                        />
+                    </Card>
+                    <Link
+                        className={detailInlineLink}
+                        to={`/c/${chatId}/replies/${firstMessageId}`}
+                    >
+                        打开完整回复详情 ›
+                    </Link>
+                </div>
+            );
+        }
+        return (
+            <div className={replyStack}>
+                {version === null ? (
+                    <EmptyState title="暂无可追踪的回复版本" />
+                ) : (
+                    <>
+                        {version.metrics !== null ? (
+                            <Card>
+                                <ReplyTraceWaterfall metrics={version.metrics} tools={version.tools} />
+                            </Card>
+                        ) : (
+                            <Card>
+                                <EmptyState
+                                    title="无耗时指标"
+                                    description="这一版没有写入 reply_metrics 记录，无法绘制耗时瀑布图。"
+                                />
+                            </Card>
+                        )}
+
+                        {hasToolRecords(version.tools) ? (
+                            <Card>
+                                <div className={replyStack}>
+                                    <strong>工具调用明细</strong>
+                                    <ReplyToolsPanel tools={version.tools} />
+                                </div>
+                            </Card>
+                        ) : null}
+
+                        <Link
+                            className={detailInlineLink}
+                            to={`/c/${chatId}/replies/${firstMessageId}`}
+                        >
+                            打开完整回复详情 ›
+                        </Link>
+                    </>
+                )}
+            </div>
+        );
+    }
+
+    const hasCheckpoint =
+        version?.metrics !== null &&
+        version?.metrics !== undefined &&
+        version.metrics.checkpointRounds !== null &&
+        version.metrics.checkpointRounds > 0;
+
     return (
         <div className={replyStack}>
             {reply.generating ? (
                 <div className={streamingBanner} role="status" aria-live="polite">
                     <div className={headerBadges}>
-                        <Badge tone="accent" pulse>
+                        <Badge tone="warning" pulse>
                             正在生成中 · 实时更新
                         </Badge>
                         {elapsedSeconds > 0 ? (
-                            <span className={hintText}>已等待 {formatElapsed(elapsedSeconds * 1000)}</span>
+                            <span className={joinClassNames(hintText, monoText)}>
+                                已等待 {formatElapsed(elapsedSeconds * 1000)}
+                            </span>
                         ) : null}
                     </div>
                     <Button variant="secondary" size="sm" onClick={live.refreshNow}>
@@ -445,13 +529,32 @@ export const ReplyDetailContent = ({
                             {version !== null ? (
                                 <>
                                     <div className={headerBadges}>
-                                        <Badge tone="accent">{version.model ?? '模型未知'}</Badge>
-                                        <Badge tone="neutral">{formatDateTime(version.createdAt)}</Badge>
+                                        <Badge tone="accent">
+                                            <span className={monoText}>{version.model ?? '模型未知'}</span>
+                                        </Badge>
+                                        <Badge tone="neutral">
+                                            <span className={monoText}>{formatDateTime(version.createdAt)}</span>
+                                        </Badge>
                                         {isOwner && reply.commandType !== null ? (
-                                            <Badge tone="neutral">{reply.commandType}</Badge>
+                                            <Badge tone="neutral">
+                                                <span className={monoText}>{reply.commandType}</span>
+                                            </Badge>
                                         ) : null}
                                         {version.wasStoppedByUser ? <Badge tone="warning">已停止</Badge> : null}
+                                        {hasCheckpoint ? (
+                                            <Badge tone="accent">
+                                                断点 {version.metrics?.checkpointRounds} 轮 · 去 TG 继续
+                                            </Badge>
+                                        ) : null}
                                     </div>
+
+                                    {!isOwner && hasCheckpoint ? (
+                                        <div className={resumableNotice} role="status">
+                                            <span>
+                                                已保存 {version.metrics?.checkpointRounds} 轮断点：在 Telegram 原消息下方点「继续」即可续写。
+                                            </span>
+                                        </div>
+                                    ) : null}
 
                                     {shareTarget !== null ? (
                                         <ShareBar
@@ -463,6 +566,10 @@ export const ReplyDetailContent = ({
                                         />
                                     ) : null}
 
+                                    {isOwner && version.metrics !== null ? (
+                                        <ReplyTraceWaterfall metrics={version.metrics} tools={version.tools} />
+                                    ) : null}
+
                                     {isOwner ? (
                                         version.metrics === null ? (
                                             <p className={hintText}>
@@ -470,7 +577,7 @@ export const ReplyDetailContent = ({
                                             </p>
                                         ) : (
                                             <CollapsiblePanel
-                                                title="回复指标与调试"
+                                                title="回复指标与运行时诊断"
                                                 badges={metricsDiagnostics?.badges ?? []}
                                                 defaultOpen={(metricsDiagnostics?.alertCount ?? 0) > 0}
                                             >
@@ -501,6 +608,16 @@ export const ReplyDetailContent = ({
                                     focusWidget={focusWidget}
                                     isOwner={isOwner}
                                 />
+                                {member && reply.rootId !== null ? (
+                                    <div className={quickActionRow}>
+                                        <Link
+                                            className={joinClassNames(quickActionPill, quickActionPillNeutral)}
+                                            to={`/c/${chatId}/conv/${reply.rootId}/workspace`}
+                                        >
+                                            打开本树工作区
+                                        </Link>
+                                    </div>
+                                ) : null}
                             </div>
                         </Card>
                     ) : null}

@@ -17,22 +17,25 @@
     .versionChip {
         display: inline-flex;
         align-items: center;
+        justify-content: center;
         gap: 4px;
-        min-height: var(--kob-control-height-sm);
-        padding: 0 var(--kob-space-3);
+        min-height: 36px;
+        min-width: 44px;
+        padding: 0 10px;
         border: 1px solid var(--kob-border-subtle);
-        border-radius: var(--kob-radius-pill);
+        border-radius: 10px;
         background: var(--kob-surface-card);
         color: var(--kob-fg-secondary);
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
         font-size: var(--kob-text-xs);
         font-weight: 600;
         cursor: pointer;
     }
 
     .versionChipActive {
-        border-color: var(--kob-accent);
-        background: var(--kob-accent-subtle);
-        color: var(--kob-accent);
+        border-color: var(--kob-fg-primary);
+        background: var(--kob-fg-primary);
+        color: var(--kob-surface-base);
     }
 
     .versionChip:focus-visible {
@@ -46,10 +49,191 @@
         align-items: center;
         justify-content: space-between;
         gap: var(--kob-space-2);
-        padding: var(--kob-space-3);
-        border-radius: var(--kob-radius-sm);
+        padding: 10px 14px;
+        border-radius: 14px;
+        background: var(--kob-live-subtle, var(--kob-warning-subtle));
+        color: var(--kob-live, var(--kob-warning));
+        border: 1px solid color-mix(in srgb, var(--kob-live, var(--kob-warning)) 28%, transparent);
+    }
+
+    .resumableNotice {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        padding: 10px 12px;
+        border-radius: 12px;
         background: var(--kob-accent-subtle);
-        border: 1px solid color-mix(in srgb, var(--kob-accent) 28%, transparent);
+        color: var(--kob-accent);
+        font-size: var(--kob-text-xs);
+        font-weight: 600;
+        line-height: 1.45;
+    }
+
+    .metricsKpiGrid {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px 8px;
+    }
+
+    .metricsKpiItem {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+    }
+
+    .metricsKpiLabel {
+        font-size: 11px;
+        color: var(--kob-fg-secondary);
+    }
+
+    .metricsKpiValue {
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
+        font-size: var(--kob-text-base);
+        font-weight: 600;
+        color: var(--kob-fg-primary);
+        font-variant-numeric: tabular-nums;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .metricsKpiSub {
+        font-size: 11px;
+        color: var(--kob-fg-muted);
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    /* --- Timing Trace Waterfall (Reply.dc.html & D-Workbench.dc.html) --- */
+    .waterfallBox {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    .waterfallHeader {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--kob-space-2);
+    }
+
+    .waterfallTitle {
+        margin: 0;
+        font-size: var(--kob-text-sm);
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .waterfallSpanRange {
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-secondary);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .waterfallRow {
+        display: grid;
+        grid-template-columns: minmax(96px, 124px) minmax(0, 1fr) 48px;
+        align-items: center;
+        gap: 8px;
+        min-height: 24px;
+    }
+
+    .waterfallName {
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
+        font-size: 12px;
+        color: var(--kob-fg-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .waterfallTrack {
+        position: relative;
+        height: 10px;
+        border-radius: 5px;
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        overflow: hidden;
+    }
+
+    .waterfallBar {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        border-radius: 5px;
+        min-width: 3px;
+    }
+
+    .waterfallBarModel {
+        background: var(--kob-accent);
+    }
+
+    .waterfallBarTool {
+        background: var(--kob-success);
+    }
+
+    .waterfallBarError {
+        background: var(--kob-danger);
+    }
+
+    .waterfallBarPrep {
+        background: var(--kob-fg-muted);
+    }
+
+    .waterfallDuration {
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
+        font-size: 11px;
+        color: var(--kob-fg-secondary);
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .waterfallLegend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        font-size: 11px;
+        color: var(--kob-fg-secondary);
+    }
+
+    .waterfallLegendItem {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+    }
+
+    .waterfallSwatch {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+    }
+
+    .quickActionRow {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .quickActionPill {
+        display: inline-flex;
+        align-items: center;
+        min-height: 36px;
+        padding: 0 12px;
+        border-radius: 10px;
+        background: var(--kob-accent-subtle);
+        color: var(--kob-accent);
+        font-size: var(--kob-text-xs);
+        font-weight: 600;
+        text-decoration: none;
+    }
+
+    .quickActionPillNeutral {
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        color: var(--kob-fg-primary);
     }
 
     .skeletonStack {

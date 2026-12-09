@@ -22,10 +22,13 @@ import {
     fileButton,
     fileButtonActive,
     fileHeader,
+    fileIcon,
     fileList,
     fileMeta,
     filePath,
+    fileRowInner,
     fileSummary,
+    fileTextCol,
     handoffBox,
     handoffHeader,
     handoffMeta,
@@ -44,18 +47,22 @@ import {
     previewPane,
     previewPath,
     previewTitleGroup,
-    quotaBox,
+    quotaCard,
+    quotaCardLabel,
+    quotaCardValue,
+    quotaCardsGrid,
     quotaFill,
     quotaFillDanger,
     quotaFillWarn,
-    quotaHeader,
-    quotaStats,
-    quotaTitle,
     quotaTrack,
     sandboxNotice,
+    scopePillTree,
     statusMessage,
+    workspaceHeader,
     workspaceSplit,
     workspaceStack,
+    workspaceTitle,
+    workspaceTitleRow,
 } from './workspace-panel.module.css';
 
 type PreviewKind = 'markdown' | 'html' | 'code';
@@ -282,10 +289,18 @@ export const WorkspacePanel = ({ chatId, rootId, member }: WorkspacePanelProps) 
 
     if (!member) {
         return (
-            <EmptyState
-                title="仅限本聊天成员查看"
-                description="观察者身份无法读取或删除会话工作区中的草稿文件。"
-            />
+            <div className={workspaceStack} aria-label="会话工作区文件浏览器">
+                <header className={workspaceHeader}>
+                    <div className={workspaceTitleRow}>
+                        <h3 className={workspaceTitle}>对话工作区</h3>
+                        <span className={scopePillTree}>树级 · 仅成员</span>
+                    </div>
+                </header>
+                <EmptyState
+                    title="仅限本聊天成员查看"
+                    description="观察者（包括未加群的机主）无法读取或删除会话工作区中的草稿文件。加入该群后再查看。"
+                />
+            </div>
         );
     }
 
@@ -317,80 +332,105 @@ export const WorkspacePanel = ({ chatId, rootId, member }: WorkspacePanelProps) 
         workspace.quota.maxFiles > 0
             ? Math.min(1, workspace.quota.fileCount / workspace.quota.maxFiles)
             : 0;
-    const peakRatio = Math.max(bytesRatio, filesRatio);
-    const quotaFillClass = joinClassNames(
+    const filesFillClass = joinClassNames(
         quotaFill,
-        peakRatio >= 0.9 ? quotaFillDanger : peakRatio >= 0.75 ? quotaFillWarn : false
+        filesRatio >= 0.9 ? quotaFillDanger : filesRatio >= 0.75 ? quotaFillWarn : false
+    );
+    const bytesFillClass = joinClassNames(
+        quotaFill,
+        bytesRatio >= 0.9 ? quotaFillDanger : bytesRatio >= 0.75 ? quotaFillWarn : false
     );
 
     return (
         <div className={workspaceStack} aria-label="会话工作区文件浏览器">
-            {/* Quota summary */}
-            <Card variant="subtle" padding="md">
-                <div className={quotaBox}>
-                    <div className={quotaHeader}>
-                        <h3 className={quotaTitle}>工作区配额</h3>
-                        <div className={quotaStats}>
-                            <span>
-                                {workspace.quota.fileCount} / {workspace.quota.maxFiles} 个文件
-                            </span>
-                            <span>·</span>
-                            <span>
-                                {formatBytes(workspace.quota.totalBytes)} /{' '}
-                                {formatBytes(workspace.quota.maxConversationBytes)}
-                            </span>
-                            <span>·</span>
-                            <span>单文件上限 {formatBytes(workspace.quota.maxFileBytes)}</span>
-                        </div>
-                    </div>
+            <header className={workspaceHeader}>
+                <div className={workspaceTitleRow}>
+                    <h3 className={workspaceTitle}>对话工作区</h3>
+                    <span className={scopePillTree}>树级 · 仅成员</span>
+                </div>
+                <p className={statusMessage}>
+                    模型用 workspace 工具在这棵树里读写草稿；7 天未使用自动清理。
+                </p>
+            </header>
+
+            {/* 2-Card Quota Grid (Files.dc.html) */}
+            <div className={quotaCardsGrid} aria-label="工作区配额">
+                <div className={quotaCard}>
+                    <span className={quotaCardLabel}>工作区配额 · 文件</span>
+                    <span className={quotaCardValue}>
+                        {workspace.quota.fileCount} / {workspace.quota.maxFiles}
+                    </span>
                     <div
                         className={quotaTrack}
                         role="progressbar"
-                        aria-label="工作区容量占比"
-                        aria-valuenow={Math.round(peakRatio * 100)}
+                        aria-label="工作区文件数占比"
+                        aria-valuenow={Math.round(filesRatio * 100)}
                         aria-valuemin={0}
                         aria-valuemax={100}
                     >
                         <div
-                            className={quotaFillClass}
-                            style={{ width: `${Math.round(peakRatio * 100)}%` }}
+                            className={filesFillClass}
+                            style={{ width: `${Math.max(filesRatio > 0 ? 3 : 0, Math.round(filesRatio * 100))}%` }}
                         />
                     </div>
-                    {!workspace.canDelete ? (
-                        <p className={statusMessage}>本群设置已锁定，仅机主可删除工作区文件。</p>
-                    ) : null}
                 </div>
-            </Card>
+                <div className={quotaCard}>
+                    <span className={quotaCardLabel}>
+                        本树容量 · 单文件 ≤ {formatBytes(workspace.quota.maxFileBytes)}
+                    </span>
+                    <span className={quotaCardValue}>
+                        {formatBytes(workspace.quota.totalBytes)} /{' '}
+                        {formatBytes(workspace.quota.maxConversationBytes)}
+                    </span>
+                    <div
+                        className={quotaTrack}
+                        role="progressbar"
+                        aria-label="工作区容量占比"
+                        aria-valuenow={Math.round(bytesRatio * 100)}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                    >
+                        <div
+                            className={bytesFillClass}
+                            style={{ width: `${Math.max(bytesRatio > 0 ? 2 : 0, Math.round(bytesRatio * 100))}%` }}
+                        />
+                    </div>
+                </div>
+            </div>
+
+            {!workspace.canDelete ? (
+                <p className={statusMessage}>
+                    机主已锁定本群设置：成员不能删除工作区文件（下载与复制不受影响）。
+                </p>
+            ) : null}
 
             {/* Handoff summary card */}
             {workspace.handoff !== null ? (
-                <Card variant="outlined" padding="md">
-                    <div className={handoffBox}>
-                        <div className={handoffHeader}>
-                            <div className={handoffTitleRow}>
-                                <h3 className={handoffTitle}>Handoff 交接摘要</h3>
-                                <Badge tone="accent">handoff.md</Badge>
-                                {workspace.handoff.truncated ? (
-                                    <Badge tone="warning">已截断前 2000 字</Badge>
-                                ) : null}
-                            </div>
-                            <Button variant="secondary" size="sm" onClick={handleOpenHandoff}>
-                                打开完整文件
-                            </Button>
+                <div className={handoffBox}>
+                    <div className={handoffHeader}>
+                        <div className={handoffTitleRow}>
+                            <h3 className={handoffTitle}>Handoff 交接摘要</h3>
+                            <Badge tone="accent">handoff.md</Badge>
+                            {workspace.handoff.truncated ? (
+                                <Badge tone="warning">已截断前 2000 字</Badge>
+                            ) : null}
                         </div>
-                        <span className={handoffMeta}>
-                            {workspace.handoff.charCount} 字 · {formatBytes(workspace.handoff.sizeBytes)}{' '}
-                            · 更新于 {formatDateTime(workspace.handoff.updatedAt)}
-                        </span>
-                        <div className={handoffPreview}>
-                            <RichAnswerView
-                                markdown={workspace.handoff.previewText}
-                                media={[]}
-                                compact
-                            />
-                        </div>
+                        <Button variant="secondary" size="sm" onClick={handleOpenHandoff}>
+                            打开完整文件
+                        </Button>
                     </div>
-                </Card>
+                    <span className={handoffMeta}>
+                        {workspace.handoff.charCount} 字 · {formatBytes(workspace.handoff.sizeBytes)}{' '}
+                        · 更新于 {formatDateTime(workspace.handoff.updatedAt)}
+                    </span>
+                    <div className={handoffPreview}>
+                        <RichAnswerView
+                            markdown={workspace.handoff.previewText}
+                            media={[]}
+                            compact
+                        />
+                    </div>
+                </div>
             ) : null}
 
             {writeError !== null ? (
@@ -421,22 +461,39 @@ export const WorkspacePanel = ({ chatId, rootId, member }: WorkspacePanelProps) 
                                         aria-current={active ? 'true' : undefined}
                                         onClick={() => handleSelectFile(file)}
                                     >
-                                        <div className={fileHeader}>
-                                            <span className={filePath}>{file.path}</span>
-                                            {file.isHandoff ? (
-                                                <Badge tone="accent">交接</Badge>
-                                            ) : null}
+                                        <div className={fileRowInner}>
+                                            <svg
+                                                className={fileIcon}
+                                                viewBox="0 0 24 24"
+                                                fill="none"
+                                                stroke="currentColor"
+                                                strokeWidth={1.8}
+                                                strokeLinecap="round"
+                                                strokeLinejoin="round"
+                                                aria-hidden="true"
+                                            >
+                                                <path d="M7 3h7l5 5v13H7z" />
+                                                <path d="M14 3v5h5" />
+                                            </svg>
+                                            <div className={fileTextCol}>
+                                                <div className={fileHeader}>
+                                                    <span className={filePath}>{file.path}</span>
+                                                    {file.isHandoff ? (
+                                                        <Badge tone="accent">交接</Badge>
+                                                    ) : null}
+                                                </div>
+                                                <div className={fileMeta}>
+                                                    <span>{formatBytes(file.sizeBytes)}</span>
+                                                    <span>·</span>
+                                                    <span>{file.mimeType}</span>
+                                                    <span>·</span>
+                                                    <span>{formatDateTime(file.updatedAt)}</span>
+                                                </div>
+                                                {file.summary !== '' ? (
+                                                    <p className={fileSummary}>{file.summary}</p>
+                                                ) : null}
+                                            </div>
                                         </div>
-                                        <div className={fileMeta}>
-                                            <span>{formatBytes(file.sizeBytes)}</span>
-                                            <span>·</span>
-                                            <span>{file.mimeType}</span>
-                                            <span>·</span>
-                                            <span>{formatDateTime(file.updatedAt)}</span>
-                                        </div>
-                                        {file.summary !== '' ? (
-                                            <p className={fileSummary}>{file.summary}</p>
-                                        ) : null}
                                     </button>
                                 </li>
                             );

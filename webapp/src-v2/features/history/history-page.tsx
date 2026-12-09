@@ -16,7 +16,7 @@ import {
 import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { formatDateTime, joinClassNames } from '../../shared';
-import { Badge, Button, Card, EmptyState, ErrorState, SectionHeader, Spinner, Toggle } from '../../ui';
+import { Badge, Button, Card, EmptyState, ErrorState, Spinner, Toggle } from '../../ui';
 import {
     describeHistoryReadError,
     fetchHistoryStats,
@@ -30,6 +30,8 @@ import { HistoryAroundPanel } from './history-around-panel';
 import { HistoryHighlight } from './history-highlight';
 import { HistorySqlPanel } from './history-sql-panel';
 import {
+    breadcrumb,
+    coverageMono,
     dateRow,
     errorText,
     fieldGroup,
@@ -54,22 +56,47 @@ import {
     loadingRow,
     modeTab,
     modeTabActive,
+    modeTabOwner,
     modeTabs,
+    pageHeader,
+    pageHeaderLeft,
+    pageTitle,
+    quickRangePill,
+    quickRangePillActive,
+    quickRangeRow,
     resultsCount,
     resultsHeader,
     resultsPane,
+    scopePillChat,
     senderCandidates,
     senderChip,
     senderSelected,
     statsMetaGroup,
     statsStrip,
     textInput,
+    titleRow,
     workbenchGrid,
     workbenchGridWithAround,
 } from './history.module.css';
 
 const CHAT_ID_PATTERN = /^-?\d+$/;
 const SENDER_DEBOUNCE_MS = 280;
+
+type QuickRangeKey = 'all' | '7d' | '30d' | '90d';
+
+const QUICK_RANGE_OPTIONS: readonly { readonly key: QuickRangeKey; readonly label: string; readonly days: number | null }[] = [
+    { key: 'all', label: '不限时间', days: null },
+    { key: '7d', label: '近 7 天', days: 7 },
+    { key: '30d', label: '近 30 天', days: 30 },
+    { key: '90d', label: '近 90 天', days: 90 },
+];
+
+const toLocalDateInputValue = (date: Date): string => {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+};
 
 type HistoryMode = 'search' | 'sql';
 
@@ -124,6 +151,7 @@ export const HistoryPage = ({ chatId: chatIdProp }: HistoryPageProps = {}) => {
     const [selectedSender, setSelectedSender] = useState<HistorySenderView | null>(null);
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
+    const [activeQuickRange, setActiveQuickRange] = useState<QuickRangeKey>('all');
     const [ocrOnly, setOcrOnly] = useState(false);
     const [includeDeleted, setIncludeDeleted] = useState(false);
 
@@ -218,6 +246,8 @@ export const HistoryPage = ({ chatId: chatIdProp }: HistoryPageProps = {}) => {
             readonly ocrOnly?: boolean;
             readonly includeDeleted?: boolean;
             readonly senderId?: number | null;
+            readonly startDate?: string;
+            readonly endDate?: string;
         }) => {
             const nextOcr = overrides?.ocrOnly ?? ocrOnly;
             const nextDeleted = canIncludeDeleted ? (overrides?.includeDeleted ?? includeDeleted) : false;
@@ -225,6 +255,8 @@ export const HistoryPage = ({ chatId: chatIdProp }: HistoryPageProps = {}) => {
                 overrides !== undefined && 'senderId' in overrides
                     ? overrides.senderId
                     : (selectedSender?.uid ?? null);
+            const nextStart = overrides?.startDate ?? startDate;
+            const nextEnd = overrides?.endDate ?? endDate;
 
             setExtraHits([]);
             setNextEndOverride(undefined);
@@ -233,14 +265,35 @@ export const HistoryPage = ({ chatId: chatIdProp }: HistoryPageProps = {}) => {
             setAppliedFilters({
                 q: queryInput.trim() === '' ? undefined : queryInput.trim(),
                 senderId: nextSenderId,
-                start: dateInputToStartSeconds(startDate),
-                end: dateInputToEndSeconds(endDate),
+                start: dateInputToStartSeconds(nextStart),
+                end: dateInputToEndSeconds(nextEnd),
                 ocrOnly: nextOcr,
                 includeDeleted: nextDeleted,
                 limit: HISTORY_PANEL_SEARCH_DEFAULT_LIMIT,
             });
         },
         [canIncludeDeleted, endDate, includeDeleted, ocrOnly, queryInput, selectedSender, startDate]
+    );
+
+    const handleSelectQuickRange = useCallback(
+        (key: QuickRangeKey, days: number | null) => {
+            host.ui.haptic.selection();
+            setActiveQuickRange(key);
+            if (days === null) {
+                setStartDate('');
+                setEndDate('');
+                applySearchFilters({ startDate: '', endDate: '' });
+                return;
+            }
+            const now = new Date();
+            const start = new Date(now.getTime() - days * 86_400_000);
+            const nextStart = toLocalDateInputValue(start);
+            const nextEnd = toLocalDateInputValue(now);
+            setStartDate(nextStart);
+            setEndDate(nextEnd);
+            applySearchFilters({ startDate: nextStart, endDate: nextEnd });
+        },
+        [applySearchFilters, host]
     );
 
     const handleSearchSubmit = useCallback(
@@ -260,6 +313,7 @@ export const HistoryPage = ({ chatId: chatIdProp }: HistoryPageProps = {}) => {
         setSelectedSender(null);
         setStartDate('');
         setEndDate('');
+        setActiveQuickRange('all');
         setOcrOnly(false);
         setIncludeDeleted(false);
         setExtraHits([]);
@@ -361,10 +415,12 @@ export const HistoryPage = ({ chatId: chatIdProp }: HistoryPageProps = {}) => {
 
     const handleStartDateChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
         setStartDate(event.target.value);
+        setActiveQuickRange('all');
     }, []);
 
     const handleEndDateChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
         setEndDate(event.target.value);
+        setActiveQuickRange('all');
     }, []);
 
     const handleRetrySearch = useCallback(() => {
@@ -376,53 +432,62 @@ export const HistoryPage = ({ chatId: chatIdProp }: HistoryPageProps = {}) => {
     }
 
     const stats = statsQuery.data ?? null;
-    const subtitle =
-        stats !== null && stats.indexed
-            ? `${stats.groupName ?? `聊天 ${chatId}`} · 已归档 ${stats.messages.toLocaleString()} 条消息`
-            : `聊天 ${chatId} · Luoxu 免 token 全文与 OCR 归档检索`;
+    const chatTitle = stats?.groupName ?? `聊天 ${chatId}`;
 
     return (
         <section className={historyPage} aria-label="群聊历史归档检索工作台">
-            <SectionHeader
-                title="历史归档检索"
-                subtitle={subtitle}
-                action={
-                    canRunSql ? (
-                        <div className={modeTabs} role="tablist" aria-label="检索模式">
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={effectiveMode === 'search'}
-                                className={joinClassNames(
-                                    modeTab,
-                                    effectiveMode === 'search' && modeTabActive
-                                )}
-                                onClick={() => {
-                                    host.ui.haptic.selection();
-                                    setMode('search');
-                                }}
-                            >
-                                全文检索
-                            </button>
-                            <button
-                                type="button"
-                                role="tab"
-                                aria-selected={effectiveMode === 'sql'}
-                                className={joinClassNames(
-                                    modeTab,
-                                    effectiveMode === 'sql' && modeTabActive
-                                )}
-                                onClick={() => {
-                                    host.ui.haptic.selection();
-                                    setMode('sql');
-                                }}
-                            >
-                                只读 SQL
-                            </button>
-                        </div>
-                    ) : null
-                }
-            />
+            <header className={pageHeader}>
+                <div className={pageHeaderLeft}>
+                    <Link to={`/c/${chatId}/hub`} className={breadcrumb}>
+                        {chatTitle} › 能力
+                    </Link>
+                    <div className={titleRow}>
+                        <h2 className={pageTitle}>历史归档检索</h2>
+                        <span className={scopePillChat}>群级 · 仅成员</span>
+                    </div>
+                    <p className={coverageMono}>
+                        {stats !== null && stats.indexed
+                            ? `Luoxu 已索引 ${stats.messages.toLocaleString()} 条${stats.firstTimestamp !== null ? ` · ${formatDateTime(stats.firstTimestamp)} 起` : ''}`
+                            : 'Luoxu 免 token 全文与 OCR 归档检索'}
+                    </p>
+                </div>
+
+                {canRunSql ? (
+                    <div className={modeTabs} role="tablist" aria-label="检索模式">
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={effectiveMode === 'search'}
+                            className={joinClassNames(
+                                modeTab,
+                                effectiveMode === 'search' && modeTabActive
+                            )}
+                            onClick={() => {
+                                host.ui.haptic.selection();
+                                setMode('search');
+                            }}
+                        >
+                            全文检索
+                        </button>
+                        <button
+                            type="button"
+                            role="tab"
+                            aria-selected={effectiveMode === 'sql'}
+                            className={joinClassNames(
+                                modeTab,
+                                effectiveMode !== 'sql' && modeTabOwner,
+                                effectiveMode === 'sql' && modeTabActive
+                            )}
+                            onClick={() => {
+                                host.ui.haptic.selection();
+                                setMode('sql');
+                            }}
+                        >
+                            只读 SQL · 机主
+                        </button>
+                    </div>
+                ) : null}
+            </header>
 
             {/* Archive coverage strip */}
             {stats !== null ? (
@@ -545,6 +610,30 @@ export const HistoryPage = ({ chatId: chatIdProp }: HistoryPageProps = {}) => {
                                         ) : null}
                                     </>
                                 )}
+                            </div>
+
+                            <div className={fieldGroup}>
+                                <span className={fieldLabel}>快捷时间范围</span>
+                                <div className={quickRangeRow} role="group" aria-label="快捷时间范围">
+                                    {QUICK_RANGE_OPTIONS.map((option) => {
+                                        const active = activeQuickRange === option.key;
+                                        return (
+                                            <button
+                                                key={option.key}
+                                                type="button"
+                                                className={joinClassNames(
+                                                    quickRangePill,
+                                                    active && quickRangePillActive
+                                                )}
+                                                onClick={() =>
+                                                    handleSelectQuickRange(option.key, option.days)
+                                                }
+                                            >
+                                                {option.label}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
                             </div>
 
                             <div className={dateRow}>

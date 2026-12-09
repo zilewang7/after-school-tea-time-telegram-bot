@@ -2,8 +2,8 @@
     .hubContainer {
         display: flex;
         flex-direction: column;
-        gap: var(--kob-space-4);
-        padding-bottom: calc(var(--kob-bottom-bar-clearance) + var(--kob-space-4));
+        gap: var(--kob-space-3);
+        padding-bottom: calc(var(--kob-bottom-bar-clearance) + var(--kob-space-5));
     }
 
     .statusBadges {
@@ -13,6 +13,121 @@
         gap: var(--kob-space-1);
     }
 
+    /* --- Capability Pipeline Hero Card (Hub.dc.html) --- */
+    .pipelineHero {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-2);
+        padding: var(--kob-space-3) var(--kob-space-4);
+        border-radius: var(--kob-radius-card, 18px);
+        border: 1px solid var(--kob-border-subtle);
+        background: var(--kob-surface-card);
+        color: inherit;
+        text-decoration: none;
+        transition:
+            border-color var(--kob-duration-fast) ease,
+            background-color var(--kob-duration-fast) ease;
+    }
+
+    .pipelineHero:hover {
+        border-color: var(--kob-border-strong);
+    }
+
+    .pipelineHero:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .pipelineHeroHead {
+        display: flex;
+        align-items: center;
+        gap: var(--kob-space-2);
+    }
+
+    .pipelineHeroTitle {
+        margin: 0;
+        font-size: var(--kob-text-base);
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .pipelineHeroAction {
+        margin-left: auto;
+        font-size: var(--kob-text-xs);
+        font-weight: 600;
+        color: var(--kob-fg-secondary);
+        white-space: nowrap;
+    }
+
+    .pipelineBar {
+        display: flex;
+        gap: 3px;
+        height: 8px;
+        width: 100%;
+    }
+
+    .pipelineSegTrigger {
+        flex: 2;
+        border-radius: 4px;
+        background: var(--kob-live, var(--kob-warning));
+    }
+
+    .pipelineSegModel {
+        flex: 4;
+        border-radius: 4px;
+        background: var(--kob-accent);
+    }
+
+    .pipelineSegTools {
+        flex: 4;
+        border-radius: 4px;
+        background: var(--kob-accent);
+        opacity: 0.78;
+    }
+
+    .pipelineSegOutput {
+        flex: 5;
+        border-radius: 4px;
+        background: var(--kob-accent);
+        opacity: 0.42;
+    }
+
+    .pipelineSummary {
+        margin: 0;
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
+        font-size: var(--kob-text-xs);
+        line-height: 1.45;
+        color: var(--kob-fg-secondary);
+        font-variant-numeric: tabular-nums;
+        overflow-wrap: anywhere;
+    }
+
+    /* --- Scope Pills (5-level Direction-A semantics) --- */
+    .scopePill {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 6px;
+        border-radius: 6px;
+        border: 1px solid var(--kob-scope-chat-border, var(--kob-accent));
+        color: var(--kob-scope-chat-fg, var(--kob-accent));
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.4;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .scopePillTree {
+        border-color: var(--kob-scope-tree-border, var(--kob-jb, #7136b8));
+        color: var(--kob-scope-tree-fg, var(--kob-jb, #7136b8));
+    }
+
+    .scopePillMuted {
+        border-color: var(--kob-border-subtle);
+        color: var(--kob-fg-muted);
+    }
+
+    /* --- Live Overview Summary Strip --- */
     .summaryStrip {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -28,14 +143,15 @@
     .summaryLink {
         display: flex;
         flex-direction: column;
-        gap: var(--kob-space-1);
+        gap: 3px;
         padding: var(--kob-space-3);
-        border-radius: var(--kob-card-radius);
+        border-radius: var(--kob-radius-card, 18px);
         border: 1px solid var(--kob-border-subtle);
         background: var(--kob-surface-card);
         color: inherit;
         text-decoration: none;
         min-width: 0;
+        transition: border-color var(--kob-duration-fast) ease;
     }
 
     .summaryLink:hover {
@@ -49,12 +165,14 @@
 
     .summaryLabel {
         font-size: var(--kob-text-xs);
+        font-weight: 500;
         color: var(--kob-fg-secondary);
     }
 
     .summaryValue {
-        font-size: var(--kob-text-base);
-        font-weight: 700;
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
+        font-size: var(--kob-text-lg);
+        font-weight: 600;
         color: var(--kob-fg-primary);
         font-variant-numeric: tabular-nums;
         overflow: hidden;
@@ -70,23 +188,62 @@
         white-space: nowrap;
     }
 
+    /* --- 6-Card Capability Matrix (2-col mobile / 3-col desktop) --- */
     .grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: var(--kob-space-3);
+        gap: 10px;
     }
 
     @media (min-width: 1024px) {
         .grid {
             grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: var(--kob-space-3);
         }
     }
 
+    .cardTile {
+        display: flex;
+        flex-direction: column;
+        min-height: 132px;
+        padding: 14px;
+        border-radius: var(--kob-radius-card, 18px);
+        border: 1px solid var(--kob-border-subtle);
+        background: var(--kob-surface-card);
+        transition: border-color var(--kob-duration-fast) ease;
+    }
+
+    .cardTile:hover {
+        border-color: var(--kob-border-strong);
+    }
+
+    .cardTileDisabled {
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        border-style: dashed;
+        opacity: 0.88;
+    }
+
+    .cardTileJb {
+        background: var(--kob-jb-subtle, color-mix(in srgb, #7136b8 11%, transparent));
+        border-color: color-mix(in srgb, var(--kob-jb, #7136b8) 28%, transparent);
+    }
+
+    .cardInner {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        height: 100%;
+        min-width: 0;
+    }
+
     .cardLink {
-        display: block;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        flex: 1;
         color: inherit;
         text-decoration: none;
-        border-radius: var(--kob-card-radius);
+        border-radius: var(--kob-radius-sm);
     }
 
     .cardLink:focus-visible {
@@ -94,29 +251,81 @@
         box-shadow: var(--kob-focus-ring);
     }
 
-    .cardTile {
+    .cardTopRow {
         display: flex;
-        flex-direction: column;
-        height: 100%;
+        align-items: center;
+        gap: 6px;
+        color: var(--kob-accent);
     }
 
-    .cardTileDisabled {
-        opacity: 0.78;
+    .cardTopRowJb {
+        color: var(--kob-jb, #7136b8);
     }
 
-    .cardInner {
+    .cardTopRowMuted {
+        color: var(--kob-fg-muted);
+    }
+
+    .cardIcon {
+        width: 20px;
+        height: 20px;
+        flex-shrink: 0;
+    }
+
+    .cardHeader {
         display: flex;
-        flex-direction: column;
-        gap: var(--kob-space-2);
-        height: 100%;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+    }
+
+    .cardTitle {
+        margin: 0;
+        font-size: var(--kob-text-base);
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .cardBigValue {
+        margin: 0;
+        font-family: var(--font-mono, var(--kob-font-mono, 'JetBrains Mono', ui-monospace, monospace));
+        font-size: var(--kob-text-lg);
+        font-weight: 600;
+        line-height: 1.25;
+        color: var(--kob-fg-primary);
+        font-variant-numeric: tabular-nums;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    .cardBigValueMuted {
+        color: var(--kob-fg-secondary);
+    }
+
+    .cardDescription {
+        margin: 0;
+        font-size: var(--kob-text-xs);
+        line-height: 1.45;
+        color: var(--kob-fg-secondary);
+    }
+
+    .cardMetric {
+        margin: auto 0 0;
+        padding-top: 2px;
+        font-size: 11px;
+        line-height: 1.4;
+        color: var(--kob-fg-muted);
+        font-variant-numeric: tabular-nums;
     }
 
     .cardToolShortcut {
         display: inline-flex;
         align-items: center;
-        margin-top: var(--kob-space-1);
+        margin-top: 4px;
+        min-height: 28px;
         font-size: var(--kob-text-xs);
-        font-weight: 500;
+        font-weight: 600;
         color: var(--kob-accent);
         text-decoration: none;
     }
@@ -125,36 +334,7 @@
         text-decoration: underline;
     }
 
-    .cardHeader {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: var(--kob-space-2);
-    }
-
-    .cardTitle {
-        margin: 0;
-        font-size: var(--kob-text-base);
-        font-weight: 600;
-        color: var(--kob-fg-primary);
-    }
-
-    .cardDescription {
-        margin: 0;
-        font-size: var(--kob-text-xs);
-        line-height: var(--kob-leading-normal);
-        color: var(--kob-fg-secondary);
-    }
-
-    .cardMetric {
-        margin: auto 0 0;
-        padding-top: var(--kob-space-1);
-        font-size: var(--kob-text-xs);
-        font-weight: 500;
-        color: var(--kob-fg-muted);
-        font-variant-numeric: tabular-nums;
-    }
-
+    /* --- Quick Shortcuts Footer --- */
     .quickLinksCard {
         display: flex;
         flex-direction: column;
@@ -187,6 +367,7 @@
         font-size: var(--kob-text-xs);
         font-weight: 500;
         text-decoration: none;
+        transition: border-color var(--kob-duration-fast) ease;
     }
 
     .quickLinkPill:hover {
