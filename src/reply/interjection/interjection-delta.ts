@@ -54,7 +54,10 @@ const MEDIA_POLL_INTERVAL_MS = 100;
 
 const INTERJECTION_INTRO_HEADER =
     '[system] 以下是在你处理当前回复期间，对话中新增的消息' +
-    '（请结合这些新信息调整或补充你接下来的工具调用与最终回答）：\n';
+    '（仅作上下文补充，请按各条消息的标注决定如何使用或回应）：\n';
+
+const ACTIVE_INTERJECTION_NOTE =
+    '[system] 这条插话直接针对你正在生成的回复，请在后续工具调用或最终回答中回应它或使用其中的信息。';
 
 /** Wait up to `timeoutMs` for pending media/preview/OCR on newly arrived messages */
 const awaitBoundedInterjectionMedia = async (
@@ -93,18 +96,31 @@ const awaitBoundedInterjectionMedia = async (
     }
 };
 
-/** Collect newly added non-trigger user messages in the channel's reply trees */
-const collectPassiveTreeMessages = async (
+interface TreeDeltaScan {
+    /** Passive non-trigger tree additions (bounded by maxPassivePerRound) */
+    readonly passiveMessages: readonly ContextMessage[];
+    /** Tree messages already handled by another session (delegated or concurrent in-flight) */
+    readonly delegatedMessages: readonly ContextMessage[];
+}
+
+/**
+ * Scan the channel's reply trees for newly arrived user messages not yet in
+ * `includedMessageIds`. Messages handled by another session are kept in
+ * `delegatedMessages` (exempt from the passive cap) so they still enter context
+ * with `[system] another session is already replying to #N.`
+ */
+const collectTreeDeltaMessages = async (
     channel: InterjectionChannel,
     exclusions: ReadonlySet<number>,
     activeMessageIds: ReadonlySet<number>
-): Promise<ContextMessage[]> => {
+): Promise<TreeDeltaScan> => {
     const otherInFlight = new Set(
         getRepliesInFlight(channel.chatId).filter(
             (id) => id !== channel.userMessageId && !activeMessageIds.has(id)
         )
     );
-    const candidatesById = new Map<number, ContextMessage>();
+    const passiveById = new Map<number, ContextMessage>();
+    const delegatedById = new Map<number, ContextMessage>();
 
     for (const rootId of channel.conversationRootIds) {
         const treeMessages = await getRepliesHistory(channel.chatId, rootId, {
@@ -116,16 +132,28 @@ const collectPassiveTreeMessages = async (
             if (message.fromBotSelf) continue;
             if (isSubImage(message)) continue;
             if (channel.includedMessageIds.has(message.messageId)) continue;
-            if (channel.excludedFromPassiveScan.has(message.messageId)) continue;
             if (activeMessageIds.has(message.messageId)) continue;
-            if (otherInFlight.has(message.messageId)) continue;
-            candidatesById.set(message.messageId, message);
+            if (
+                channel.delegatedMessageIds.has(message.messageId) ||
+                otherInFlight.has(message.messageId)
+            ) {
+                delegatedById.set(message.messageId, message);
+                continue;
+            }
+            passiveById.set(message.messageId, message);
         }
     }
 
-    const sorted = [...candidatesById.values()].sort((left, right) => left.messageId - right.messageId);
+    const sortedPassive = [...passiveById.values()].sort(
+        (left, right) => left.messageId - right.messageId
+    );
     const maxPassive = getInterjectionMaxPassivePerRound();
-    return sorted.length > maxPassive ? sorted.slice(-maxPassive) : sorted;
+    const passiveMessages =
+        sortedPassive.length > maxPassive ? sortedPassive.slice(-maxPassive) : sortedPassive;
+    const delegatedMessages = [...delegatedById.values()].sort(
+        (left, right) => left.messageId - right.messageId
+    );
+    return { passiveMessages, delegatedMessages };
 };
 
 /** Collect all message IDs owned by one claimed active entry */
@@ -281,12 +309,14 @@ export const drainInterjectionsForNextRound = async (
 
     const exclusions = await loadContextExclusions(channel.chatId);
     const activeIds = new Set<number>();
+    const activeTriggerIds = new Set<number>();
     const activeRecentOmittedVideoIds = new Set<number>();
     const contributedIdsByEntry = new Map<InterjectionEntry, ReadonlySet<number>>();
     const emptyClaimedEntries: InterjectionEntry[] = [];
 
     for (const entry of claimedEntries) {
-        const expansion = await expandActiveEntrySubtrees(channel, messageIdsOfEntry(entry), exclusions);
+        const entryMessageIds = messageIdsOfEntry(entry);
+        const expansion = await expandActiveEntrySubtrees(channel, entryMessageIds, exclusions);
         contributedIdsByEntry.set(entry, expansion.ids);
         if (expansion.ids.size === 0) {
             emptyClaimedEntries.push(entry);
@@ -294,6 +324,15 @@ export const drainInterjectionsForNextRound = async (
         }
         for (const id of expansion.ids) {
             activeIds.add(id);
+        }
+        // Only trigger interjections (not context-only `/add` or linked background
+        // messages) receive the direct-interjection response directive.
+        if (entry.allowStandaloneFallback) {
+            for (const id of entryMessageIds) {
+                if (expansion.ids.has(id)) {
+                    activeTriggerIds.add(id);
+                }
+            }
         }
         for (const omittedId of expansion.recentOmittedVideoIds) {
             activeRecentOmittedVideoIds.add(omittedId);
@@ -307,14 +346,28 @@ export const drainInterjectionsForNextRound = async (
     // round aborts.
     settleEmptyClaimedEntries(channel, emptyClaimedEntries, callbacks);
 
-    const passiveMessages = await collectPassiveTreeMessages(channel, exclusions, activeIds);
+    const treeDelta = await collectTreeDeltaMessages(channel, exclusions, activeIds);
 
     const candidateIds = new Set<number>(activeIds);
     const recentOmittedIds = new Set<number>(activeRecentOmittedVideoIds);
-    for (const passive of passiveMessages) {
+    for (const passive of treeDelta.passiveMessages) {
         candidateIds.add(passive.messageId);
         if (passive.mediaOmitted) {
             recentOmittedIds.add(passive.messageId);
+        }
+    }
+    for (const delegated of treeDelta.delegatedMessages) {
+        candidateIds.add(delegated.messageId);
+    }
+    // Include delegated messages even when replying directly to an unpersisted
+    // streaming bot message (unreachable via `getRepliesHistory`).
+    for (const delegatedId of channel.delegatedMessageIds) {
+        if (
+            delegatedId !== channel.firstMessageId &&
+            !channel.includedMessageIds.has(delegatedId) &&
+            !exclusions.has(delegatedId)
+        ) {
+            candidateIds.add(delegatedId);
         }
     }
 
@@ -334,12 +387,11 @@ export const drainInterjectionsForNextRound = async (
     if (channel.signal.aborted || channel.phase !== 'accepting') return [];
 
     // Re-read fresh rows from DB so edits and newly downloaded media are visible.
-    // Passive messages never include bot rows or messages promoted to standalone
-    // during the media wait; explicitly attached active subtrees (e.g. `/add <link>`)
-    // may include historical bot turns from the spliced thread.
+    // Explicitly attached active subtrees (e.g. `/add <link>`) may include
+    // historical bot turns from the spliced thread; passive/delegated scans never do.
     const freshMessages: ContextMessage[] = [];
     for (const messageId of orderedIds) {
-        if (!activeIds.has(messageId) && channel.excludedFromPassiveScan.has(messageId)) continue;
+        if (channel.includedMessageIds.has(messageId) || exclusions.has(messageId)) continue;
         const fresh = await getContextMessage(channel.chatId, messageId);
         if (fresh === null || isSubImage(fresh)) continue;
         if (fresh.fromBotSelf && !activeIds.has(messageId)) continue;
@@ -364,6 +416,33 @@ export const drainInterjectionsForNextRound = async (
     settleEmptyClaimedEntries(channel, emptiedAfterRead, callbacks);
     if (freshMessages.length === 0) return [];
 
+    // Classify every drained message right before rendering (post-await) so any
+    // concurrent `[单独回复]` click or sibling reply starting during media wait
+    // is reflected accurately without race windows.
+    // Precedence: handled_elsewhere > active_interjection > passive_context.
+    const answeredElsewhereIds = new Set<number>();
+    for (const delegatedId of channel.delegatedMessageIds) {
+        if (freshIdSet.has(delegatedId) && !activeTriggerIds.has(delegatedId)) {
+            answeredElsewhereIds.add(delegatedId);
+        }
+    }
+    for (const inFlightId of getRepliesInFlight(channel.chatId)) {
+        if (
+            inFlightId !== channel.userMessageId &&
+            freshIdSet.has(inFlightId) &&
+            !activeTriggerIds.has(inFlightId)
+        ) {
+            answeredElsewhereIds.add(inFlightId);
+        }
+    }
+
+    const activeInterjectionIds = new Set<number>();
+    for (const triggerId of activeTriggerIds) {
+        if (freshIdSet.has(triggerId) && !answeredElsewhereIds.has(triggerId)) {
+            activeInterjectionIds.add(triggerId);
+        }
+    }
+
     const built = await buildInterjectionUserTurns({
         chatId: channel.chatId,
         messages: freshMessages,
@@ -372,6 +451,9 @@ export const drainInterjectionsForNextRound = async (
         capabilities: channel.capabilities,
         chatTitle: channel.chatTitle,
         introText: INTERJECTION_INTRO_HEADER,
+        answeredElsewhereIds,
+        activeInterjectionIds,
+        activeInterjectionNote: ACTIVE_INTERJECTION_NOTE,
     });
     if (channel.signal.aborted || channel.phase !== 'accepting') return [];
     if (built.messages.length === 0) {
@@ -384,7 +466,8 @@ export const drainInterjectionsForNextRound = async (
     recordDrainedMessagesAndClaimCovered(
         channel,
         freshMessages.map((message) => message.messageId),
-        roundNumber
+        roundNumber,
+        answeredElsewhereIds
     );
 
     // Update shared contextIndex and published `#N -> messageId` links in place

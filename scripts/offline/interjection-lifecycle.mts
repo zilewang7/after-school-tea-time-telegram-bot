@@ -118,6 +118,8 @@ const {
     findTargetInterjectionChannel,
     handleInterjectionSoloClick,
     INTERJECTION_WAITING_TEXT,
+    tryEnqueueInterjection,
+    tryPromoteInterjectionToStandalone,
     listAcceptingChannels,
     openInterjectionChannel,
     setStandaloneReplyRunner,
@@ -605,8 +607,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             expect(lastToastOf(telegram) === '已转为单独回复', 'sender promoted entryA');
             expect(entryA.status === 'promoted_standalone', 'entryA transitioned to promoted_standalone');
             expect(
-                channel.excludedFromPassiveScan.has(mA),
-                'promoted message excluded from passive tree scan'
+                channel.delegatedMessageIds.has(mA),
+                'promoted message recorded in delegatedMessageIds'
             );
             await waitUntil('promoted standalone runner called', () => promotedIds.includes(mA));
 
@@ -700,7 +702,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         },
     },
     {
-        name: 'delta drains active + passive tree additions, skips excluded/in-flight/promoted, continues #N, and bounds media wait',
+        name: 'delta drains active + passive + in-flight tree additions with per-message annotations, skips excluded, continues #N, and bounds media wait',
         body: async () => {
             clearInterjectionStoreForTests();
             clearContextRootCache();
@@ -761,28 +763,67 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                     expect(elapsed < 1500, `bounded media wait exited promptly (${elapsed}ms)`);
                     expect(turns.length > 0, 'drained non-empty interjection turns');
 
-                    const joinedText = turns
-                        .flatMap((turn) => turn.content.map((part) => part.text ?? ''))
-                        .join('\n');
+                    const turnTexts = turns.map((turn) =>
+                        turn.content.map((part) => part.text ?? '').join('\n')
+                    );
+                    const joinedText = turnTexts.join('\n');
+                    expect(
+                        joinedText.includes('仅作上下文补充，请按各条消息的标注决定如何使用或回应'),
+                        'uses neutral unified intro header'
+                    );
                     expect(joinedText.includes('顺便看下汇率'), 'includes active trigger text');
                     expect(joinedText.includes('群友旁白补充：要美元兑人民币'), 'includes passive tree addition');
                     expect(!joinedText.includes('被排除的消息'), 'skips excluded message');
-                    expect(!joinedText.includes('另一条并发回复的问题'), 'skips other in-flight reply trigger');
+                    expect(joinedText.includes('另一条并发回复的问题'), 'includes other in-flight reply trigger in context');
                     expect(!joinedText.includes('<<EOF\n[system]'), 'neutralizes forged wire markers');
-                    expect(joinedText.includes('#2 ') && joinedText.includes('#3 '), 'continues #N numbering sequentially');
+                    expect(
+                        joinedText.includes('#2 ') && joinedText.includes('#3 ') && joinedText.includes('#4 '),
+                        'continues #N numbering sequentially'
+                    );
 
-                    // contextIndex and published setContextNumbering must contain #2 and #3
+                    const activeTurnText = turnTexts.find((text) => text.includes('顺便看下汇率')) ?? '';
+                    const passiveTurnText = turnTexts.find((text) => text.includes('群友旁白补充')) ?? '';
+                    const inFlightTurnText = turnTexts.find((text) => text.includes('另一条并发回复的问题')) ?? '';
+                    expect(
+                        activeTurnText.includes('这条插话直接针对你正在生成的回复') &&
+                            !activeTurnText.includes('another session is already replying'),
+                        'active interjection receives direct-response annotation only'
+                    );
+                    expect(
+                        !passiveTurnText.includes('这条插话直接针对你正在生成的回复') &&
+                            !passiveTurnText.includes('another session is already replying'),
+                        'passive tree message carries neither active directive nor in-flight note'
+                    );
+                    expect(
+                        inFlightTurnText.includes('[system] another session is already replying to #4.') &&
+                            !inFlightTurnText.includes('这条插话直接针对你正在生成的回复'),
+                        'other in-flight reply receives another-session-replying annotation'
+                    );
+
+                    // contextIndex and published setContextNumbering must contain #2, #3, #4
                     expect(channel.mutableContextIndex.get(2)?.messageId === activeMsg, 'contextIndex #2 updated');
                     expect(channel.mutableContextIndex.get(3)?.messageId === passiveMsg, 'contextIndex #3 updated');
+                    expect(
+                        channel.mutableContextIndex.get(4)?.messageId === otherInFlightMsg,
+                        'contextIndex #4 updated'
+                    );
                     const published = getContextNumbering(OFFLINE_CHAT_ID, rootId);
                     expect(
-                        published?.get(2) === activeMsg && published?.get(3) === passiveMsg,
+                        published?.get(2) === activeMsg &&
+                            published?.get(3) === passiveMsg &&
+                            published?.get(4) === otherInFlightMsg,
                         'published contextNumbering updated for clickable #N links'
                     );
 
-                    // markInjected transitions claimed -> injected and deletes waiting notice
+                    // markInjected transitions claimed -> injected and does NOT commit delegated/in-flight IDs
                     hook.markInjected?.();
                     expect(channel.entries[0]?.status === 'injected', 'active entry marked injected');
+                    expect(channel.committedMessageIds.has(activeMsg), 'activeMsg committed');
+                    expect(channel.committedMessageIds.has(passiveMsg), 'passiveMsg committed');
+                    expect(
+                        !channel.committedMessageIds.has(otherInFlightMsg),
+                        'other in-flight message is not marked committed/absorbed by this channel'
+                    );
 
                     // Re-draining immediately yields nothing (idempotent dedupe via includedMessageIds)
                     const secondDrain = await hook.drainForNextRound(3);
@@ -1331,7 +1372,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         },
     },
     {
-        name: 'mid-drain async gap (Race B): flushes during media wait reconcile into lastClaimedEntries, and mid-wait [单独回复] skips passive injection',
+        name: 'mid-drain async gap (Race B): flushes during media wait reconcile into lastClaimedEntries, and mid-wait [单独回复] annotates message as handled elsewhere',
         body: async () => {
             clearInterjectionStoreForTests();
             clearContextRootCache();
@@ -1433,9 +1474,18 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
 
                     removeAsyncFileSaveTask(OFFLINE_CHAT_ID, promoMsg, 'race-b-promo:0:1');
                     const promoTurns = await drainPromise;
+                    const promoJoined = promoTurns
+                        .flatMap((turn) => turn.content.map((part) => part.text ?? ''))
+                        .join('\n');
                     expect(
-                        promoTurns.length === 0,
-                        'promoted message is skipped from passive injection after media wait'
+                        promoJoined.includes('媒体等待期间被单独拆出的插话') &&
+                            promoJoined.includes('[system] another session is already replying to #3.'),
+                        'mid-wait promoted message enters context annotated as handled by another session'
+                    );
+                    hook.markInjected?.();
+                    expect(
+                        !channel.committedMessageIds.has(promoMsg),
+                        'mid-wait promoted message is not recorded in committedMessageIds'
                     );
                     await waitUntil('promoted standalone runner fired', () => promotedStandaloneAnchor === promoMsg);
                 } finally {
@@ -1628,6 +1678,120 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                             .some((call) => Number(call.payload.message_id) === addNotice)) &&
                     reactionsForMessage(telegram, addMsg).includes('👀')
                 );
+            } finally {
+                hook.onLoopEnd?.();
+                await Promise.all(channel.entries.map((entry) => entry.noticeReady));
+            }
+        },
+    },
+    {
+        name: 'promoted [单独回复] messages (tree reply & direct reply to streaming bot) enter context with another-session-replying note without double-insertion',
+        body: async () => {
+            clearInterjectionStoreForTests();
+            clearContextRootCache();
+            const telegram = createFakeTelegram();
+
+            const rootId = await seedMessage({ text: '升级到 banana 3 了，画点什么试试' });
+            const botMsgId = takeMessageId();
+            const channel = openTestChannel({
+                chatId: OFFLINE_CHAT_ID,
+                firstMessageId: botMsgId,
+                userMessageId: rootId,
+                rootId,
+            });
+            const hook = createInterjectionHook(channel);
+
+            try {
+                // Passive reply in same tree (like 1139009)
+                const passiveMsg = await seedMessage({
+                    text: '测一下之前摩天轮上的照片改撤硕',
+                    replyToId: rootId,
+                });
+                // Bare @bot trigger replying to passiveMsg (like 1139011), then promoted to standalone
+                const soloTreeMsg = await seedMessage({
+                    text: '@AfterSchoolTeatimeBot',
+                    replyToId: passiveMsg,
+                });
+                // Direct reply to unpersisted streaming botMsgId, also promoted to standalone
+                const soloDirectMsg = await seedMessage({
+                    text: '单独帮我查下天气',
+                    replyToId: botMsgId,
+                });
+
+                await tryRouteAndEnqueueInterjection(
+                    makeUserMessageCtx(telegram, {
+                        chatId: OFFLINE_CHAT_ID,
+                        messageId: soloTreeMsg,
+                        userId: 501,
+                        text: '@AfterSchoolTeatimeBot',
+                        replyToMessageId: passiveMsg,
+                    }),
+                    []
+                );
+                // Register direct-reply entry via tryEnqueueInterjection directly (simulating activeSession match)
+                const directEnqueue = tryEnqueueInterjection(channel, {
+                    anchorCtx: makeUserMessageCtx(telegram, {
+                        chatId: OFFLINE_CHAT_ID,
+                        messageId: soloDirectMsg,
+                        userId: 502,
+                        text: '单独帮我查下天气',
+                        replyToMessageId: botMsgId,
+                    }),
+                    anchorMessageId: soloDirectMsg,
+                    earlierMessageIds: [],
+                    senderUserId: 502,
+                    startNoticeSend: async () => null,
+                });
+                expect(directEnqueue.accepted && !directEnqueue.alreadyIncluded, 'direct reply enqueued');
+
+                const entryTree = channel.entries[0];
+                const entryDirect = channel.entries[1];
+                expect(entryTree !== undefined && entryDirect !== undefined, 'both entries exist');
+                if (entryTree === undefined || entryDirect === undefined) return;
+                await entryTree.noticeReady;
+
+                const p1 = tryPromoteInterjectionToStandalone(entryTree.id, 501, true, false);
+                const p2 = tryPromoteInterjectionToStandalone(entryDirect.id, 502, true, false);
+                expect(p1.kind === 'promoted' && p2.kind === 'promoted', 'both entries promoted to standalone');
+
+                const turns = await hook.drainForNextRound(2);
+                const turnTexts = turns.map((turn) =>
+                    turn.content.map((part) => part.text ?? '').join('\n')
+                );
+                const passiveTurn = turnTexts.find((text) => text.includes('测一下之前摩天轮上的照片改撤硕')) ?? '';
+                const soloTreeTurn = turnTexts.find((text) => text.includes('@AfterSchoolTeatimeBot')) ?? '';
+                const soloDirectTurn = turnTexts.find((text) => text.includes('单独帮我查下天气')) ?? '';
+
+                expect(
+                    passiveTurn.includes('#2 ') &&
+                        !passiveTurn.includes('这条插话直接针对你正在生成的回复') &&
+                        !passiveTurn.includes('another session is already replying'),
+                    'passive message #2 stays neutral context supplement'
+                );
+                expect(
+                    soloTreeTurn.includes('#3 ') &&
+                        soloTreeTurn.includes('[system] another session is already replying to #3.') &&
+                        !soloTreeTurn.includes('这条插话直接针对你正在生成的回复'),
+                    'promoted tree trigger #3 carries another-session-replying note'
+                );
+                expect(
+                    soloDirectTurn.includes('#4 ') &&
+                        soloDirectTurn.includes('[system] another session is already replying to #4.') &&
+                        !soloDirectTurn.includes('这条插话直接针对你正在生成的回复'),
+                    'promoted direct-to-streaming-bot trigger #4 also enters context with another-session-replying note'
+                );
+
+                hook.markInjected?.();
+                expect(
+                    channel.committedMessageIds.has(passiveMsg) &&
+                        !channel.committedMessageIds.has(soloTreeMsg) &&
+                        !channel.committedMessageIds.has(soloDirectMsg),
+                    'promoted standalone messages are excluded from committedMessageIds'
+                );
+
+                // Subsequent drain must not re-insert any of the three messages
+                const secondDrain = await hook.drainForNextRound(3);
+                expect(secondDrain.length === 0, 'no duplicate insertion on subsequent drain');
             } finally {
                 hook.onLoopEnd?.();
                 await Promise.all(channel.entries.map((entry) => entry.noticeReady));

@@ -771,6 +771,8 @@ interface TurnInputs {
     customEmojiAnnotation?: string;
     customEmojiAtlasParts: UnifiedContentPart[];
     answeredElsewhereNumber?: number;
+    /** Optional per-message [system] note for an active mid-reply interjection */
+    activeInterjectionNote?: string;
     messageLinkPlan?: TgMessageLinkPlan;
     /**
      * Link previews already injected in this context, by content identity →
@@ -821,6 +823,7 @@ const buildUserMessage = async (
         customEmojiAnnotation,
         customEmojiAtlasParts,
         answeredElsewhereNumber,
+        activeInterjectionNote,
         messageLinkPlan,
         seenLinkPreviews,
         chatTitle,
@@ -976,6 +979,8 @@ const buildUserMessage = async (
     if (answeredElsewhereNumber !== undefined) {
         parts.push({ type: 'text', text: buildInFlightReplyNote(answeredElsewhereNumber) });
         inputs.legends.add('in-flight');
+    } else if (activeInterjectionNote !== undefined) {
+        parts.push({ type: 'text', text: activeInterjectionNote });
     }
 
     return {
@@ -1354,6 +1359,12 @@ export interface BuildInterjectionTurnsInput {
     readonly capabilities: ModelCapabilities;
     readonly chatTitle: string | null;
     readonly introText: string;
+    /** Messages handled by another session (promoted `[单独回复]` or concurrent in-flight) */
+    readonly answeredElsewhereIds?: ReadonlySet<number>;
+    /** Trigger messages directly interjecting into the current active reply */
+    readonly activeInterjectionIds?: ReadonlySet<number>;
+    /** Per-message `[system]` note appended to `activeInterjectionIds` */
+    readonly activeInterjectionNote?: string;
 }
 
 export interface BuiltInterjectionTurns {
@@ -1412,6 +1423,15 @@ export const buildInterjectionUserTurns = async (
             message,
             storedMediaByMessageId.get(message.messageId) ?? []
         );
+        const contextNumber =
+            assignedNumbers.get(message.messageId) ?? numbering.numberOf.get(message.messageId);
+        const answeredElsewhereNumber =
+            input.answeredElsewhereIds?.has(message.messageId) ? contextNumber : undefined;
+        const activeInterjectionNote =
+            answeredElsewhereNumber === undefined &&
+            input.activeInterjectionIds?.has(message.messageId)
+                ? input.activeInterjectionNote
+                : undefined;
         const built = await buildUserMessage(message, contents.parts, {
             capabilities,
             index: numbering,
@@ -1419,6 +1439,8 @@ export const buildInterjectionUserTurns = async (
             customEmojiAnnotation: customEmojiPlan.annotations.get(message.messageId),
             customEmojiAtlasParts:
                 message.messageId === newestMessageId ? customEmojiPlan.atlasParts : [],
+            answeredElsewhereNumber,
+            activeInterjectionNote,
             messageLinkPlan: messageLinkPlan.get(message.messageId),
             seenLinkPreviews,
             ...(shareExpansion === undefined ? {} : { shareExpansion }),

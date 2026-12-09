@@ -63,8 +63,12 @@ export interface InterjectionChannel {
     readonly committedMessageIds: Set<number>;
     /** Messages added by the latest drain, awaiting round commit via `markClaimedInterjectionsInjected` */
     readonly pendingDrainedMessageIds: Set<number>;
-    /** Messages explicitly promoted out via `单独回复` (excluded from passive tree scan) */
-    readonly excludedFromPassiveScan: Set<number>;
+    /**
+     * Messages delegated to another standalone session (user clicked `[单独回复]`
+     * or rejected by session cap). Still included in incremental context so the
+     * model sees them, marked with `[system] another session is already replying to #N.`
+     */
+    readonly delegatedMessageIds: Set<number>;
     /** Context numbering mutated in place as `#N+1` entries are appended */
     readonly contextNumbering: ContextNumbering;
     /** Mutable backing map shared with ReplyToolContext.contextIndex */
@@ -247,7 +251,7 @@ export const openInterjectionChannel = (input: OpenInterjectionChannelInput): In
         includedMessageIds: input.includedMessageIds,
         committedMessageIds: new Set(input.includedMessageIds),
         pendingDrainedMessageIds: new Set(),
-        excludedFromPassiveScan: new Set(),
+        delegatedMessageIds: new Set(),
         contextNumbering: input.contextNumbering,
         mutableContextIndex: input.mutableContextIndex,
         displayNumbering: input.displayNumbering,
@@ -312,12 +316,12 @@ export const tryEnqueueInterjection = (
     }
 
     if (channel.acceptedTriggerCount >= getInterjectionMaxPerSession()) {
-        // Rejected normal triggers fall through to a standalone reply; exclude
-        // them from this channel's passive scan so the two replies don't collide.
+        // Rejected normal triggers fall through to a standalone reply; mark them
+        // as delegated so incremental context annotates them as handled elsewhere.
         if (allowStandaloneFallback) {
-            channel.excludedFromPassiveScan.add(input.anchorMessageId);
+            channel.delegatedMessageIds.add(input.anchorMessageId);
             for (const earlierId of input.earlierMessageIds) {
-                channel.excludedFromPassiveScan.add(earlierId);
+                channel.delegatedMessageIds.add(earlierId);
             }
         }
         return { accepted: false, reason: 'limit' };
@@ -409,11 +413,16 @@ export const settleClaimedInterjections = (
 export const recordDrainedMessagesAndClaimCovered = (
     channel: InterjectionChannel,
     messageIds: readonly number[],
-    roundNumber: number
+    roundNumber: number,
+    delegatedIds?: ReadonlySet<number>
 ): InterjectionEntry[] => {
     for (const messageId of messageIds) {
         channel.includedMessageIds.add(messageId);
-        channel.pendingDrainedMessageIds.add(messageId);
+        // Messages handled by another session are recorded as included for dedupe,
+        // but must not enter committedMessageIds / recentlyAbsorbedByKey.
+        if (!delegatedIds?.has(messageId)) {
+            channel.pendingDrainedMessageIds.add(messageId);
+        }
     }
     if (channel.phase !== 'accepting') return [];
 
@@ -492,9 +501,9 @@ export const tryPromoteInterjectionToStandalone = (
     }
 
     entry.status = 'promoted_standalone';
-    channel.excludedFromPassiveScan.add(entry.anchorMessageId);
+    channel.delegatedMessageIds.add(entry.anchorMessageId);
     for (const earlierId of entry.earlierMessageIds) {
-        channel.excludedFromPassiveScan.add(earlierId);
+        channel.delegatedMessageIds.add(earlierId);
     }
     return { kind: 'promoted', entry, channel };
 };
