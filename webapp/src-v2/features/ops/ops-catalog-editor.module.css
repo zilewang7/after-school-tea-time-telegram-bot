@@ -1,0 +1,50 @@
+.controlsRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--kob-space-2);
+}
+
+.controlsToggle {
+    flex: 1 1 220px;
+    min-width: 0;
+}
+
+.editorBox {
+    display: flex;
+    flex-direction: column;
+    gap: var(--kob-space-2);
+    padding: var(--kob-space-3);
+    border-radius: var(--kob-radius-md, 12px);
+    border: 1px solid var(--kob-border-subtle);
+    background: var(--kob-surface-subtle, var(--kob-surface-card));
+}
+
+.priceGrid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--kob-space-2);
+}
+
+@media (min-width: 1024px) {
+    .priceGrid {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+.priceField {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    font-size: var(--kob-text-xs);
+    color: var(--kob-fg-secondary);
+}
+
+.priceFieldWide {
+    grid-column: 1 / -1;
+}
+
+.priceFieldError {
+    color: var(--kob-danger);
+}

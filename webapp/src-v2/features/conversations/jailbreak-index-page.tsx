@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from 'react-router';
 import { panelQueryKeys, usePanelApi } from '../../query';
@@ -9,13 +9,7 @@ import { parseChatIdParam } from './conversation-format';
 import {
     breadcrumbLink,
     headerTitleGroup,
-    hintText,
     inlineRow,
-    jbBanner,
-    jbBannerHint,
-    jbBannerMono,
-    jbBannerTitle,
-    jbLink,
     jbPolicyList,
     jbPolicyPill,
     loadingRow,
@@ -25,21 +19,37 @@ import {
     scopeTagTree,
     topHeader,
 } from './conversations.module.css';
+import { fetchJailbreakSessions, jailbreakQueryKeys } from './jailbreak-api';
+import { JAILBREAK_DEFAULT_TTL_HOURS } from './jailbreak-format';
+import { JailbreakSessionCard } from './jailbreak-session-card';
+import {
+    jbError,
+    jbHint,
+    jbLink,
+    jbMono,
+    jbReadOnly,
+    jbSectionHeader,
+    jbSectionMeta,
+    jbSectionTitle,
+    jbSessionList,
+} from './jailbreak.module.css';
+import { useJailbreakActions } from './use-jailbreak-actions';
 
 export interface JailbreakIndexPageProps {
     readonly chatId?: number;
 }
 
 /**
- * Per-chat `/jb` tree-level index page (`/c/:chatId/jailbreak`) matching `Jb.dc.html`.
- * Reinforces domain truth: `/jb` is tree-level `(chatId, rootMessageId)` with 7-day sliding TTL,
- * never a chat-level toggle. Lists enabled `policy:*` templates available to this chat.
+ * Per-chat `/jb` index (`/c/:chatId/jailbreak`, Jb.dc.html): every live tree-level session
+ * `(chatId, rootMessageId)` with its 7-day sliding TTL, plus the `policy:*` templates usable here.
  */
 export const JailbreakIndexPage = ({ chatId: chatIdProp }: JailbreakIndexPageProps = {}) => {
     const params = useParams();
     const api = usePanelApi();
     const chatId = chatIdProp ?? parseChatIdParam(params['chatId']);
     const safeChatId = chatId ?? 0;
+    const actions = useJailbreakActions(safeChatId);
+    const [closingRootId, setClosingRootId] = useState<number | null>(null);
 
     const detailQuery = useQuery({
         queryKey: panelQueryKeys.chatDetail(safeChatId),
@@ -48,26 +58,45 @@ export const JailbreakIndexPage = ({ chatId: chatIdProp }: JailbreakIndexPagePro
         retry: false,
     });
 
-    const templatesQuery = useQuery({
-        queryKey: ['panel', 'chats', safeChatId, 'prompt-templates'] as const,
+    const sessionsQuery = useQuery({
+        queryKey: jailbreakQueryKeys.sessions(safeChatId),
         enabled: chatId !== null,
-        queryFn: ({ signal }) => api.getChatPromptTemplates(safeChatId, signal),
+        queryFn: ({ signal }) => fetchJailbreakSessions(api, safeChatId, signal),
         retry: false,
     });
 
-    const policyTemplates = useMemo(
-        () =>
-            (templatesQuery.data?.templates ?? []).filter(
-                (template) => template.name.startsWith('policy:') && template.enabled
-            ),
-        [templatesQuery.data]
+    const sessions = useMemo(
+        () => [...(sessionsQuery.data?.sessions ?? [])].sort((left, right) => right.rootMessageId - left.rootMessageId),
+        [sessionsQuery.data]
     );
+
+    const { close } = actions;
+    const handleClose = useCallback(
+        (rootId: number) => {
+            setClosingRootId(rootId);
+            void close(rootId).finally(() => setClosingRootId(null));
+        },
+        [close]
+    );
+
+    const { refetch: refetchSessions } = sessionsQuery;
+    const handleRetry = useCallback(() => {
+        void refetchSessions();
+    }, [refetchSessions]);
 
     if (chatId === null) {
         return <EmptyState title="无效的聊天地址" description="请从群能力中枢进入破甲会话索引。" />;
     }
 
     const chatTitle = detailQuery.data?.chat.title ?? `聊天 ${chatId}`;
+    const data = sessionsQuery.data;
+    const isObserver = detailQuery.data?.chat.access === 'observer';
+    const readOnlyText =
+        data === undefined || data.canManage
+            ? null
+            : isObserver
+              ? '观察者只读 · 不能关闭 /jb'
+              : '机主已锁定本群设置 · /jb 只读';
 
     return (
         <section className={pageStack} aria-label="破甲会话索引">
@@ -85,63 +114,83 @@ export const JailbreakIndexPage = ({ chatId: chatIdProp }: JailbreakIndexPagePro
 
             <Card variant="default" padding="md">
                 <div className={pageStack}>
-                    <div className={jbBanner}>
-                        <span className={jbBannerTitle}>每条 /jb 只作用于单棵对话树</span>
-                        <span className={jbBannerMono}>(chatId, rootMessageId) · 7 天滑动 TTL</span>
-                    </div>
-                    <p className={jbBannerHint}>
-                        单独发 <code className={jbBannerMono}>/jb [policy:名] [model:模型] 提示词</code>{' '}
-                        会以这条消息为根开新树；回复某条消息发，则切换那条消息所在的树。7 天无人对话自动失效，有新回复时自动续满 7 天，不影响兄弟树和其他群。
+                    <strong>每条 /jb 只作用于一棵对话树</strong>
+                    <p className={jbHint}>
+                        单独发 <code className={jbMono}>/jb [policy:名] [model:模型] 提示词</code>{' '}
+                        会以这条消息为根开新树；回复某条消息发，则切换那条消息所在的树。
+                        {Math.round((data?.defaultTtlHours ?? JAILBREAK_DEFAULT_TTL_HOURS) / 24)}{' '}
+                        天没人用自动失效，有回复就续期。
                     </p>
-                    <div className={inlineRow}>
-                        <Link to={`/c/${chatId}/conv`} className={jbLink} style={{ marginLeft: 0 }}>
-                            浏览本群对话树 ›
-                        </Link>
-                    </div>
                 </div>
             </Card>
 
-            <Card variant="default" padding="md">
-                <div className={pageStack}>
-                    <div className={inlineRow} style={{ justifyContent: 'space-between' }}>
-                        <strong>可用策略模板（{policyTemplates.length}）</strong>
-                        <Link to="/templates" className={jbLink}>
+            {sessionsQuery.isPending ? (
+                <div className={loadingRow}>
+                    <Spinner size="sm" label="加载破甲会话" />
+                    <span>正在加载生效中的 /jb 会话…</span>
+                </div>
+            ) : sessionsQuery.isError || data === undefined ? (
+                <ErrorState
+                    title="无法加载破甲会话"
+                    message={describeReadFailureMessage(sessionsQuery.error)}
+                    onRetry={handleRetry}
+                    retrying={sessionsQuery.isFetching}
+                />
+            ) : (
+                <>
+                    <div className={jbSectionHeader}>
+                        <h3 className={jbSectionTitle}>生效中 {sessions.length}</h3>
+                        <span className={jbSectionMeta}>按根消息排序</span>
+                    </div>
+                    {readOnlyText !== null ? <span className={jbReadOnly}>{readOnlyText}</span> : null}
+                    {actions.errorMessage !== null ? (
+                        <div className={jbError} role="alert">
+                            {actions.errorMessage}
+                        </div>
+                    ) : null}
+                    {sessions.length === 0 ? (
+                        <EmptyState
+                            title="本群没有生效中的 /jb"
+                            description="在群里发 /jb 后，对应的对话树会出现在这里。"
+                        />
+                    ) : (
+                        <ul className={jbSessionList}>
+                            {sessions.map((session) => (
+                                <JailbreakSessionCard
+                                    key={session.rootMessageId}
+                                    session={session}
+                                    ttlHours={data.defaultTtlHours}
+                                    canManage={data.canManage}
+                                    closing={closingRootId === session.rootMessageId}
+                                    onClose={handleClose}
+                                />
+                            ))}
+                        </ul>
+                    )}
+
+                    <div className={jbSectionHeader}>
+                        <h3 className={jbSectionTitle}>可用策略模板（{data.availablePolicies.length}）</h3>
+                        <Link to="/templates" className={joinClassNames(jbLink, jbSectionMeta)}>
                             管理模板 ›
                         </Link>
                     </div>
-
-                    {templatesQuery.isPending ? (
-                        <div className={loadingRow}>
-                            <Spinner size="sm" label="加载策略模板" />
-                            <span>正在加载可用策略模板…</span>
-                        </div>
-                    ) : templatesQuery.isError ? (
-                        <ErrorState
-                            title="无法加载策略模板"
-                            message={describeReadFailureMessage(templatesQuery.error)}
-                            onRetry={() => void templatesQuery.refetch()}
-                        />
-                    ) : policyTemplates.length === 0 ? (
-                        <EmptyState
-                            title="暂无已启用的 policy: 策略模板"
-                            description="在「提示词模板」中创建名称以 policy: 开头并启用的模板后，即可配合 /jb 使用。"
-                        />
+                    {data.availablePolicies.length === 0 ? (
+                        <p className={jbHint}>还没有你能使用的 policy: 策略模板。</p>
                     ) : (
                         <div className={jbPolicyList}>
-                            {policyTemplates.map((template) => (
-                                <span key={template.id} className={jbPolicyPill}>
-                                    {template.name}
+                            {data.availablePolicies.map((policy) => (
+                                <span key={policy.id} className={jbPolicyPill}>
+                                    {policy.name}
                                 </span>
                             ))}
                         </div>
                     )}
-
-                    <p className={hintText}>
-                        策略即名称以 <code className={jbBannerMono}>policy:</code>{' '}
-                        开头且已启用的提示词模板；不指定时默认选用第一个可用策略。
+                    <p className={jbHint}>
+                        策略就是名字以 <code className={jbMono}>policy:</code> 开头、已启用的提示词模板；不写 policy:
+                        时用第一个可用的。
                     </p>
-                </div>
-            </Card>
+                </>
+            )}
         </section>
     );
 };

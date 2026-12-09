@@ -45,11 +45,6 @@ import {
     headerBadges,
     headerTitleGroup,
     inlineRow,
-    jbBanner,
-    jbBannerHint,
-    jbBannerMono,
-    jbBannerTitle,
-    jbLink,
     loadingRow,
     masterDetailActive,
     masterDetailLayout,
@@ -92,6 +87,7 @@ import {
     visibleTreeRowsOf,
     type TreeRow,
 } from './tree-layout';
+import { TreeJailbreakPanel } from './tree-jailbreak-panel';
 import { TreeNodeRow } from './tree-node-row';
 import { useIsDesktopMasterDetail } from './use-media-query';
 import { VirtualizableList } from './virtualizable-list';
@@ -766,19 +762,15 @@ export const ConversationDetailPage = ({
                 </div>
             </header>
 
-            {/* Tree-level /jb scope note (domain truth: (chatId, rootMessageId) 7d sliding TTL) */}
-            <div className={jbBanner}>
-                <span className={jbBannerTitle}>/jb 策略 · 树级隔离</span>
-                <span className={jbBannerMono}>
-                    root #{tree.rootId} · 7 天滑动 TTL
-                </span>
-                <span className={jbBannerHint}>
-                    /jb 仅作用于当前对话树，不影响兄弟树与群设置
-                </span>
-                <Link to={`/c/${chatId}/jailbreak`} className={jbLink}>
-                    策略索引 ›
-                </Link>
-            </div>
+            {/* Tree-level /jb state: (chatId, rootMessageId) scope, 7-day sliding TTL */}
+            <TreeJailbreakPanel
+                chatId={chatId}
+                rootId={tree.rootId}
+                jailbreak={tree.jailbreak ?? null}
+                member={member}
+                chatModel={chatDetailQuery.data?.effectiveModel ?? null}
+                modelSuggestions={meQuery.data?.models}
+            />
 
             {member && openPanel === 'share' && shareTarget !== null ? (
                 <ShareBar

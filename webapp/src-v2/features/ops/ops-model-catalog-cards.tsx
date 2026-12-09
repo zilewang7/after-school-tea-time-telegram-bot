@@ -7,6 +7,7 @@ import type {
 } from '../../contracts';
 import { useHostHaptics } from '../../host';
 import { Badge, Button, Card, SectionHeader } from '../../ui';
+import { OpsCatalogEntryControls } from './ops-catalog-entry-controls';
 import {
     capabilityFactsOf,
     fieldProvenanceFactsOf,
@@ -317,6 +318,8 @@ export const OpsModelCapabilityCard = ({ entry, reconciliationRow }: OpsModelCap
                     <Badge tone="warning">{formatOpsCount(reconciliationDiffs.length)} 项代码差异</Badge>
                 ) : null}
             </div>
+
+            <OpsCatalogEntryControls entry={entry} />
 
             <dl className={facts}>
                 {capabilityFacts.map((fact) => (
