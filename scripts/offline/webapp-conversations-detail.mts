@@ -1250,6 +1250,367 @@ try {
             }
         })
     );
+
+    results.push(
+        await runCase('non-owner member sees chat stats and reply detail pricing while runtime diagnostics stay owner-only', async () => {
+            const chatConfigMod = await importV2<{ readonly ChatStatsPage: unknown }>(
+                'webapp/src/features/chat-config/chat-stats-page.tsx'
+            );
+
+            const nonOwnerMe: MeResponse = {
+                user: { id: 5001, firstName: 'Alice', lastName: null, username: 'alice' },
+                isOwner: false,
+                authenticatedBy: 'web',
+                globalDefaultModel: 'claude-sonnet-4',
+                models: ['claude-sonnet-4'],
+                chats: [
+                    {
+                        chatId: -100123,
+                        type: 'supergroup',
+                        title: '成员群',
+                        username: null,
+                        access: 'member',
+                        model: 'claude-sonnet-4',
+                        modelSource: 'chat',
+                        paused: false,
+                        settingsLocked: false,
+                        openIssues: 0,
+                        lastActivityAt: '2026-12-08T10:00:00.000Z',
+                    },
+                ],
+                startTarget: null,
+            };
+
+            const nonOwnerChatDetail: ChatDetailResponse = {
+                chat: {
+                    chatId: -100123,
+                    type: 'supergroup',
+                    title: '成员群',
+                    username: null,
+                    access: 'member',
+                },
+                effectiveModel: 'claude-sonnet-4',
+                globalDefaultModel: 'claude-sonnet-4',
+                effectiveGeminiPriority: false,
+                globalGeminiPriority: false,
+                geminiPriorityCanEnable: false,
+                settings: {
+                    model: 'claude-sonnet-4',
+                    promptAddendum: null,
+                    promptTemplateIds: [],
+                    promptTemplatesAuto: true,
+                    paused: false,
+                    settingsLocked: false,
+                    toolOverrides: {},
+                    geminiPriority: false,
+                    thinkingEffort: null,
+                    richReplies: true,
+                    notepadReadOnly: false,
+                    updatedAt: '2026-12-08T10:00:00.000Z',
+                    updatedBy: 1,
+                },
+                tools: [],
+                thinkingEffortView: {
+                    value: null,
+                    source: 'model-default',
+                    supported: false,
+                    toggle: false,
+                    options: [],
+                    effectiveDefault: null,
+                    enabledDefault: null,
+                },
+                notepadSummary: {
+                    count: 0,
+                    maxEntries: 50,
+                    pinnedCount: 0,
+                    toolEnabled: true,
+                    readOnly: false,
+                },
+                summary: {
+                    days: 7,
+                    replies: 5,
+                    errorReplies: 0,
+                    errorRate: 0,
+                    firstChunkP50Ms: 650,
+                    costUsd: 1.23,
+                    pricedReplyRatio: 1,
+                },
+                recentAudit: [],
+            };
+
+            const chatStatsPayload: StatsResponse = {
+                chatId: -100123,
+                range: '7d',
+                from: '2026-12-01T00:00:00.000Z',
+                to: '2026-12-08T10:00:00.000Z',
+                bucket: 'day',
+                timeZone: 'Asia/Shanghai',
+                kpis: {
+                    priorityReplies: 1,
+                    priorityRequestedRounds: 1,
+                    priorityHitRounds: 1,
+                    priorityHitRate: 1,
+                    strayPriorityRounds: 0,
+                    replies: 5,
+                    retries: 0,
+                    retryRatio: 0,
+                    triggerUsers: 2,
+                    errorReplies: 0,
+                    errorRate: 0,
+                    firstChunkP50Ms: 600,
+                    firstChunkP95Ms: 900,
+                    durationP50Ms: 1800,
+                    durationP95Ms: 2400,
+                    toolCalls: 2,
+                    toolFailures: 0,
+                    toolFailureRate: 0,
+                    avgRounds: 1.4,
+                    avgToolCalls: 0.4,
+                    repliesWithUsage: 5,
+                    promptTokens: 12_000,
+                    cachedTokens: 3_000,
+                    cacheWriteTokens: 0,
+                    outputTokens: 2_000,
+                    thoughtsTokens: 500,
+                    imageOutputTokens: 0,
+                    avgPromptTokens: 2_400,
+                    avgOutputTokens: 400,
+                    cacheHitRate: 0.25,
+                    avgContextMessages: 4,
+                    avgContextImages: 0,
+                    costUsd: 1.23,
+                    pricedReplyRatio: 0.8,
+                },
+                outcomes: { ok: 5, error: 0, stopped: 0, empty: 0 },
+                series: {
+                    buckets: ['2026-12-08'],
+                    replies: [5],
+                    errors: [0],
+                    byModel: [],
+                    byChat: null,
+                    byErrorKind: [],
+                },
+                models: [
+                    {
+                        model: 'claude-sonnet-4',
+                        platform: 'anthropic',
+                        replies: 4,
+                        retries: 0,
+                        errorReplies: 0,
+                        errorRate: 0,
+                        stoppedReplies: 0,
+                        emptyReplies: 0,
+                        firstChunkP50Ms: 600,
+                        firstChunkP95Ms: 900,
+                        durationP50Ms: 1800,
+                        durationP95Ms: 2400,
+                        outputCharsPerSecond: 40,
+                        avgRounds: 1.2,
+                        toolCalls: 2,
+                        toolFailures: 0,
+                        repliesWithUsage: 4,
+                        promptTokens: 12_000,
+                        cachedTokens: 3_000,
+                        cacheWriteTokens: 0,
+                        outputTokens: 2_000,
+                        thoughtsTokens: 500,
+                        imageOutputTokens: 0,
+                        avgPromptTokens: 3_000,
+                        avgOutputTokens: 500,
+                        cacheHitRate: 0.25,
+                        priorityReplies: 1,
+                        priorityRequestedRounds: 1,
+                        priorityHitRounds: 1,
+                        priorityHitRate: 1,
+                        strayPriorityRounds: 0,
+                        costUsd: 1.11,
+                        pricing: 'priced',
+                        priorityAtStandardPrice: false,
+                    },
+                ],
+                costGroups: [],
+                imageCostGroups: [
+                    {
+                        model: 'imagen-4',
+                        generations: 2,
+                        generationsWithUsage: 2,
+                        costUsd: 0.12,
+                        pricing: 'priced',
+                    },
+                ],
+                cost: {
+                    costUsd: 1.23,
+                    pricedReplyRatio: 0.8,
+                    imageCostUsd: 0.12,
+                    imageGenerations: 2,
+                },
+                pricing: {
+                    version: '2026.12',
+                    checkedOn: '2026-12-08',
+                    sources: [],
+                    nextChanges: [],
+                    unpricedModels: ['unknown-model'],
+                },
+                tools: [],
+                errorKinds: [],
+                commandTypes: [
+                    {
+                        commandType: 'chat',
+                        replies: 5,
+                        errorReplies: 0,
+                        errorRate: 0,
+                        avgDurationMs: 1800,
+                        costUsd: 0.5,
+                    },
+                ],
+                recentErrors: [],
+                chats: null,
+            };
+
+            const nonOwnerReply: ReplyDetail = {
+                firstMessageId: 500,
+                rootId: 100,
+                userMessageId: 499,
+                triggerUserId: 5001,
+                commandType: 'chat',
+                generating: false,
+                versionCount: 1,
+                currentVersion: 1,
+                versions: [
+                    {
+                        versionId: 101,
+                        createdAt: '2026-12-08T10:00:00.000Z',
+                        model: 'claude-sonnet-4',
+                        text: '成员可见回复正文',
+                        thinkingText: null,
+                        tools: {
+                            mode: null,
+                            toolUsage: [],
+                            calls: [],
+                            callLog: [],
+                            toolCallsTruncated: 0,
+                            sources: [],
+                            codeInterpreter: [],
+                            searches: [],
+                        },
+                        agentStats: null,
+                        errorMessage: null,
+                        wasStoppedByUser: false,
+                        attachments: [],
+                        media: [],
+                        hasModelParts: false,
+                        metrics: makeMetric({
+                            costUsd: 0.014,
+                            imageCostUsd: 0.004,
+                            imageGenerations: 1,
+                            pricing: 'priced',
+                            priorityAtStandardPrice: false,
+                        }),
+                    },
+                ],
+            };
+
+            const api = apiMod.createPanelApiClient({
+                fetchImpl: async (url) => {
+                    if (url.includes('/api/me')) return jsonResponse(nonOwnerMe);
+                    if (url === '/api/chats/-100123') return jsonResponse(nonOwnerChatDetail);
+                    if (url.startsWith('/api/stats?chatId=-100123')) return jsonResponse(chatStatsPayload);
+                    if (url.includes('/api/chats/-100123/replies/500')) return jsonResponse(nonOwnerReply);
+                    if (url.includes('/api/shares')) return jsonResponse({ share: null });
+                    return jsonResponse({ error: { code: 'not_found', message: 'not found' } }, 404);
+                },
+            });
+
+            // 1. Non-owner /c/-100123/stats renders all chat pricing blocks
+            const statsQueryClient = queryMod.createPanelQueryClient();
+            const statsDom = createDomHarness();
+            try {
+                await statsDom.render(
+                    React.createElement(
+                        hostMod.HostProvider,
+                        {
+                            bridge: hostMod.createBrowserHostBridge({ window: domWindow, document: domWindow.document }),
+                            autoStartThemeSync: false,
+                            autoReady: false,
+                        },
+                        React.createElement(
+                            queryMod.PanelQueryProvider,
+                            { queryClient: statsQueryClient, api },
+                            React.createElement(
+                                ReactRouter.MemoryRouter,
+                                { initialEntries: ['/c/-100123/stats'] },
+                                React.createElement(
+                                    ReactRouter.Routes,
+                                    null,
+                                    React.createElement(ReactRouter.Route, {
+                                        path: '/c/:chatId/stats',
+                                        element: React.createElement(chatConfigMod.ChatStatsPage),
+                                    })
+                                )
+                            )
+                        )
+                    )
+                );
+                await flushMicrotasks();
+                const text = statsDom.container.textContent ?? '';
+                expect(text.includes('估算费用'), 'non-owner ChatStatsPage renders 估算费用 KPI');
+                expect(text.includes('$1.23'), 'non-owner ChatStatsPage renders total costUsd');
+                expect(text.includes('含生图 $0.12'), 'non-owner ChatStatsPage renders imageCostUsd in KPI');
+                expect(text.includes('$1.11'), 'non-owner ChatStatsPage renders per-model costUsd');
+                expect(text.includes('回复内生图费用'), 'non-owner ChatStatsPage renders image cost breakdown card');
+                expect(text.includes('估算 $0.50'), 'non-owner ChatStatsPage renders commandType costUsd');
+                expect(text.includes('未定价模型：unknown-model'), 'non-owner ChatStatsPage renders unpriced models note');
+                expect(!text.includes('Priority 命中'), 'non-owner ChatStatsPage still hides owner-only Priority hit details');
+            } finally {
+                statsQueryClient.clear();
+                await statsDom.dispose();
+            }
+
+            // 2. Non-owner /c/-100123/replies/500 renders cost badge without owner diagnostics
+            const replyQueryClient = queryMod.createPanelQueryClient();
+            const replyManager = realtimeMod.createRealtimeManager({ api, sseEnabled: false, jitterRatio: 0 });
+            const replyDom = createDomHarness();
+            try {
+                await replyDom.render(
+                    React.createElement(
+                        hostMod.HostProvider,
+                        {
+                            bridge: hostMod.createBrowserHostBridge({ window: domWindow, document: domWindow.document }),
+                            autoStartThemeSync: false,
+                            autoReady: false,
+                        },
+                        React.createElement(
+                            queryMod.PanelQueryProvider,
+                            { queryClient: replyQueryClient, api },
+                            React.createElement(
+                                ReactRouter.MemoryRouter,
+                                { initialEntries: ['/c/-100123/replies/500'] },
+                                React.createElement(
+                                    ReactRouter.Routes,
+                                    null,
+                                    React.createElement(ReactRouter.Route, {
+                                        path: '/c/:chatId/replies/:firstMessageId',
+                                        element: React.createElement(convMod.ReplyDetailPage, {
+                                            realtimeManager: replyManager,
+                                        }),
+                                    })
+                                )
+                            )
+                        )
+                    )
+                );
+                await flushMicrotasks();
+                const text = replyDom.container.textContent ?? '';
+                expect(text.includes('估算 $0.014'), 'non-owner ReplyDetailPage renders reply costUsd badge');
+                expect(text.includes('含生图 $0.004'), 'non-owner ReplyDetailPage renders reply imageCostUsd in badge');
+                expect(!text.includes('回复指标与运行时诊断'), 'non-owner ReplyDetailPage still hides owner runtime diagnostics panel');
+            } finally {
+                replyManager.dispose();
+                replyQueryClient.clear();
+                await replyDom.dispose();
+            }
+        })
+    );
 } finally {
     await domWindow.happyDOM.close();
     for (const [key, descriptor] of previousDescriptors) {

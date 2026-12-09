@@ -18,6 +18,8 @@ import {
     copyTextToClipboard,
     diagnosticsSummaryOf,
     formatElapsed,
+    formatUsd,
+    pricingNoteOf,
 } from './conversation-format';
 import {
     detailInlineLink,
@@ -540,6 +542,21 @@ export const ReplyDetailContent = ({
                                         {isOwner && reply.commandType !== null ? (
                                             <Badge tone="neutral">
                                                 <span className={monoText}>{reply.commandType}</span>
+                                            </Badge>
+                                        ) : null}
+                                        {!isOwner && version.metrics !== null ? (
+                                            <Badge tone="neutral">
+                                                <span className={monoText}>
+                                                    估算 {formatUsd(version.metrics.costUsd)}
+                                                    {version.metrics.imageGenerations > 0
+                                                        ? `（含生图 ${formatUsd(version.metrics.imageCostUsd)}）`
+                                                        : ''}
+                                                    {' · '}
+                                                    {pricingNoteOf(
+                                                        version.metrics.pricing,
+                                                        version.metrics.priorityAtStandardPrice
+                                                    )}
+                                                </span>
                                             </Badge>
                                         ) : null}
                                         {version.wasStoppedByUser ? <Badge tone="warning">已停止</Badge> : null}

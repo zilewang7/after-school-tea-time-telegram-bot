@@ -137,12 +137,12 @@ const StatsBody = ({
                 detail: [
                     `错误率 ${formatRatioPercent(row.errorRate)}`,
                     `平均耗时 ${formatMs(row.avgDurationMs)}`,
-                    isOwner && row.costUsd !== null ? `估算 ${formatUsd(row.costUsd)}` : null,
+                    row.costUsd !== null ? `估算 ${formatUsd(row.costUsd)}` : null,
                 ]
                     .filter((part): part is string => part !== null)
                     .join(' · '),
             })),
-        [data.commandTypes, isOwner]
+        [data.commandTypes]
     );
 
     const tokenSegments = useMemo<readonly TokenSplitItem[]>(() => {
@@ -196,32 +196,19 @@ const StatsBody = ({
                     </div>
                 </Card>
 
-                {isOwner ? (
-                    <Card variant="default" padding="md">
-                        <div className={kpiCard}>
-                            <p className={kpiLabel}>估算费用</p>
-                            <p className={kpiValue}>{formatUsd(data.cost.costUsd)}</p>
-                            <p className={hint}>
-                                已定价 {formatRatioPercent(data.cost.pricedReplyRatio)}
-                                {data.cost.imageGenerations > 0
-                                    ? ` · 含生图 ${formatUsd(data.cost.imageCostUsd)}`
-                                    : ''}{' '}
-                                · 价格表 {formatPriceTableVersion(data.pricing.version)}
-                            </p>
-                        </div>
-                    </Card>
-                ) : (
-                    <Card variant="default" padding="md">
-                        <div className={kpiCard}>
-                            <p className={kpiLabel}>缓存命中率</p>
-                            <p className={kpiValue}>{formatRatioPercent(data.kpis.cacheHitRate)}</p>
-                            <p className={hint}>
-                                工具调用 {formatCount(data.kpis.toolCalls)} 次 · 平均{' '}
-                                {data.kpis.avgRounds === null ? '—' : data.kpis.avgRounds.toFixed(1)} 轮
-                            </p>
-                        </div>
-                    </Card>
-                )}
+                <Card variant="default" padding="md">
+                    <div className={kpiCard}>
+                        <p className={kpiLabel}>估算费用</p>
+                        <p className={kpiValue}>{formatUsd(data.cost.costUsd)}</p>
+                        <p className={hint}>
+                            已定价 {formatRatioPercent(data.cost.pricedReplyRatio)}
+                            {data.cost.imageGenerations > 0
+                                ? ` · 含生图 ${formatUsd(data.cost.imageCostUsd)}`
+                                : ''}{' '}
+                            · 价格表 {formatPriceTableVersion(data.pricing.version)}
+                        </p>
+                    </div>
+                </Card>
             </section>
 
             {/* Time-series charts (keyed by range to reset selected bar cleanly without setState in effect) */}
@@ -274,16 +261,12 @@ const StatsBody = ({
                                     <div key={`${row.model}:${row.platform}`} className={modelRow}>
                                         <div className={modelRowHead}>
                                             <span className={modelName}>{row.model}</span>
-                                            {isOwner ? (
-                                                <span className={modelCost}>
-                                                    {formatUsd(row.costUsd)}{' '}
-                                                    <span className={hint}>
-                                                        {pricingNoteOf(row.pricing, row.priorityAtStandardPrice)}
-                                                    </span>
+                                            <span className={modelCost}>
+                                                {formatUsd(row.costUsd)}{' '}
+                                                <span className={hint}>
+                                                    {pricingNoteOf(row.pricing, row.priorityAtStandardPrice)}
                                                 </span>
-                                            ) : (
-                                                <Badge tone="neutral">{formatCount(row.replies)} 条</Badge>
-                                            )}
+                                            </span>
                                         </div>
                                         <p className={hint}>
                                             {platformLabel(row.platform)} · 回复 {formatCount(row.replies)} · 首字
@@ -308,8 +291,8 @@ const StatsBody = ({
                 </div>
             </Card>
 
-            {/* Owner Image Generation Cost Breakdown */}
-            {isOwner && data.cost.imageGenerations > 0 ? (
+            {/* Image Generation Cost Breakdown */}
+            {data.cost.imageGenerations > 0 ? (
                 <Card variant="default" padding="md">
                     <div className={stack}>
                         <h3 className={chartTitle}>回复内生图费用</h3>
@@ -399,7 +382,7 @@ const StatsBody = ({
                 </div>
             ) : null}
 
-            {isOwner && data.pricing.unpricedModels.length > 0 ? (
+            {data.pricing.unpricedModels.length > 0 ? (
                 <p className={hint}>
                     未定价模型：{data.pricing.unpricedModels.join('、')}（未计入 USD 估算）
                 </p>
