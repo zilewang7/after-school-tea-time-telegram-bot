@@ -248,12 +248,13 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     });
     registerMeRoute(app);
     registerWebLogoutRoute(app, webAuth);
+    const busDeps = options.eventBus === undefined ? {} : { bus: options.eventBus };
     registerChatRoutes(app);
-    registerChatSettingsRoute(app);
+    registerChatSettingsRoute(app, busDeps);
     registerNotepadRoutes(app);
     registerSettingsPreviewRoute(app);
     registerPromptTemplateRoutes(app);
-    registerGlobalRoutes(app);
+    registerGlobalRoutes(app, busDeps);
     registerAuditRoute(app);
     registerIssueRoutes(app, {
         botApi: options.botApi ?? null,
@@ -297,7 +298,11 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     registerExclusionRoutes(app, { botApi: options.botApi ?? null });
     registerStatsRoute(app, { now });
     registerStatusRoute(app, { startedAt: options.startedAt, version: options.version });
-    registerOpsRoutes(app, { now, ...options.opsDeps });
+    registerOpsRoutes(app, {
+        now,
+        ...(options.eventBus !== undefined ? { bus: options.eventBus } : {}),
+        ...options.opsDeps,
+    });
     // Owner-only model catalog view, upstream refresh, and manual enabled/price patch
     registerModelCatalogRoute(app, { now });
     // Read-only reference catalog: skills/ specs and STICKER_CATALOG

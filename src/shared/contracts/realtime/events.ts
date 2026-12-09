@@ -56,7 +56,7 @@ export interface ReplyErrorEventPayload {
     readonly errorSummary: string;
 }
 
-export type TaskChangedAction = 'created' | 'updated' | 'cancelled' | 'fired';
+export type TaskChangedAction = 'created' | 'updated' | 'toggled' | 'deleted' | 'cancelled' | 'fired';
 
 export interface TaskChangedEventPayload {
     readonly chatId: number;
@@ -71,12 +71,24 @@ export interface StudioJobEventPayload {
     readonly jobId: string;
     readonly kind: 'image' | 'video';
     readonly status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+    readonly progress?: number | null;
+    readonly stage?: string | null;
+    readonly queuePosition?: number | null;
     readonly errorMessage?: string | null;
     readonly mediaCount?: number;
 }
 
+export type OpsStatusEventKind =
+    | 'mcp'
+    | 'cleanup'
+    | 'resumable'
+    | 'active_replies'
+    | 'emergency_stop'
+    | 'catalog'
+    | 'status';
+
 export interface OpsStatusEventPayload {
-    readonly kind: 'mcp' | 'cleanup' | 'resumable';
+    readonly kind: OpsStatusEventKind;
     readonly summary: string;
 }
 

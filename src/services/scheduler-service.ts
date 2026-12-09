@@ -45,6 +45,7 @@ import {
     type ScheduledTaskTargetUserView,
     type ScheduledTaskView,
 } from '../shared/contracts/scheduled-tasks.js';
+import { emitTaskChangedEvent } from './panel-event-bus.js';
 import {
     computeNextCronRun,
     isValidTimeZone,
@@ -749,7 +750,15 @@ export const createScheduledTask = async (
             maxRetries: SCHEDULE_DEFAULT_MAX_RETRIES,
         });
         notifyScheduleChanged();
-        return { ok: true, value: { task: toScheduledTask(row), deduplicated: false } };
+        const task = toScheduledTask(row);
+        emitTaskChangedEvent({
+            chatId: task.chatId,
+            taskId: task.id,
+            action: 'created',
+            status: task.status,
+            nextRunAt: task.nextRunAt.toISOString(),
+        });
+        return { ok: true, value: { task, deduplicated: false } };
     } catch (error) {
         // Race against the partial unique index: return the winning active row idempotently
         if (dedupeKey !== null && isUniqueConstraintError(error)) {
@@ -959,7 +968,15 @@ export const updateScheduledTask = async (
     }
 
     notifyScheduleChanged();
-    return { ok: true, value: toScheduledTask(outcome.row) };
+    const updated = toScheduledTask(outcome.row);
+    emitTaskChangedEvent({
+        chatId: updated.chatId,
+        taskId: updated.id,
+        action: 'updated',
+        status: updated.status,
+        nextRunAt: updated.nextRunAt.toISOString(),
+    });
+    return { ok: true, value: updated };
 };
 
 export const cancelScheduledTask = async (
@@ -972,14 +989,22 @@ export const cancelScheduledTask = async (
     if (result.row === null) {
         return { ok: false, code: 'not_found', message: `未找到本聊天的定时任务 #${taskId}。` };
     }
+    const task = toScheduledTask(result.row);
     if (result.cancelled) {
         notifyScheduleChanged();
+        emitTaskChangedEvent({
+            chatId: task.chatId,
+            taskId: task.id,
+            action: 'cancelled',
+            status: task.status,
+            nextRunAt: null,
+        });
     }
     return {
         ok: true,
         value: {
             cancelled: result.cancelled,
-            task: toScheduledTask(result.row),
+            task,
         },
     };
 };

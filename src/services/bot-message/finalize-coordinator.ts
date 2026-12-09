@@ -13,6 +13,7 @@ import {
     unregisterContinuation,
     unregisterReplyInFlight,
 } from '../../state.js';
+import { emitOpsStatusEvent, emitReplyLifecycleEvent } from '../panel-event-bus.js';
 import { pushRecentReplyError } from '../recent-reply-errors.js';
 import { recordReplyMetric } from '../reply-metric-record.js';
 import { thinkingStream } from '../thinking-stream.js';
@@ -66,6 +67,27 @@ export const finalizeSession = async (
     // Remove from active sessions; the reply now has stored content, so it is no
     // longer "still being written" for contexts assembled later
     onFinalized?.();
+    const outcome =
+        options?.errorMessage !== undefined && options.errorMessage !== ''
+            ? 'error'
+            : options?.wasStoppedByUser === true
+              ? 'stopped'
+              : 'ok';
+    emitReplyLifecycleEvent({
+        chatId: session.chatId,
+        firstMessageId: session.firstMessageId,
+        rootId: session.rootId ?? null,
+        model: session.model,
+        phase: 'finished',
+        statusLine: null,
+        finished: true,
+        outcome,
+        ...(options?.errorKind === undefined ? {} : { errorKind: options.errorKind }),
+    });
+    emitOpsStatusEvent({
+        kind: 'active_replies',
+        summary: `finished ${session.chatId}:${session.firstMessageId} (${outcome})`,
+    });
     if (session.userMessageId > 0) {
         unregisterReplyInFlight(session.chatId, session.userMessageId);
     }

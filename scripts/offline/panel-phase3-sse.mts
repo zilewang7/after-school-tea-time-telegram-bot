@@ -415,4 +415,161 @@ results.push(
     })
 );
 
+results.push(
+    await runCase('Real backend publishers emit reply, task, and ops SSE events into panelEventBus', async () => {
+        const { panelEventBus } = await import('../../src/services/panel-event-bus.js');
+        const { pushRecentReplyError } = await import('../../src/services/recent-reply-errors.js');
+        const { recordCleanupRun } = await import('../../src/services/cleanup-status.js');
+        const { createScheduledTask, updateScheduledTask, cancelScheduledTask } = await import(
+            '../../src/services/scheduler-service.js'
+        );
+        const { startScheduler, runSchedulerTickOnce, stopScheduler } = await import(
+            '../../src/services/scheduler-engine.js'
+        );
+
+        panelEventBus.reset();
+        const captured: Array<{ topic: string; type: string; chatId: number | null; payload: object }> = [];
+        const unsub = panelEventBus.subscribe((env) => {
+            captured.push({
+                topic: env.topic,
+                type: env.type,
+                chatId: env.chatId,
+                payload: typeof env.payload === 'object' && env.payload !== null ? env.payload : {},
+            });
+        });
+
+        try {
+            // 1. Reply error publisher
+            pushRecentReplyError({
+                at: new Date(),
+                chatId: CHAT_MEMBER,
+                model: 'gemini-4-neon',
+                errorKind: 'network',
+                errorSummary: 'upstream reset',
+                firstMessageId: 8801,
+            });
+            expect(
+                captured.some(
+                    (e) =>
+                        e.topic === 'reply' &&
+                        e.type === 'reply.error' &&
+                        e.chatId === CHAT_MEMBER &&
+                        Reflect.get(e.payload, 'firstMessageId') === 8801
+                ),
+                'pushRecentReplyError emits reply.error scoped to chatId'
+            );
+
+            // 2. Task lifecycle: create -> update -> cancel, plus scheduler fire
+            const baseNow = new Date('2026-12-09T12:00:00.000Z');
+            const created = await createScheduledTask({
+                chatId: CHAT_MEMBER,
+                creatorUserId: MEMBER.id,
+                delaySeconds: 120,
+                payloadText: 'remind me',
+                now: baseNow,
+            });
+            expect(created.ok, 'scheduled task created');
+            if (created.ok) {
+                const taskId = created.value.task.id;
+                const updated = await updateScheduledTask({
+                    chatId: CHAT_MEMBER,
+                    taskId,
+                    payloadText: 'remind me updated',
+                    now: baseNow,
+                });
+                expect(updated.ok, 'scheduled task updated');
+                const cancelled = await cancelScheduledTask(CHAT_MEMBER, taskId, { now: baseNow });
+                expect(cancelled.ok && cancelled.value.cancelled, 'scheduled task cancelled');
+                const taskActions = captured
+                    .filter(
+                        (e) =>
+                            e.topic === 'task' &&
+                            e.type === 'task.changed' &&
+                            Reflect.get(e.payload, 'taskId') === taskId
+                    )
+                    .map((e) => Reflect.get(e.payload, 'action'));
+                expect(
+                    taskActions.includes('created') &&
+                        taskActions.includes('updated') &&
+                        taskActions.includes('cancelled'),
+                    `task.changed emitted created/updated/cancelled (got ${JSON.stringify(taskActions)})`
+                );
+            }
+
+            // Scheduler engine fire emits task.changed (running -> completed)
+            let tickClock = baseNow.getTime();
+            const dueTask = await createScheduledTask({
+                chatId: CHAT_MEMBER,
+                creatorUserId: MEMBER.id,
+                delaySeconds: 60,
+                payloadText: 'fire me',
+                now: new Date(tickClock),
+            });
+            expect(dueTask.ok, 'due task created');
+            if (dueTask.ok) {
+                tickClock += 65_000;
+                await startScheduler({
+                    now: () => tickClock,
+                    perChatJitterMs: 0,
+                    executor: async () => ({ kind: 'sent', sentMessageId: 9001 }),
+                });
+                await runSchedulerTickOnce({ waitForCompletion: true });
+                await stopScheduler();
+                const fireStatuses = captured
+                    .filter(
+                        (e) =>
+                            e.topic === 'task' &&
+                            e.type === 'task.changed' &&
+                            Reflect.get(e.payload, 'taskId') === dueTask.value.task.id &&
+                            Reflect.get(e.payload, 'action') === 'fired'
+                    )
+                    .map((e) => Reflect.get(e.payload, 'status'));
+                expect(
+                    fireStatuses.includes('running') && fireStatuses.includes('completed'),
+                    `scheduler emits fired running -> completed (got ${JSON.stringify(fireStatuses)})`
+                );
+            }
+
+            // 3. Ops lifecycle: cleanup run + emergency stop route + global settings route
+            recordCleanupRun('cleaned 3 rows', 12);
+            expect(
+                captured.some(
+                    (e) =>
+                        e.topic === 'ops' &&
+                        e.type === 'ops.status' &&
+                        Reflect.get(e.payload, 'kind') === 'cleanup'
+                ),
+                'recordCleanupRun emits ops.status cleanup'
+            );
+
+            const opsApp = createPanelApp({
+                botToken: BOT_TOKEN,
+                membershipLookup,
+                staticRoot: '/nonexistent-static',
+                startedAt: new Date(),
+                version: 'test',
+                eventBus: panelEventBus,
+                opsDeps: { stopReply: async () => true },
+            });
+            const stopRes = await opsApp.request(`/api/ops/active-replies/${CHAT_MEMBER}/8801/stop`, {
+                method: 'POST',
+                headers: authHeader(OWNER),
+            });
+            expect(stopRes.status === 200, `emergency stop returns 200 (got ${stopRes.status})`);
+            expect(
+                captured.some(
+                    (e) =>
+                        e.topic === 'ops' &&
+                        e.type === 'ops.status' &&
+                        Reflect.get(e.payload, 'kind') === 'emergency_stop'
+                ),
+                'emergency stop emits ops.status emergency_stop'
+            );
+        } finally {
+            unsub();
+            panelEventBus.reset();
+        }
+    })
+);
+
 reportResults(results);

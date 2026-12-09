@@ -10,6 +10,11 @@ import type { Hono } from 'hono';
 import { readToolConfig } from '../../config/tool-config.js';
 import { stopResponse } from '../../services/bot-message-service.js';
 import {
+    emitOpsStatusEvent,
+    panelEventBus,
+    type PanelEventBus,
+} from '../../services/panel-event-bus.js';
+import {
     getOpsConfigSummary,
     getOpsDependencies,
     runOpsWidgetProbe,
@@ -31,6 +36,7 @@ const WIDGET_PROBE_BODY_KEYS: ReadonlySet<string> = new Set(['mode', 'chatId']);
 
 export interface OpsRouteDeps {
     readonly now?: () => number;
+    readonly bus?: PanelEventBus;
     readonly probeService?: Pick<OpsProbeService, 'getDependencies' | 'getConfigSummary' | 'runWidgetProbe'>;
     readonly stopReply?: (chatId: number, firstMessageId: number) => Promise<boolean>;
 }
@@ -87,6 +93,7 @@ const remainingCooldownSeconds = (
 
 export const registerOpsRoutes = (app: Hono<PanelEnv>, deps: OpsRouteDeps = {}): void => {
     const now = deps.now ?? Date.now;
+    const bus = deps.bus ?? panelEventBus;
     const probeService = deps.probeService ?? {
         getDependencies: getOpsDependencies,
         getConfigSummary: getOpsConfigSummary,
@@ -163,6 +170,15 @@ export const registerOpsRoutes = (app: Hono<PanelEnv>, deps: OpsRouteDeps = {}):
         }
 
         const stopped = await stopReply(chatId, firstMessageId);
+        if (stopped) {
+            emitOpsStatusEvent(
+                {
+                    kind: 'emergency_stop',
+                    summary: `stopped ${chatId}:${firstMessageId}`,
+                },
+                bus
+            );
+        }
         const body: OpsStopActiveReplyResponse = {
             ok: true,
             stopped,

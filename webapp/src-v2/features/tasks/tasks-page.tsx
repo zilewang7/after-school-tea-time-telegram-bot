@@ -4,7 +4,8 @@ import { Link, useParams } from 'react-router';
 import { describeReadError, describeWriteError, isPanelApiError } from '../../api';
 import type { ScheduledTaskView, ScheduleStatusFilter } from '../../contracts';
 import { useHost } from '../../host';
-import { panelQueryKeys, usePanelApi } from '../../query';
+import { panelQueryKeys, usePanelApi, usePanelRealtime } from '../../query';
+import { useLiveResource } from '../../realtime';
 import { formatRelativeTime, joinClassNames } from '../../shared';
 import { Badge, Button, EmptyState, ErrorState, Spinner } from '../../ui';
 import { TaskEditorSheet } from './task-editor-sheet';
@@ -177,6 +178,7 @@ export const TasksPage = () => {
     const { chatId: rawChatId } = useParams();
     const chatId = useMemo(() => parseChatId(rawChatId), [rawChatId]);
     const api = usePanelApi();
+    const realtime = usePanelRealtime();
     const host = useHost();
     const queryClient = useQueryClient();
 
@@ -215,6 +217,31 @@ export const TasksPage = () => {
             queryKey: ['panel', 'ops', 'tasks'],
         });
     }, [chatId, queryClient]);
+
+    const handleTaskPoll = useCallback(
+        async (signal: AbortSignal) => {
+            if (chatId === null) return;
+            await queryClient.fetchQuery({
+                queryKey: panelQueryKeys.chatScheduledTasks(chatId, filter),
+                queryFn: () => api.getChatScheduledTasks(chatId, filter, signal),
+                staleTime: 0,
+            });
+        },
+        [api, chatId, filter, queryClient]
+    );
+
+    useLiveResource({
+        manager: realtime,
+        topic: 'task',
+        chatId,
+        enabled: chatId !== null,
+        pollIntervalMs: 30_000,
+        maxPollIntervalMs: 60_000,
+        immediatePoll: false,
+        onPoll: handleTaskPoll,
+        onEvent: invalidateChatTaskCaches,
+        onSyncRequired: invalidateChatTaskCaches,
+    });
 
     const cancelMutation = useMutation({
         mutationFn: (taskId: number) => api.cancelChatScheduledTask(resolvedChatId, taskId),

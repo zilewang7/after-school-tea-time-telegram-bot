@@ -3,6 +3,8 @@
  * process status. Null until the first pass of this process: the cleanup
  * does not run at startup.
  */
+import { emitOpsStatusEvent } from './panel-event-bus.js';
+
 export interface CleanupRun {
     readonly finishedAt: Date;
     readonly elapsedMs: number;
@@ -14,6 +16,7 @@ let lastCleanupRun: CleanupRun | null = null;
 
 export const recordCleanupRun = (summary: string, elapsedMs: number): void => {
     lastCleanupRun = { finishedAt: new Date(), elapsedMs, summary };
+    emitOpsStatusEvent({ kind: 'cleanup', summary });
 };
 
 export const getLastCleanupRun = (): CleanupRun | null => lastCleanupRun;

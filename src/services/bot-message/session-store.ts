@@ -38,6 +38,7 @@ import {
 } from '../../telegram/index.js';
 import { buildResponseButtons } from '../../telegram/response-buttons.js';
 import { createReplyMetricsDraft, type ReplyMetricsDraft } from '../reply-metrics-draft.js';
+import { emitOpsStatusEvent, emitReplyLifecycleEvent } from '../panel-event-bus.js';
 import { finalizeSession, handleSessionError } from './finalize-coordinator.js';
 import { bookReplyPart } from './version-replay-helpers.js';
 
@@ -304,6 +305,15 @@ export const liveThinkingKeyOf = (session: BotMessageSession): string =>
  */
 const stopSession = async (session: BotMessageSession): Promise<void> => {
     session.streamController.abort();
+    emitReplyLifecycleEvent({
+        chatId: session.chatId,
+        firstMessageId: session.firstMessageId,
+        rootId: session.rootId ?? null,
+        model: session.model,
+        phase: 'stopping',
+        statusLine: session.statusLine,
+        finished: false,
+    });
 };
 
 /**
@@ -453,6 +463,19 @@ export const createSessionFromTransport = async (
 
     // Store in active sessions
     activeSessions.set(sessionKey, session);
+    emitReplyLifecycleEvent({
+        chatId,
+        firstMessageId: resolvedFirstMessageId,
+        rootId: session.rootId ?? null,
+        model: session.model,
+        phase: 'preparing',
+        statusLine: null,
+        finished: false,
+    });
+    emitOpsStatusEvent({
+        kind: 'active_replies',
+        summary: `started ${chatId}:${resolvedFirstMessageId} (active=${activeSessions.size})`,
+    });
 
     // Another trigger may assemble its context while this reply streams: mark
     // both the user message (when real, > 0) as answered and the reply itself

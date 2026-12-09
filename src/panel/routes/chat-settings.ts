@@ -16,6 +16,11 @@ import {
     isChatSettingsLocked,
     updateChatSettings,
 } from '../../services/chat-settings-service.js';
+import {
+    emitTaskChangedEvent,
+    panelEventBus,
+    type PanelEventBus,
+} from '../../services/panel-event-bus.js';
 import type { ChatSettingsResponse } from '../../shared/contracts/chat/chat-settings.js';
 import { requireChatAccess, requireMember } from '../access/require-access.js';
 import { requireAuth, type PanelEnv, type RequestAuth } from '../context.js';
@@ -46,7 +51,12 @@ const checkOwnerRules = (auth: RequestAuth, chatId: number, shape: SettingsPatch
     }
 };
 
-export const registerChatSettingsRoute = (app: Hono<PanelEnv>): void => {
+export interface ChatSettingsRouteDeps {
+    readonly bus?: PanelEventBus;
+}
+
+export const registerChatSettingsRoute = (app: Hono<PanelEnv>, deps: ChatSettingsRouteDeps = {}): void => {
+    const bus = deps.bus ?? panelEventBus;
     app.patch('/api/chats/:chatId/settings', async (context) => {
         const auth = requireAuth(context);
         const chatId = parseChatId(context.req.param('chatId'));
@@ -65,6 +75,20 @@ export const registerChatSettingsRoute = (app: Hono<PanelEnv>): void => {
             actor: { userId: auth.user.id, isOwner: auth.user.isOwner },
             expectedUpdatedAt,
         }).catch(rethrowSettingsError);
+
+        if (patch.toolOverrides !== undefined) {
+            const schedulerToggle = result.settings.toolOverrides?.scheduler;
+            emitTaskChangedEvent(
+                {
+                    chatId,
+                    taskId: 0,
+                    action: 'toggled',
+                    status: schedulerToggle === false ? 'disabled' : 'enabled',
+                    nextRunAt: null,
+                },
+                bus
+            );
+        }
 
         const effectiveModel = resolveChatModel(chatId);
         const tools = buildToolMatrix(effectiveModel, chatId, result.settings.toolOverrides).map((entry) => ({

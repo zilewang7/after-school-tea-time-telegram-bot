@@ -25,6 +25,7 @@ import {
 } from '../db/queries/scheduled-task-queries.js';
 import type { ScheduleMode } from '../shared/contracts/scheduled-tasks.js';
 import { settledWithin } from '../shared/settled-within.js';
+import { emitTaskChangedEvent } from './panel-event-bus.js';
 import {
     computeNextRecurringRun,
     registerScheduleChangeListener,
@@ -279,6 +280,13 @@ const settleTaskAfterExecution = async (
                       },
                 now
             );
+            emitTaskChangedEvent({
+                chatId: task.chatId,
+                taskId: task.id,
+                action: 'fired',
+                status: nextRunAt === null ? 'completed' : 'pending',
+                nextRunAt: nextRunAt === null ? null : nextRunAt.toISOString(),
+            });
         })
         .with({ kind: 'skipped' }, async ({ reason, permanent }) => {
             const safeReason = truncateError(reason);
@@ -292,6 +300,13 @@ const settleTaskAfterExecution = async (
                     },
                     now
                 );
+                emitTaskChangedEvent({
+                    chatId: task.chatId,
+                    taskId: task.id,
+                    action: 'cancelled',
+                    status: 'cancelled',
+                    nextRunAt: null,
+                });
                 return;
             }
             const nextRunAt = computeNextRecurringRun(task, task.runCount, now);
@@ -312,23 +327,38 @@ const settleTaskAfterExecution = async (
                       },
                 now
             );
+            emitTaskChangedEvent({
+                chatId: task.chatId,
+                taskId: task.id,
+                action: 'fired',
+                status: nextRunAt === null ? 'missed' : 'pending',
+                nextRunAt: nextRunAt === null ? null : nextRunAt.toISOString(),
+            });
         })
         .with({ kind: 'transient_error' }, async ({ error }) => {
             const nextRetry = task.retryCount + 1;
             const safeError = truncateError(error);
             if (nextRetry <= task.maxRetries) {
                 const backoffMs = retryBackoffMsForAttempt(nextRetry);
+                const retryRunAt = new Date(now.getTime() + backoffMs);
                 await finalizeScheduledTaskRow(
                     task.id,
                     {
                         status: 'pending',
-                        nextRunAt: new Date(now.getTime() + backoffMs),
+                        nextRunAt: retryRunAt,
                         retryCount: nextRetry,
                         lastError: safeError,
                         lockedAt: null,
                     },
                     now
                 );
+                emitTaskChangedEvent({
+                    chatId: task.chatId,
+                    taskId: task.id,
+                    action: 'fired',
+                    status: 'pending',
+                    nextRunAt: retryRunAt.toISOString(),
+                });
                 return;
             }
             // Retry budget exhausted for this occurrence
@@ -351,6 +381,13 @@ const settleTaskAfterExecution = async (
                       },
                 now
             );
+            emitTaskChangedEvent({
+                chatId: task.chatId,
+                taskId: task.id,
+                action: 'fired',
+                status: nextRunAt === null ? 'failed' : 'pending',
+                nextRunAt: nextRunAt === null ? null : nextRunAt.toISOString(),
+            });
         })
         .with({ kind: 'permanent_error' }, async ({ error, disableChatRecurring }) => {
             const safeError = truncateError(error);
@@ -363,6 +400,13 @@ const settleTaskAfterExecution = async (
                 },
                 now
             );
+            emitTaskChangedEvent({
+                chatId: task.chatId,
+                taskId: task.id,
+                action: 'fired',
+                status: 'failed',
+                nextRunAt: null,
+            });
             if (disableChatRecurring === true) {
                 const cancelled = await cancelPendingRecurringTasksInChat(
                     task.chatId,
@@ -587,7 +631,17 @@ export const runSchedulerTickOnce = async (
             const now = new Date(engine.now());
             const claimed = await claimDueScheduledTasksByMode(now, slots);
             claimedCount = claimed.length;
-            dispatches = claimed.map((row) => runOneTaskInChatQueue(toScheduledTask(row)));
+            dispatches = claimed.map((row) => {
+                const claimedTask = toScheduledTask(row);
+                emitTaskChangedEvent({
+                    chatId: claimedTask.chatId,
+                    taskId: claimedTask.id,
+                    action: 'fired',
+                    status: 'running',
+                    nextRunAt: claimedTask.nextRunAt.toISOString(),
+                });
+                return runOneTaskInChatQueue(claimedTask);
+            });
         }
     } catch (error) {
         console.error('[scheduler] tick failed:', error);

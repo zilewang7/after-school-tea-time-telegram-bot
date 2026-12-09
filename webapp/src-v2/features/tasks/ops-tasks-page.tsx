@@ -8,7 +8,8 @@ import type {
     ScheduleStatusFilter,
 } from '../../contracts';
 import { useHost } from '../../host';
-import { panelQueryKeys, usePanelApi } from '../../query';
+import { panelQueryKeys, usePanelApi, usePanelRealtime } from '../../query';
+import { useLiveResource } from '../../realtime';
 import { formatRelativeTime, joinClassNames } from '../../shared';
 import { Badge, Button, Card, EmptyState, ErrorState, Spinner } from '../../ui';
 import {
@@ -151,6 +152,7 @@ const OpsTaskCard = ({
  */
 export const OpsTasksPage = () => {
     const api = usePanelApi();
+    const realtime = usePanelRealtime();
     const host = useHost();
     const navigate = useNavigate();
     const queryClient = useQueryClient();
@@ -187,6 +189,33 @@ export const OpsTasksPage = () => {
         setNextCursorOverride(undefined);
         setActionError(null);
     }, []);
+
+    const handleOpsTasksRefresh = useCallback(() => {
+        void queryClient.invalidateQueries({ queryKey: ['panel', 'ops', 'tasks'] });
+    }, [queryClient]);
+
+    const handleOpsTasksPoll = useCallback(
+        async (signal: AbortSignal) => {
+            await queryClient.fetchQuery({
+                queryKey: panelQueryKeys.opsTasks(queryFilters),
+                queryFn: () => api.getOpsScheduledTasks(queryFilters, signal),
+                staleTime: 0,
+            });
+        },
+        [api, queryClient, queryFilters]
+    );
+
+    useLiveResource({
+        manager: realtime,
+        topic: 'task',
+        enabled: meQuery.data?.isOwner === true,
+        pollIntervalMs: 30_000,
+        maxPollIntervalMs: 60_000,
+        immediatePoll: false,
+        onPoll: handleOpsTasksPoll,
+        onEvent: handleOpsTasksRefresh,
+        onSyncRequired: handleOpsTasksRefresh,
+    });
 
     const cancelMutation = useMutation({
         mutationFn: (task: OpsScheduledTaskItem) => api.cancelChatScheduledTask(task.chatId, task.id),

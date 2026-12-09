@@ -36,6 +36,7 @@ import {
     jailbreakPolicyText,
     readJailbreakSession,
 } from '../services/jailbreak-session-service.js';
+import { emitReplyLifecycleEvent } from '../services/panel-event-bus.js';
 import { resolveReplyAddendum } from '../services/prompt-templates-service.js';
 import {
     addCapabilityEvent,
@@ -120,6 +121,15 @@ export const runStreamedAttempt = async (
     request: StreamedAttemptRequest
 ): Promise<void> => {
     markRequestStarted(chatContext.session.metrics);
+    emitReplyLifecycleEvent({
+        chatId: chatContext.session.chatId,
+        firstMessageId: chatContext.session.firstMessageId,
+        rootId: chatContext.session.rootId ?? null,
+        model: chatContext.session.model,
+        phase: 'waiting',
+        statusLine: chatContext.session.statusLine,
+        finished: false,
+    });
     const streamResult = await to(sendMessage(request.messages, request.config));
     if (isErr(streamResult)) {
         request.config.interjection?.onLoopEnd?.({ failed: true });

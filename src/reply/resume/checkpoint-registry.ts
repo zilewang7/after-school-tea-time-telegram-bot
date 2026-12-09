@@ -15,6 +15,7 @@
  * is gone (every finalization of the reply clears it) at the next prune. So
  * it never hands out an entry the buttons no longer offer.
  */
+import { emitOpsStatusEvent } from '../../services/panel-event-bus.js';
 import {
     clearReplyResumable,
     markReplyResumable,
@@ -159,6 +160,10 @@ export const createCheckpointRegistry = (options: CheckpointRegistryOptions = {}
         markReplyResumable(checkpoint.chatId, checkpoint.firstMessageId, {
             versionId: checkpoint.failedVersionId,
             expiresAt: expiresAtOf(checkpoint),
+        });
+        emitOpsStatusEvent({
+            kind: 'resumable',
+            summary: `saved ${checkpoint.chatId}:${checkpoint.firstMessageId} (count=${entries.size})`,
         });
         evictOverLimits(key);
     };

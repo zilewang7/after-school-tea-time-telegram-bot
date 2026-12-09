@@ -12,6 +12,11 @@ import {
     getGlobalGeminiPriority,
     updateGlobalSettings,
 } from '../../services/chat-settings-service.js';
+import {
+    emitOpsStatusEvent,
+    panelEventBus,
+    type PanelEventBus,
+} from '../../services/panel-event-bus.js';
 import { requireAuth, requireOwner, type PanelEnv } from '../context.js';
 import { readJsonObject } from '../request.js';
 import { toGlobalSettingsPatch } from './global-body.js';
@@ -32,7 +37,12 @@ const globalSettingsView = (): GlobalSettingsView => ({
     defaultGeminiPriority: getGlobalGeminiPriority(),
 });
 
-export const registerGlobalRoutes = (app: Hono<PanelEnv>): void => {
+export interface GlobalRouteDeps {
+    readonly bus?: PanelEventBus;
+}
+
+export const registerGlobalRoutes = (app: Hono<PanelEnv>, deps: GlobalRouteDeps = {}): void => {
+    const bus = deps.bus ?? panelEventBus;
     app.get('/api/global', (context) => {
         requireOwner(requireAuth(context));
         return context.json(globalSettingsView());
@@ -46,6 +56,7 @@ export const registerGlobalRoutes = (app: Hono<PanelEnv>): void => {
         await updateGlobalSettings(patch, { userId: auth.user.id, isOwner: auth.user.isOwner }).catch(
             rethrowSettingsError
         );
+        emitOpsStatusEvent({ kind: 'status', summary: 'global_settings_updated' }, bus);
         return context.json(globalSettingsView());
     });
 };

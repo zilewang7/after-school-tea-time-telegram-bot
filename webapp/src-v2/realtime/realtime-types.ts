@@ -5,13 +5,12 @@ import type { PanelSseEnvelope, PanelSseTopic } from '../contracts';
 export type RealtimeMode = 'idle' | 'sse' | 'polling';
 
 /**
- * Topics the backend actually pushes over `/api/events`. As of 793f3ad the only
- * emitter is `studio.job` (`src/panel/routes/studio.ts`); `reply.*`, `task.changed`
- * and `ops.status` exist in the contract but nothing emits them, so subscribers of
- * those topics keep polling even while SSE is connected. Add a topic once its
- * backend emitter ships.
+ * Topics the backend actively pushes over `/api/events`. While SSE is connected,
+ * subscribers of these topics pause redundant high-frequency polling and
+ * seamlessly fall back to polling if SSE disconnects, gets evicted, or is
+ * disabled via `PANEL_SSE_ENABLED=0`.
  */
-export const SSE_BACKED_TOPICS: readonly PanelSseTopic[] = ['studio'];
+export const SSE_BACKED_TOPICS: readonly PanelSseTopic[] = ['reply', 'task', 'studio', 'ops'];
 
 /** Full RealtimeManager state machine per architecture spec §1.2(3) & M1. */
 export type RealtimeConnectionState =

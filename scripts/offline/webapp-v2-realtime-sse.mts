@@ -192,7 +192,14 @@ results.push(
         let studioSyncs = 0;
         let replySyncs = 0;
         try {
-            expect(SSE_BACKED_TOPICS.length === 1 && SSE_BACKED_TOPICS[0] === 'studio', 'only studio is SSE-backed by default');
+            expect(
+                SSE_BACKED_TOPICS.length === 4 &&
+                    SSE_BACKED_TOPICS.includes('reply') &&
+                    SSE_BACKED_TOPICS.includes('task') &&
+                    SSE_BACKED_TOPICS.includes('studio') &&
+                    SSE_BACKED_TOPICS.includes('ops'),
+                `all four live topics are SSE-backed by default (got ${JSON.stringify(SSE_BACKED_TOPICS)})`
+            );
             const offStudio = manager.subscribe({
                 topic: 'studio',
                 chatId: -100,
@@ -488,10 +495,10 @@ results.push(
 );
 
 results.push(
-    await runCase('hybrid: reply-only never opens SSE; reply keeps polling while studio holds SSE; SSE closes when studio leaves', async () => {
+    await runCase('hybrid: explicit sseBackedTopics subset keeps unbacked topics polling while studio holds SSE', async () => {
         const fake = createFakeEnvironment();
         const server = createEventsServer();
-        const manager = buildManager(server, fake, { unsubscribeDelayMs: 1_000 });
+        const manager = buildManager(server, fake, { unsubscribeDelayMs: 1_000, sseBackedTopics: ['studio'] });
         const replyPollTimes: number[] = [];
         const replyEvents: PanelSseEnvelope[] = [];
         let studioPolls = 0;
@@ -559,10 +566,110 @@ results.push(
 );
 
 results.push(
+    await runCase('default SSE_BACKED_TOPICS pauses polling for reply/task/ops while connected and falls back on 503 or eviction', async () => {
+        const fake = createFakeEnvironment();
+        let rejectWith503 = false;
+        const server = createEventsServer(() =>
+            rejectWith503
+                ? jsonResponse(
+                      { error: { code: 'internal', detailCode: 'feature_disabled', message: 'disabled' } },
+                      503
+                  )
+                : 'stream'
+        );
+        const manager = buildManager(server, fake);
+        let replyPolls = 0;
+        let taskPolls = 0;
+        let opsPolls = 0;
+        const received: PanelSseEnvelope[] = [];
+        try {
+            const offReply = manager.subscribe({
+                topic: 'reply',
+                chatId: -100,
+                pollIntervalMs: 3_000,
+                onPoll: () => {
+                    replyPolls += 1;
+                },
+                onEvent: (env) => received.push(env),
+            });
+            const offTask = manager.subscribe({
+                topic: 'task',
+                chatId: -100,
+                pollIntervalMs: 3_000,
+                onPoll: () => {
+                    taskPolls += 1;
+                },
+                onEvent: (env) => received.push(env),
+            });
+            const offOps = manager.subscribe({
+                topic: 'ops',
+                pollIntervalMs: 3_000,
+                onPoll: () => {
+                    opsPolls += 1;
+                },
+                onEvent: (env) => received.push(env),
+            });
+            await flushMicrotasks();
+            expect(manager.getSnapshot().state === 'connected_sse', 'all topics share one connected SSE stream');
+
+            // Advance 12s with heartbeats: zero redundant polls while SSE is healthy
+            server.requests[0]?.push(': ping 1\n\n');
+            await fake.advanceBy(12_000);
+            expect(
+                replyPolls === 0 && taskPolls === 0 && opsPolls === 0,
+                `no polling while SSE is connected (got reply=${replyPolls}, task=${taskPolls}, ops=${opsPolls})`
+            );
+
+            // Real events arrive immediately
+            server.requests[0]?.push(envelopeFrame('r-1', 'reply', 'reply.lifecycle', -100, { phase: 'streaming' }));
+            server.requests[0]?.push(envelopeFrame('t-1', 'task', 'task.changed', -100, { taskId: 7, action: 'created' }));
+            server.requests[0]?.push(envelopeFrame('o-1', 'ops', 'ops.status', null, { kind: 'active_replies', summary: 'active=1' }));
+            await flushMicrotasks();
+            expect(received.length === 3, `all 3 topics dispatched over SSE (got ${received.length})`);
+
+            // Eviction seamlessly falls back to polling
+            server.requests[0]?.push('event: evicted\ndata: {"reason":"connection_limit_exceeded"}\n\n');
+            await flushMicrotasks();
+            expect(manager.getSnapshot().state === 'evicted_passive', 'evicted transitions to evicted_passive');
+            await fake.advanceBy(3_000);
+            expect(
+                replyPolls >= 1 && taskPolls >= 1 && opsPolls >= 1,
+                `eviction falls back to polling (reply=${replyPolls}, task=${taskPolls}, ops=${opsPolls})`
+            );
+
+            offReply();
+            offTask();
+            offOps();
+            expect(manager.getSnapshot().state === 'idle', 'returns to idle');
+
+            // PANEL_SSE_ENABLED=0 (503 feature_disabled) degrades to polling immediately
+            rejectWith503 = true;
+            const pollsBefore503 = opsPolls;
+            const offOps503 = manager.subscribe({
+                topic: 'ops',
+                pollIntervalMs: 3_000,
+                onPoll: () => {
+                    opsPolls += 1;
+                },
+            });
+            await flushMicrotasks();
+            expect(manager.getSnapshot().state === 'degraded_polling', '503 feature_disabled degrades to polling');
+            await fake.advanceBy(3_000);
+            expect(opsPolls > pollsBefore503, 'polling runs after 503 feature_disabled');
+            offOps503();
+        } finally {
+            manager.dispose();
+            server.closeAll();
+        }
+        expect(fake.pendingTimers() === 0, 'no timer left');
+    })
+);
+
+results.push(
     await runCase('idle manager is inert; event-only subscribers never poll; closeIfIdle skips the grace delay', async () => {
         const fake = createFakeEnvironment();
         const server = createEventsServer();
-        const manager = buildManager(server, fake, { unsubscribeDelayMs: 1_000 });
+        const manager = buildManager(server, fake, { unsubscribeDelayMs: 1_000, sseBackedTopics: ['studio'] });
         try {
             expect(fake.listenerCount() === 0 && fake.pendingTimers() === 0, 'a new manager registers nothing');
             let eventOnlyPolls = 0;

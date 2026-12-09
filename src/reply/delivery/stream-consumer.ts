@@ -14,6 +14,7 @@ import {
     type ThinkingLinkRef,
 } from '../../panel/thinking/thinking-link-service.js';
 import { liveThinkingKeyOf, type BotMessageSession } from '../../services/index.js';
+import { emitReplyLifecycleEvent } from '../../services/panel-event-bus.js';
 import { noteStreamChunk } from '../../services/reply-metrics-draft.js';
 import { registerBodyReplyPart, registerReplyPart } from '../../services/reply-part-registry.js';
 import {
@@ -374,7 +375,25 @@ const showToolStatus = (chatContext: ChatContext, status: ToolStatus | undefined
     chatContext.editor.setStatus(status?.text);
     chatContext.typing.setAction(status?.chatAction ?? 'typing');
     // The panel's live status shows the same line
-    chatContext.session.statusLine = status?.text ?? null;
+    const nextStatusLine = status?.text ?? null;
+    if (chatContext.session.statusLine !== nextStatusLine) {
+        chatContext.session.statusLine = nextStatusLine;
+        const phase =
+            chatContext.session.metrics.requestStartedAt === null
+                ? 'preparing'
+                : chatContext.session.metrics.firstChunkAt === null
+                  ? 'waiting'
+                  : 'streaming';
+        emitReplyLifecycleEvent({
+            chatId: chatContext.session.chatId,
+            firstMessageId: chatContext.session.firstMessageId,
+            rootId: chatContext.session.rootId ?? null,
+            model: chatContext.session.model,
+            phase,
+            statusLine: nextStatusLine,
+            finished: false,
+        });
+    }
 };
 
 /**
@@ -675,6 +694,8 @@ export const processStream = async (
     let linkEmitAttempted = false;
     const heartbeat = createReplyHeartbeat(session);
     const replay = createReplayTracker();
+    const REPLY_PROGRESS_HEARTBEAT_MS = 10_000;
+    let lastReplyProgressEmitMs = 0;
 
     for await (const chunk of stream) {
         // A resume first replays what the interrupted version showed. Those
@@ -696,7 +717,24 @@ export const processStream = async (
         heartbeat();
 
         // First-chunk time and raw thinking length for the reply metrics
+        const hadFirstChunk = session.metrics.firstChunkAt !== null;
         noteStreamChunk(session.metrics, chunk);
+        const nowMs = Date.now();
+        if (
+            (!hadFirstChunk && session.metrics.firstChunkAt !== null) ||
+            (session.metrics.firstChunkAt !== null && nowMs - lastReplyProgressEmitMs >= REPLY_PROGRESS_HEARTBEAT_MS)
+        ) {
+            lastReplyProgressEmitMs = nowMs;
+            emitReplyLifecycleEvent({
+                chatId: session.chatId,
+                firstMessageId: session.firstMessageId,
+                rootId: session.rootId ?? null,
+                model: session.model,
+                phase: 'streaming',
+                statusLine: session.statusLine,
+                finished: false,
+            });
+        }
 
         // The full thinking goes to the in-memory stream from the very first
         // chunk: the page can be open before the version (and token) exists

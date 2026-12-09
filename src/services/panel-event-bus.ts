@@ -11,7 +11,14 @@
  * 200 public thinking) stream caps, and supports clean shutdown broadcast.
  */
 import { isPanelSseEnabled } from '../config/runtime.js';
-import type { PanelSseEnvelope, PanelSseTopic } from '../shared/contracts/realtime/events.js';
+import type {
+    OpsStatusEventPayload,
+    PanelSseEnvelope,
+    PanelSseTopic,
+    ReplyErrorEventPayload,
+    ReplyLifecycleEventPayload,
+    TaskChangedEventPayload,
+} from '../shared/contracts/realtime/events.js';
 
 export const SSE_HEARTBEAT_INTERVAL_MS = 20_000;
 export const SSE_MAX_LIFETIME_MS = 25 * 60 * 1000;
@@ -278,6 +285,50 @@ export const panelEventBus = createPanelEventBus();
 
 export const emitPanelEvent = <T extends string, P>(input: PanelEventInput<T, P>): PanelSseEnvelope<T, P> =>
     panelEventBus.emit(input);
+
+export const emitReplyLifecycleEvent = (
+    payload: ReplyLifecycleEventPayload,
+    bus: PanelEventBus = panelEventBus
+): PanelSseEnvelope<'reply.lifecycle', ReplyLifecycleEventPayload> =>
+    bus.emit({
+        topic: 'reply',
+        type: 'reply.lifecycle',
+        chatId: payload.chatId,
+        payload,
+    });
+
+export const emitReplyErrorEvent = (
+    payload: ReplyErrorEventPayload,
+    bus: PanelEventBus = panelEventBus
+): PanelSseEnvelope<'reply.error', ReplyErrorEventPayload> =>
+    bus.emit({
+        topic: 'reply',
+        type: 'reply.error',
+        chatId: payload.chatId,
+        payload,
+    });
+
+export const emitTaskChangedEvent = (
+    payload: TaskChangedEventPayload,
+    bus: PanelEventBus = panelEventBus
+): PanelSseEnvelope<'task.changed', TaskChangedEventPayload> =>
+    bus.emit({
+        topic: 'task',
+        type: 'task.changed',
+        chatId: payload.chatId,
+        payload,
+    });
+
+export const emitOpsStatusEvent = (
+    payload: OpsStatusEventPayload,
+    bus: PanelEventBus = panelEventBus
+): PanelSseEnvelope<'ops.status', OpsStatusEventPayload> =>
+    bus.emit({
+        topic: 'ops',
+        type: 'ops.status',
+        chatId: null,
+        payload,
+    });
 
 export const subscribePanelEvents = (listener: PanelEventListener): (() => void) =>
     panelEventBus.subscribe(listener);
