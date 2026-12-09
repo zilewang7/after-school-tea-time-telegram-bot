@@ -1,26 +1,7 @@
-import { useCallback, useState } from 'react';
-import { useHost } from '../../host';
-import { usePanelApi } from '../../query';
+import { useCallback } from 'react';
 import { Button, Card, SectionHeader } from '../../ui';
-import {
-    describeExportFailureMessage,
-    exportConversationFile,
-    type ConversationExportFormat,
-} from './conversation-api';
-import { copyTextToClipboard } from './conversation-format';
-import {
-    errorText,
-    hintText,
-    inlineRow,
-    noticeBox,
-    pageStack,
-} from './conversations.module.css';
-
-interface ExportedFile {
-    readonly format: ConversationExportFormat;
-    readonly fileName: string;
-    readonly text: string;
-}
+import { errorText, hintText, inlineRow, noticeBox, pageStack } from './conversations.module.css';
+import { useConversationExportFlow } from './export-menu-flow';
 
 export interface ExportMenuProps {
     readonly chatId: number;
@@ -28,56 +9,26 @@ export interface ExportMenuProps {
     readonly onClose: () => void;
 }
 
-/** Conversation export panel (Markdown / JSON) using HostBridge.files.download + copy fallback. */
+const sizeLabelOf = (text: string): string => `${Math.max(1, Math.round(text.length / 1024))} KB`;
+
+/**
+ * Conversation export panel (Markdown / JSON): signed `/e/:token` download through
+ * HostBridge.files.download (Telegram >= 8.0 native popup), text Blob + copy fallback otherwise.
+ */
 export const ExportMenu = ({ chatId, rootId, onClose }: ExportMenuProps) => {
-    const api = usePanelApi();
-    const host = useHost();
-    const [pendingFormat, setPendingFormat] = useState<ConversationExportFormat | null>(null);
-    const [exported, setExported] = useState<ExportedFile | null>(null);
-    const [failure, setFailure] = useState<string | null>(null);
-    const [copied, setCopied] = useState(false);
+    const flow = useConversationExportFlow(chatId, rootId);
+    const { exportAs } = flow;
 
-    const exportAs = useCallback(
-        (format: ConversationExportFormat) => {
-            if (pendingFormat !== null) return;
-            setPendingFormat(format);
-            setFailure(null);
-            setCopied(false);
+    const handleExportMarkdown = useCallback(() => exportAs('md'), [exportAs]);
+    const handleExportJson = useCallback(() => exportAs('json'), [exportAs]);
 
-            void (async () => {
-                try {
-                    const result = await exportConversationFile(api, chatId, rootId, format);
-                    const fileName = result.fileName ?? `conversation-${rootId}.${format}`;
-                    const mimeType =
-                        result.contentType ??
-                        (format === 'json' ? 'application/json;charset=utf-8' : 'text/markdown;charset=utf-8');
-                    await host.files.download({
-                        kind: 'text-blob',
-                        text: result.text,
-                        fileName,
-                        mimeType,
-                    });
-                    setExported({ format, fileName, text: result.text });
-                    host.ui.haptic.notify('success');
-                } catch (error) {
-                    setFailure(describeExportFailureMessage(error));
-                    host.ui.haptic.notify('error');
-                } finally {
-                    setPendingFormat(null);
-                }
-            })();
-        },
-        [api, chatId, rootId, pendingFormat, host]
+    const copyButton = (
+        <div>
+            <Button variant="secondary" size="sm" loading={flow.copying} onClick={flow.copyFullText}>
+                {flow.copied ? '已复制全文' : '复制全文'}
+            </Button>
+        </div>
     );
-
-    const handleCopy = useCallback(() => {
-        if (exported === null) return;
-        void copyTextToClipboard(exported.text).then((ok) => {
-            if (!ok) return;
-            host.ui.haptic.impact('light');
-            setCopied(true);
-        });
-    }, [exported, host]);
 
     return (
         <Card>
@@ -87,18 +38,18 @@ export const ExportMenu = ({ chatId, rootId, onClose }: ExportMenuProps) => {
                     <Button
                         variant="secondary"
                         size="sm"
-                        loading={pendingFormat === 'md'}
-                        disabled={pendingFormat !== null}
-                        onClick={() => exportAs('md')}
+                        loading={flow.pendingFormat === 'md'}
+                        disabled={flow.pendingFormat !== null}
+                        onClick={handleExportMarkdown}
                     >
                         导出 Markdown
                     </Button>
                     <Button
                         variant="secondary"
                         size="sm"
-                        loading={pendingFormat === 'json'}
-                        disabled={pendingFormat !== null}
-                        onClick={() => exportAs('json')}
+                        loading={flow.pendingFormat === 'json'}
+                        disabled={flow.pendingFormat !== null}
+                        onClick={handleExportJson}
                     >
                         导出 JSON
                     </Button>
@@ -107,19 +58,25 @@ export const ExportMenu = ({ chatId, rootId, onClose }: ExportMenuProps) => {
                     </Button>
                 </div>
 
-                {failure !== null ? <p className={errorText}>{failure}</p> : null}
+                {flow.failure !== null ? <p className={errorText}>{flow.failure}</p> : null}
 
-                {exported !== null ? (
+                {flow.exported !== null ? (
                     <div className={noticeBox} role="status">
                         <span>
-                            已生成 {exported.fileName}（{Math.max(1, Math.round(exported.text.length / 1024))} KB）
+                            已生成 {flow.exported.fileName}（{sizeLabelOf(flow.exported.text)}）
                         </span>
                         <p className={hintText}>如果没有弹出保存对话框，可一键复制全文自行保存。</p>
-                        <div>
-                            <Button variant="secondary" size="sm" onClick={handleCopy}>
-                                {copied ? '已复制全文' : '复制全文'}
-                            </Button>
-                        </div>
+                        {copyButton}
+                    </div>
+                ) : flow.signedNotice !== null ? (
+                    <div className={noticeBox} role="status" data-download-method={flow.signedNotice.native ? 'native' : 'link'}>
+                        <span>已开始下载 {flow.signedNotice.fileName}</span>
+                        <p className={hintText}>
+                            {flow.signedNotice.native
+                                ? '已交给 Telegram 下载；下载链接 2 分钟内有效，过期请重新导出。'
+                                : '如果没有开始下载，可一键复制全文自行保存。'}
+                        </p>
+                        {copyButton}
                     </div>
                 ) : null}
             </div>

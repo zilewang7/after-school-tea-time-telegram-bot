@@ -28,9 +28,11 @@ export interface ShareItemCardProps {
     readonly selected: boolean;
     readonly copied: boolean;
     readonly revoking: boolean;
+    readonly forwarding: boolean;
     readonly onToggleSelect: (token: string) => void;
     readonly onCopyUrl: (item: ShareListItem) => void;
     readonly onOpenUrl: (item: ShareListItem) => void;
+    readonly onForward: (item: ShareListItem) => void;
     readonly onRevoke: (item: ShareListItem) => void;
 }
 
@@ -44,16 +46,18 @@ const inAppTargetPathOf = (item: ShareListItem): string | null => {
     return null;
 };
 
-/** Single share link row/card with clear tree vs single-reply distinction, view metrics, copy, and revoke. */
+/** Single share link row/card: tree vs single-reply distinction, view metrics, copy, forward (active only), and revoke. */
 export const ShareItemCard = ({
     item,
     showChatTitle,
     selected,
     copied,
     revoking,
+    forwarding,
     onToggleSelect,
     onCopyUrl,
     onOpenUrl,
+    onForward,
     onRevoke,
 }: ShareItemCardProps) => {
     const isRevoked = item.revokedAt !== null;
@@ -72,6 +76,10 @@ export const ShareItemCard = ({
     const handleOpenClick = useCallback(() => {
         onOpenUrl(item);
     }, [item, onOpenUrl]);
+
+    const handleForwardClick = useCallback(() => {
+        onForward(item);
+    }, [item, onForward]);
 
     const handleRevokeClick = useCallback(() => {
         onRevoke(item);
@@ -147,9 +155,14 @@ export const ShareItemCard = ({
                     {copied ? '已复制链接' : '复制链接'}
                 </Button>
                 {!isRevoked ? (
-                    <Button variant="ghost" size="sm" onClick={handleOpenClick}>
-                        打开分享页
-                    </Button>
+                    <>
+                        <Button variant="secondary" size="sm" loading={forwarding} onClick={handleForwardClick}>
+                            转发到聊天
+                        </Button>
+                        <Button variant="ghost" size="sm" onClick={handleOpenClick}>
+                            打开分享页
+                        </Button>
+                    </>
                 ) : null}
                 {item.canRevoke ? (
                     <Button

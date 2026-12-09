@@ -15,13 +15,8 @@ import {
 import { copyTextToClipboard } from './conversation-format';
 import { errorText, hintText, inlineRow } from './conversations.module.css';
 import { shareBar, shareUrl } from './reply-detail.module.css';
-import {
-    shareCreateRequestOf,
-    shareQueryOf,
-    shareTextOf,
-    telegramShareUrlOf,
-    type ShareTarget,
-} from './share-helpers';
+import { useShareForward } from './share-bar-forward';
+import { shareCreateRequestOf, shareQueryOf, shareTextOf, type ShareTarget } from './share-helpers';
 
 export interface ShareBarProps {
     readonly target: ShareTarget;
@@ -76,15 +71,28 @@ export const ShareBar = ({
         queryFn: ({ signal }) => fetchShareLink(api, shareQuery, signal),
     });
 
-    const share = lookupQuery.data?.share ?? null;
+    const lookedUpShare = lookupQuery.data?.share ?? null;
+    // A revoked link must never be offered for forwarding again
+    const share = lookedUpShare !== null && lookedUpShare.revokedAt === null ? lookedUpShare : null;
     const shareText = useMemo(() => shareTextOf(chatName, target.kind), [chatName, target.kind]);
+    const { pendingToken: forwardingToken, forward } = useShareForward();
 
     const openShare = useCallback(
         (link: ShareLink) => {
-            const result = host.sharing.openShareUrl(telegramShareUrlOf(link.url, shareText));
-            setOpenedInWindow(result === 'window');
+            void forward(link, shareText).then((outcome) =>
+                match(outcome)
+                    .with({ kind: 'fallback' }, (fallback) => {
+                        setOpenedInWindow(fallback.opened === 'window');
+                        if (fallback.copied) setCopied(true);
+                    })
+                    .with({ kind: 'gone' }, (gone) => {
+                        setActionError(gone.message);
+                        queryClient.setQueryData(queryKey, { share: null });
+                    })
+                    .otherwise(() => undefined)
+            );
         },
-        [host, shareText]
+        [forward, queryClient, queryKey, shareText]
     );
 
     const createMutation = useMutation({
@@ -185,8 +193,14 @@ export const ShareBar = ({
             <p className={shareUrl}>{share.url}</p>
             <p className={hintText}>{createdHintOf(share)}</p>
             <div className={inlineRow}>
-                <Button variant="primary" size="sm" disabled={busy} onClick={handleOpen}>
-                    在 Telegram 分享
+                <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={busy}
+                    loading={forwardingToken === share.token}
+                    onClick={handleOpen}
+                >
+                    转发到聊天
                 </Button>
                 <Button variant="secondary" size="sm" onClick={handleCopy}>
                     {copied ? '已复制' : '复制链接'}

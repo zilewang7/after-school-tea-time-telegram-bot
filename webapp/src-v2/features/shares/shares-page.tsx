@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState, type ChangeEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useLocation, useParams } from 'react-router';
+import { match } from 'ts-pattern';
 import { describeReadError, describeWriteError, isPanelApiError } from '../../api';
 import type {
     ShareBatchRevokeResponse,
@@ -13,6 +14,7 @@ import { useHost } from '../../host';
 import { panelQueryKeys, usePanelApi } from '../../query';
 import { copyPlainText, joinClassNames } from '../../shared';
 import { Button, Card, EmptyState, ErrorState, ScopeBadge, SectionHeader, Spinner } from '../../ui';
+import { useShareItemForward, type ShareItemForwardOutcome } from './share-forward';
 import { ShareItemCard } from './share-item-card';
 import {
     batchActions,
@@ -268,6 +270,33 @@ export const SharesPage = () => {
             host.navigation.openUrl(item.url);
         },
         [host]
+    );
+
+    const { pendingToken: forwardingToken, forward } = useShareItemForward();
+    const handleForward = useCallback(
+        (item: ShareListItem) => {
+            void forward(item).then((outcome: ShareItemForwardOutcome) => {
+                match(outcome)
+                    .with({ kind: 'shared' }, () => {
+                        setFeedback({ tone: 'success', text: `已转发分享卡片：${item.targetLabel}` });
+                    })
+                    .with({ kind: 'cancelled' }, () => undefined)
+                    .with({ kind: 'gone' }, () => {
+                        setFeedback({ tone: 'error', text: '该分享链接已撤销或不存在，列表已刷新。' });
+                        void invalidateShares();
+                    })
+                    .with({ kind: 'fallback' }, (fallback) => {
+                        if (fallback.copied) setCopiedToken(item.token);
+                        const copiedHint = fallback.copied ? '链接已复制，' : '';
+                        setFeedback({
+                            tone: fallback.reason === null ? 'success' : 'error',
+                            text: `${fallback.reason === null ? '' : `${fallback.reason}。`}${copiedHint}可在 Telegram 分享页选择聊天转发。`,
+                        });
+                    })
+                    .exhaustive();
+            });
+        },
+        [forward, invalidateShares]
     );
 
     const handleSingleRevoke = useCallback(
@@ -581,9 +610,11 @@ export const SharesPage = () => {
                                 revoking={
                                     revokingToken === item.token && singleRevokeMutation.isPending
                                 }
+                                forwarding={forwardingToken === item.token}
                                 onToggleSelect={handleToggleSelect}
                                 onCopyUrl={handleCopyUrl}
                                 onOpenUrl={handleOpenUrl}
+                                onForward={handleForward}
                                 onRevoke={handleSingleRevoke}
                             />
                         ))}
