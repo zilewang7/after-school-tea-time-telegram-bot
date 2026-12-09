@@ -429,13 +429,26 @@ const toModelPrice = (standard: PriceEntry, priority: PriceEntry | null): ModelP
     checkedOn: standard.checkedOn,
 });
 
+export interface ActiveModelPriceEntries {
+    readonly standard: PriceEntry | null;
+    readonly priority: PriceEntry | null;
+}
+
+/** The active raw standard/priority PriceEntry rows in force at `at`. */
+export const findPriceEntriesAt = (model: string, at: Date): ActiveModelPriceEntries => {
+    const entries = entriesByModel.get(model);
+    if (entries === undefined) return { standard: null, priority: null };
+    return {
+        standard: entryAt(entries.standard, at),
+        priority: entryAt(entries.priority, at),
+    };
+};
+
 /** The model's assembled prices in force at `at`; null for an unpriced model */
 export const findPriceAt = (model: string, at: Date): ModelPrice | null => {
-    const entries = entriesByModel.get(model);
-    if (entries === undefined) return null;
-    const standard = entryAt(entries.standard, at);
+    const { standard, priority } = findPriceEntriesAt(model, at);
     if (standard === null) return null;
-    return toModelPrice(standard, entryAt(entries.priority, at));
+    return toModelPrice(standard, priority);
 };
 
 /** The model's prices right now (kept for the existing panel and test callers) */

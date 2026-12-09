@@ -1,4 +1,8 @@
-import type { ModelCatalogPriceOverrideInput } from '../../contracts';
+import type {
+    ModelCatalogPriceOverrideInput,
+    ModelCatalogPricingView,
+    ModelCatalogTierPriceView,
+} from '../../contracts';
 
 /** Mirrors the backend `priceOverride.note` / catalog note limit. */
 export const PRICE_OVERRIDE_NOTE_MAX_LENGTH = 500;
@@ -43,6 +47,36 @@ export const EMPTY_PRICE_OVERRIDE_DRAFT: PriceOverrideDraft = {
     },
     note: '',
 };
+
+const formatOptionalNumber = (value: number | null | undefined): string =>
+    typeof value === 'number' && Number.isFinite(value) ? String(value) : '';
+
+const draftFromTierPrice = (
+    tier: PriceTierChoice,
+    tierPrice: ModelCatalogTierPriceView | null | undefined
+): PriceOverrideDraft => {
+    if (tierPrice === undefined || tierPrice === null) {
+        return { ...EMPTY_PRICE_OVERRIDE_DRAFT, tier };
+    }
+    return {
+        tier,
+        numbers: {
+            inputPerM: formatOptionalNumber(tierPrice.inputPerM),
+            outputPerM: formatOptionalNumber(tierPrice.outputPerM),
+            cachedInputPerM: formatOptionalNumber(tierPrice.cachedInputPerM),
+            cacheWritePerM: formatOptionalNumber(tierPrice.cacheWritePerM),
+            imageOutputPerM: formatOptionalNumber(tierPrice.imageOutputPerM),
+            perImageUsd: formatOptionalNumber(tierPrice.perImageUsd),
+        },
+        note: tierPrice.note ?? '',
+    };
+};
+
+/** Pre-fill the price override editor from the model's current effective pricing. */
+export const priceOverrideDraftFromPricing = (
+    pricing: ModelCatalogPricingView | null | undefined,
+    tier: PriceTierChoice = 'standard'
+): PriceOverrideDraft => draftFromTierPrice(tier, pricing?.[tier]);
 
 export type PriceOverrideValidation =
     | { readonly ok: true; readonly value: ModelCatalogPriceOverrideInput }

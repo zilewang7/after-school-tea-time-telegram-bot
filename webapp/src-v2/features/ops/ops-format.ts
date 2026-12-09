@@ -478,11 +478,36 @@ export interface OpsCapabilityFact {
     readonly value: string;
 }
 
+const formatTierPriceSummary = (tier: {
+    readonly inputPerM: number;
+    readonly cachedInputPerM: number;
+    readonly outputPerM: number;
+    readonly perImageUsd?: number | null;
+    readonly isManualOverride: boolean;
+}): string => {
+    const suffix = tier.isManualOverride ? ' · 手工覆写' : '';
+    if (tier.perImageUsd !== undefined && tier.perImageUsd !== null && tier.inputPerM === 0 && tier.outputPerM === 0) {
+        return `$${tier.perImageUsd}/张${suffix}`;
+    }
+    const base = `$${tier.inputPerM} / $${tier.cachedInputPerM} / $${tier.outputPerM} per M`;
+    const perImg =
+        tier.perImageUsd !== undefined && tier.perImageUsd !== null ? ` · $${tier.perImageUsd}/张` : '';
+    return `${base}${perImg}${suffix}`;
+};
+
 export const capabilityFactsOf = (entry: ModelCatalogEntryView): readonly OpsCapabilityFact[] => {
     const { capabilities } = entry;
     const lanes = laneFingerprintsTextOf(capabilities.laneFingerprints);
+    const standardPrice = entry.pricing?.standard ?? null;
+    const priorityPrice = entry.pricing?.priority ?? null;
     return [
         { label: '类型', value: modelKindLabelOf(capabilities.kind) },
+        ...(standardPrice === null
+            ? []
+            : [{ label: '当前标准价', value: formatTierPriceSummary(standardPrice) }]),
+        ...(priorityPrice === null
+            ? []
+            : [{ label: '当前优先价', value: formatTierPriceSummary(priorityPrice) }]),
         { label: '思考档位', value: effortsTextOf(capabilities.reasoning?.efforts) },
         { label: '默认档位', value: defaultReasoningTextOf(capabilities.reasoning) },
         { label: '思考开关', value: toggleReasoningTextOf(capabilities.reasoning) },
@@ -552,6 +577,9 @@ export const modelCatalogBadgesOf = (entry: ModelCatalogEntryView): readonly str
     const badges: string[] = [modelKindLabelOf(entry.capabilities.kind)];
     if (!entry.enabled) badges.push('参考行');
     if (entry.capabilities.imageOutput) badges.push('可出图');
+    if (entry.pricing?.standard?.isManualOverride === true || entry.pricing?.priority?.isManualOverride === true) {
+        badges.push('手工价');
+    }
     if (hasProbeOrTraffic(entry.capabilities, 'probe')) badges.push('probe 实测');
     if (hasProbeOrTraffic(entry.capabilities, 'traffic')) badges.push('线上流量修正');
     return badges;

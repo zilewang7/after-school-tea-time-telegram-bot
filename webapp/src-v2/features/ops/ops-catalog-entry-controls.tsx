@@ -60,6 +60,7 @@ export const OpsCatalogEntryControls = ({ entry }: OpsCatalogEntryControlsProps)
             {editorOpen ? (
                 <OpsPriceOverrideEditor
                     modelId={entry.id}
+                    pricing={entry.pricing}
                     pending={patch.pricePending}
                     onSave={handleSave}
                     onCancel={handleCloseEditor}

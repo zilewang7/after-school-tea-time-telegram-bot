@@ -682,6 +682,118 @@ try {
             }
         })
     );
+
+    results.push(
+        await runCase('Owner model catalog pre-fills current effective pricing (standard & priority) and shows manual badge', async () => {
+            const pricedEntry: ModelCatalogEntryView = {
+                id: 'gemini-4-neon',
+                label: 'Gemini 4 Neon',
+                platform: 'gemini',
+                enabled: true,
+                source: 'manual',
+                checkedOn: '2026-12-09',
+                confidence: 'high',
+                traitsOrigin: 'catalog',
+                capabilities: {
+                    kind: 'chat',
+                    vision: true,
+                    imageOutput: false,
+                    tools: true,
+                    reasoningEffort: [],
+                    contextTokens: 1_000_000,
+                    outputTokens: 65_536,
+                },
+                pricing: {
+                    standard: {
+                        inputPerM: 3,
+                        cachedInputPerM: 0.15,
+                        outputPerM: 15,
+                        cacheWritePerM: null,
+                        imageOutputPerM: null,
+                        perImageUsd: null,
+                        source: 'manual',
+                        checkedOn: '2026-12-09',
+                        isManualOverride: true,
+                        note: '标准档备注',
+                    },
+                    priority: {
+                        inputPerM: 5.4,
+                        cachedInputPerM: 0.27,
+                        outputPerM: 27,
+                        source: 'manual',
+                        checkedOn: '2026-12-09',
+                        isManualOverride: false,
+                        note: '优先档备注',
+                    },
+                },
+            };
+            const catalogResponse: ModelCatalogResponse = {
+                catalogVersion: 'cv-price-1',
+                reconciliation: { catalogVersion: 'cv-price-1', rows: [], totalDiffs: 0 },
+                models: [pricedEntry],
+            };
+            const meResponse: MeResponse = {
+                user: { id: 1, firstName: 'Owner', lastName: null, username: 'owner' },
+                isOwner: true,
+                authenticatedBy: 'web',
+                globalDefaultModel: 'gemini-4-neon',
+                models: ['gemini-4-neon'],
+                chats: [],
+                startTarget: null,
+            };
+            const mounted = await mount({
+                path: '/ops/model-catalog',
+                entry: '/ops/model-catalog',
+                element: React.createElement(opsMod.OpsModelCatalogPage),
+                confirmAnswers: [],
+                handle: (request) => {
+                    if (request.url === '/api/me') return jsonResponse(meResponse);
+                    if (request.url.startsWith('/api/model-catalog?')) return jsonResponse(catalogResponse);
+                    return errorResponse('not_found', `unhandled ${request.url}`, 404);
+                },
+            });
+            try {
+                const text = mounted.container.textContent ?? '';
+                expect(text.includes('手工价'), 'shows 手工价 badge for manual override');
+                expect(text.includes('$3 / $0.15 / $15 per M'), 'shows current standard pricing summary');
+                expect(text.includes('$5.4 / $0.27 / $27 per M'), 'shows current priority pricing summary');
+
+                const priceButton = findButton(mounted.container, '改价');
+                expect(priceButton !== null, 'found 改价 button');
+                if (priceButton !== null) await clickElement(priceButton);
+
+                const readInput = (name: string): string => {
+                    const element = mounted.container.querySelector(`input[name="${name}"]`);
+                    const value = element === null ? undefined : Reflect.get(element, 'value');
+                    return typeof value === 'string' ? value : '';
+                };
+                expect(readInput('inputPerM') === '3', `pre-fills standard inputPerM (got "${readInput('inputPerM')}")`);
+                expect(readInput('cachedInputPerM') === '0.15', `pre-fills standard cachedInputPerM (got "${readInput('cachedInputPerM')}")`);
+                expect(readInput('outputPerM') === '15', `pre-fills standard outputPerM (got "${readInput('outputPerM')}")`);
+                expect(readInput('note') === '标准档备注', `pre-fills standard note (got "${readInput('note')}")`);
+
+                // Switch tier to priority -> pre-fills priority pricing
+                const tierSelect = mounted.container.querySelector('select');
+                expect(tierSelect !== null, 'found tier select');
+                if (tierSelect !== null) {
+                    const selectSetter = Object.getOwnPropertyDescriptor(
+                        domWindow.HTMLSelectElement.prototype,
+                        'value'
+                    )?.set;
+                    await React.act(async () => {
+                        selectSetter?.call(tierSelect, 'priority');
+                        tierSelect.dispatchEvent(new domWindow.Event('change', { bubbles: true }));
+                    });
+                    await flushUi();
+                }
+                expect(readInput('inputPerM') === '5.4', `switches to priority inputPerM (got "${readInput('inputPerM')}")`);
+                expect(readInput('outputPerM') === '27', `switches to priority outputPerM (got "${readInput('outputPerM')}")`);
+                expect(readInput('note') === '优先档备注', `switches to priority note (got "${readInput('note')}")`);
+            } finally {
+                await mounted.dispose();
+            }
+        })
+    );
 } finally {
     cssModuleHooks.deregister();
     await domWindow.happyDOM.close();

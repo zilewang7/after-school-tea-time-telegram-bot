@@ -1,7 +1,7 @@
 import { useCallback, useState, type ChangeEvent, type FormEvent } from 'react';
 import { joinClassNames } from '../../shared';
 import { Button } from '../../ui';
-import type { ModelCatalogPriceOverrideInput } from '../../contracts';
+import type { ModelCatalogPriceOverrideInput, ModelCatalogPricingView } from '../../contracts';
 import {
     editorBox,
     priceField,
@@ -10,10 +10,10 @@ import {
     priceGrid,
 } from './ops-catalog-editor.module.css';
 import {
-    EMPTY_PRICE_OVERRIDE_DRAFT,
     PRICE_FIELD_LABELS,
     PRICE_NUMBER_FIELDS,
     PRICE_OVERRIDE_NOTE_MAX_LENGTH,
+    priceOverrideDraftFromPricing,
     validatePriceOverrideDraft,
     type PriceNumberField,
     type PriceOverrideDraft,
@@ -23,6 +23,7 @@ import { actionBarInline, hintText, input, select } from './ops-shared.module.cs
 
 export interface OpsPriceOverrideEditorProps {
     readonly modelId: string;
+    readonly pricing?: ModelCatalogPricingView | null;
     readonly pending: boolean;
     readonly onSave: (priceOverride: ModelCatalogPriceOverrideInput) => void;
     readonly onCancel: () => void;
@@ -32,15 +33,26 @@ const isPriceTier = (value: string): value is PriceOverrideDraft['tier'] =>
     value === 'standard' || value === 'priority';
 
 /** Manual price override form for one model (writes a `source: manual` price entry). */
-export const OpsPriceOverrideEditor = ({ modelId, pending, onSave, onCancel }: OpsPriceOverrideEditorProps) => {
-    const [draft, setDraft] = useState<PriceOverrideDraft>(EMPTY_PRICE_OVERRIDE_DRAFT);
+export const OpsPriceOverrideEditor = ({
+    modelId,
+    pricing,
+    pending,
+    onSave,
+    onCancel,
+}: OpsPriceOverrideEditorProps) => {
+    const [draft, setDraft] = useState<PriceOverrideDraft>(() => priceOverrideDraftFromPricing(pricing, 'standard'));
     const [validation, setValidation] = useState<PriceOverrideValidation | null>(null);
     const errors = validation !== null && !validation.ok ? validation.errors : {};
 
-    const handleTierChange = useCallback((event: ChangeEvent<HTMLSelectElement>) => {
-        const next = event.target.value;
-        if (isPriceTier(next)) setDraft((current) => ({ ...current, tier: next }));
-    }, []);
+    const handleTierChange = useCallback(
+        (event: ChangeEvent<HTMLSelectElement>) => {
+            const next = event.target.value;
+            if (!isPriceTier(next)) return;
+            setValidation(null);
+            setDraft(priceOverrideDraftFromPricing(pricing, next));
+        },
+        [pricing]
+    );
 
     const handleNumberChange = useCallback((field: PriceNumberField, value: string) => {
         setDraft((current) => ({ ...current, numbers: { ...current.numbers, [field]: value } }));

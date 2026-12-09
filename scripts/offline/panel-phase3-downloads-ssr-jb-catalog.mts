@@ -658,7 +658,16 @@ results.push(
 );
 
 results.push(
-    await runCase('Slice 3D: Owner PATCH /api/model-catalog/:id toggles enabled, updates note & manual priceOverride', async () => {
+    await runCase('Slice 3D: GET /api/model-catalog returns current pricing & override flag, PATCH updates it & emits ops.status', async () => {
+        const { createPanelEventBus } = await import('../../src/services/panel-event-bus.js');
+        const bus = createPanelEventBus();
+        const opsEvents: unknown[] = [];
+        const unsub = bus.subscribe((env) => {
+            if (env.topic === 'ops' && env.type === 'ops.status' && typeof env.payload === 'object' && env.payload !== null) {
+                opsEvents.push(env.payload);
+            }
+        });
+
         const nowMs = Date.UTC(2026, 11, 9, 5, 0, 0);
         const app = createPanelApp({
             botToken: BOT_TOKEN,
@@ -667,71 +676,112 @@ results.push(
             startedAt: new Date(nowMs),
             version: 'test',
             now: () => nowMs,
+            eventBus: bus,
         });
 
-        // Non-owner rejected 403
-        const memberPatch = await apiRequest(
-            app,
-            ALICE,
-            'PATCH',
-            '/api/model-catalog/gemini-4-neon',
-            { enabled: false },
-            nowMs
-        );
-        expect(memberPatch.status === 403, `non-owner rejected 403 (got ${memberPatch.status})`);
+        try {
+            // GET returns current effective pricing (standard + priority) with isManualOverride=false for seed rows
+            const initialGet = await apiRequest(app, OWNER, 'GET', '/api/model-catalog?includeDisabled=1', undefined, nowMs);
+            expect(initialGet.status === 200, 'GET /api/model-catalog returns 200');
+            const neonBefore = initialGet.body.models.find((m: any) => m.id === 'gemini-4-neon');
+            expect(
+                neonBefore !== undefined &&
+                    neonBefore.pricing?.standard?.inputPerM === 3 &&
+                    neonBefore.pricing?.standard?.outputPerM === 15 &&
+                    neonBefore.pricing?.standard?.isManualOverride === false &&
+                    neonBefore.pricing?.priority?.inputPerM === 5.4,
+                `initial GET exposes seed standard & priority pricing (got ${JSON.stringify(neonBefore?.pricing)})`
+            );
 
-        // Unknown model rejected 404
-        const missingPatch = await apiRequest(
-            app,
-            OWNER,
-            'PATCH',
-            '/api/model-catalog/nonexistent-model-xyz',
-            { enabled: false },
-            nowMs
-        );
-        expect(missingPatch.status === 404, 'unknown model gets 404');
+            // Non-owner rejected 403
+            const memberPatch = await apiRequest(
+                app,
+                ALICE,
+                'PATCH',
+                '/api/model-catalog/gemini-4-neon',
+                { enabled: false },
+                nowMs
+            );
+            expect(memberPatch.status === 403, `non-owner rejected 403 (got ${memberPatch.status})`);
 
-        // Owner disables gemini-4-neon and applies a manual price override
-        const disableRes = await apiRequest(
-            app,
-            OWNER,
-            'PATCH',
-            '/api/model-catalog/gemini-4-neon',
-            {
-                enabled: false,
-                note: 'temporarily paused',
-                priceOverride: {
-                    tier: 'standard',
-                    inputPerM: 1.25,
-                    cachedInputPerM: 0.25,
-                    outputPerM: 7.5,
-                    note: 'owner override',
+            // Unknown model rejected 404
+            const missingPatch = await apiRequest(
+                app,
+                OWNER,
+                'PATCH',
+                '/api/model-catalog/nonexistent-model-xyz',
+                { enabled: false },
+                nowMs
+            );
+            expect(missingPatch.status === 404, 'unknown model gets 404');
+
+            // Owner disables gemini-4-neon and applies a manual price override
+            const disableRes = await apiRequest(
+                app,
+                OWNER,
+                'PATCH',
+                '/api/model-catalog/gemini-4-neon',
+                {
+                    enabled: false,
+                    note: 'temporarily paused',
+                    priceOverride: {
+                        tier: 'standard',
+                        inputPerM: 1.25,
+                        cachedInputPerM: 0.25,
+                        outputPerM: 7.5,
+                        note: 'owner override',
+                    },
                 },
-            },
-            nowMs
-        );
-        expect(disableRes.status === 200, `owner PATCH succeeded (got ${disableRes.status})`);
-        expect(disableRes.body.model.enabled === false, 'model disabled in response');
-        expect(disableRes.body.priceUpdated === true, 'priceUpdated is true');
-        expect(!listModelCatalog().some((m) => m.id === 'gemini-4-neon'), 'in-memory menu excludes disabled model');
+                nowMs
+            );
+            expect(disableRes.status === 200, `owner PATCH succeeded (got ${disableRes.status})`);
+            expect(disableRes.body.model.enabled === false, 'model disabled in response');
+            expect(disableRes.body.model.note === 'temporarily paused', 'note returned on model view');
+            expect(disableRes.body.priceUpdated === true, 'priceUpdated is true');
+            expect(
+                disableRes.body.model.pricing?.standard?.inputPerM === 1.25 &&
+                    disableRes.body.model.pricing?.standard?.isManualOverride === true &&
+                    disableRes.body.model.pricing?.standard?.note === 'owner override',
+                `PATCH model view reflects updated manual pricing (got ${JSON.stringify(disableRes.body.model.pricing)})`
+            );
+            expect(!listModelCatalog().some((m) => m.id === 'gemini-4-neon'), 'in-memory menu excludes disabled model');
 
-        const price = findPriceAt('gemini-4-neon', new Date(nowMs + 1000));
-        expect(
-            price !== null && price.inputPerM === 1.25 && price.outputPerM === 7.5,
-            'manual price override active in price table'
-        );
+            const price = findPriceAt('gemini-4-neon', new Date(nowMs + 1000));
+            expect(
+                price !== null && price.inputPerM === 1.25 && price.outputPerM === 7.5,
+                'manual price override active in price table'
+            );
 
-        // Re-enable model
-        const enableRes = await apiRequest(
-            app,
-            OWNER,
-            'PATCH',
-            '/api/model-catalog/gemini-4-neon',
-            { enabled: true },
-            nowMs
-        );
-        expect(enableRes.status === 200 && enableRes.body.model.enabled === true, 'model re-enabled');
-        expect(listModelCatalog().some((m) => m.id === 'gemini-4-neon'), 'in-memory menu includes re-enabled model');
+            // Subsequent GET returns the overridden pricing with isManualOverride=true
+            const afterGet = await apiRequest(app, OWNER, 'GET', '/api/model-catalog?includeDisabled=1', undefined, nowMs + 1000);
+            const neonAfter = afterGet.body.models.find((m: any) => m.id === 'gemini-4-neon');
+            expect(
+                neonAfter?.pricing?.standard?.inputPerM === 1.25 &&
+                    neonAfter?.pricing?.standard?.isManualOverride === true &&
+                    neonAfter?.pricing?.standard?.note === 'owner override',
+                'GET /api/model-catalog returns overridden pricing & isManualOverride=true'
+            );
+
+            expect(
+                opsEvents.some((e) => typeof e === 'object' && e !== null && Reflect.get(e, 'kind') === 'catalog'),
+                'catalog PATCH emits ops.status kind=catalog'
+            );
+
+            // Re-enable model
+            const enableRes = await apiRequest(
+                app,
+                OWNER,
+                'PATCH',
+                '/api/model-catalog/gemini-4-neon',
+                { enabled: true },
+                nowMs + 2000
+            );
+            expect(enableRes.status === 200 && enableRes.body.model.enabled === true, 'model re-enabled');
+            expect(listModelCatalog().some((m) => m.id === 'gemini-4-neon'), 'in-memory menu includes re-enabled model');
+        } finally {
+            unsub();
+            bus.reset();
+        }
     })
 );
 

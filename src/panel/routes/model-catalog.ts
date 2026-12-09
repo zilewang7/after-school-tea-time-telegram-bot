@@ -10,7 +10,12 @@ import {
     resolveRuntimeTraits,
 } from '../../ai/model-traits.js';
 import { modelCatalogVersion } from '../../config/model-catalog.js';
-import { priceTableVersion, type PriceEntry, type PriceTier } from '../../config/model-pricing.js';
+import {
+    findPriceEntriesAt,
+    priceTableVersion,
+    type PriceEntry,
+    type PriceTier,
+} from '../../config/model-pricing.js';
 import { refreshCatalogAndPrices } from '../../services/catalog-refresh-service.js';
 import {
     findCatalogRow,
@@ -18,13 +23,20 @@ import {
     patchCatalogEntry,
 } from '../../services/model-catalog-service.js';
 import { applyPriceEntries } from '../../services/model-price-service.js';
+import {
+    emitOpsStatusEvent,
+    panelEventBus,
+    type PanelEventBus,
+} from '../../services/panel-event-bus.js';
 import type {
     ModelCatalogEntryView,
     ModelCatalogPatchRequest,
     ModelCatalogPatchResponse,
     ModelCatalogPriceOverrideInput,
+    ModelCatalogPricingView,
     ModelCatalogRefreshResponse,
     ModelCatalogResponse,
+    ModelCatalogTierPriceView,
     ModelTraitsOrigin,
 } from '../../shared/contracts/model-catalog.js';
 import { requireAuth, requireOwner, type PanelContext, type PanelEnv } from '../context.js';
@@ -152,7 +164,36 @@ const parseCatalogPatchBody = (body: Record<string, unknown>): ModelCatalogPatch
     };
 };
 
-const toEntryView = (row: Awaited<ReturnType<typeof listCatalogRows>>[number]): ModelCatalogEntryView => ({
+const toTierPriceView = (entry: PriceEntry | null): ModelCatalogTierPriceView | null => {
+    if (entry === null) return null;
+    const isManualOverride =
+        entry.source === 'manual' && (entry.sourceUrl === undefined || entry.sourceUrl.trim() === '');
+    return {
+        inputPerM: entry.inputPerM,
+        cachedInputPerM: entry.cachedInputPerM,
+        outputPerM: entry.outputPerM,
+        ...(entry.cacheWritePerM === undefined ? {} : { cacheWritePerM: entry.cacheWritePerM }),
+        ...(entry.imageOutputPerM === undefined ? {} : { imageOutputPerM: entry.imageOutputPerM }),
+        ...(entry.perImageUsd === undefined ? {} : { perImageUsd: entry.perImageUsd }),
+        source: entry.source,
+        checkedOn: entry.checkedOn,
+        isManualOverride,
+        ...(entry.note === undefined ? {} : { note: entry.note }),
+    };
+};
+
+const pricingViewOf = (modelId: string, at: Date): ModelCatalogPricingView | null => {
+    const entries = findPriceEntriesAt(modelId, at);
+    const standard = toTierPriceView(entries.standard);
+    const priority = toTierPriceView(entries.priority);
+    if (standard === null && priority === null) return null;
+    return { standard, priority };
+};
+
+const toEntryView = (
+    row: Awaited<ReturnType<typeof listCatalogRows>>[number],
+    at: Date
+): ModelCatalogEntryView => ({
     id: row.id,
     label: row.label,
     platform: row.platform ?? null,
@@ -162,23 +203,28 @@ const toEntryView = (row: Awaited<ReturnType<typeof listCatalogRows>>[number]): 
     confidence: row.confidence,
     traitsOrigin: resolveRuntimeTraits(row.id).origin,
     capabilities: row.capabilities,
+    note: row.note ?? null,
+    pricing: pricingViewOf(row.id, at),
 });
 
 export interface ModelCatalogRouteDeps {
     readonly now?: () => number;
+    readonly bus?: PanelEventBus;
 }
 
 export const registerModelCatalogRoute = (app: Hono<PanelEnv>, deps: ModelCatalogRouteDeps = {}): void => {
     const now = deps.now ?? Date.now;
+    const bus = deps.bus ?? panelEventBus;
 
     app.get('/api/model-catalog', async (context) => {
         const auth = requireAuth(context);
         requireOwner(auth);
         const includeDisabled = includeDisabledOf(context.req.query('includeDisabled'));
         const rows = await listCatalogRows();
+        const at = new Date(now());
         const models: ModelCatalogEntryView[] = rows
             .filter((row) => includeDisabled || row.enabled)
-            .map(toEntryView);
+            .map((row) => toEntryView(row, at));
         const response: ModelCatalogResponse = {
             catalogVersion: modelCatalogVersion(),
             reconciliation: reconcileCatalogTraits(),
@@ -194,6 +240,15 @@ export const registerModelCatalogRoute = (app: Hono<PanelEnv>, deps: ModelCatalo
         const result = await refreshCatalogAndPrices(auth.user.id, { dryRun });
         if (result.outcome === 'busy') {
             throw new PanelError('conflict', '价格与能力刷新正在进行中，请稍候');
+        }
+        if (!dryRun && result.outcome === 'ok') {
+            emitOpsStatusEvent(
+                {
+                    kind: 'catalog',
+                    summary: `refreshed prices=${result.pricesApplied} capabilities=${result.capabilitiesApplied}`,
+                },
+                bus
+            );
         }
         return context.json(result);
     });
@@ -260,10 +315,19 @@ export const registerModelCatalogRoute = (app: Hono<PanelEnv>, deps: ModelCatalo
             priceUpdated = true;
         }
 
+        const at = new Date(now());
+        emitOpsStatusEvent(
+            {
+                kind: 'catalog',
+                summary: `patched ${id}${priceUpdated ? ' (price)' : ''}`,
+            },
+            bus
+        );
+
         const response: ModelCatalogPatchResponse = {
             catalogVersion: modelCatalogVersion(),
             priceTableVersion: priceTableVersion(),
-            model: toEntryView(updatedModel),
+            model: toEntryView(updatedModel, at),
             priceUpdated,
         };
         return context.json(response);

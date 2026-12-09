@@ -116,6 +116,25 @@ export interface CatalogTraitsReconciliation {
     readonly totalDiffs: number;
 }
 
+export interface ModelCatalogTierPriceView {
+    readonly inputPerM: number;
+    readonly cachedInputPerM: number;
+    readonly outputPerM: number;
+    readonly cacheWritePerM?: number | null;
+    readonly imageOutputPerM?: number | null;
+    readonly perImageUsd?: number | null;
+    readonly source: string;
+    readonly checkedOn: string;
+    /** True when created by an owner manual price override rather than built-in seed or upstream sync. */
+    readonly isManualOverride: boolean;
+    readonly note?: string | null;
+}
+
+export interface ModelCatalogPricingView {
+    readonly standard: ModelCatalogTierPriceView | null;
+    readonly priority: ModelCatalogTierPriceView | null;
+}
+
 export interface ModelCatalogEntryView {
     readonly id: string;
     readonly label: string;
@@ -126,6 +145,9 @@ export interface ModelCatalogEntryView {
     readonly confidence: string;
     readonly traitsOrigin: ModelTraitsOrigin;
     readonly capabilities: ModelCapabilitiesView;
+    readonly note?: string | null;
+    /** Current effective pricing across standard/priority tiers; null when unpriced. */
+    readonly pricing?: ModelCatalogPricingView | null;
 }
 
 export interface ModelCatalogResponse {

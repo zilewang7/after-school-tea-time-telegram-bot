@@ -304,7 +304,10 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
         ...options.opsDeps,
     });
     // Owner-only model catalog view, upstream refresh, and manual enabled/price patch
-    registerModelCatalogRoute(app, { now });
+    registerModelCatalogRoute(app, {
+        now,
+        ...(options.eventBus !== undefined ? { bus: options.eventBus } : {}),
+    });
     // Read-only reference catalog: skills/ specs and STICKER_CATALOG
     registerCatalogRoute(app);
     // SHARE_ENABLED=0: no share API, so these paths fall through to the JSON 404
