@@ -14,6 +14,8 @@ import { Api } from 'grammy';
 import { Hono, type Context } from 'hono';
 import { getToolConfig } from '../config/tool-config.js';
 import type { HistoryService } from '../services/luoxu-history-service.js';
+import type { PanelEventBus } from '../services/panel-event-bus.js';
+import type { ThinkingStream } from '../services/thinking-stream.js';
 import { isStartParamToken } from '../shared/contracts/start-param.js';
 import { searchLinkEnabled } from '../shared/search-page.js';
 import { toolLogLinkEnabled } from '../shared/tool-log-page.js';
@@ -45,8 +47,11 @@ import type { ConversationRouteDeps } from './routes/conversation-deps.js';
 import { registerConversationExportRoute } from './routes/conversation-export.js';
 import { registerConversationLinksRoute } from './routes/conversation-links.js';
 import { registerConversationRoutes } from './routes/conversations.js';
+import { registerDownloadTicketRoute, registerSignedExportRoute } from './routes/downloads.js';
+import { registerEventRoutes, registerPublicThinkingStreamRoute } from './routes/events.js';
 import { registerExclusionRoutes } from './routes/exclusions.js';
 import { registerHistoryRoutes } from './routes/history.js';
+import { registerJailbreakRoutes } from './routes/jailbreak.js';
 import { registerModelCatalogRoute } from './routes/model-catalog.js';
 import { registerModelViewRoute } from './routes/model-view.js';
 import { registerReplyRoute } from './routes/replies.js';
@@ -54,12 +59,15 @@ import { registerScheduledTaskRoutes } from './routes/scheduled-tasks.js';
 import { registerShareRoutes } from './routes/shares.js';
 import { registerStatsRoute } from './routes/stats.js';
 import { registerStatusRoute } from './routes/status.js';
+import { registerStudioRoutes, type StudioComfyClient } from './routes/studio.js';
 import { registerWorkspaceRoutes } from './routes/workspace.js';
 import { registerOpsRoutes, type OpsRouteDeps } from './routes/ops.js';
+import type { SavePreparedShareFn } from './share/prepared-message.js';
 import { registerPublicShareApiRoutes } from './share/public-api.js';
 import { getWebAuthRuntime, type WebAuthRuntime } from './auth/web-auth-runtime.js';
 import { registerPublicWebAuthRoutes, registerWebLogoutRoute } from './routes/web-auth.js';
 import { registerSharePublicRoutes } from './share/public-routes.js';
+import { createExportSigner } from './share/signed-export.js';
 import { createMediaSigner } from './share/signed-media.js';
 import { registerSignedMediaRoute } from './share/signed-media-routes.js';
 import { createWidgetSigner } from './share/signed-widget.js';
@@ -132,6 +140,22 @@ export interface PanelAppOptions {
     historySqlRateLimit?: { limit: number; windowMs: number };
     /** Optional overrides for owner ops probes and Decision 4A stop (offline tests) */
     opsDeps?: OpsRouteDeps;
+    /** Optional SSE event bus override (offline tests) */
+    eventBus?: PanelEventBus;
+    /** Optional SSE heartbeat interval override in ms (offline tests) */
+    sseHeartbeatIntervalMs?: number;
+    /** Optional SSE max lifetime override in ms (offline tests) */
+    sseMaxLifetimeMs?: number;
+    /** Optional live thinking stream override (offline tests) */
+    thinkingStream?: ThinkingStream;
+    /** Optional ComfyUI client override for Studio routes (offline tests) */
+    studioComfy?: StudioComfyClient;
+    /** Optional Studio submit rate-limit override (offline tests) */
+    studioRateLimit?: { limit: number; windowMs: number };
+    /** Optional Studio background poll interval override in ms (offline tests) */
+    studioPollIntervalMs?: number;
+    /** Optional prepared inline share message saver override (offline tests) */
+    savePreparedMessage?: SavePreparedShareFn;
 }
 
 const BODY_LIMIT_BYTES = 32 * 1024;
@@ -140,6 +164,9 @@ const DEFAULT_HANDLER_TIMEOUT_MS = 30_000;
 const HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
 
 const isApiPath = (path: string): boolean => path === '/api' || path.startsWith('/api/');
+
+const isSsePath = (path: string): boolean =>
+    path === '/api/events' || /^\/api\/public\/thinking\/[^/]+\/stream$/.test(path);
 
 const apiNotFound = (context: Context<PanelEnv>): Response =>
     context.json(errorBody('not_found', PANEL_MESSAGES.notFound), 404);
@@ -160,6 +187,8 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     const widgetSigner = createWidgetSigner({ botToken: options.botToken, now });
     // Chat media the panel shows (images / stickers / video / files)
     const mediaSigner = createMediaSigner({ botToken: options.botToken, now });
+    // Two-step signed export/download tickets (/e/:token, domain-separated HMAC)
+    const exportSigner = createExportSigner({ botToken: options.botToken, now });
     const app = new Hono<PanelEnv>();
 
     app.onError(handlePanelError);
@@ -172,9 +201,19 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     // sits in front of the /api middleware stack like /api/health. With
     // SHARE_ENABLED=0 it answers the same JSON 404 an unknown token gets.
     registerPublicShareApiRoutes(app, { enabled: shareEnabled, now });
-    // The thinking JSON also authenticates with its token (design §5.4), so it sits
-    // in front of the /api middleware stack too; off answers an unknown-token 404.
+    // The thinking JSON and SSE stream also authenticate with their token, so they
+    // sit in front of the /api middleware stack too; off answers an unknown-token 404.
     registerPublicThinkingApiRoutes(app, { enabled: thinkingEnabled, now });
+    registerPublicThinkingStreamRoute(app, {
+        enabled: thinkingEnabled,
+        now,
+        ...(options.eventBus !== undefined ? { bus: options.eventBus } : {}),
+        ...(options.sseHeartbeatIntervalMs !== undefined
+            ? { heartbeatIntervalMs: options.sseHeartbeatIntervalMs }
+            : {}),
+        ...(options.sseMaxLifetimeMs !== undefined ? { maxLifetimeMs: options.sseMaxLifetimeMs } : {}),
+        ...(options.thinkingStream !== undefined ? { stream: options.thinkingStream } : {}),
+    });
 
     // The web login creates the credential, so it sits in front of the auth
     // middleware; its tiny JSON body still goes through the same limit.
@@ -192,8 +231,21 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
         })
     );
     app.use('/api/*', createRateLimit({ ...rateLimit, now }));
-    app.use('/api/*', createHandlerTimeout(options.handlerTimeoutMs ?? DEFAULT_HANDLER_TIMEOUT_MS));
+    app.use(
+        '/api/*',
+        createHandlerTimeout(options.handlerTimeoutMs ?? DEFAULT_HANDLER_TIMEOUT_MS, {
+            skip: isSsePath,
+        })
+    );
 
+    registerEventRoutes(app, {
+        now,
+        ...(options.eventBus !== undefined ? { bus: options.eventBus } : {}),
+        ...(options.sseHeartbeatIntervalMs !== undefined
+            ? { heartbeatIntervalMs: options.sseHeartbeatIntervalMs }
+            : {}),
+        ...(options.sseMaxLifetimeMs !== undefined ? { maxLifetimeMs: options.sseMaxLifetimeMs } : {}),
+    });
     registerMeRoute(app);
     registerWebLogoutRoute(app, webAuth);
     registerChatRoutes(app);
@@ -217,10 +269,21 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
         botApi: options.botApi ?? null,
     };
     registerConversationRoutes(app, conversationDeps);
+    registerJailbreakRoutes(app, { now });
     registerWorkspaceRoutes(app);
     registerModelViewRoute(app, conversationDeps);
     registerConversationExportRoute(app, conversationDeps);
+    registerDownloadTicketRoute(app, { exportSigner, conversationDeps, now });
     registerConversationLinksRoute(app, conversationDeps);
+    registerStudioRoutes(app, {
+        mediaSigner,
+        botApi: options.botApi ?? null,
+        now,
+        ...(options.eventBus !== undefined ? { bus: options.eventBus } : {}),
+        ...(options.studioComfy !== undefined ? { comfy: options.studioComfy } : {}),
+        ...(options.studioRateLimit !== undefined ? { rateLimit: options.studioRateLimit } : {}),
+        ...(options.studioPollIntervalMs !== undefined ? { pollIntervalMs: options.studioPollIntervalMs } : {}),
+    });
     registerHistoryRoutes(app, {
         now,
         ...(options.historyService !== undefined ? { historyService: options.historyService } : {}),
@@ -235,20 +298,28 @@ export const createPanelApp = (options: PanelAppOptions): Hono<PanelEnv> => {
     registerStatsRoute(app, { now });
     registerStatusRoute(app, { startedAt: options.startedAt, version: options.version });
     registerOpsRoutes(app, { now, ...options.opsDeps });
-    // Owner-only, read-only: the model catalog and its normalized capabilities
-    registerModelCatalogRoute(app);
+    // Owner-only model catalog view, upstream refresh, and manual enabled/price patch
+    registerModelCatalogRoute(app, { now });
     // Read-only reference catalog: skills/ specs and STICKER_CATALOG
     registerCatalogRoute(app);
     // SHARE_ENABLED=0: no share API, so these paths fall through to the JSON 404
-    if (shareEnabled) registerShareRoutes(app);
+    if (shareEnabled) {
+        registerShareRoutes(app, {
+            botApi: options.botApi ?? null,
+            ...(options.savePreparedMessage !== undefined
+                ? { savePreparedMessage: options.savePreparedMessage }
+                : {}),
+        });
+    }
 
     // Method-bound rather than app.all, so the request log can tell it from middleware
     app.on(HTTP_METHODS, '/api/*', apiNotFound);
 
-    // Signed widget resources (panel iframes) and the public share pages, both
-    // before the static catch-all so /w and /s never serve the SPA.
+    // Signed widget resources (panel iframes), signed media/downloads, and public
+    // share pages, all before the static catch-all so they never serve the SPA.
     registerSignedWidgetRoute(app, { signer: widgetSigner });
     registerSignedMediaRoute(app, { signer: mediaSigner });
+    registerSignedExportRoute(app, { exportSigner, conversationDeps, now });
     registerSharePublicRoutes(app, {
         enabled: shareEnabled,
         now,

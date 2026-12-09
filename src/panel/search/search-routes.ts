@@ -10,8 +10,16 @@
  * so a caller learns nothing from it.
  */
 import type { Context, Hono } from 'hono';
+import { encodeStartParam } from '../../shared/contracts/core/start-param.js';
+import { miniAppDirectLink } from '../../shared/public-url.js';
 import type { PanelEnv } from '../context.js';
 import { clientIpOf, createPublicRateLimiter, PUBLIC_RATE_LIMIT } from '../share/public-routes.js';
+import {
+    applySsrMiniAppFooterLink,
+    applySsrThemeToHtml,
+    parseSsrPageTheme,
+    type SsrPageTheme,
+} from '../ssr-theme.js';
 import { renderSearchNotFoundPage, SEARCH_PAGE_CSP } from './search-page.js';
 import { searchPageTargetOfToken } from '../../shared/search-page.js';
 import { findSearchLinkByToken } from './search-store.js';
@@ -20,8 +28,8 @@ const NOINDEX = 'noindex, nofollow';
 const NO_STORE = 'no-store';
 
 /** Same message for every miss: nothing about a token's existence leaks */
-const notFoundPageResponse = (context: Context<PanelEnv>): Response =>
-    context.html(renderSearchNotFoundPage(), 404, {
+const notFoundPageResponse = (context: Context<PanelEnv>, theme?: SsrPageTheme): Response =>
+    context.html(renderSearchNotFoundPage(theme), 404, {
         'Cache-Control': NO_STORE,
         'Content-Security-Policy': SEARCH_PAGE_CSP,
         'X-Robots-Tag': NOINDEX,
@@ -59,10 +67,13 @@ export const registerSearchPublicRoutes = (
         if (!options.enabled) return context.text('Not Found', 404);
         if (!allow(clientIpOf(context))) return rateLimitedResponse(context);
         const token = context.req.param('token');
+        const theme = parseSsrPageTheme(context.req.query('theme'));
         // The signature is the permission; a forged token never reaches the table
-        if (searchPageTargetOfToken(token) === null) return notFoundPageResponse(context);
+        if (searchPageTargetOfToken(token) === null) return notFoundPageResponse(context, theme);
         const page = await findSearchLinkByToken(token);
-        if (page === null) return notFoundPageResponse(context);
-        return pageResponse(page.html);
+        if (page === null) return notFoundPageResponse(context, theme);
+        const deepLink = miniAppDirectLink(encodeStartParam({ kind: 'search', token }));
+        const themed = applySsrThemeToHtml(page.html, theme);
+        return pageResponse(applySsrMiniAppFooterLink(themed, deepLink));
     });
 };

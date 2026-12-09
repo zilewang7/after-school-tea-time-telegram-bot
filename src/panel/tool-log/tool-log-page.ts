@@ -38,13 +38,16 @@ const OG_DESCRIPTION_CALL_LINES = 10;
 /** Characters of the card description; the page itself is never truncated */
 const OG_DESCRIPTION_MAX_CHARS = 500;
 
-/** No script and no network: the document itself and its inline style only */
+/**
+ * No script and no network: the document itself and its inline style only.
+ * `frame-ancestors` is intentionally omitted so Telegram Web / desktop Mini App
+ * WebView iframes can display `/x/:token` directly (aligned with `/t/` and `/s/`).
+ */
 export const TOOL_LOG_PAGE_CSP = [
     "default-src 'none'",
     "style-src 'unsafe-inline'",
     "base-uri 'none'",
     "form-action 'none'",
-    "frame-ancestors 'none'",
 ].join('; ');
 
 const STYLE = `
@@ -59,7 +62,7 @@ const STYLE = `
   --danger: #c0392b;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0f1216;
     --card: #1b2027;
     --text: #e9edf1;
@@ -68,6 +71,19 @@ const STYLE = `
     --accent: #6aa9ef;
     --danger: #ff7b72;
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --card: #1b2027;
+  --text: #e9edf1;
+  --muted: #96a0aa;
+  --line: #2c333d;
+  --accent: #6aa9ef;
+  --danger: #ff7b72;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -136,18 +152,19 @@ const ogDescriptionOf = (document: ToolLogDocument): string => {
     return truncateCodePoints(text, OG_DESCRIPTION_MAX_CHARS);
 };
 
-const HEAD_START = [
-    '<!doctype html>',
-    '<html lang="zh-CN">',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
-].join('');
+const htmlStartOf = (theme?: 'dark' | 'light'): string =>
+    [
+        '<!doctype html>',
+        theme === undefined ? '<html lang="zh-CN">' : `<html lang="zh-CN" data-theme="${theme}">`,
+        '<head>',
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+    ].join('');
 
 /** The card: fixed title, the front of the log as its description, no image */
-const headOf = (page: ToolLogPageRenderInput): string =>
+const headOf = (page: ToolLogPageRenderInput, theme?: 'dark' | 'light'): string =>
     [
-        HEAD_START,
+        htmlStartOf(theme),
         `<title>${TOOL_LOG_PAGE_TITLE}</title>`,
         '<meta name="robots" content="noindex,nofollow">',
         '<meta property="og:type" content="article">',
@@ -232,9 +249,9 @@ const logHtmlOf = (page: ToolLogPageRenderInput): string => {
 };
 
 /** The complete fast page */
-export const renderToolLogPage = (page: ToolLogPageRenderInput): string =>
+export const renderToolLogPage = (page: ToolLogPageRenderInput, theme?: 'dark' | 'light'): string =>
     [
-        headOf(page),
+        headOf(page, theme),
         '<body>',
         '<div class="wrap">',
         '<header class="header"><span class="label">工具调用</span></header>',
@@ -249,9 +266,9 @@ export const renderToolLogPage = (page: ToolLogPageRenderInput): string =>
     ].join('');
 
 /** The page every unreadable token shows: same style, nothing about the token */
-export const renderToolLogNotFoundPage = (): string =>
+export const renderToolLogNotFoundPage = (theme?: 'dark' | 'light'): string =>
     [
-        HEAD_START,
+        htmlStartOf(theme),
         '<title>工具调用不存在</title>',
         '<meta name="robots" content="noindex,nofollow">',
         `<style>${STYLE}</style>`,

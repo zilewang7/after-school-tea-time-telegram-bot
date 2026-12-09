@@ -160,3 +160,27 @@ export interface ModelCatalogRefreshResponse {
     readonly warnings: readonly string[];
     readonly errors: readonly string[];
 }
+
+export interface ModelCatalogPriceOverrideInput {
+    readonly tier?: 'standard' | 'priority';
+    readonly inputPerM: number;
+    readonly cachedInputPerM?: number;
+    readonly cacheWritePerM?: number | null;
+    readonly outputPerM: number;
+    readonly imageOutputPerM?: number | null;
+    readonly perImageUsd?: number | null;
+    readonly note?: string | null;
+}
+
+export interface ModelCatalogPatchRequest {
+    readonly enabled?: boolean;
+    readonly note?: string | null;
+    readonly priceOverride?: ModelCatalogPriceOverrideInput;
+}
+
+export interface ModelCatalogPatchResponse {
+    readonly catalogVersion: string;
+    readonly priceTableVersion: string;
+    readonly model: ModelCatalogEntryView;
+    readonly priceUpdated: boolean;
+}

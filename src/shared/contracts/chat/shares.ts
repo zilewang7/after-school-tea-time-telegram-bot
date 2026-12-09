@@ -88,3 +88,8 @@ export interface ShareBatchRevokeResponse {
     readonly notFound: readonly string[];
     readonly forbidden: readonly string[];
 }
+
+export interface PreparedShareMessageResponse {
+    readonly preparedMessageId: string;
+    readonly expiresAt: string;
+}

@@ -561,6 +561,17 @@ const MAX_CONVERSATION_KEYBOARD_MESSAGES = 200;
 /** How many operation lines one receipt keeps (the oldest dropped) */
 export const MAX_CONVERSATION_KEYBOARD_OPERATIONS = 5;
 
+export type ConversationKeyboardRegisterListener = (entry: ConversationKeyboardMessage) => void;
+
+let conversationKeyboardRegisterListener: ConversationKeyboardRegisterListener | null = null;
+
+/** L2 services register a persistence hook here so L0 state stays layer-clean. */
+export const setConversationKeyboardRegisterListener = (
+    listener: ConversationKeyboardRegisterListener | null
+): void => {
+    conversationKeyboardRegisterListener = listener;
+};
+
 export type ConversationKeyboardInput = {
     chatId: number;
     rootId: number;
@@ -574,25 +585,34 @@ export type ConversationKeyboardInput = {
     | { /** Plain-text shorthand for callers/tests without entities */ baseText: string; baseMessage?: never }
 );
 
-/** Remember the newest /panel message of a conversation, replacing an older one */
-export const registerConversationKeyboardMessage = (input: ConversationKeyboardInput): void => {
+const putConversationKeyboardEntry = (entry: ConversationKeyboardMessage): void => {
     const messages = getAppState().conversationKeyboardMessages;
-    const key = conversationKeyboardKey(input.chatId, input.rootId);
+    const key = conversationKeyboardKey(entry.chatId, entry.rootId);
     messages.delete(key);
     if (messages.size >= MAX_CONVERSATION_KEYBOARD_MESSAGES) {
         let oldestKey: string | undefined;
         let oldestAt = Number.POSITIVE_INFINITY;
-        for (const [candidateKey, entry] of messages) {
-            if (entry.updatedAt < oldestAt) {
-                oldestAt = entry.updatedAt;
+        for (const [candidateKey, candidate] of messages) {
+            if (candidate.updatedAt < oldestAt) {
+                oldestAt = candidate.updatedAt;
                 oldestKey = candidateKey;
             }
         }
         if (oldestKey !== undefined) messages.delete(oldestKey);
     }
+    messages.set(key, entry);
+};
+
+/** Hydrate a persisted receipt into memory without firing the register hook. */
+export const restoreConversationKeyboardMessage = (entry: ConversationKeyboardMessage): void => {
+    putConversationKeyboardEntry(entry);
+};
+
+/** Remember the newest /panel message of a conversation, replacing an older one */
+export const registerConversationKeyboardMessage = (input: ConversationKeyboardInput): void => {
     const baseMessage: RenderedMessage =
         input.baseMessage ?? { text: input.baseText, entities: [] };
-    messages.set(key, {
+    const entry: ConversationKeyboardMessage = {
         chatId: input.chatId,
         rootId: input.rootId,
         messageId: input.messageId,
@@ -600,7 +620,13 @@ export const registerConversationKeyboardMessage = (input: ConversationKeyboardI
         replyMarkup: input.replyMarkup,
         ops: [],
         updatedAt: input.now ?? Date.now(),
-    });
+    };
+    putConversationKeyboardEntry(entry);
+    try {
+        conversationKeyboardRegisterListener?.(entry);
+    } catch {
+        // Best effort persistence hook
+    }
 };
 
 /** The receipt message of one conversation, when one was registered */

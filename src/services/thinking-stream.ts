@@ -44,6 +44,12 @@ export interface ThinkingStreamOptions {
     ttlMs?: number;
 }
 
+export type ThinkingStreamUpdate =
+    | { readonly kind: 'chunk'; readonly offset: number; readonly delta: string; readonly truncated: boolean }
+    | { readonly kind: 'done'; readonly offset: number; readonly truncated: boolean };
+
+export type ThinkingStreamListener = (update: ThinkingStreamUpdate) => void;
+
 export interface ThinkingStream {
     /** Keep one thinking chunk of an attempt; no-op once finished or truncated */
     append(key: string, chunk: string): void;
@@ -51,6 +57,8 @@ export interface ThinkingStream {
     finish(key: string): void;
     /** The entry of one attempt; null once it never existed or expired */
     read(key: string): ThinkingStreamEntry | null;
+    /** Subscribe to live chunk and finish notifications for one attempt key */
+    subscribe(key: string, listener: ThinkingStreamListener): () => void;
     /** Drop expired entries; returns how many were removed */
     sweep(): number;
     size(): number;
@@ -75,6 +83,31 @@ export const createThinkingStream = (options: ThinkingStreamOptions = {}): Think
     const truncationMark = options.truncationMark ?? THINKING_TRUNCATION_MARK;
     const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
     const entries = new Map<string, ThinkingStreamEntry>();
+    const listenersByKey = new Map<string, Set<ThinkingStreamListener>>();
+
+    const notify = (key: string, update: ThinkingStreamUpdate): void => {
+        const listeners = listenersByKey.get(key);
+        if (listeners === undefined || listeners.size === 0) return;
+        for (const listener of Array.from(listeners)) {
+            try {
+                listener(update);
+            } catch {
+                // One bad subscriber never blocks other readers or the reply path
+            }
+        }
+    };
+
+    const subscribe = (key: string, listener: ThinkingStreamListener): (() => void) => {
+        const listeners = listenersByKey.get(key) ?? new Set<ThinkingStreamListener>();
+        listeners.add(listener);
+        listenersByKey.set(key, listeners);
+        return () => {
+            const set = listenersByKey.get(key);
+            if (set === undefined) return;
+            set.delete(listener);
+            if (set.size === 0) listenersByKey.delete(key);
+        };
+    };
 
     const isExpired = (entry: ThinkingStreamEntry, at: number): boolean => at - entry.updatedAt >= ttlMs;
 
@@ -105,19 +138,26 @@ export const createThinkingStream = (options: ThinkingStreamOptions = {}): Think
         const at = clock();
         const existing = entries.get(key);
         if (existing === undefined) {
-            entries.set(key, newEntry(chunk, at, maxLength, truncationMark));
+            const created = newEntry(chunk, at, maxLength, truncationMark);
+            entries.set(key, created);
+            notify(key, { kind: 'chunk', offset: 0, delta: created.text, truncated: created.truncated });
             return;
         }
         // The thinking has ended (or was cut): later chunks are not part of it
         if (existing.done || existing.truncated) return;
-        const remaining = maxLength - existing.text.length;
+        const prevLength = existing.text.length;
+        const remaining = maxLength - prevLength;
+        let delta: string;
         if (chunk.length <= remaining) {
-            existing.text += chunk;
+            delta = chunk;
+            existing.text += delta;
         } else {
-            existing.text += chunk.slice(0, Math.max(0, remaining)) + truncationMark;
+            delta = chunk.slice(0, Math.max(0, remaining)) + truncationMark;
+            existing.text += delta;
             existing.truncated = true;
         }
         existing.updatedAt = at;
+        notify(key, { kind: 'chunk', offset: prevLength, delta, truncated: existing.truncated });
     };
 
     const finish = (key: string): void => {
@@ -126,14 +166,16 @@ export const createThinkingStream = (options: ThinkingStreamOptions = {}): Think
         if (existing === undefined) {
             // A reply that produced no thinking still ends, so the page can say so
             entries.set(key, { text: '', truncated: false, done: true, finishedAt: at, updatedAt: at });
+            notify(key, { kind: 'done', offset: 0, truncated: false });
             return;
         }
         existing.done = true;
         existing.finishedAt = at;
         existing.updatedAt = at;
+        notify(key, { kind: 'done', offset: existing.text.length, truncated: existing.truncated });
     };
 
-    return { append, finish, read, sweep, size: () => entries.size };
+    return { append, finish, read, subscribe, sweep, size: () => entries.size };
 };
 
 /** The process-wide stream; the bot appends, the panel routes read */

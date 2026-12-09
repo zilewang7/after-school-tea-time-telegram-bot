@@ -5,6 +5,7 @@
  * Pure TypeScript with zero Node/DOM/external dependencies.
  */
 import type { MediaAttachment, VisibleChatAccess } from '../core/common.js';
+import type { JailbreakSessionView } from './jailbreak.js';
 import type { AppliedPromptTemplate } from './prompt-templates.js';
 import type { ReplySummary } from './replies.js';
 import type { WorkspaceSummaryHint } from './workspace.js';
@@ -75,6 +76,7 @@ export interface ConversationTreeResponse {
     generating: boolean;
     nodes: TreeNode[];
     workspaceSummary?: WorkspaceSummaryHint | null;
+    jailbreak?: JailbreakSessionView | null;
 }
 
 export interface ObserverUserRoot {

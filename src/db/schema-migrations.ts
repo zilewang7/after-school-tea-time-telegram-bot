@@ -724,6 +724,65 @@ const migrateSharesIndexAndWebSessionsMeta = async (transaction: Transaction): P
   }
 };
 
+/**
+ * Phase 3 Slice 3B/3C tables:
+ * - `studio_generations`: 30-day visual studio job & gallery metadata (large
+ *   binaries live in `MediaBlobStore` via `media_cache` keys, never inline here).
+ * - `conversation_receipts`: 7-day persisted `/panel` receipt mappings so
+ *   restarts do not drop in-chat operation receipt edits.
+ *
+ * Raw SQL only (no Sequelize model) so `sequelize.sync()` never rebuilds them,
+ * and strictly additive `CREATE TABLE IF NOT EXISTS` for rollback safety.
+ */
+const migrateStudioAndConversationReceipts = async (transaction: Transaction): Promise<void> => {
+  await sequelize.query(`
+    CREATE TABLE IF NOT EXISTS studio_generations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      jobId VARCHAR(128) NOT NULL UNIQUE,
+      chatId INTEGER NOT NULL,
+      creatorUserId INTEGER NOT NULL,
+      kind VARCHAR(16) NOT NULL,
+      engine VARCHAR(32) NOT NULL,
+      workflowId VARCHAR(128) NOT NULL,
+      workflowName VARCHAR(255) NOT NULL,
+      prompt TEXT NOT NULL,
+      expandedPrompt TEXT,
+      negativePrompt TEXT,
+      negativeOverride INTEGER NOT NULL DEFAULT 0,
+      optionsJson TEXT NOT NULL,
+      spoiler INTEGER NOT NULL DEFAULT 1,
+      status VARCHAR(16) NOT NULL,
+      errorMessage TEXT,
+      sentMessageId INTEGER,
+      mediaRefsJson TEXT,
+      createdAt DATETIME NOT NULL,
+      finishedAt DATETIME
+    )
+  `, { transaction });
+  await sequelize.query(
+    'CREATE INDEX IF NOT EXISTS studio_generations_chat_created ON studio_generations (chatId, id DESC)',
+    { transaction }
+  );
+
+  await sequelize.query(`
+    CREATE TABLE IF NOT EXISTS conversation_receipts (
+      chatId INTEGER NOT NULL,
+      rootId INTEGER NOT NULL,
+      messageId INTEGER NOT NULL,
+      baseMessageJson TEXT NOT NULL,
+      replyMarkupJson TEXT NOT NULL,
+      opsJson TEXT NOT NULL,
+      updatedAt DATETIME NOT NULL,
+      expiresAt DATETIME NOT NULL,
+      PRIMARY KEY (chatId, rootId)
+    )
+  `, { transaction });
+  await sequelize.query(
+    'CREATE INDEX IF NOT EXISTS conversation_receipts_expires ON conversation_receipts (expiresAt)',
+    { transaction }
+  );
+};
+
 const migrateThinkingLinks = async (transaction: Transaction): Promise<void> => {
   await sequelize.query(`
     CREATE TABLE IF NOT EXISTS thinking_links (
@@ -1460,6 +1519,12 @@ export const MIGRATION_STEPS: readonly MigrationStep[] = [
     name: '20261208_shares_index_and_web_sessions_meta',
     phase: 'pre-sync',
     up: migrateSharesIndexAndWebSessionsMeta,
+  },
+  {
+    version: 52,
+    name: '20261209_studio_and_conversation_receipts',
+    phase: 'pre-sync',
+    up: migrateStudioAndConversationReceipts,
   },
 ];
 

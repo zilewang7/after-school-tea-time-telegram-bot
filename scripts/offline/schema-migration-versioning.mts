@@ -96,7 +96,7 @@ const LEGACY_44_PRODUCTION_MIGRATIONS: readonly string[] = [
  * When a DTO gains/changes tables or columns, add a new MigrationStep (v48+),
  * bump CURRENT_SCHEMA_VERSION, and update SCHEMA_BASELINE_VERSION + this baseline together.
  */
-const SCHEMA_BASELINE_VERSION = 51;
+const SCHEMA_BASELINE_VERSION = 52;
 const SCHEMA_BASELINE_TABLES: Readonly<Record<string, readonly string[]>> = {
     bili_danmaku_snapshots: ['capturedAt', 'entries', 'entryCount', 'videoKey'],
     bot_reply_messages: ['canonicalMessageId', 'chatId', 'createdAt', 'id', 'messageId', 'part', 'partIndex'],
@@ -131,6 +131,16 @@ const SCHEMA_BASELINE_TABLES: Readonly<Record<string, readonly string[]>> = {
     ],
     chats: ['chatId', 'firstSeenAt', 'lastSeenAt', 'title', 'type', 'username'],
     context_exclusions: ['chatId', 'createdAt', 'createdBy', 'messageId'],
+    conversation_receipts: [
+        'baseMessageJson',
+        'chatId',
+        'expiresAt',
+        'messageId',
+        'opsJson',
+        'replyMarkupJson',
+        'rootId',
+        'updatedAt',
+    ],
     custom_emoji_assets: [
         'customEmojiId',
         'failureReason',
@@ -396,6 +406,28 @@ const SCHEMA_BASELINE_TABLES: Readonly<Record<string, readonly string[]>> = {
         'token',
         'versionId',
         'viewCount',
+    ],
+    studio_generations: [
+        'chatId',
+        'createdAt',
+        'creatorUserId',
+        'engine',
+        'errorMessage',
+        'expandedPrompt',
+        'finishedAt',
+        'id',
+        'jobId',
+        'kind',
+        'mediaRefsJson',
+        'negativeOverride',
+        'negativePrompt',
+        'optionsJson',
+        'prompt',
+        'sentMessageId',
+        'spoiler',
+        'status',
+        'workflowId',
+        'workflowName',
     ],
     telegram_messages: [
         'chatCommand',
@@ -721,8 +753,9 @@ results.push(
                 '20261207_scheduled_tasks',
                 '20261208_chat_settings_timezone',
                 '20261208_shares_index_and_web_sessions_meta',
+                '20261209_studio_and_conversation_receipts',
             ]),
-            `only the 7 previously unrecorded/new idempotent checks ran (got ${json(boot.preSyncRan)})`
+            `only the 8 previously unrecorded/new idempotent checks ran (got ${json(boot.preSyncRan)})`
         );
         expect(
             boot.postSyncRan.length === 0,
@@ -734,7 +767,7 @@ results.push(
         );
 
         const applied = await loadAppliedMigrationNames();
-        expect(applied.size === 51, `all 51 migration names now recorded (got ${applied.size})`);
+        expect(applied.size === 52, `all 52 migration names now recorded (got ${applied.size})`);
         expect(applied.has('20260909_preview_ocr_revision'), 'preview OCR revision check recorded');
         expect(applied.has('20261128_jailbreak_sessions'), 'jailbreak_sessions check recorded');
         expect(applied.has('20261204_media_cache_blob_path'), 'media_cache blobPath migration recorded');
@@ -742,6 +775,7 @@ results.push(
         expect(applied.has('20261207_scheduled_tasks'), 'scheduled_tasks migration recorded');
         expect(applied.has('20261208_chat_settings_timezone'), 'chat_settings timezone migration recorded');
         expect(applied.has('20261208_shares_index_and_web_sessions_meta'), 'shares index & web sessions meta recorded');
+        expect(applied.has('20261209_studio_and_conversation_receipts'), 'studio & conversation receipts migration recorded');
 
         // Verify none of the sentinels were touched
         expect(
@@ -798,14 +832,14 @@ results.push(
     await runCase('future incremental migration simulation (user_version = CURRENT - 1) runs only the final step', async () => {
         const finalStep = MIGRATION_STEPS[MIGRATION_STEPS.length - 1];
         expect(
-            finalStep?.name === '20261208_shares_index_and_web_sessions_meta',
-            `final step is 20261208_shares_index_and_web_sessions_meta (got ${String(finalStep?.name)})`
+            finalStep?.name === '20261209_studio_and_conversation_receipts',
+            `final step is 20261209_studio_and_conversation_receipts (got ${String(finalStep?.name)})`
         );
 
-        await sequelize.query('DROP INDEX IF EXISTS share_links_chat_created');
-        await sequelize.query('DROP INDEX IF EXISTS panel_web_sessions_sid');
+        await sequelize.query('DROP INDEX IF EXISTS studio_generations_chat_created');
+        await sequelize.query('DROP INDEX IF EXISTS conversation_receipts_expires');
         await sequelize.query(
-            "DELETE FROM schema_migrations WHERE name = '20261208_shares_index_and_web_sessions_meta'"
+            "DELETE FROM schema_migrations WHERE name = '20261209_studio_and_conversation_receipts'"
         );
         // Also delete an older migration ledger entry to prove version > userVersion gates it out
         await sequelize.query(
@@ -820,7 +854,7 @@ results.push(
             'version moved from CURRENT - 1 to CURRENT'
         );
         expect(
-            json(boot.preSyncRan) === json(['20261208_shares_index_and_web_sessions_meta']),
+            json(boot.preSyncRan) === json(['20261209_studio_and_conversation_receipts']),
             `only the final step ran (got ${json(boot.preSyncRan)})`
         );
         expect(
@@ -832,21 +866,21 @@ results.push(
             'PRAGMA user_version advanced to CURRENT_SCHEMA_VERSION'
         );
 
-        const shareIndexes = await sequelize.query<{ name: string }>(
-            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'share_links'",
+        const studioIndexes = await sequelize.query<{ name: string }>(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'studio_generations'",
             { type: QueryTypes.SELECT }
         );
-        const sessionIndexes = await sequelize.query<{ name: string }>(
-            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'panel_web_sessions'",
+        const receiptIndexes = await sequelize.query<{ name: string }>(
+            "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'conversation_receipts'",
             { type: QueryTypes.SELECT }
         );
         expect(
-            shareIndexes.some((index) => index.name === 'share_links_chat_created') &&
-                sessionIndexes.some((index) => index.name === 'panel_web_sessions_sid'),
-            'share_links_chat_created and panel_web_sessions_sid indexes restored by final step'
+            studioIndexes.some((index) => index.name === 'studio_generations_chat_created') &&
+                receiptIndexes.some((index) => index.name === 'conversation_receipts_expires'),
+            'studio_generations_chat_created and conversation_receipts_expires indexes restored by final step'
         );
         const applied = await loadAppliedMigrationNames();
-        expect(applied.has('20261208_shares_index_and_web_sessions_meta'), 'final step recorded in schema_migrations');
+        expect(applied.has('20261209_studio_and_conversation_receipts'), 'final step recorded in schema_migrations');
     })
 );
 

@@ -14,6 +14,8 @@
  * is the rendered final version (and polls nothing, so it cannot loop).
  */
 import { match } from 'ts-pattern';
+import { encodeStartParam } from '../../shared/contracts/core/start-param.js';
+import { miniAppDirectLink } from '../../shared/public-url.js';
 import { escapeHtml, markdownToHtml } from '../../telegram/formatters/markdown-html.js';
 import type { ThinkingDocument, ThinkingStatus } from './thinking-types.js';
 
@@ -278,12 +280,97 @@ const pollingScript = (token: string): string =>
       window.setTimeout(poll, 2000);
     }
   };
-  window.setTimeout(poll, ${POLL_INTERVAL_MS});
+  let fellBack = false;
+  const fallbackToPoll = () => {
+    if (fellBack) return;
+    fellBack = true;
+    window.setTimeout(poll, ${POLL_INTERVAL_MS});
+  };
+  const connectStream = async () => {
+    if (typeof window.ReadableStream !== 'function' || typeof window.TextDecoder !== 'function') {
+      fallbackToPoll();
+      return;
+    }
+    try {
+      const response = await fetch(
+        '/api/public/thinking/' + encodeURIComponent(token) + '/stream?after=' + offset,
+        { headers: { Accept: 'text/event-stream' }, cache: 'no-store' }
+      );
+      if (response.status === 404 || response.status === 410) {
+        if (state !== null) state.textContent = '思考过程已失效或不存在，已停止刷新。';
+        return;
+      }
+      if (!response.ok || response.body === null) {
+        fallbackToPoll();
+        return;
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let evName = 'message';
+      let dataLines = [];
+      const dispatch = () => {
+        if (dataLines.length === 0) return;
+        const raw = dataLines.join('\\n');
+        dataLines = [];
+        try {
+          const parsed = JSON.parse(raw);
+          if (evName === 'thinking.snapshot' && typeof parsed.text === 'string') {
+            if (parsed.offset === 0 && offset > 0) {
+              if (thinking !== null) thinking.textContent = parsed.text;
+              offset = parsed.text.length;
+            } else {
+              append(parsed.text);
+              offset += parsed.text.length;
+            }
+            if (parsed.done === true) { finish(); return 'done'; }
+          } else if (evName === 'thinking.chunk' && typeof parsed.delta === 'string') {
+            append(parsed.delta);
+            offset += parsed.delta.length;
+          } else if (evName === 'thinking.done') {
+            finish();
+            return 'done';
+          }
+        } catch (error) { /* ignore malformed frame */ }
+        evName = 'message';
+        return 'continue';
+      };
+      while (true) {
+        const step = await reader.read();
+        if (step.done) break;
+        buf += decoder.decode(step.value, { stream: true });
+        let nl = buf.indexOf('\\n');
+        while (nl !== -1) {
+          const line = buf.slice(0, nl).replace(/\\r$/, '');
+          buf = buf.slice(nl + 1);
+          if (line === '') {
+            if (dispatch() === 'done') return;
+          } else if (line.startsWith('event:')) {
+            evName = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            dataLines.push(line.slice(5).trimStart());
+          }
+          nl = buf.indexOf('\\n');
+        }
+      }
+      fallbackToPoll();
+    } catch (error) {
+      fallbackToPoll();
+    }
+  };
+  void connectStream();
 })();
 </script>
 `.trim();
 
-const footerOf = (): string => ['<footer class="footer">', `<span>${BOT_NAME}</span>`, '</footer>'].join('');
+const footerOf = (token: string): string => {
+    const deepLink = miniAppDirectLink(encodeStartParam({ kind: 'thinking', token }));
+    const linkHtml =
+        deepLink === null
+            ? ''
+            : `<a class="miniapp" href="${escapeHtml(deepLink)}" target="_blank" rel="noopener noreferrer">在 Telegram 查看完整回复</a>`;
+    return ['<footer class="footer">', `<span>${BOT_NAME}</span>`, linkHtml, '</footer>'].join('');
+};
 
 export interface ThinkingPageInput {
     document: ThinkingDocument;
@@ -305,7 +392,7 @@ export const renderThinkingPage = (input: ThinkingPageInput): string => {
         '<main>',
         bodyOf(document),
         '</main>',
-        footerOf(),
+        footerOf(document.row.token),
         '</div>',
         done ? '' : pollingScript(document.row.token),
         '</body>',

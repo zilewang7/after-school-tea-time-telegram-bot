@@ -12,6 +12,7 @@ import { InlineKeyboard, type Api } from 'grammy';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import type { Context, Hono } from 'hono';
 import { getBotUserName } from '../../config/bot-identity.js';
+import { isPanelSseEnabled } from '../../config/runtime.js';
 import { encodeStartParam } from '../../shared/contracts/core/start-param.js';
 import { miniAppDirectLink } from '../../shared/public-url.js';
 import type { WebAuthRuntime } from '../auth/web-auth-runtime.js';
@@ -144,13 +145,16 @@ export const registerPublicWebAuthRoutes = (
     const allowLoginAttempt = createPublicRateLimiter({ ...LOGIN_RATE_LIMIT, now: auth.now });
 
     // Who the login page should talk to; safe for anyone to read
-    app.get('/api/public/web-config', (context) =>
-        context.json({
+    app.get('/api/public/web-config', (context) => {
+        const botUsername = getBotUserName() || null;
+        return context.json({
             webLoginEnabled: auth.enabled,
-            botUsername: getBotUserName() || null,
+            botUsername,
             miniAppUrl: auth.miniAppLink,
-        })
-    );
+            startWebDeepLink: botUsername === null ? null : `https://t.me/${botUsername}?start=web`,
+            sseEnabled: isPanelSseEnabled(),
+        });
+    });
 
     app.post('/api/auth/code', async (context) => {
         if (!auth.enabled) return disabledResponse(context);

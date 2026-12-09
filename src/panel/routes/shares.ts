@@ -9,6 +9,7 @@
  * `SHARE_ENABLED=0` registers nothing here, so the paths fall through to the
  * JSON 404 (design §7.4).
  */
+import type { Api } from 'grammy';
 import type { Hono } from 'hono';
 import { match } from 'ts-pattern';
 import {
@@ -23,6 +24,10 @@ import { requireAuth, requireOwner, type PanelEnv } from '../context.js';
 import { PANEL_MESSAGES, PanelError } from '../errors.js';
 import { checkBodyKeys, invalid, parseChatId, parseOptionalPositiveInteger, readJsonObject } from '../request.js';
 import {
+    createPreparedShareSaver,
+    type SavePreparedShareFn,
+} from '../share/prepared-message.js';
+import {
     batchRevokeShares,
     createUserShare,
     findActiveShareView,
@@ -31,7 +36,9 @@ import {
     resolveShareTarget,
     type ShareTargetInput,
 } from '../share/share-link-service.js';
+import { findShareRowByToken } from '../share/share-store.js';
 import { SHARE_CREATE_FAILURES, type ShareCreateFailure, type ShareKind } from '../share/share-types.js';
+import { baseUrlOfRequest } from '../share/share-urls.js';
 
 const CREATE_BODY_KEYS: ReadonlySet<string> = new Set(['kind', 'chatId', 'firstMessageId', 'rootId', 'versionId']);
 const BATCH_REVOKE_BODY_KEYS: ReadonlySet<string> = new Set(['tokens']);
@@ -127,7 +134,13 @@ const requireConversationMember = (access: 'member' | 'observer'): void => {
     if (access !== 'member') throw new PanelError('forbidden', OBSERVER_CONVERSATION_MESSAGE);
 };
 
-export const registerShareRoutes = (app: Hono<PanelEnv>): void => {
+export interface ShareRouteDeps {
+    readonly botApi?: Api | null;
+    readonly savePreparedMessage?: SavePreparedShareFn;
+}
+
+export const registerShareRoutes = (app: Hono<PanelEnv>, deps: ShareRouteDeps = {}): void => {
+    const savePrepared = deps.savePreparedMessage ?? createPreparedShareSaver(deps.botApi ?? null);
     app.post('/api/shares', async (context) => {
         const auth = requireAuth(context);
         const body = await readJsonObject(context);
@@ -226,6 +239,33 @@ export const registerShareRoutes = (app: Hono<PanelEnv>): void => {
             isOwner: auth.user.isOwner,
         });
         return context.json(result);
+    });
+
+    app.post('/api/shares/:token/prepared-message', async (context) => {
+        const auth = requireAuth(context);
+        const token = context.req.param('token');
+        const row = await findShareRowByToken(token);
+        if (row === null || row.revokedAt !== null) {
+            throw new PanelError('not_found', REVOKE_MISSING_MESSAGE);
+        }
+        const { access } = await requireChatAccess(auth, row.chatId);
+        if (row.kind === 'conversation') {
+            requireConversationMember(access);
+        }
+        try {
+            const prepared = await savePrepared({
+                userId: auth.user.id,
+                share: row,
+                origin: baseUrlOfRequest(context.req.url),
+            });
+            return context.json(prepared);
+        } catch (error: unknown) {
+            console.warn(`[shares] savePreparedInlineMessage failed token=${token}:`, error);
+            throw new PanelError('internal', '暂时无法生成原生转发卡片，请使用链接复制', {
+                status: 503,
+                detailCode: 'upstream_unavailable',
+            });
+        }
     });
 
     app.post('/api/shares/:token/revoke', async (context) => {

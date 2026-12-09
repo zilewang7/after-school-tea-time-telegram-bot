@@ -57,3 +57,6 @@ export const getPanelUiDefault = (): PanelUiVersion => {
     const raw = process.env.PANEL_UI_DEFAULT?.trim();
     return raw === 'v2' ? 'v2' : 'v1';
 };
+
+/** Circuit breaker for panel SSE streams (`PANEL_SSE_ENABLED=0` disables SSE cleanly). */
+export const isPanelSseEnabled = (): boolean => (process.env.PANEL_SSE_ENABLED ?? '').trim() !== '0';

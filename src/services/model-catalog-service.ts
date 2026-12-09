@@ -517,3 +517,74 @@ export const applyCapabilityUpdates = async (
     if (applied > 0) await loadModelCatalog();
     return { applied, unchanged, skipped };
 };
+
+export interface PatchCatalogEntryInput {
+    readonly id: string;
+    readonly actorId: number;
+    readonly enabled?: boolean;
+    readonly note?: string | null;
+}
+
+/**
+ * Owner manual override on one `model_catalog` row (`enabled` toggle and/or
+ * optional `note`), audited in `settings_audit` (`scope='model-catalog'`) and
+ * immediately reloaded into the in-memory catalog. Returns `null` when the id
+ * does not exist.
+ */
+export const patchCatalogEntry = async (
+    input: PatchCatalogEntryInput
+): Promise<ModelCatalogEntry | null> => {
+    let changed = false;
+    let updated: ModelCatalogEntry | null = null;
+
+    await runInTransaction(async (transaction) => {
+        const row = await ModelCatalogEntryRow.findByPk(input.id, { transaction });
+        if (row === null) return;
+
+        const updates: { enabled?: number; note?: string | null } = {};
+        if (input.enabled !== undefined) {
+            const nextEnabled = input.enabled ? 1 : 0;
+            if (row.enabled !== nextEnabled) {
+                updates.enabled = nextEnabled;
+                await writeSettingsAudit(
+                    {
+                        actorId: input.actorId,
+                        scope: 'model-catalog',
+                        key: `${row.id}:enabled`,
+                        oldValue: String(row.enabled !== 0),
+                        newValue: String(input.enabled),
+                    },
+                    { transaction }
+                );
+                changed = true;
+            }
+        }
+        if (input.note !== undefined) {
+            const nextNote = input.note === null || input.note.trim() === '' ? null : input.note.trim();
+            if (row.note !== nextNote) {
+                updates.note = nextNote;
+                await writeSettingsAudit(
+                    {
+                        actorId: input.actorId,
+                        scope: 'model-catalog',
+                        key: `${row.id}:note`,
+                        oldValue: row.note,
+                        newValue: nextNote,
+                    },
+                    { transaction }
+                );
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            await row.update(updates, { transaction });
+        }
+        updated = entryOfRow(row);
+    });
+
+    if (changed) {
+        await loadModelCatalog();
+    }
+    return updated;
+};

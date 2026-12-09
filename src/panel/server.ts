@@ -17,6 +17,7 @@ import { createPanelApp } from './app.js';
 import { botApiChatNameLookup, fillMissingChatNames } from './chat-names.js';
 import { getWebAuthRuntime, startWebAuthMaintenance } from './auth/web-auth-runtime.js';
 import { setPanelRunning } from './panel-state.js';
+import { closeAllSseStreams } from './routes/events.js';
 import { DEFAULT_STATIC_ROOT } from './static.js';
 import { readCodeVersion } from './version.js';
 
@@ -59,6 +60,10 @@ const listen = (fetch: (request: Request) => Response | Promise<Response>, port:
                 resolve(server);
             }
         );
+        // Disable Node's 5-minute default requestTimeout so 25-minute SSE streams stay open
+        if (server instanceof HttpServer) {
+            server.requestTimeout = 0;
+        }
         server.on('error', (error: unknown) => {
             if (!listening) {
                 console.error('[panel] failed to listen:', error);
@@ -117,6 +122,8 @@ export const stopPanel = async (): Promise<void> => {
     setPanelRunning(false);
     stopWebAuthMaintenance?.();
     stopWebAuthMaintenance = null;
+    // Broadcast server.shutdown and abort all active SSE streams before closing HTTP server
+    closeAllSseStreams();
 
     let timer: NodeJS.Timeout | undefined;
     const closed = new Promise<void>((resolve) => {

@@ -18,6 +18,7 @@ import { buildConversationListView, parseConversationCursor } from '../views/con
 import { buildConversationTreeView } from '../views/conversation-tree.js';
 import type { ConversationRouteDeps } from './conversation-deps.js';
 import { parseMessageIdParam, requireConversationRoot } from './conversation-params.js';
+import { findActiveJailbreakViewForTree } from './jailbreak.js';
 
 const DEFAULT_LIMIT = CONVERSATION_PAGE_LIMIT_DEFAULT;
 const MAX_LIMIT = CONVERSATION_PAGE_LIMIT_MAX;
@@ -49,7 +50,7 @@ export const registerConversationRoutes = (app: Hono<PanelEnv>, deps: Conversati
 
         const rootId = parseMessageIdParam(context.req.param('rootId'), 'rootId');
         await requireConversationRoot(chatId, rootId);
-        const [treeView, workspaceSummary] = await Promise.all([
+        const [treeView, workspaceSummary, jailbreak] = await Promise.all([
             buildConversationTreeView(chat, access, rootId, { mediaSigner: deps.mediaSigner }),
             access === 'member'
                 ? listWorkspaceFiles(chatId, rootId).then(
@@ -60,11 +61,13 @@ export const registerConversationRoutes = (app: Hono<PanelEnv>, deps: Conversati
                       })
                   )
                 : Promise.resolve(null),
+            findActiveJailbreakViewForTree(chatId, rootId, access, deps.now()),
         ]);
         return context.json({
             access,
             ...treeView,
             workspaceSummary,
+            jailbreak,
         });
     });
 

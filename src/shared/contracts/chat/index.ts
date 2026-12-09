@@ -242,6 +242,7 @@ export {
     type ShareKind,
     type ShareLink,
     type ShareListItem,
+    type PreparedShareMessageResponse,
     type ShareListResponse,
     type ShareListScope,
     type ShareListSummary,
@@ -251,6 +252,14 @@ export {
     type ShareSource,
     type ShareStatusFilter,
 } from './shares.js';
+export type {
+    ChatJailbreakSessionsResponse,
+    DeleteJailbreakSessionResponse,
+    JailbreakPolicyOption,
+    JailbreakSessionView,
+    UpsertJailbreakSessionRequest,
+    UpsertJailbreakSessionResponse,
+} from './jailbreak.js';
 export {
     THINKING_EFFORT_DEFAULT_LABEL,
     THINKING_EFFORT_LABEL,

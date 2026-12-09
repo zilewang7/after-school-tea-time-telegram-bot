@@ -3,8 +3,23 @@ export type {
     DownloadTicketResponse,
 } from './downloads.js';
 export {
+    PANEL_SSE_EVENT_TYPES,
     PANEL_SSE_TOPICS,
     isPanelSseTopic,
+    type EvictedEventPayload,
+    type OpsStatusEventPayload,
     type PanelSseEnvelope,
+    type PanelSseEventType,
     type PanelSseTopic,
+    type ReconnectEventPayload,
+    type ReplyErrorEventPayload,
+    type ReplyLifecycleEventPayload,
+    type ServerShutdownEventPayload,
+    type StudioJobEventPayload,
+    type SyncRequiredEventPayload,
+    type TaskChangedAction,
+    type TaskChangedEventPayload,
+    type ThinkingStreamChunkPayload,
+    type ThinkingStreamDonePayload,
+    type ThinkingStreamSnapshotPayload,
 } from './events.js';

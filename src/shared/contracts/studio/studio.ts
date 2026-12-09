@@ -15,7 +15,21 @@ export type StudioWorkflowKind =
 
 export type StudioMediaKind = 'image' | 'video';
 
+export const STUDIO_ENGINES = ['comfy', 'picbanana', 'picgpt', 'picgrok'] as const;
+
+export type StudioEngine = (typeof STUDIO_ENGINES)[number];
+
+const STUDIO_ENGINE_SET: ReadonlySet<string> = new Set(STUDIO_ENGINES);
+
+export const isStudioEngine = (value: string): value is StudioEngine => STUDIO_ENGINE_SET.has(value);
+
+/** Cloud-paid engines are restricted to Owner (Decision 3A). */
+export const isCloudStudioEngine = (engine: StudioEngine): boolean => engine !== 'comfy';
+
 export type StudioJobStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+
+export const STUDIO_GALLERY_LIMIT_DEFAULT = 20;
+export const STUDIO_GALLERY_LIMIT_MAX = 50;
 
 export interface StudioWorkflowView {
     readonly id: string;
@@ -56,6 +70,7 @@ export interface StudioReferenceMessage {
 
 export interface StudioGenerateRequest {
     readonly kind: StudioMediaKind;
+    readonly engine?: StudioEngine;
     readonly workflowId: string;
     readonly prompt: string;
     readonly negativePrompt?: string | null;
@@ -92,6 +107,7 @@ export interface StudioGenerationItemView {
     readonly creatorUserId: number;
     readonly creatorName: string;
     readonly kind: StudioMediaKind;
+    readonly engine?: StudioEngine;
     readonly workflowId: string;
     readonly workflowName: string;
     readonly prompt: string;
@@ -107,4 +123,18 @@ export interface StudioGenerationItemView {
     readonly createdAt: string;
     readonly finishedAt: string | null;
     readonly canCancel: boolean;
+}
+
+export interface StudioJobResponse {
+    readonly job: StudioGenerationItemView;
+}
+
+export interface StudioCancelResponse {
+    readonly job: StudioGenerationItemView;
+    readonly cancelled: boolean;
+}
+
+export interface StudioGalleryResponse {
+    readonly items: readonly StudioGenerationItemView[];
+    readonly nextBeforeId: number | null;
 }

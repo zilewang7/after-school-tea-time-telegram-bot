@@ -12,7 +12,11 @@ export const securityHeaders: MiddlewareHandler<PanelEnv> = async (context, next
     context.header('X-Content-Type-Options', 'nosniff');
     context.header('Referrer-Policy', 'no-referrer');
     if (context.req.path === '/api' || context.req.path.startsWith('/api/')) {
-        context.header('Cache-Control', 'no-store');
+        const contentType = context.res.headers.get('Content-Type') ?? '';
+        // Preserve SSE `Cache-Control: no-cache, no-transform` so reverse proxies do not buffer streams
+        if (!contentType.toLowerCase().includes('text/event-stream')) {
+            context.header('Cache-Control', 'no-store');
+        }
         context.header(PANEL_CONTRACT_VERSION_HEADER, String(PANEL_CONTRACT_VERSION));
     }
 };

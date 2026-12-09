@@ -24,13 +24,16 @@ const BOT_NAME = 'k-on-bot';
 /** The fixed preview-card title (design §3.4), next to the CoT page's 「点击查看思考过程」 */
 export const SEARCH_PAGE_TITLE = '点击查看搜索过程';
 
-/** No script and no network: the document itself and its inline style only */
+/**
+ * No script and no network: the document itself and its inline style only.
+ * `frame-ancestors` is intentionally omitted so Telegram Web / desktop Mini App
+ * WebView iframes can display `/g/:token` directly (aligned with `/t/` and `/s/`).
+ */
 export const SEARCH_PAGE_CSP = [
     "default-src 'none'",
     "style-src 'unsafe-inline'",
     "base-uri 'none'",
     "form-action 'none'",
-    "frame-ancestors 'none'",
 ].join('; ');
 
 const STYLE = `
@@ -44,7 +47,7 @@ const STYLE = `
   --accent: #2f7bd9;
 }
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #0f1216;
     --card: #1b2027;
     --text: #e9edf1;
@@ -52,6 +55,18 @@ const STYLE = `
     --line: #2c333d;
     --accent: #6aa9ef;
   }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0f1216;
+  --card: #1b2027;
+  --text: #e9edf1;
+  --muted: #96a0aa;
+  --line: #2c333d;
+  --accent: #6aa9ef;
+}
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; }
@@ -125,18 +140,19 @@ const blockOf = (block: GoogleSearchBlockDocument): string =>
         '</section>',
     ].join('');
 
-const HEAD_START = [
-    '<!doctype html>',
-    '<html lang="zh-CN">',
-    '<head>',
-    '<meta charset="utf-8">',
-    '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
-].join('');
+const htmlStartOf = (theme?: 'dark' | 'light'): string =>
+    [
+        '<!doctype html>',
+        theme === undefined ? '<html lang="zh-CN">' : `<html lang="zh-CN" data-theme="${theme}">`,
+        '<head>',
+        '<meta charset="utf-8">',
+        '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
+    ].join('');
 
 /** The card: fixed title, the quote block's text as its description, no image */
-const headOf = (page: SearchPageRenderInput): string =>
+const headOf = (page: SearchPageRenderInput, theme?: 'dark' | 'light'): string =>
     [
-        HEAD_START,
+        htmlStartOf(theme),
         `<title>${SEARCH_PAGE_TITLE}</title>`,
         '<meta name="robots" content="noindex,nofollow">',
         '<meta property="og:type" content="article">',
@@ -172,9 +188,9 @@ const metaLineOf = (page: SearchPageRenderInput): string => {
 };
 
 /** The complete fast page */
-export const renderSearchPage = (page: SearchPageRenderInput): string =>
+export const renderSearchPage = (page: SearchPageRenderInput, theme?: 'dark' | 'light'): string =>
     [
-        headOf(page),
+        headOf(page, theme),
         '<body>',
         '<div class="wrap">',
         '<header class="header"><span class="label">搜索过程</span></header>',
@@ -189,9 +205,9 @@ export const renderSearchPage = (page: SearchPageRenderInput): string =>
     ].join('');
 
 /** The page every unreadable token shows: same style, nothing about the token */
-export const renderSearchNotFoundPage = (): string =>
+export const renderSearchNotFoundPage = (theme?: 'dark' | 'light'): string =>
     [
-        HEAD_START,
+        htmlStartOf(theme),
         '<title>搜索过程不存在</title>',
         '<meta name="robots" content="noindex,nofollow">',
         `<style>${STYLE}</style>`,

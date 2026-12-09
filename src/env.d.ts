@@ -171,6 +171,8 @@ declare global {
             WEBAPP_BOT_SHORT_NAME?: string
             /** Default Mini App UI variant ('v1' | 'v2', default 'v1') */
             PANEL_UI_DEFAULT?: string
+            /** '0' disables panel SSE streams (circuit breaker; default on) */
+            PANEL_SSE_ENABLED?: string
             /** Base URL of the widget-render sidecar; empty = rendering off (default http://widget-render:8099) */
             WIDGET_RENDER_URL?: string
             /** '1' lets groups use send_widget through the Mini App link fallback */

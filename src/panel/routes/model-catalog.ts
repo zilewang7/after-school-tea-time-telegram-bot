@@ -1,14 +1,8 @@
 /**
- * GET /api/model-catalog?includeDisabled=1 & POST /api/model-catalog/refresh:
- * owner-only model catalog view and on-demand upstream refresh (Phase 1.1
- * Sub-design B).
- *
- * GET returns one row per catalog model with the normalized capabilities JSON
- * the runtime reads, its provenance, `traitsOrigin`, and the code-vs-data
- * reconciliation table.
- * POST /api/model-catalog/refresh fetches upstream prices and capabilities
- * (models.dev TOMLs + Vertex official pricing + ephone + LiteLLM + api.json)
- * and applies valid changes directly (or previews when `{ dryRun: true }`).
+ * Owner-only model catalog management routes:
+ * - GET   /api/model-catalog?includeDisabled=1
+ * - POST  /api/model-catalog/refresh           (upstream refresh / dryRun preview)
+ * - PATCH /api/model-catalog/:id               (Phase 3 Slice 3D: toggle `enabled`, `note`, & manual price overrides)
  */
 import type { Hono } from 'hono';
 import {
@@ -16,12 +10,19 @@ import {
     resolveRuntimeTraits,
 } from '../../ai/model-traits.js';
 import { modelCatalogVersion } from '../../config/model-catalog.js';
+import { priceTableVersion, type PriceEntry, type PriceTier } from '../../config/model-pricing.js';
+import { refreshCatalogAndPrices } from '../../services/catalog-refresh-service.js';
 import {
-    refreshCatalogAndPrices,
-} from '../../services/catalog-refresh-service.js';
-import { listCatalogRows } from '../../services/model-catalog-service.js';
+    findCatalogRow,
+    listCatalogRows,
+    patchCatalogEntry,
+} from '../../services/model-catalog-service.js';
+import { applyPriceEntries } from '../../services/model-price-service.js';
 import type {
     ModelCatalogEntryView,
+    ModelCatalogPatchRequest,
+    ModelCatalogPatchResponse,
+    ModelCatalogPriceOverrideInput,
     ModelCatalogRefreshResponse,
     ModelCatalogResponse,
     ModelTraitsOrigin,
@@ -29,11 +30,31 @@ import type {
 import { requireAuth, requireOwner, type PanelContext, type PanelEnv } from '../context.js';
 import { PANEL_MESSAGES, PanelError } from '../errors.js';
 import { isJsonRecord, parseJson } from '../json.js';
-import { checkBodyKeys, invalid } from '../request.js';
+import { checkBodyKeys, invalid, readJsonObject } from '../request.js';
 
-export type { ModelCatalogEntryView, ModelCatalogRefreshResponse, ModelCatalogResponse, ModelTraitsOrigin };
+export type {
+    ModelCatalogEntryView,
+    ModelCatalogPatchRequest,
+    ModelCatalogPatchResponse,
+    ModelCatalogRefreshResponse,
+    ModelCatalogResponse,
+    ModelTraitsOrigin,
+};
 
 const REFRESH_BODY_KEYS: ReadonlySet<string> = new Set(['dryRun']);
+const PATCH_BODY_KEYS: ReadonlySet<string> = new Set(['enabled', 'note', 'priceOverride']);
+const PRICE_OVERRIDE_KEYS: ReadonlySet<string> = new Set([
+    'tier',
+    'inputPerM',
+    'cachedInputPerM',
+    'cacheWritePerM',
+    'outputPerM',
+    'imageOutputPerM',
+    'perImageUsd',
+    'note',
+]);
+const MAX_NOTE_LENGTH = 500;
+const MAX_MODEL_ID_LENGTH = 128;
 
 /** `1`/`true` shows retired/reference rows too; anything else keeps the default (enabled only) */
 const includeDisabledOf = (raw: string | undefined): boolean => raw === '1' || raw === 'true';
@@ -51,7 +72,105 @@ const parseRefreshOptions = async (context: PanelContext): Promise<{ readonly dr
     return { dryRun: parsed.dryRun === true };
 };
 
-export const registerModelCatalogRoute = (app: Hono<PanelEnv>): void => {
+const parseNonNegativeNumber = (value: unknown, name: string): number => {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+        throw invalid(`${name} 必须是非负数字`);
+    }
+    return value;
+};
+
+const parseOptionalNonNegativeNullable = (value: unknown, name: string): number | null | undefined => {
+    if (value === undefined) return undefined;
+    if (value === null) return null;
+    return parseNonNegativeNumber(value, name);
+};
+
+const parsePriceOverride = (raw: unknown): ModelCatalogPriceOverrideInput => {
+    if (!isJsonRecord(raw)) throw invalid('priceOverride 必须是对象');
+    checkBodyKeys(raw, PRICE_OVERRIDE_KEYS, ['inputPerM', 'outputPerM']);
+    let tier: PriceTier = 'standard';
+    if (raw.tier !== undefined) {
+        if (raw.tier !== 'standard' && raw.tier !== 'priority') {
+            throw invalid('priceOverride.tier 只能是 standard 或 priority');
+        }
+        tier = raw.tier;
+    }
+    const inputPerM = parseNonNegativeNumber(raw.inputPerM, 'priceOverride.inputPerM');
+    const outputPerM = parseNonNegativeNumber(raw.outputPerM, 'priceOverride.outputPerM');
+    const cachedInputPerM =
+        raw.cachedInputPerM === undefined
+            ? undefined
+            : parseNonNegativeNumber(raw.cachedInputPerM, 'priceOverride.cachedInputPerM');
+    const cacheWritePerM = parseOptionalNonNegativeNullable(raw.cacheWritePerM, 'priceOverride.cacheWritePerM');
+    const imageOutputPerM = parseOptionalNonNegativeNullable(raw.imageOutputPerM, 'priceOverride.imageOutputPerM');
+    const perImageUsd = parseOptionalNonNegativeNullable(raw.perImageUsd, 'priceOverride.perImageUsd');
+    let note: string | null | undefined;
+    if (raw.note !== undefined) {
+        if (raw.note !== null && typeof raw.note !== 'string') {
+            throw invalid('priceOverride.note 必须是字符串或 null');
+        }
+        if (typeof raw.note === 'string' && raw.note.length > MAX_NOTE_LENGTH) {
+            throw invalid(`priceOverride.note 不能超过 ${MAX_NOTE_LENGTH} 字`);
+        }
+        note = raw.note;
+    }
+
+    return {
+        tier,
+        inputPerM,
+        ...(cachedInputPerM === undefined ? {} : { cachedInputPerM }),
+        ...(cacheWritePerM === undefined ? {} : { cacheWritePerM }),
+        outputPerM,
+        ...(imageOutputPerM === undefined ? {} : { imageOutputPerM }),
+        ...(perImageUsd === undefined ? {} : { perImageUsd }),
+        ...(note === undefined ? {} : { note }),
+    };
+};
+
+const parseCatalogPatchBody = (body: Record<string, unknown>): ModelCatalogPatchRequest => {
+    checkBodyKeys(body, PATCH_BODY_KEYS, ['enabled', 'note', 'priceOverride']);
+    let enabled: boolean | undefined;
+    if (body.enabled !== undefined) {
+        if (typeof body.enabled !== 'boolean') throw invalid('enabled 必须是布尔值');
+        enabled = body.enabled;
+    }
+    let note: string | null | undefined;
+    if (body.note !== undefined) {
+        if (body.note !== null && typeof body.note !== 'string') {
+            throw invalid('note 必须是字符串或 null');
+        }
+        if (typeof body.note === 'string' && body.note.length > MAX_NOTE_LENGTH) {
+            throw invalid(`note 不能超过 ${MAX_NOTE_LENGTH} 字`);
+        }
+        note = body.note;
+    }
+    const priceOverride = body.priceOverride === undefined ? undefined : parsePriceOverride(body.priceOverride);
+    return {
+        ...(enabled === undefined ? {} : { enabled }),
+        ...(note === undefined ? {} : { note }),
+        ...(priceOverride === undefined ? {} : { priceOverride }),
+    };
+};
+
+const toEntryView = (row: Awaited<ReturnType<typeof listCatalogRows>>[number]): ModelCatalogEntryView => ({
+    id: row.id,
+    label: row.label,
+    platform: row.platform ?? null,
+    enabled: row.enabled,
+    source: row.source,
+    checkedOn: row.checkedOn,
+    confidence: row.confidence,
+    traitsOrigin: resolveRuntimeTraits(row.id).origin,
+    capabilities: row.capabilities,
+});
+
+export interface ModelCatalogRouteDeps {
+    readonly now?: () => number;
+}
+
+export const registerModelCatalogRoute = (app: Hono<PanelEnv>, deps: ModelCatalogRouteDeps = {}): void => {
+    const now = deps.now ?? Date.now;
+
     app.get('/api/model-catalog', async (context) => {
         const auth = requireAuth(context);
         requireOwner(auth);
@@ -59,17 +178,7 @@ export const registerModelCatalogRoute = (app: Hono<PanelEnv>): void => {
         const rows = await listCatalogRows();
         const models: ModelCatalogEntryView[] = rows
             .filter((row) => includeDisabled || row.enabled)
-            .map((row) => ({
-                id: row.id,
-                label: row.label,
-                platform: row.platform ?? null,
-                enabled: row.enabled,
-                source: row.source,
-                checkedOn: row.checkedOn,
-                confidence: row.confidence,
-                traitsOrigin: resolveRuntimeTraits(row.id).origin,
-                capabilities: row.capabilities,
-            }));
+            .map(toEntryView);
         const response: ModelCatalogResponse = {
             catalogVersion: modelCatalogVersion(),
             reconciliation: reconcileCatalogTraits(),
@@ -87,5 +196,76 @@ export const registerModelCatalogRoute = (app: Hono<PanelEnv>): void => {
             throw new PanelError('conflict', '价格与能力刷新正在进行中，请稍候');
         }
         return context.json(result);
+    });
+
+    app.patch('/api/model-catalog/:id', async (context) => {
+        const auth = requireAuth(context);
+        requireOwner(auth);
+
+        const id = decodeURIComponent(context.req.param('id')).trim();
+        if (id === '' || id.length > MAX_MODEL_ID_LENGTH) {
+            throw invalid('模型 ID 不合法');
+        }
+
+        const body = await readJsonObject(context);
+        const patch = parseCatalogPatchBody(body);
+
+        const existing = await findCatalogRow(id);
+        if (existing === null) {
+            throw new PanelError('not_found', '模型目录中找不到该模型');
+        }
+
+        let updatedModel = existing;
+        if (patch.enabled !== undefined || patch.note !== undefined) {
+            const patched = await patchCatalogEntry({
+                id,
+                actorId: auth.user.id,
+                ...(patch.enabled === undefined ? {} : { enabled: patch.enabled }),
+                ...(patch.note === undefined ? {} : { note: patch.note }),
+            });
+            if (patched === null) {
+                throw new PanelError('not_found', '模型目录中找不到该模型');
+            }
+            updatedModel = patched;
+        }
+
+        let priceUpdated = false;
+        if (patch.priceOverride !== undefined) {
+            const override = patch.priceOverride;
+            const nowDate = new Date(now());
+            const entry: PriceEntry = {
+                model: id,
+                tier: override.tier ?? 'standard',
+                inputPerM: override.inputPerM,
+                cachedInputPerM: override.cachedInputPerM ?? override.inputPerM,
+                outputPerM: override.outputPerM,
+                ...(override.cacheWritePerM !== undefined && override.cacheWritePerM !== null
+                    ? { cacheWritePerM: override.cacheWritePerM }
+                    : {}),
+                ...(override.imageOutputPerM !== undefined && override.imageOutputPerM !== null
+                    ? { imageOutputPerM: override.imageOutputPerM }
+                    : {}),
+                ...(override.perImageUsd !== undefined && override.perImageUsd !== null
+                    ? { perImageUsd: override.perImageUsd }
+                    : {}),
+                effectiveFrom: nowDate,
+                source: 'manual',
+                checkedOn: nowDate.toISOString().slice(0, 10),
+                confidence: 'high',
+                ...(override.note !== undefined && override.note !== null && override.note.trim() !== ''
+                    ? { note: override.note.trim() }
+                    : {}),
+            };
+            await applyPriceEntries([entry], auth.user.id);
+            priceUpdated = true;
+        }
+
+        const response: ModelCatalogPatchResponse = {
+            catalogVersion: modelCatalogVersion(),
+            priceTableVersion: priceTableVersion(),
+            model: toEntryView(updatedModel),
+            priceUpdated,
+        };
+        return context.json(response);
     });
 };
