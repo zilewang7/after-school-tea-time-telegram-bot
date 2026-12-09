@@ -39,6 +39,8 @@ export interface ToolImage {
     readonly caption?: string;
     /** Telegram spoiler overlay: the chat shows the picture blurred until tapped */
     readonly spoiler?: boolean;
+    /** Deliver as a Telegram static WebP sticker via sendSticker */
+    readonly asSticker?: boolean;
 }
 
 /**

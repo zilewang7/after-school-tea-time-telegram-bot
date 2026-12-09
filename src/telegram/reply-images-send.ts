@@ -34,6 +34,8 @@ export interface ReplyImageUpload {
     readonly captionFields?: ReplyImageCaption;
     /** Telegram spoiler overlay; albums take it per media, single sends per message */
     readonly spoiler?: boolean;
+    /** Deliver as a Telegram static WebP sticker; never enters an album */
+    readonly asSticker?: boolean;
 }
 
 export interface SendReplyImagesInput {
@@ -59,6 +61,8 @@ export interface SendReplyImagesInput {
 const uploadOf = (image: ReplyImageUpload): InputFile => new InputFile(image.data, imageFileName(image.data));
 
 const isAnimated = (image: ReplyImageUpload): boolean => sniffMediaMime(image.data) === 'image/gif';
+const isStandaloneMedia = (image: ReplyImageUpload): boolean =>
+    image.asSticker === true || isAnimated(image);
 
 /** One delivery's shape: stills in album order, then each animation */
 interface ReplyImageOrder {
@@ -77,7 +81,7 @@ const deliveryOrderPartsOf = (images: readonly ReplyImageUpload[]): ReplyImageOr
     const animations: number[] = [];
     const surplus: number[] = [];
     images.forEach((image, index) => {
-        if (isAnimated(image)) {
+        if (isStandaloneMedia(image)) {
             animations.push(index);
             return;
         }
@@ -158,6 +162,7 @@ const sendOne = async (
         image: image.data,
         captionFields: image.captionFields ?? {},
         ...(image.spoiler === true ? { spoiler: true } : {}),
+        ...(image.asSticker === true ? { asSticker: true } : {}),
         // The keyboard still rides the only picture when the reply has one;
         // with several the caller edits it onto the first returned message
         target: input.target,

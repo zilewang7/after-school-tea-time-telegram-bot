@@ -880,3 +880,72 @@ export const resizeImageForUpload = async (
         request.dispose();
     }
 };
+
+// ---------------------------------------------------------------------------
+// Static sticker WebP conversion (512px long edge, RGBA WebP <= 512 KiB)
+// ---------------------------------------------------------------------------
+
+export const STICKER_WEBP_TIMEOUT_MS = 15_000;
+const STICKER_WEBP_MAX_RESPONSE_BYTES = 512 * 1024;
+
+export interface ConvertToStickerWebpOptions {
+    readonly timeoutMs?: number;
+    readonly signal?: AbortSignal;
+    /** Test override; defaults to process.env.TGS_CONVERTER_URL snapshotted at import */
+    readonly converterUrl?: string | null;
+}
+
+export interface ConvertedStickerWebp {
+    readonly data: Buffer;
+    readonly mimeType: 'image/webp';
+}
+
+/**
+ * Convert a PNG/JPEG/WebP image into a Telegram static sticker WebP (512px long
+ * edge, trimmed transparent border, <= 512 KiB) via tgs-converter `POST /sticker-webp`.
+ * Returns null on unconfigured sidecar, timeout, non-2xx, or invalid WebP bytes.
+ */
+export const convertToStickerWebp = async (
+    data: Buffer,
+    options: ConvertToStickerWebpOptions = {}
+): Promise<ConvertedStickerWebp | null> => {
+    const baseUrl = options.converterUrl === undefined ? TGS_CONVERTER_URL : options.converterUrl;
+    if (!baseUrl || data.length === 0) return null;
+
+    const timeoutMs = options.timeoutMs ?? STICKER_WEBP_TIMEOUT_MS;
+    const request = createTimedController(timeoutMs, options.signal);
+    try {
+        const res = await fetch(`${baseUrl}/sticker-webp`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream' },
+            body: data,
+            signal: request.signal,
+        });
+        if (!res.ok) {
+            console.warn(`[tgs-client] sticker-webp failed: HTTP ${res.status}`);
+            return null;
+        }
+        const contentLength = Number(res.headers.get('content-length'));
+        if (Number.isFinite(contentLength) && contentLength > STICKER_WEBP_MAX_RESPONSE_BYTES) {
+            console.warn(`[tgs-client] sticker-webp response exceeds ${STICKER_WEBP_MAX_RESPONSE_BYTES} bytes`);
+            return null;
+        }
+        const arrayBuffer = await res.arrayBuffer();
+        if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > STICKER_WEBP_MAX_RESPONSE_BYTES) {
+            console.warn('[tgs-client] sticker-webp returned an empty or oversized body');
+            return null;
+        }
+        const webp = Buffer.from(arrayBuffer);
+        if (sniffImageMime(webp) !== 'image/webp') {
+            console.warn('[tgs-client] sticker-webp returned non-WebP magic bytes');
+            return null;
+        }
+        return { data: webp, mimeType: 'image/webp' };
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.warn(`[tgs-client] sticker-webp request error: ${message}`);
+        return null;
+    } finally {
+        request.dispose();
+    }
+};

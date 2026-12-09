@@ -420,6 +420,8 @@ export interface SendImageArgs {
     readonly caption: string;
     /** Telegram spoiler overlay for the pictures of this call */
     readonly spoiler: boolean;
+    /** Deliver as a Telegram static WebP sticker via sendSticker (single image only) */
+    readonly asSticker: boolean;
     /** Present only when a plural argument carried the pictures */
     readonly batch: SendImageBatchArgs | undefined;
 }
@@ -563,6 +565,7 @@ export const parseSendImageArgs = (
     const image = fillerAware(args.image, parseImageIndex(args.image), 1, batchGiven);
     const caption = parseOptionalText(args.caption, 'caption', 1000);
     const spoiler = args.spoiler === true;
+    const asSticker = args.as_sticker === true;
     const searches = parseSendTextArray(args.search_ids, 'search_ids', 16);
     const imageIds = parseSendTextArray(args.image_ids, 'image_ids', 16);
     const urls = parseSendTextArray(args.urls, 'urls', 2048);
@@ -645,6 +648,14 @@ export const parseSendImageArgs = (
         if ((searchId !== '' && !idPattern.test(searchId)) || (fetchedId !== '' && !idPattern.test(fetchedId))) {
             return { ok: false, error: '参数有误：\n- 编号要形如 s1 或 img1' };
         }
+        if (asSticker) {
+            const stickerProblems: string[] = [];
+            if (spoiler) stickerProblems.push('贴纸不支持剧透遮罩（spoiler），请去掉 spoiler');
+            if (captionText !== '') stickerProblems.push('Telegram 贴纸不支持配文（caption），文字请直接写在回复正文里');
+            if (stickerProblems.length > 0) {
+                return { ok: false, error: `参数有误：\n${stickerProblems.map((p) => `- ${p}`).join('\n')}` };
+            }
+        }
         return {
             ok: true,
             args: {
@@ -654,9 +665,17 @@ export const parseSendImageArgs = (
                 image: image.ok ? image.value : 1,
                 url: urlText === '' ? undefined : urlText,
                 spoiler,
+                asSticker,
                 caption: captionText,
                 batch: undefined,
             },
+        };
+    }
+
+    if (asSticker) {
+        return {
+            ok: false,
+            error: '参数有误：\n- as_sticker 一次只能发一张贴纸，不能用批量数组（改用单数参数）',
         };
     }
 
@@ -701,6 +720,7 @@ export const parseSendImageArgs = (
             image: undefined,
             url: undefined,
             spoiler,
+            asSticker: false,
             caption: captionText,
             batch: { kind: chosen.kind, sources, skippedDuplicates, caption: captionText, spoiler },
         },

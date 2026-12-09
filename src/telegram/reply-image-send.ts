@@ -8,7 +8,7 @@
  * Used by both the final delivery and version switching, so a re-sent image and
  * a fresh one take the same path.
  */
-import { GrammyError, type Api } from 'grammy';
+import { GrammyError, InputFile, type Api } from 'grammy';
 import type { InlineKeyboardMarkup, ReplyParameters } from 'grammy/types';
 import { sniffMediaMime } from '../ai/image-generation/image-mime.js';
 import { imageInputFile, sendWithCaptionFallback, type ImageCaptionFields } from './image-message.js';
@@ -31,6 +31,8 @@ export interface SendReplyImageInput {
     readonly runApiCall: <T>(operation: () => Promise<T>) => Promise<T>;
     /** Telegram spoiler overlay (blurred until tapped) */
     readonly spoiler?: boolean;
+    /** Send as a Telegram static WebP sticker via sendSticker */
+    readonly asSticker?: boolean;
 }
 
 export const sendReplyImageMessage = async (input: SendReplyImageInput): Promise<Result<number>> => {
@@ -49,6 +51,20 @@ export const sendReplyImageMessage = async (input: SendReplyImageInput): Promise
         const options = { ...target, ...fields, ...(input.spoiler ? { has_spoiler: true } : {}) };
 
         // A fresh InputFile per attempt: a fallback must not reuse a consumed one
+        if (input.asSticker === true) {
+            const sticker = await to(
+                runApiCall(() => api.sendSticker(chatId, new InputFile(image, 'sticker.webp'), target))
+            );
+            if (!isErr(sticker)) return [null, sticker[1].message_id];
+
+            console.warn(`[reply-image] sendSticker failed, falling back to document: ${sticker[0].message}`);
+            const document = await to(runApiCall(() => api.sendDocument(chatId, imageInputFile(image), options)));
+            if (!isErr(document)) return [null, document[1].message_id];
+
+            const photo = await to(runApiCall(() => api.sendPhoto(chatId, imageInputFile(image), options)));
+            return isErr(photo) ? [photo[0], undefined] : [null, photo[1].message_id];
+        }
+
         if (animated) {
             const animation = await to(runApiCall(() => api.sendAnimation(chatId, imageInputFile(image), options)));
             if (!isErr(animation)) return [null, animation[1].message_id];
@@ -72,6 +88,7 @@ export const sendReplyImageMessage = async (input: SendReplyImageInput): Promise
         return isErr(document) ? [document[0], undefined] : [null, document[1].message_id];
     };
 
-    console.log(`[reply-image] sending ${animated ? 'animation' : 'photo'}: ${image.length} bytes`);
+    const label = input.asSticker === true ? 'sticker' : animated ? 'animation' : 'photo';
+    console.log(`[reply-image] sending ${label}: ${image.length} bytes`);
     return sendWithCaptionFallback(input.captionFields, sendAs);
 };

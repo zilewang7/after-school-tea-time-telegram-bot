@@ -28,6 +28,7 @@
  * tokens.
  */
 import type { GroundingCitation, GroundingData } from '../../ai/types.js';
+import { convertToStickerWebp, type ConvertedStickerWebp } from '../../services/tgs-client.js';
 import type { ToolHandler, ToolImage, ToolModelImage, ToolResult } from '../../ai/tools/tool-types.js';
 import {
     MAX_REPLY_IMAGE_BYTES,
@@ -96,16 +97,27 @@ const INPUT_SCHEMA = {
             type: 'boolean',
             description: '给图片加 Telegram 剧透遮罩：聊天里先显示模糊，点开才看清',
         },
+        as_sticker: {
+            type: 'boolean',
+            description: '作静态贴纸发出（仅单张，禁配文/剧透）',
+        },
     },
 };
 
 /** The downloader and image loader the resolver needs; injectable for tests */
 export type SendImageToolDependencies = MediaRefDependencies;
 
+export type StickerWebpConverter = (
+    data: Buffer,
+    signal?: AbortSignal
+) => Promise<ConvertedStickerWebp | null>;
+
 export interface SendImageToolOptions {
     readonly state: ReplyMediaState;
     readonly context: Pick<ReplyToolContext, 'chatId' | 'contextIndex' | 'signal'>;
     readonly dependencies?: SendImageToolDependencies;
+    /** Optional sidecar converter for as_sticker; defaults to convertToStickerWebp */
+    readonly convertStickerWebp?: StickerWebpConverter;
 }
 
 /** The reference the parsed single-form arguments name; the parser guarantees exactly one */
@@ -383,9 +395,13 @@ const runSendImageBatch = async (
     };
 };
 
+const defaultConvertStickerWebp: StickerWebpConverter = (data, signal) =>
+    convertToStickerWebp(data, signal === undefined ? {} : { signal });
+
 export const createSendImageTool = (options: SendImageToolOptions): ToolHandler => {
     const { state, context } = options;
     const dependencies = options.dependencies ?? PRODUCTION_MEDIA_REF_DEPENDENCIES;
+    const convertStickerWebp = options.convertStickerWebp ?? defaultConvertStickerWebp;
 
     return {
         definition: {
@@ -421,16 +437,32 @@ export const createSendImageTool = (options: SendImageToolOptions): ToolHandler 
             });
             if (!resolved.ok) return imageToolError(resolved.error);
 
+            const animated = resolved.mimeType === 'image/gif';
+            if (args.asSticker && animated) {
+                return imageToolError('动图不能作为静态贴纸发送，请去掉 as_sticker 以动图发出。');
+            }
+
+            let outData = resolved.data;
+            let outMimeType = resolved.mimeType;
+            if (args.asSticker) {
+                const converted = await convertStickerWebp(resolved.data, context.signal);
+                if (converted === null) {
+                    return imageToolError('贴纸格式转换失败或转换服务未就绪，请去掉 as_sticker 以普通图片发送。');
+                }
+                outData = converted.data;
+                outMimeType = converted.mimeType;
+            }
+
             // The picture joins the reply's attachment list; the limits are the
             // reply's, not this call's
             const nextCount = state.imageCount + 1;
             if (nextCount > MAX_REPLY_IMAGES) {
                 return imageToolError(mediaToolErrors.imageLimitReached(MAX_REPLY_IMAGES));
             }
-            if (resolved.data.length > MAX_REPLY_IMAGE_BYTES) {
+            if (outData.length > MAX_REPLY_IMAGE_BYTES) {
                 return imageToolError(mediaToolErrors.tooLarge(MAX_REPLY_IMAGE_BYTES / 1024 / 1024));
             }
-            const nextBytes = state.imageBytes + resolved.data.length;
+            const nextBytes = state.imageBytes + outData.length;
             if (nextBytes > MAX_REPLY_IMAGE_TOTAL_BYTES) {
                 return imageToolError(
                     mediaToolErrors.imageTotalTooLarge(MAX_REPLY_IMAGE_TOTAL_BYTES / 1024 / 1024)
@@ -441,7 +473,6 @@ export const createSendImageTool = (options: SendImageToolOptions): ToolHandler 
             state.imageBytes = nextBytes;
             state.hasReplyImage = true;
 
-            const animated = resolved.mimeType === 'image/gif';
             const note = resolved.note;
             const label = sourceLabelOf(resolved);
             // The log names a url by its host only: a query string can carry a secret
@@ -449,7 +480,7 @@ export const createSendImageTool = (options: SendImageToolOptions): ToolHandler 
             const captionChars = Array.from(args.caption.trim()).length;
             const traceResult = traceParts(
                 `第 ${state.imageCount}/${MAX_REPLY_IMAGES} 张`,
-                animated ? '动图' : null,
+                args.asSticker ? '贴纸' : animated ? '动图' : null,
                 captionChars > 0 ? `配文 ${captionChars} 字` : null
             );
 
@@ -464,16 +495,18 @@ export const createSendImageTool = (options: SendImageToolOptions): ToolHandler 
                         ? {}
                         : { contextNumber: resolved.contextNumber }),
                     ...(animated ? { animated: true } : {}),
+                    ...(args.asSticker ? { asSticker: true } : {}),
                     ...(note === undefined ? {} : { note }),
                     ...(resolved.sourcePage === '' ? {} : { sourcePage: resolved.sourcePage }),
                 }),
                 isError: false,
                 images: [
                     {
-                        data: resolved.data,
-                        mimeType: resolved.mimeType,
+                        data: outData,
+                        mimeType: outMimeType,
                         ...(args.caption ? { caption: args.caption } : {}),
                         ...(args.spoiler ? { spoiler: true } : {}),
+                        ...(args.asSticker ? { asSticker: true } : {}),
                     },
                 ],
                 ...(resolved.imageId === undefined &&

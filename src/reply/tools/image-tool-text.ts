@@ -228,6 +228,8 @@ export const formatSendResult = (input: {
     readonly contextNumber?: number;
     /** The chat receives an animation, not a still */
     readonly animated?: boolean;
+    /** The chat receives a static WebP sticker via sendSticker */
+    readonly asSticker?: boolean;
     /** Why this is not the original, when it is not */
     readonly note?: string;
     readonly sourcePage?: string;
@@ -240,7 +242,7 @@ export const formatSendResult = (input: {
             ? `已读图 ${input.imageId}`
             : `#${input.contextNumber ?? '?'} 的图`;
     const note = input.note ? `（${input.note}）` : '';
-    const kind = input.animated === true ? '动图' : '图片';
+    const kind = input.asSticker === true ? '贴纸' : input.animated === true ? '动图' : '图片';
     const position =
         input.index > 1
             ? `这是本条回复的第 ${input.index}/${input.limit} 张，会和其它图片一起发出。`

@@ -1393,7 +1393,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             expect(
                 json(imageSchema.required) === '["prompt"]' &&
                     Object.keys(asRecord(imageSchema.properties)).join(',') ===
-                        'prompt,references,web_references,model,aspect_ratio',
+                        'prompt,references,web_references,model,aspect_ratio,transparent',
                 'generate_image requires the prompt alone (the caption belongs to send_image)'
             );
             expect(

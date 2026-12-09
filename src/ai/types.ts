@@ -223,10 +223,15 @@ export interface ToolStatus {
     readonly chatAction: ToolChatAction;
 }
 
+/** Background alpha mode for image models that support native transparency (Nano Banana 3) */
+export type ImageBackground = 'auto' | 'transparent' | 'opaque';
+
 // Image output knobs for image models
 export interface ImageOutputOptions {
     aspectRatio?: string;
     imageSize?: '1K' | '2K' | '4K';
+    /** Native background transparency mode (Gemini Nano Banana 3) */
+    background?: ImageBackground;
     /** Replaces the default image-model system instruction for this request */
     instruction?: string;
 }
@@ -296,6 +301,8 @@ export interface StreamChunk {
     imageCaption?: string;
     /** The picture goes out under a Telegram spoiler (blurred until tapped) */
     imageSpoiler?: boolean;
+    /** The picture goes out as a Telegram static WebP sticker via sendSticker */
+    imageAsSticker?: boolean;
     /** A sticker this reply will send (one per reply) */
     sticker?: StickerDelivery;
     /** The file this reply will send (one per reply, replaces an earlier one) */
@@ -328,6 +335,8 @@ export interface AIResponse {
     imageCaptions?: (string | undefined)[];
     /** One spoiler flag per image in `images`, same order; absent = none */
     imageSpoilers?: (boolean | undefined)[];
+    /** One sticker-delivery flag per image in `images`, same order; absent = none */
+    imageAsStickers?: (boolean | undefined)[];
     /** Stickers this reply sends (delivery keeps the first) */
     stickers?: StickerDelivery[];
     /** Files this reply sends (delivery keeps the last) */
@@ -488,6 +497,8 @@ export interface ResponseState {
     imageCaptions?: (string | undefined)[];
     /** One spoiler flag per image in `images`, same order */
     imageSpoilers?: (boolean | undefined)[];
+    /** One sticker-delivery flag per image in `images`, same order */
+    imageAsStickers?: (boolean | undefined)[];
     /** Stickers collected so far; only the first is delivered */
     stickers: StickerDelivery[];
     /** Files collected so far; only the last (newest content) is delivered */

@@ -23,6 +23,10 @@ export const IMAGE_ASPECT_RATIOS = [
     '9:16',
     '16:9',
     '21:9',
+    '1:4',
+    '4:1',
+    '1:8',
+    '8:1',
 ] as const;
 
 export type ImageAspectRatio = (typeof IMAGE_ASPECT_RATIOS)[number];
@@ -48,6 +52,8 @@ export interface GenerateImageArgs {
     /** Web pictures to follow, resolved by the tool from the reply's media state */
     readonly webReferences: readonly ImageWebReferenceArg[];
     readonly aspectRatio: ImageAspectRatio | undefined;
+    /** Request native RGBA transparent background (banana only) */
+    readonly transparent: boolean;
     /** Which image model draws it; banana unless the call asks for gpt */
     readonly model: ImageModelChoice;
 }
@@ -146,14 +152,24 @@ const parseModel = (value: unknown): Field<ImageModelChoice> => {
         : valid(matched);
 };
 
+const parseTransparent = (value: unknown): Field<boolean> => {
+    if (isAbsent(value)) return valid(false);
+    if (typeof value !== 'boolean') return invalid('transparent 只能是 true 或 false');
+    return valid(value);
+};
+
 export const parseGenerateImageArgs = (args: Readonly<Record<string, unknown>>): ParsedImageArgs => {
     const prompt = parsePrompt(args.prompt);
     const references = parseReferences(args.references);
     const webReferences = parseWebReferences(args.web_references);
     const aspectRatio = parseAspectRatio(args.aspect_ratio);
+    const transparent = parseTransparent(args.transparent);
     const model = parseModel(args.model);
 
-    if (prompt.ok && references.ok && webReferences.ok && aspectRatio.ok && model.ok) {
+    if (prompt.ok && references.ok && webReferences.ok && aspectRatio.ok && transparent.ok && model.ok) {
+        if (transparent.value && model.value === 'gpt') {
+            return { ok: false, error: '参数有误：\n- transparent 仅 banana 支持，gpt 不支持透明背景' };
+        }
         return {
             ok: true,
             args: {
@@ -161,12 +177,13 @@ export const parseGenerateImageArgs = (args: Readonly<Record<string, unknown>>):
                 references: references.value,
                 webReferences: webReferences.value,
                 aspectRatio: aspectRatio.value,
+                transparent: transparent.value,
                 model: model.value,
             },
         };
     }
 
-    const problems = [prompt, references, webReferences, aspectRatio, model].flatMap((field) =>
+    const problems = [prompt, references, webReferences, aspectRatio, transparent, model].flatMap((field) =>
         field.ok ? [] : field.problems
     );
     return { ok: false, error: `参数有误：\n${problems.map((problem) => `- ${problem}`).join('\n')}` };

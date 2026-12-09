@@ -52,6 +52,7 @@ const SENDING_METHODS: ReadonlySet<string> = new Set([
     'sendVideo',
     'sendDocument',
     'sendAnimation',
+    'sendSticker',
     'sendRichMessage',
 ]);
 let nextSentMessageId = 500_000;

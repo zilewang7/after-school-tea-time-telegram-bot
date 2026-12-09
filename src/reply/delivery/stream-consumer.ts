@@ -143,7 +143,7 @@ export const processChunk = (
                 thinkingTruncatedChars: truncatedChars,
             };
         })
-        .with({ type: 'image' }, ({ imageData, imageCaption, imageSpoiler }) => ({
+        .with({ type: 'image' }, ({ imageData, imageCaption, imageSpoiler, imageAsSticker }) => ({
             ...state,
             images: imageData ? [...state.images, imageData] : state.images,
             // One caption per picture, same order; a picture without one keeps an
@@ -154,6 +154,9 @@ export const processChunk = (
             imageSpoilers: imageData
                 ? [...(state.imageSpoilers ?? []), imageSpoiler === true ? true : undefined]
                 : state.imageSpoilers,
+            imageAsStickers: imageData
+                ? [...(state.imageAsStickers ?? []), imageAsSticker === true ? true : undefined]
+                : state.imageAsStickers,
             // Only the first image is delivered, so only its caption is kept here
             imageCaption:
                 imageData && state.images.length === 0 ? imageCaption : state.imageCaption,
@@ -749,11 +752,13 @@ export const processStream = async (
             session.producedImages = state.images.map((data, index): ProducedReplyImage => {
                 const caption = state.imageCaptions?.[index];
                 const spoiler = state.imageSpoilers?.[index] === true;
+                const asSticker = state.imageAsStickers?.[index] === true;
                 return {
                     data,
                     mimeType: sniffMediaMime(data) ?? 'image/png',
                     ...(caption === undefined ? {} : { caption }),
                     ...(spoiler ? { spoiler: true } : {}),
+                    ...(asSticker ? { asSticker: true } : {}),
                 };
             });
         }
@@ -897,6 +902,7 @@ export const processStream = async (
         imageCaption: state.imageCaption,
         imageCaptions: state.imageCaptions ?? [],
         imageSpoilers: state.imageSpoilers ?? [],
+        imageAsStickers: state.imageAsStickers ?? [],
         stickers: state.stickers,
         files: state.files,
         widgets: state.widgets,

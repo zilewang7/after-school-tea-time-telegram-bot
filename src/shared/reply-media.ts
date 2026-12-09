@@ -99,6 +99,7 @@ export interface ProducedReplyImage {
     readonly mimeType: string;
     readonly caption?: string;
     readonly spoiler?: boolean;
+    readonly asSticker?: boolean;
 }
 
 /** One picture that actually reached Telegram, unified across inline and trailing attachments. */

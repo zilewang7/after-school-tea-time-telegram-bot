@@ -73,7 +73,7 @@ export { IMAGE_ASPECT_RATIOS } from './image-tool-args.js';
 const descriptionOf = (hasSticker: boolean): string =>
     `生图或改图，返回 g1/g2…（不自动发出，用 send_image 发送，每回复最多10张；最多生成 ${MAX_GENERATED_IMAGES} 张）。` +
     `上下文图（含预览/历史，GIF取首帧）用 references；本回复图用 web_references（g1/img1/sN${hasSticker ? '/贴纸' : ''}）。` +
-    '默认 banana（支持 aspect_ratio 与 Google 图片参考）；gpt 不支持这两项。';
+    '默认 banana（支持 aspect_ratio、transparent 透明底/抠图与 Google 图片参考）；gpt 不支持这些项。';
 
 const MODEL_SCHEMA = {
     type: 'string',
@@ -121,6 +121,10 @@ const inputSchemaOf = (hasSticker: boolean) => ({
             type: 'string',
             enum: IMAGE_ASPECT_RATIOS,
             description: '画面比例（仅 banana）',
+        },
+        transparent: {
+            type: 'boolean',
+            description: '透明背景 PNG（仅 banana，适合贴纸）',
         },
     },
     required: ['prompt'],
@@ -441,6 +445,7 @@ export const createGenerateImageTool = (
                     prompt: args.prompt,
                     references: referenceImages,
                     aspectRatio: args.aspectRatio,
+                    transparent: args.transparent,
                     model: args.model,
                 },
                 {
@@ -451,7 +456,7 @@ export const createGenerateImageTool = (
                 }
             );
             // The ratio only reaches the Gemini side; logging it for gpt would lie
-            const aspectNote = args.model === 'banana' ? ` aspect=${args.aspectRatio ?? 'auto'}` : '';
+            const aspectNote = args.model === 'banana' ? ` aspect=${args.aspectRatio ?? 'auto'}${args.transparent ? ' transparent=true' : ''}` : '';
             const durMs = Date.now() - startedAt;
             if (!outcome.ok) {
                 const httpStatus = failureHttpStatusOf(outcome.failure);

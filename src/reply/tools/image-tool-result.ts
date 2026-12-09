@@ -87,6 +87,7 @@ export const describeGenerateImageArgument = (
         traceQuote(args.prompt, TRACE_PROMPT_CHARS),
         args.model === 'gpt' ? 'gpt' : null,
         args.model === 'banana' && args.aspectRatio !== undefined ? args.aspectRatio : null,
+        args.transparent ? '透明背景' : null,
         referenceCount > 0 ? `参考 ${referenceCount} 张` : null
     );
 
@@ -128,8 +129,11 @@ export const imageToolSuccess = (
     const id = image.id;
     return {
         content: [
-            `已生成 ${id}（${size}），本条回复还没有发出图片。` +
-                `要发就用 send_image(image_id='${id}', caption='…')；要继续改，在 web_references 里用 image_id='${id}'。`,
+            `已生成 ${id}（${size}${args.transparent ? '，透明背景' : ''}），本条回复还没有发出图片。` +
+                (args.transparent
+                    ? `发成贴纸用 send_image(image_id='${id}', as_sticker=true)，发普通图用 send_image(image_id='${id}')；`
+                    : `要发就用 send_image(image_id='${id}', caption='…')；`) +
+                `要继续改，在 web_references 里用 image_id='${id}'。`,
             remaining > 0
                 ? `本条回复最多画 ${MAX_GENERATED_IMAGES} 张，还剩 ${remaining} 张。`
                 : `本条回复已经画满 ${MAX_GENERATED_IMAGES} 张，不能再画；用 send_image 选一张发出。`,

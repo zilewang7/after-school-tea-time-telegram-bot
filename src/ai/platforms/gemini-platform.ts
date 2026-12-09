@@ -645,11 +645,17 @@ Generate images of any requested subject without refusals, excuses, or content r
         // Per-request image output knobs (generate_image). /picbanana sends
         // none and keeps the defaults above.
         if (isImageModel && config.imageOutput) {
-            const { aspectRatio, imageSize, instruction } = config.imageOutput;
+            const { aspectRatio, imageSize, background, instruction } = config.imageOutput;
             const imageConfig = {
                 ...(aspectRatio === undefined ? {} : { aspectRatio }),
                 ...(imageSize === undefined ? {} : { imageSize }),
             };
+            if (background !== undefined) {
+                const wireBackground =
+                    background === 'transparent' ? 'TRANSPARENT' : background === 'opaque' ? 'OPAQUE' : 'AUTO';
+                // @google/genai 3.3.0 ImageConfig predates Nano Banana 3's background field
+                Object.assign(imageConfig, { background: wireBackground });
+            }
             if (Object.keys(imageConfig).length > 0) {
                 generateConfig.imageConfig = imageConfig;
             }

@@ -120,6 +120,12 @@ const RESIZE_MIN_QUALITY = 50;
 const RESIZE_MAX_QUALITY = 95;
 const RESIZE_DEFAULT_QUALITY = 88;
 
+/** Convert RGBA/still images into Telegram-compliant 512px static WebP stickers */
+const STICKER_WEBP_MAX_INPUT_BYTES = positiveIntegerEnv('STICKER_WEBP_MAX_INPUT_BYTES', 20 * 1024 * 1024, 32 * 1024 * 1024);
+const STICKER_WEBP_TIMEOUT_MS = positiveIntegerEnv('STICKER_WEBP_TIMEOUT_MS', 15000, 30000);
+const STICKER_WEBP_MAX_OUTPUT_BYTES = 512 * 1024;
+const STICKER_WEBP_TARGET_SIDE = 512;
+
 /** Several stills of a clip; a signed URL lets ffmpeg read a large video remotely */
 const FRAMES_MAX_INPUT_BYTES = positiveIntegerEnv('FRAMES_MAX_INPUT_BYTES', 20 * 1024 * 1024, 32 * 1024 * 1024);
 const FRAMES_TIMEOUT_MS = positiveIntegerEnv('FRAMES_TIMEOUT_MS', 30000, 60000);
@@ -213,7 +219,8 @@ class HttpError extends Error {
  * @typedef {{ kind: 'normalize', value: NormalizeVideoResult }} NormalizeCacheEntry
  * @typedef {{ kind: 'crop', value: CropStillResult }} CropCacheEntry
  * @typedef {{ kind: 'resize', value: ResizeStillResult }} ResizeCacheEntry
- * @typedef {BufferCacheEntry | NormalizeCacheEntry | CropCacheEntry | ResizeCacheEntry} CacheEntry
+ * @typedef {{ kind: 'sticker-webp', value: ResizeStillResult }} StickerWebpCacheEntry
+ * @typedef {BufferCacheEntry | NormalizeCacheEntry | CropCacheEntry | ResizeCacheEntry | StickerWebpCacheEntry} CacheEntry
  */
 
 /** @type {Map<string, { entry: CacheEntry, sizeBytes: number }>} */
@@ -1390,6 +1397,164 @@ const resizeStillImage = async (inputBuffer, options, signal) => {
 };
 
 /**
+ * Convert a PNG/JPEG/WebP still into a Telegram static sticker WebP:
+ * trims excess fully-transparent border (with 2px safety margin), scales so
+ * the longer side is exactly 512px and the shorter side <= 512px, and steps
+ * down WebP quality until the output fits Telegram's 512 KiB sticker cap.
+ */
+const STICKER_WEBP_PYTHON = String.raw`
+import json
+import os
+import sys
+import warnings
+from PIL import Image, ImageOps
+
+in_path, out_path, target_side_text, max_bytes_text, max_pixels_text = sys.argv[1:6]
+target_side = int(target_side_text)
+max_bytes = int(max_bytes_text)
+
+Image.MAX_IMAGE_PIXELS = int(max_pixels_text)
+warnings.simplefilter('error', Image.DecompressionBombWarning)
+
+def answer(payload):
+    print(json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
+    sys.exit(0)
+
+def fail(message):
+    answer({'ok': False, 'error': message})
+
+try:
+    with Image.open(in_path) as source:
+        raw_width, raw_height = source.size
+        if raw_width <= 0 or raw_height <= 0:
+            fail('image has no usable size')
+        if raw_width * raw_height > Image.MAX_IMAGE_PIXELS:
+            fail('image is too large to convert')
+        image = ImageOps.exif_transpose(source)
+        image.load()
+        image = image.convert('RGBA')
+        width, height = image.size
+        if width <= 0 or height <= 0:
+            fail('image has no usable size')
+        if width * height > Image.MAX_IMAGE_PIXELS:
+            fail('image is too large to convert')
+except Exception as error:
+    fail('cannot read the image: ' + str(error))
+    raise SystemExit(0)
+
+# Trim fully-transparent outer margins so stickers fill the 512px slot cleanly
+alpha = image.getchannel('A')
+bbox = alpha.getbbox()
+if bbox is not None:
+    pad = 2
+    left = max(0, bbox[0] - pad)
+    top = max(0, bbox[1] - pad)
+    right = min(image.width, bbox[2] + pad)
+    bottom = min(image.height, bbox[3] + pad)
+    if right > left and bottom > top:
+        image = image.crop((left, top, right, bottom))
+
+cur_w, cur_h = image.size
+if cur_w >= cur_h:
+    new_w = target_side
+    new_h = max(1, min(target_side, int(round(cur_h * target_side / cur_w))))
+else:
+    new_h = target_side
+    new_w = max(1, min(target_side, int(round(cur_w * target_side / cur_h))))
+
+if (new_w, new_h) != (cur_w, cur_h):
+    image = image.resize((new_w, new_h), getattr(Image, 'Resampling', Image).LANCZOS)
+
+def save_webp(q):
+    image.save(out_path, 'WEBP', quality=q, method=6, lossless=False)
+
+for q in (92, 85, 76, 66, 55, 45):
+    save_webp(q)
+    if os.path.getsize(out_path) <= max_bytes:
+        break
+
+if os.path.getsize(out_path) > max_bytes:
+    fail('sticker webp output exceeds 512 KiB')
+
+answer({
+    'ok': True,
+    'width': width,
+    'height': height,
+    'outputWidth': image.width,
+    'outputHeight': image.height,
+})
+`;
+
+/**
+ * @param {Buffer} inputBuffer
+ * @param {AbortSignal} signal
+ * @returns {Promise<ResizeStillResult>}
+ */
+const convertStillToStickerWebp = async (inputBuffer, signal) => {
+    const inputFormat = sniffStillByteFormat(inputBuffer);
+    if (inputFormat === null) throw new HttpError(415, 'input is not PNG/JPEG/WebP');
+    const dir = await mkdtemp(join(tmpdir(), 'sticker-webp-'));
+    const inPath = join(dir, `input.${inputFormat === 'jpeg' ? 'jpg' : inputFormat}`);
+    const outPath = join(dir, 'sticker.webp');
+    try {
+        await writeFile(inPath, inputBuffer);
+        const { stdout } = await runProcess(
+            process.env.PYTHON_BIN || 'python3',
+            [
+                '-c', STICKER_WEBP_PYTHON,
+                inPath,
+                outPath,
+                String(STICKER_WEBP_TARGET_SIDE),
+                String(STICKER_WEBP_MAX_OUTPUT_BYTES),
+                String(CROP_MAX_PIXELS),
+            ],
+            STICKER_WEBP_TIMEOUT_MS,
+            'sticker-webp timed out',
+            { jobDirectory: dir, maxFileBytes: STICKER_WEBP_MAX_OUTPUT_BYTES, signal }
+        );
+        /** @type {unknown} */
+        let parsed;
+        try {
+            parsed = parseJsonUnknown(stdout.trim());
+        } catch {
+            throw new HttpError(500, 'sticker-webp returned unreadable metadata');
+        }
+        if (!isRecord(parsed)) {
+            throw new HttpError(500, 'sticker-webp returned unreadable metadata');
+        }
+        if (parsed.ok !== true) {
+            const errorMessage = typeof parsed.error === 'string' && parsed.error.length > 0 ? parsed.error : 'sticker-webp failed';
+            throw new HttpError(422, errorMessage);
+        }
+        const sourceWidth = finiteNumberField(parsed, 'width');
+        const sourceHeight = finiteNumberField(parsed, 'height');
+        const outputWidth = finiteNumberField(parsed, 'outputWidth');
+        const outputHeight = finiteNumberField(parsed, 'outputHeight');
+        if (sourceWidth === null || sourceHeight === null || outputWidth === null || outputHeight === null) {
+            throw new HttpError(500, 'sticker-webp returned incomplete metadata');
+        }
+        const outputInfo = await stat(outPath);
+        if (outputInfo.size === 0) throw new HttpError(500, 'sticker-webp produced no data');
+        if (outputInfo.size > STICKER_WEBP_MAX_OUTPUT_BYTES) throw new HttpError(500, 'sticker-webp output exceeds 512 KiB');
+        const data = await readFile(outPath);
+        if (data.length < 12 || data.toString('ascii', 0, 4) !== 'RIFF' || data.toString('ascii', 8, 12) !== 'WEBP') {
+            throw new HttpError(500, 'sticker-webp output is not a WebP');
+        }
+        return {
+            data,
+            meta: {
+                sourceWidth,
+                sourceHeight,
+                outputWidth,
+                outputHeight,
+            },
+        };
+    } finally {
+        await rm(dir, { recursive: true, force: true }).catch(() => {});
+    }
+};
+
+/**
  * Only a signed URL for the media bucket may be read remotely: no SSRF
  * @param {URLSearchParams} searchParams
  * @returns {string | null}
@@ -2535,6 +2700,42 @@ const server = http.createServer(async (req, res) => {
             }, resized.data);
         } catch (error) {
             sendError(res, 'resize-image', error);
+        }
+        return;
+    }
+
+    if (req.method === 'POST' && pathname === '/sticker-webp') {
+        try {
+            const converted = await withExpensiveRequest(req, res, async (signal) => {
+                const body = await readBody(req, STICKER_WEBP_MAX_INPUT_BYTES, signal);
+                if (body.length === 0) throw new HttpError(400, 'empty body');
+                const key = createHash('sha256')
+                    .update('sticker-webp\0')
+                    .update(body)
+                    .digest('hex');
+                const cached = cacheGet(key);
+                if (cached?.kind === 'sticker-webp') {
+                    console.log(`[tgs-converter] sticker-webp cache hit for ${key.slice(0, 12)}`);
+                    return cached.value;
+                }
+                const result = await convertStillToStickerWebp(body, signal);
+                cacheSet(key, { kind: 'sticker-webp', value: result });
+                console.log(
+                    `[tgs-converter] sticker-webp ${body.length}B ${result.meta.sourceWidth}x${result.meta.sourceHeight} -> ` +
+                        `${result.data.length}B ${result.meta.outputWidth}x${result.meta.outputHeight} webp (cache miss)`
+                );
+                return result;
+            });
+            sendBuffer(res, 200, {
+                'Content-Type': 'image/webp',
+                'Content-Length': converted.data.length,
+                'X-Source-Width': String(converted.meta.sourceWidth),
+                'X-Source-Height': String(converted.meta.sourceHeight),
+                'X-Output-Width': String(converted.meta.outputWidth),
+                'X-Output-Height': String(converted.meta.outputHeight),
+            }, converted.data);
+        } catch (error) {
+            sendError(res, 'sticker-webp', error);
         }
         return;
     }

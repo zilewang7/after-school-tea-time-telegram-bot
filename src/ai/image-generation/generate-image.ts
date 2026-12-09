@@ -81,6 +81,8 @@ export interface ImageGenerationRequest {
     readonly references: readonly ImageReference[];
     /** Undefined: square from scratch, the source's shape when editing */
     readonly aspectRatio?: string;
+    /** True: request native RGBA transparent background (Gemini Nano Banana 3 only) */
+    readonly transparent?: boolean;
     /** Undefined: nano-banana */
     readonly model?: ImageModelChoice;
 }
@@ -149,6 +151,7 @@ const imageOutputFor = (request: ImageGenerationRequest): ImageOutputOptions => 
         request.aspectRatio ?? (request.references.length === 0 ? DEFAULT_ASPECT_RATIO : undefined);
     return {
         ...(aspectRatio === undefined ? {} : { aspectRatio }),
+        ...(request.transparent === true ? { background: 'transparent' } : {}),
         imageSize: '1K',
         instruction: IMAGE_INSTRUCTION,
     };

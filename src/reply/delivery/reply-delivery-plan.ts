@@ -66,6 +66,7 @@ export interface ReplyPicture {
     readonly data: Buffer;
     readonly caption?: string;
     readonly spoiler?: boolean;
+    readonly asSticker?: boolean;
 }
 
 /** The reply's attachment pictures, with the per-image caption list as authority */
@@ -74,10 +75,12 @@ export const replyPicturesOf = (response: AIResponse): ReplyPicture[] =>
         const caption =
             response.imageCaptions?.[index] ?? (index === 0 ? response.imageCaption : undefined);
         const spoiler = response.imageSpoilers?.[index] === true ? true : undefined;
+        const asSticker = response.imageAsStickers?.[index] === true ? true : undefined;
         return {
             data,
             ...(caption === undefined ? {} : { caption }),
             ...(spoiler === true ? { spoiler: true } : {}),
+            ...(asSticker === true ? { asSticker: true } : {}),
         };
     });
 
@@ -87,6 +90,7 @@ export const withSettledPictures = (
     pictures: readonly ReplyPicture[]
 ): AIResponse => {
     const hasAnySpoiler = pictures.some((picture) => picture.spoiler === true);
+    const hasAnyAsSticker = pictures.some((picture) => picture.asSticker === true);
     return {
         ...response,
         images: pictures.map((picture) => picture.data),
@@ -96,6 +100,13 @@ export const withSettledPictures = (
             ? {
                   imageSpoilers: pictures.map((picture) =>
                       picture.spoiler === true ? true : undefined
+                  ),
+              }
+            : {}),
+        ...(hasAnyAsSticker || response.imageAsStickers !== undefined
+            ? {
+                  imageAsStickers: pictures.map((picture) =>
+                      picture.asSticker === true ? true : undefined
                   ),
               }
             : {}),
@@ -270,6 +281,7 @@ export const replyImagePlanOf = (
             data,
             captionFields: buildImageCaption(captions[index], resolveContextLink),
             ...(response.imageSpoilers?.[index] === true ? { spoiler: true } : {}),
+            ...(response.imageAsStickers?.[index] === true ? { asSticker: true } : {}),
         })),
     };
 };

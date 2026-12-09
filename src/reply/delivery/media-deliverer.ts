@@ -188,7 +188,9 @@ export const deliverReplyImages = async (
                 mimeType,
                 ...(caption === undefined ? {} : { caption }),
             });
-            if (mimeType === 'image/gif') {
+            if (upload.asSticker === true) {
+                await recordReplyPart(chatContext, messageId, 'sticker');
+            } else if (mimeType === 'image/gif') {
                 await recordReplyPart(chatContext, messageId, 'gif');
             } else {
                 pictureIndex += 1;
