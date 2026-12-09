@@ -169,6 +169,10 @@ export const ConversationDetailPage = ({
     const [activeMenuNodeId, setActiveMenuNodeId] = useState<number | null>(null);
     const [selectedReplyId, setSelectedReplyId] = useState<number | null>(null);
     const [detailTab, setDetailTab] = useState<WorkbenchDetailTab>('reply');
+    const [jbPanelOverride, setJbPanelOverride] = useState<{
+        readonly rootId: number;
+        readonly open: boolean;
+    } | null>(null);
     const [searchQuery, setSearchQuery] = useState('');
     const [activeMatchIndex, setActiveMatchIndex] = useState(0);
     const [highlightedMessageId, setHighlightedMessageId] = useState<number | null>(null);
@@ -232,6 +236,21 @@ export const ConversationDetailPage = ({
               ? 'tree'
               : chosenSegment;
     const workspaceFileCount = tree?.workspaceSummary?.fileCount ?? 0;
+    const hasJailbreak = (tree?.jailbreak ?? null) !== null;
+    const showJbToggle = member || hasJailbreak;
+    const jbPanelOpen =
+        tree !== null && jbPanelOverride !== null && jbPanelOverride.rootId === tree.rootId
+            ? jbPanelOverride.open
+            : hasJailbreak;
+
+    const handleToggleJbPanel = useCallback(() => {
+        if (tree === null) return;
+        setJbPanelOverride((prev) => {
+            const currentOpen =
+                prev !== null && prev.rootId === tree.rootId ? prev.open : (tree.jailbreak ?? null) !== null;
+            return { rootId: tree.rootId, open: !currentOpen };
+        });
+    }, [tree]);
 
     const chatName = useMemo(() => {
         if (chatId === null) return '';
@@ -750,6 +769,16 @@ export const ConversationDetailPage = ({
                     {tree.generating ? (
                         <LiveModeBadge mode={treeLive.mode} />
                     ) : null}
+                    {showJbToggle ? (
+                        <Button
+                            variant={jbPanelOpen ? 'primary' : 'secondary'}
+                            size="sm"
+                            aria-expanded={jbPanelOpen}
+                            onClick={handleToggleJbPanel}
+                        >
+                            {jbPanelOpen ? '收起 /jb' : hasJailbreak ? '展开 /jb（生效中）' : '展开 /jb'}
+                        </Button>
+                    ) : null}
                     {member ? (
                         <Button
                             variant={openPanel === 'share' ? 'primary' : 'secondary'}
@@ -762,15 +791,17 @@ export const ConversationDetailPage = ({
                 </div>
             </header>
 
-            {/* Tree-level /jb state: (chatId, rootMessageId) scope, 7-day sliding TTL */}
-            <TreeJailbreakPanel
-                chatId={chatId}
-                rootId={tree.rootId}
-                jailbreak={tree.jailbreak ?? null}
-                member={member}
-                chatModel={chatDetailQuery.data?.effectiveModel ?? null}
-                modelSuggestions={meQuery.data?.models}
-            />
+            {/* Tree-level /jb state: collapsed by default when inactive, expandable from header */}
+            {jbPanelOpen ? (
+                <TreeJailbreakPanel
+                    chatId={chatId}
+                    rootId={tree.rootId}
+                    jailbreak={tree.jailbreak ?? null}
+                    member={member}
+                    chatModel={chatDetailQuery.data?.effectiveModel ?? null}
+                    modelSuggestions={meQuery.data?.models}
+                />
+            ) : null}
 
             {member && openPanel === 'share' && shareTarget !== null ? (
                 <ShareBar

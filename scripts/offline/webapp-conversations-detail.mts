@@ -1219,6 +1219,36 @@ try {
                     }
                 }
 
+                // 5b. Tree /jb card is collapsed by default when no /jb session is active, and toggles from header
+                expect(
+                    dom.container.querySelector('section[aria-label="/jb 树级状态"]') === null,
+                    'hides /jb card by default when no /jb strategy is loaded'
+                );
+                const jbToggleBtn = [...dom.container.querySelectorAll('button')].find(
+                    (btn) => btn.textContent?.trim() === '展开 /jb'
+                );
+                expect(jbToggleBtn !== undefined, 'renders 展开 /jb toggle button in header');
+                if (jbToggleBtn !== undefined) {
+                    await clickElement(jbToggleBtn);
+                    await flushMicrotasks();
+                    expect(
+                        dom.container.querySelector('section[aria-label="/jb 树级状态"]') !== null,
+                        'clicking 展开 /jb reveals TreeJailbreakPanel'
+                    );
+                    const collapseBtn = [...dom.container.querySelectorAll('button')].find(
+                        (btn) => btn.textContent?.trim() === '收起 /jb'
+                    );
+                    expect(collapseBtn !== undefined, 'toggle button switches to 收起 /jb when expanded');
+                    if (collapseBtn !== undefined) {
+                        await clickElement(collapseBtn);
+                        await flushMicrotasks();
+                        expect(
+                            dom.container.querySelector('section[aria-label="/jb 树级状态"]') === null,
+                            'clicking 收起 /jb hides TreeJailbreakPanel again'
+                        );
+                    }
+                }
+
                 // 6. Switch tabs: 平铺 / 统计 / 模型视角 (Owner-only)
                 const statsTab = [...dom.container.querySelectorAll('button[role="tab"]')].find(
                     (btn) => btn.textContent?.trim() === '统计'
