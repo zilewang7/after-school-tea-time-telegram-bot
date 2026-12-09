@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { Link } from 'react-router';
 import { describeReadError, isPanelApiError } from '../../api';
 import {
     HARNESS_ISSUE_KINDS,
@@ -17,7 +18,7 @@ import {
 import { useHost, useHostHaptics } from '../../host';
 import { usePanelApi, type IssueQueryKeyFilter } from '../../query';
 import { formatRelativeTime, joinClassNames } from '../../shared';
-import { Badge, Button, Card, EmptyState, ErrorState, SectionHeader, Spinner } from '../../ui';
+import { Badge, Button, Card, EmptyState, ErrorState, Spinner } from '../../ui';
 import { opsQueryKeys } from './ops-api';
 import {
     formatIssueKindLabel,
@@ -36,6 +37,12 @@ import {
     chip,
     chipActive,
     chipBar,
+    cockpitCrumb,
+    cockpitHeader,
+    cockpitHeaderActions,
+    cockpitHeaderLeft,
+    cockpitTitle,
+    cockpitTitleRow,
     dimmed,
     filterBar,
     hintText,
@@ -48,7 +55,7 @@ import {
     masterDetail,
     monoText,
     rowBetween,
-    rowWrap,
+    scopeBadgeOwner,
     select,
     stack,
 } from './ops-shared.module.css';
@@ -225,29 +232,36 @@ const OpsIssuesContent = ({ initialIssueId }: { readonly initialIssueId?: number
 
     return (
         <div className={stack}>
+            <header className={cockpitHeader}>
+                <div className={cockpitHeaderLeft}>
+                    <Link to="/ops/status" className={cockpitCrumb}>
+                        运维舱 › Issue 分诊
+                    </Link>
+                    <div className={cockpitTitleRow}>
+                        <h1 className={cockpitTitle}>全站 Issue 分诊台</h1>
+                        <span className={scopeBadgeOwner}>全局 · 仅机主</span>
+                    </div>
+                </div>
+                <div className={cockpitHeaderActions}>
+                    {hasActiveFilters ? (
+                        <Button variant="ghost" size="sm" onClick={handleClearFilters}>
+                            重置筛选
+                        </Button>
+                    ) : null}
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={issuesQuery.isFetching}
+                        onClick={handleRefresh}
+                    >
+                        刷新
+                    </Button>
+                </div>
+            </header>
+
             <Card>
                 <div className={stack}>
-                    <SectionHeader
-                        title="全站问题分诊台"
-                        subtitle="支持关键词 q、严重度 severity、状态、来源与类型多维检索"
-                        action={
-                            <div className={rowWrap}>
-                                {hasActiveFilters ? (
-                                    <Button variant="ghost" size="sm" onClick={handleClearFilters}>
-                                        重置筛选
-                                    </Button>
-                                ) : null}
-                                <Button
-                                    variant="secondary"
-                                    size="sm"
-                                    loading={issuesQuery.isFetching}
-                                    onClick={handleRefresh}
-                                >
-                                    刷新
-                                </Button>
-                            </div>
-                        }
-                    />
+                    <p className={hintText}>支持关键词 q、严重度 severity、状态、来源与类型多维检索</p>
 
                     <div className={chipBar} role="group" aria-label="按状态筛选">
                         <button

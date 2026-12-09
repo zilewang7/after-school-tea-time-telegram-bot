@@ -40,10 +40,13 @@ import {
     fieldLabel,
     fieldLabelRow,
     filterRow,
+    headerActions,
     loadingBox,
     metaText,
+    monoId,
     noticeError,
     noticeSuccess,
+    scopeBadgeOwner,
     sectionTitle,
     stack,
     textarea,
@@ -113,7 +116,10 @@ const IssueTriageEditor = ({ issue, onUpdated }: IssueTriageEditorProps) => {
     return (
         <Card>
             <form className={stack} onSubmit={handleSubmit}>
-                <h3 className={sectionTitle}>机主分诊处理</h3>
+                <div className={headerActions}>
+                    <h3 className={sectionTitle}>机主分诊处理</h3>
+                    <span className={scopeBadgeOwner}>仅机主</span>
+                </div>
 
                 <div className={fieldGroup}>
                     <span className={fieldLabel}>状态</span>
@@ -236,7 +242,7 @@ export const IssueDetailPanel = ({ issueId, onUpdated }: IssueDetailPanelProps) 
             <Card>
                 <div className={stack}>
                     <h2 className={detailTitle}>
-                        #{issue.id} {issue.title}
+                        <span className={monoId}>#{issue.id}</span> {issue.title}
                     </h2>
 
                     <div className={badgeRow}>
@@ -275,7 +281,7 @@ export const IssueDetailPanel = ({ issueId, onUpdated }: IssueDetailPanelProps) 
                         {issue.toolName !== null ? (
                             <div className={factCell}>
                                 <dt className={factLabel}>相关工具</dt>
-                                <dd className={factValue}>{issue.toolName}</dd>
+                                <dd className={`${factValue} ${monoId}`}>{issue.toolName}</dd>
                             </div>
                         ) : null}
                         <div className={factCell}>

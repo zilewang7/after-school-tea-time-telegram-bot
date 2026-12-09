@@ -1,13 +1,15 @@
 import { useCallback, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { match } from 'ts-pattern';
 import type {
     OpsConfigSummaryResponse,
     OpsDependenciesResponse,
+    OpsDependencyStatus,
     OpsPlatformReadinessView,
     OpsStorageWatermarkView,
     OpsWidgetProbeRequest,
     OpsWidgetProbeResponse,
 } from '../../contracts';
-import { formatDateTime, formatShortTime } from '../../shared';
+import { formatDateTime, formatShortTime, joinClassNames } from '../../shared';
 import { Badge, Button, Card, EmptyState, ErrorState, SectionHeader, Spinner } from '../../ui';
 import {
     dependencyStatusBadgeInfo,
@@ -25,6 +27,17 @@ import {
     bannerInfo,
     bannerSuccess,
     bannerWarning,
+    depDetail,
+    depDot,
+    depDotDegraded,
+    depDotDisabled,
+    depDotDown,
+    depDotOk,
+    depInfo,
+    depLabel,
+    depLatency,
+    depLatencyWarn,
+    depRow,
     errorText,
     facts,
     factTerm,
@@ -34,10 +47,12 @@ import {
     hintText,
     input,
     list,
-    listItem,
     loadingCenter,
     monoText,
-    mutedText,
+    platformExtra,
+    platformRow,
+    platformStateOff,
+    platformStateOk,
     rankFill,
     rankMeta,
     rankTrack,
@@ -46,6 +61,14 @@ import {
     stack,
     stackSm,
 } from './ops-shared.module.css';
+
+const depDotClassOf = (status: OpsDependencyStatus): string =>
+    match(status)
+        .with('ok', () => depDotOk)
+        .with('degraded', () => depDotDegraded)
+        .with('down', () => depDotDown)
+        .with('disabled', () => depDotDisabled)
+        .exhaustive();
 
 // ---- External Dependencies Probe Card -------------------------------------
 
@@ -143,27 +166,35 @@ export const OpsDependenciesCard = ({
                             {data.dependencies.map((dep) => {
                                 const badge = dependencyStatusBadgeInfo(dep.status);
                                 const extraText = formatDependencyExtra(dep);
+                                const detailParts = [
+                                    badge.label,
+                                    dep.detail !== null && dep.detail !== '' ? dep.detail : null,
+                                    extraText,
+                                ].filter((part): part is string => part !== null);
+
                                 return (
-                                    <li key={dep.key} className={listItem}>
-                                        <div className={rowBetween}>
-                                            <div className={rowWrap}>
-                                                <strong>{dep.label}</strong>
-                                                {dep.latencyMs !== null ? (
-                                                    <span className={`${monoText} ${hintText}`}>
-                                                        {formatOpsMs(dep.latencyMs)}
-                                                    </span>
-                                                ) : null}
-                                            </div>
-                                            <Badge tone={badge.tone}>{badge.label}</Badge>
-                                        </div>
-                                        {dep.detail !== null && dep.detail !== '' ? (
-                                            <p className={dep.status === 'down' ? errorText : mutedText}>
-                                                {dep.detail}
+                                    <li key={dep.key} className={depRow}>
+                                        <span
+                                            className={joinClassNames(depDot, depDotClassOf(dep.status))}
+                                            aria-hidden="true"
+                                        />
+                                        <div className={depInfo}>
+                                            <span className={depLabel}>{dep.label}</span>
+                                            <p
+                                                className={dep.status === 'down' ? errorText : depDetail}
+                                                title={detailParts.join(' · ')}
+                                            >
+                                                {detailParts.join(' · ')}
                                             </p>
-                                        ) : null}
-                                        {extraText !== null ? (
-                                            <p className={hintText}>{extraText}</p>
-                                        ) : null}
+                                        </div>
+                                        <span
+                                            className={joinClassNames(
+                                                depLatency,
+                                                (dep.status === 'degraded' || dep.status === 'down') && depLatencyWarn
+                                            )}
+                                        >
+                                            {dep.latencyMs !== null ? formatOpsMs(dep.latencyMs) : badge.label}
+                                        </span>
                                     </li>
                                 );
                             })}
@@ -194,7 +225,7 @@ export const OpsPlatformsCard = ({ platforms, isPending }: OpsPlatformsCardProps
             <div className={stack}>
                 <SectionHeader
                     title="5 大 AI 平台就绪态"
-                    subtitle="仅校验环境变量凭据是否存在，不暴露任何密钥或网关地址"
+                    subtitle="只有是否配置、可用模型数、Priority 可用性；不含实时错误率"
                 />
                 {isPending && platforms === undefined ? (
                     <div className={loadingCenter}>
@@ -212,23 +243,16 @@ export const OpsPlatformsCard = ({ platforms, isPending }: OpsPlatformsCardProps
                         </div>
                         <ul className={list}>
                             {platforms.map((item) => (
-                                <li key={item.platform} className={listItem}>
-                                    <div className={rowBetween}>
-                                        <div className={rowWrap}>
-                                            <strong>{formatPlatformLabel(item.platform)}</strong>
-                                            <span className={hintText}>
-                                                已启用模型 {formatOpsCount(item.modelCount)} 个
-                                            </span>
-                                        </div>
-                                        <div className={rowWrap}>
-                                            {item.priorityPaygoAvailable === true ? (
-                                                <Badge tone="accent">Priority PayGo 可用</Badge>
-                                            ) : null}
-                                            <Badge tone={item.configured ? 'success' : 'neutral'}>
-                                                {item.configured ? '已配置' : '未配置'}
-                                            </Badge>
-                                        </div>
-                                    </div>
+                                <li key={item.platform} className={platformRow}>
+                                    <span className={monoText}>{formatPlatformLabel(item.platform)}</span>
+                                    <span className={item.configured ? platformStateOk : platformStateOff}>
+                                        {item.configured ? '已配置' : '未配置'}
+                                    </span>
+                                    <span className={platformExtra}>
+                                        {item.configured
+                                            ? `${formatOpsCount(item.modelCount)} 模型${item.priorityPaygoAvailable === true ? ' · Priority PayGo 可用' : ''}`
+                                            : '—'}
+                                    </span>
                                 </li>
                             ))}
                         </ul>

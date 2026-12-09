@@ -39,6 +39,17 @@ import {
     chip,
     chipActive,
     chipBar,
+    cmdBarSeg,
+    cmdBarTrack,
+    cmdLegend,
+    cmdLegendItem,
+    cmdLegendSwatch,
+    cmdToneAcc,
+    cmdToneJb,
+    cmdToneLive,
+    cmdToneMuted,
+    cmdToneOk,
+    errRateHigh,
     hintText,
     itemLink,
     itemTitle,
@@ -57,6 +68,14 @@ import {
     table,
     tableScroll,
 } from './ops-shared.module.css';
+
+const commandToneClassOf = (commandType: string): string => {
+    if (commandType === 'chat') return cmdToneAcc;
+    if (commandType === 'scheduled') return cmdToneOk;
+    if (commandType.startsWith('pic')) return cmdToneLive;
+    if (commandType === 'vid') return cmdToneJb;
+    return cmdToneMuted;
+};
 
 export type ChatRankSortKey = 'cost' | 'replies' | 'errors';
 
@@ -239,9 +258,17 @@ export const OpsChatRankingCard = ({ chats }: OpsChatRankingCardProps) => {
 
                                         <div className={rankMeta}>
                                             <span>
-                                                回复 {formatOpsCount(item.row.replies)} · 错误{' '}
-                                                {formatOpsCount(item.row.errorReplies)}
-                                                {errorRate !== null ? `（${formatOpsPercent(errorRate)}）` : ''}
+                                                回复 <span className={monoText}>{formatOpsCount(item.row.replies)}</span>{' '}
+                                                · 错误{' '}
+                                                <span
+                                                    className={joinClassNames(
+                                                        monoText,
+                                                        errorRate !== null && errorRate > 0.03 && errRateHigh
+                                                    )}
+                                                >
+                                                    {formatOpsCount(item.row.errorReplies)}
+                                                    {errorRate !== null ? `（${formatOpsPercent(errorRate)}）` : ''}
+                                                </span>
                                             </span>
                                             <span>
                                                 {item.firstChunkP50Ms !== null
@@ -267,49 +294,97 @@ export const OpsCommandTypesCard = ({
     rows,
 }: {
     readonly rows: readonly CommandTypeStatsRow[];
-}) => (
-    <Card>
-        <div className={stack}>
-            <SectionHeader
-                title={`按触发类型分布（${formatOpsCount(rows.length)}）`}
-                subtitle="区分日常对话、定时任务（scheduled）与生图/视频指令"
-            />
-            {rows.length === 0 ? (
-                <p className={hintText}>当前窗口无触发类型记录</p>
-            ) : (
-                <div className={tableScroll}>
-                    <table className={table}>
-                        <thead>
-                            <tr>
-                                <th>触发类型</th>
-                                <th className={numericCell}>回复数</th>
-                                <th className={numericCell}>错误数</th>
-                                <th className={numericCell}>错误率</th>
-                                <th className={numericCell}>平均耗时</th>
-                                <th className={numericCell}>估算费用</th>
-                            </tr>
-                        </thead>
-                        <tbody>
+}) => {
+    const totalReplies = useMemo(
+        () => rows.reduce((sum, row) => sum + Math.max(0, row.replies), 0),
+        [rows]
+    );
+
+    return (
+        <Card>
+            <div className={stack}>
+                <SectionHeader
+                    title={`按触发类型（${formatOpsCount(rows.length)}）`}
+                    subtitle="区分日常对话、定时任务（scheduled）与生图/视频指令"
+                />
+                {rows.length === 0 ? (
+                    <p className={hintText}>当前窗口无触发类型记录</p>
+                ) : (
+                    <>
+                        {/* Horizontal proportional command-type bar matching D-Cost.dc.html */}
+                        {totalReplies > 0 ? (
+                            <div className={cmdBarTrack} role="img" aria-label="触发类型占比条">
+                                {rows.map((row) => {
+                                    if (row.replies <= 0) return null;
+                                    const pct = (row.replies / totalReplies) * 100;
+                                    return (
+                                        <span
+                                            key={row.commandType}
+                                            className={joinClassNames(cmdBarSeg, commandToneClassOf(row.commandType))}
+                                            style={{ width: `${pct}%` }}
+                                            title={`${formatOpsCommandTypeLabel(row.commandType)} (${row.commandType}): ${formatOpsCount(row.replies)}`}
+                                        />
+                                    );
+                                })}
+                            </div>
+                        ) : null}
+
+                        <div className={cmdLegend}>
                             {rows.map((row) => (
-                                <tr key={row.commandType}>
-                                    <td>
-                                        {formatOpsCommandTypeLabel(row.commandType)}{' '}
-                                        <span className={monoText}>({row.commandType})</span>
-                                    </td>
-                                    <td className={numericCell}>{formatOpsCount(row.replies)}</td>
-                                    <td className={numericCell}>{formatOpsCount(row.errorReplies)}</td>
-                                    <td className={numericCell}>{formatOpsPercent(row.errorRate)}</td>
-                                    <td className={numericCell}>{formatOpsMs(row.avgDurationMs)}</td>
-                                    <td className={numericCell}>{formatOpsUsd(row.costUsd)}</td>
-                                </tr>
+                                <span key={row.commandType} className={cmdLegendItem}>
+                                    <span
+                                        className={joinClassNames(cmdLegendSwatch, commandToneClassOf(row.commandType))}
+                                        aria-hidden="true"
+                                    />
+                                    <span className={monoText}>{row.commandType}</span>
+                                    <span className={hintText}>
+                                        {formatOpsCount(row.replies)} · {formatOpsUsd(row.costUsd)}
+                                    </span>
+                                </span>
                             ))}
-                        </tbody>
-                    </table>
-                </div>
-            )}
-        </div>
-    </Card>
-);
+                        </div>
+
+                        <div className={tableScroll}>
+                            <table className={table}>
+                                <thead>
+                                    <tr>
+                                        <th>触发类型</th>
+                                        <th className={numericCell}>回复数</th>
+                                        <th className={numericCell}>错误率</th>
+                                        <th className={numericCell}>平均耗时</th>
+                                        <th className={numericCell}>费用</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {rows.map((row) => (
+                                        <tr key={row.commandType}>
+                                            <td>
+                                                {formatOpsCommandTypeLabel(row.commandType)}{' '}
+                                                <span className={monoText}>({row.commandType})</span>
+                                            </td>
+                                            <td className={`${numericCell} ${monoText}`}>
+                                                {formatOpsCount(row.replies)}
+                                            </td>
+                                            <td className={`${numericCell} ${monoText}`}>
+                                                {formatOpsPercent(row.errorRate)}
+                                            </td>
+                                            <td className={`${numericCell} ${monoText}`}>
+                                                {formatOpsMs(row.avgDurationMs)}
+                                            </td>
+                                            <td className={`${numericCell} ${monoText}`}>
+                                                {formatOpsUsd(row.costUsd)}
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    </>
+                )}
+            </div>
+        </Card>
+    );
+};
 
 export const OpsModelStatsCard = ({ rows }: { readonly rows: readonly ModelStatsRow[] }) => (
     <Card>

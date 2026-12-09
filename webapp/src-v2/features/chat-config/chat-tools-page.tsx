@@ -21,11 +21,11 @@ import { joinClassNames } from '../../shared';
 import { Badge, Button, Card, EmptyState, ErrorState, SectionHeader, Spinner, Toggle } from '../../ui';
 import { useChatConfigQueries } from './chat-config-hooks';
 import { chatLabelOf, parseChatIdParam } from './chat-config-utils';
+import { buildToolUsage7dMap } from './pipeline-diff';
 import {
     badgesRow,
     banner,
     bannerDanger,
-    bannerWarning,
     buttonRow,
     chevron,
     chevronOpen,
@@ -38,12 +38,20 @@ import {
     collapsibleMeta,
     collapsibleTitle,
     collapsibleTitleGroup,
+    domainDotDelivery,
+    domainDotHighRisk,
+    domainDotMedia,
+    domainDotMemory,
     errorText,
     hint,
     input,
     linkAction,
     loadingBox,
     page,
+    pipelineDomainDot,
+    pipelineReadOnlyBanner,
+    pipelineToolCalls,
+    scopeBadgeChat,
     stack,
     toolNamesMono,
     toolReason,
@@ -53,6 +61,14 @@ import {
     toolRowHighlighted,
     toolsGrid,
 } from './chat-config.module.css';
+
+const domainDotClassOf = (domain: ToolGroupDomain): string =>
+    match(domain)
+        .with('high_risk_cost', () => domainDotHighRisk)
+        .with('media_search', () => domainDotMedia)
+        .with('memory_schedule', () => domainDotMemory)
+        .with('delivery_ops', () => domainDotDelivery)
+        .exhaustive();
 
 type ToolFilter = 'all' | 'enabled' | 'overridden' | 'blocked';
 
@@ -93,6 +109,7 @@ const matchesToolQuery = (group: ToolGroupEntry, loweredQuery: string): boolean 
 
 interface ToolRowItemProps {
     readonly group: ToolGroupEntry;
+    readonly calls7d: number | undefined;
     readonly canToggle: boolean;
     readonly isOwner: boolean;
     readonly highlighted: boolean;
@@ -103,6 +120,7 @@ interface ToolRowItemProps {
 
 const ToolRowItem = ({
     group,
+    calls7d,
     canToggle,
     isOwner,
     highlighted,
@@ -164,6 +182,9 @@ const ToolRowItem = ({
                     </Badge>
                 )}
                 {group.blocked ? <Badge tone="warning">受限</Badge> : null}
+                {calls7d !== undefined ? (
+                    <span className={pipelineToolCalls}>7d {calls7d}</span>
+                ) : null}
             </div>
 
             {description !== null ? <p className={hint}>{description}</p> : null}
@@ -198,7 +219,9 @@ export const ChatToolsPage = () => {
     const highlightedDomain: ToolGroupDomain | null =
         highlightedKey === null ? null : toolGroupDomainOf(highlightedKey);
 
-    const { meQuery, detailQuery } = useChatConfigQueries(chatId);
+    const { meQuery, detailQuery, toolStatsQuery } = useChatConfigQueries(chatId, {
+        includeToolStats: true,
+    });
 
     const [searchText, setSearchText] = useState('');
     const [filter, setFilter] = useState<ToolFilter>('all');
@@ -305,10 +328,13 @@ export const ChatToolsPage = () => {
     );
 
     const handleResetAll = useCallback(() => {
+        const ownerFlag = meQuery.data?.isOwner === true;
         void host.ui
             .confirm({
                 title: '全部恢复跟随环境',
-                message: '将清除本聊天在面板上的全部工具覆盖，所有 15 个工具组恢复跟随环境默认配置。确定继续？',
+                message: ownerFlag
+                    ? '将清除本聊天在面板上的全部工具覆盖，所有 15 个工具组恢复跟随环境默认配置。确定继续？'
+                    : '将清除本聊天可修改工具组的面板覆盖（仅机主可改项保持不变）。确定继续？',
                 confirmLabel: '全部恢复',
                 cancelLabel: '取消',
                 intent: 'destructive',
@@ -318,7 +344,12 @@ export const ChatToolsPage = () => {
                 if (!result.confirmed) return;
                 setErrorBanner(null);
                 patchMutation.mutate(
-                    { toolOverrides: null },
+                    (current) => {
+                        const preservedSms = !ownerFlag ? current?.settings.toolOverrides?.sms : undefined;
+                        return {
+                            toolOverrides: preservedSms === undefined ? null : { sms: preservedSms },
+                        };
+                    },
                     {
                         onSuccess: () => {
                             host.ui.toast({ message: '已全部恢复跟随环境配置', tone: 'success' });
@@ -326,7 +357,7 @@ export const ChatToolsPage = () => {
                     }
                 );
             });
-    }, [host.ui, patchMutation]);
+    }, [host.ui, meQuery.data?.isOwner, patchMutation]);
 
     const handleSearchChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
         setSearchText(event.target.value);
@@ -364,6 +395,11 @@ export const ChatToolsPage = () => {
             entries: groups.get(domain) ?? [],
         }));
     }, [detailQuery.data?.tools, filter, loweredQuery]);
+
+    const usage7dByKey = useMemo(
+        () => buildToolUsage7dMap(detailQuery.data?.tools ?? [], toolStatsQuery.data?.tools),
+        [detailQuery.data?.tools, toolStatsQuery.data?.tools]
+    );
 
     if (chatId === null) {
         return (
@@ -403,6 +439,9 @@ export const ChatToolsPage = () => {
     const totalVisible = groupedByDomain.reduce((sum, item) => sum + item.entries.length, 0);
     const totalEnabled = detail.tools.filter((item) => item.enabled).length;
     const totalOverrides = detail.tools.filter((item) => item.override !== null).length;
+    const resettableOverrides = detail.tools.filter(
+        (item) => item.override !== null && !item.blocked && !(item.key === 'sms' && !isOwner)
+    ).length;
 
     return (
         <section className={page} aria-label="工具矩阵">
@@ -410,26 +449,29 @@ export const ChatToolsPage = () => {
                 title="工具矩阵"
                 subtitle={`${chatLabelOf(detail.chat)} · 模型 ${detail.effectiveModel}`}
                 action={
-                    canToggle && totalOverrides > 0 ? (
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            loading={patchMutation.isPending}
-                            onClick={handleResetAll}
-                        >
-                            全部恢复默认
-                        </Button>
-                    ) : null
+                    <div className={badgesRow}>
+                        <span className={scopeBadgeChat}>群级</span>
+                        {canToggle && resettableOverrides > 0 ? (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                loading={patchMutation.isPending}
+                                onClick={handleResetAll}
+                            >
+                                全部恢复默认
+                            </Button>
+                        ) : null}
+                    </div>
                 }
             />
 
             {isObserver ? (
-                <div className={`${banner} ${bannerWarning}`}>
-                    <p className={hint}>当前为只读观察者模式，无法修改本聊天工具开关。</p>
+                <div className={pipelineReadOnlyBanner} role="status">
+                    你没有加入这个群 · 观察者只能查看本聊天工具开关
                 </div>
             ) : !canToggle ? (
-                <div className={`${banner} ${bannerWarning}`}>
-                    <p className={hint}>本聊天设置已被机主锁定，工具开关当前只读。</p>
+                <div className={pipelineReadOnlyBanner} role="status">
+                    机主已锁定本群设置 · 工具开关当前只读，写操作会返回 403 locked
                 </div>
             ) : null}
 
@@ -516,6 +558,10 @@ export const ChatToolsPage = () => {
                                 onClick={() => handleToggleDomain(domain)}
                             >
                                 <span className={collapsibleTitleGroup}>
+                                    <span
+                                        className={joinClassNames(pipelineDomainDot, domainDotClassOf(domain))}
+                                        aria-hidden="true"
+                                    />
                                     <span className={collapsibleTitle}>{label}</span>
                                     {domain === 'high_risk_cost' ? (
                                         <Badge tone="warning">高风险 / 计费</Badge>
@@ -540,6 +586,7 @@ export const ChatToolsPage = () => {
                                             <ToolRowItem
                                                 key={entry.key}
                                                 group={entry}
+                                                calls7d={toolStatsQuery.data !== undefined ? usage7dByKey.get(entry.key) : undefined}
                                                 canToggle={canToggle}
                                                 isOwner={isOwner}
                                                 highlighted={highlightedKey === entry.key}

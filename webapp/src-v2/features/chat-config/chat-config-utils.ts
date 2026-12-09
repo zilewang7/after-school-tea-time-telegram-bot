@@ -7,9 +7,11 @@ import {
     THINKING_EFFORT_OFF,
     THINKING_EFFORT_OFF_LABEL,
     countCodePoints,
+    orderToolOverrides,
     parseToolOverridesJson,
     thinkingEffortLabel,
     toolGroupLabelOf,
+    toolOverridesEqual,
     type ChatSettingKeyV2,
     type ChatSettings,
     type ChatSettingsPatch,
@@ -20,6 +22,7 @@ import {
     type PriorityHitCounts,
     type ReplyOutcome,
     type ThinkingEffort,
+    type ToolOverrides,
 } from '../../contracts';
 
 const CHAT_ID_PATTERN = /^-?\d+$/;
@@ -137,9 +140,11 @@ export interface ChatSettingsFormDraft {
     readonly templatesAuto: boolean;
     readonly paused: boolean;
     readonly settingsLocked: boolean;
+    readonly toolOverrides: ToolOverrides | null;
     readonly geminiPriority: boolean | null;
     readonly thinkingEffort: ThinkingEffort | null;
     readonly richReplies: boolean;
+    readonly notepadReadOnly: boolean;
     readonly timezone: string | null;
 }
 
@@ -160,10 +165,14 @@ const sameTemplateIds = (
     return left.length === right.length && left.every((id, index) => id === right[index]);
 };
 
-type FormSettingKey = Exclude<ChatSettingKeyV2, 'toolOverrides' | 'notepadReadOnly'>;
+const normalizeToolOverridesOrNull = (overrides: ToolOverrides | null): ToolOverrides | null => {
+    if (overrides === null) return null;
+    const ordered = orderToolOverrides(overrides);
+    return Object.keys(ordered).length === 0 ? null : ordered;
+};
 
 const FORM_DIFFERS: Readonly<
-    Record<FormSettingKey, (saved: ChatSettings, draft: ChatSettingsFormDraft) => boolean>
+    Record<ChatSettingKeyV2, (saved: ChatSettings, draft: ChatSettingsFormDraft) => boolean>
 > = {
     model: (saved, draft) => draft.model.ok && draft.model.value !== saved.model,
     promptAddendum: (saved, draft) => draft.addendumValue !== saved.promptAddendum,
@@ -171,9 +180,15 @@ const FORM_DIFFERS: Readonly<
     promptTemplatesAuto: (saved, draft) => draft.templatesAuto !== saved.promptTemplatesAuto,
     paused: (saved, draft) => draft.paused !== saved.paused,
     settingsLocked: (saved, draft) => draft.settingsLocked !== saved.settingsLocked,
+    toolOverrides: (saved, draft) =>
+        !toolOverridesEqual(
+            normalizeToolOverridesOrNull(draft.toolOverrides),
+            normalizeToolOverridesOrNull(saved.toolOverrides)
+        ),
     geminiPriority: (saved, draft) => draft.geminiPriority !== saved.geminiPriority,
     thinkingEffort: (saved, draft) => draft.thinkingEffort !== saved.thinkingEffort,
     richReplies: (saved, draft) => draft.richReplies !== saved.richReplies,
+    notepadReadOnly: (saved, draft) => draft.notepadReadOnly !== saved.notepadReadOnly,
     timezone: (saved, draft) => draft.timezone !== (saved.timezone ?? null),
 };
 
@@ -191,9 +206,13 @@ export const changedSettingsOf = (
     if (FORM_DIFFERS.promptTemplatesAuto(saved, draft)) patch.promptTemplatesAuto = draft.templatesAuto;
     if (FORM_DIFFERS.paused(saved, draft)) patch.paused = draft.paused;
     if (FORM_DIFFERS.settingsLocked(saved, draft)) patch.settingsLocked = draft.settingsLocked;
+    if (FORM_DIFFERS.toolOverrides(saved, draft)) {
+        patch.toolOverrides = normalizeToolOverridesOrNull(draft.toolOverrides);
+    }
     if (FORM_DIFFERS.geminiPriority(saved, draft)) patch.geminiPriority = draft.geminiPriority;
     if (FORM_DIFFERS.thinkingEffort(saved, draft)) patch.thinkingEffort = draft.thinkingEffort;
     if (FORM_DIFFERS.richReplies(saved, draft)) patch.richReplies = draft.richReplies;
+    if (FORM_DIFFERS.notepadReadOnly(saved, draft)) patch.notepadReadOnly = draft.notepadReadOnly;
     if (FORM_DIFFERS.timezone(saved, draft)) patch.timezone = draft.timezone;
     return patch;
 };

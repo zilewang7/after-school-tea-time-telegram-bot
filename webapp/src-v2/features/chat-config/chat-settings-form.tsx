@@ -1,24 +1,28 @@
-import { useCallback, useEffect, useMemo, useState, type ChangeEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 import { describeWriteError, type PanelApiError } from '../../api';
 import {
     CHAT_PROMPT_ADDENDUM_MAX_CODE_POINTS,
-    GEMINI_PRIORITY_APPLIES_HINT,
-    GEMINI_PRIORITY_HELP,
-    GEMINI_PRIORITY_LABEL,
-    GEMINI_PRIORITY_NOT_ALLOWED_MESSAGE,
     PROMPT_ADDENDUM_MAX_CODE_POINTS,
+    THINKING_EFFORT_DEFAULT_LABEL,
+    THINKING_EFFORT_OFF,
+    THINKING_EFFORT_OFF_LABEL,
     countCodePoints,
-    effectiveGeminiPriorityOf,
+    estimateAddendumTokens,
     promptAddendumValueOf,
+    thinkingEffortLabel,
     type ChatDetailResponse,
     type ChatPromptTemplateSummary,
     type ModelCatalogEntryView,
     type ThinkingEffort,
+    type ToolGroupEntry,
+    type ToolOverrides,
+    type ToolStatsRow,
 } from '../../contracts';
 import { useHost } from '../../host';
-import { usePatchChatSettingsMutation } from '../../query';
+import { toggleToolGroupOverride, usePatchChatSettingsMutation } from '../../query';
 import { joinClassNames } from '../../shared';
-import { Badge, Button, Card, Toggle } from '../../ui';
+import { Button } from '../../ui';
 import { AddendumSection } from './addendum-section';
 import {
     clearAddendumDraft,
@@ -37,37 +41,64 @@ import {
 import {
     banner,
     bannerDanger,
-    bannerInfo,
     bannerSuccess,
     bannerWarning,
-    buttonRow,
     chevron,
     chevronOpen,
-    chip,
-    chipActive,
-    chipGroup,
     collapsible,
     collapsibleBody,
     collapsibleHeader,
     collapsibleMeta,
     collapsibleTitle,
     collapsibleTitleGroup,
-    divider,
     errorText,
-    fieldGroup,
-    fieldLabel,
-    fieldLabelRow,
     hint,
-    input,
-    saveBar,
-    select,
+    pipelineCenterCol,
+    pipelineConnector,
+    pipelineFlowArrow,
+    pipelineFlowBar,
+    pipelineFlowItem,
+    pipelineFlowNum,
+    pipelineFlowSum,
+    pipelineFlowText,
+    pipelineFlowTitle,
+    pipelineLeftCol,
+    pipelineMainGrid,
+    pipelinePresetBtn,
+    pipelinePresetsBar,
+    pipelinePresetsLabel,
+    pipelineReadOnlyBanner,
+    pipelineRightCol,
+    pipelineStageCard,
+    pipelineStageHeader,
+    pipelineStageMeta,
+    pipelineStageNumber,
+    pipelineStageTitle,
+    pipelineTemplateAddLink,
+    pipelineTemplatePill,
+    pipelineTemplatePills,
     stack,
     stackLg,
 } from './chat-config.module.css';
+import {
+    buildPipelinePresets,
+    buildToolUsage7dMap,
+    computePipelineDiffSummary,
+    resolveToolTilePresentation,
+    type PipelinePreset,
+} from './pipeline-diff';
+import { PipelineDiffAside, PipelineDiffMobileBar } from './pipeline-diff-bar';
+import { PipelineModelStage } from './pipeline-model-stage';
+import {
+    PipelineOutputStage,
+    PipelineTriggerStage,
+    resolveTimeZoneDraft,
+    timeZoneDraftOf,
+    type TimeZoneDraft,
+} from './pipeline-output-stage';
+import { PipelineToolsStage } from './pipeline-tools-stage';
 import { TemplatesSection } from './templates-section';
 import {
-    THINKING_EFFORT_TRADEOFF_HINT,
-    THINKING_EFFORT_UNSUPPORTED_HINT,
     resolveDraftThinkingEffortView,
     thinkingEffortChipsOf,
     thinkingEffortIssueOf,
@@ -75,75 +106,12 @@ import {
 } from './thinking-effort-resolver';
 
 const DRAFT_DEBOUNCE_MS = 500;
-const MODEL_UNSET_OPTION = '__unset__';
-const MODEL_CUSTOM_OPTION = '__custom__';
-const TIMEZONE_UNSET_OPTION = '__tz_unset__';
-const TIMEZONE_CUSTOM_OPTION = '__tz_custom__';
 
-const TIMEZONE_PRESETS: readonly { readonly value: string; readonly label: string }[] = [
-    { value: 'Asia/Shanghai', label: 'Asia/Shanghai (北京时间 UTC+8)' },
-    { value: 'Asia/Tokyo', label: 'Asia/Tokyo (东京 UTC+9)' },
-    { value: 'Asia/Hong_Kong', label: 'Asia/Hong_Kong (香港 UTC+8)' },
-    { value: 'Asia/Taipei', label: 'Asia/Taipei (台北 UTC+8)' },
-    { value: 'Asia/Singapore', label: 'Asia/Singapore (新加坡 UTC+8)' },
-    { value: 'UTC', label: 'UTC' },
-    { value: 'America/New_York', label: 'America/New_York (美东)' },
-    { value: 'America/Los_Angeles', label: 'America/Los_Angeles (美西)' },
-    { value: 'Europe/London', label: 'Europe/London (伦敦)' },
-    { value: 'Europe/Berlin', label: 'Europe/Berlin (柏林)' },
-];
-
-type TimeZoneDraft =
-    | { readonly kind: 'unset' }
-    | { readonly kind: 'preset'; readonly value: string }
-    | { readonly kind: 'custom'; readonly text: string };
-
-const timeZoneDraftOf = (saved: string | null | undefined): TimeZoneDraft => {
-    if (saved === null || saved === undefined || saved.trim() === '') return { kind: 'unset' };
-    if (TIMEZONE_PRESETS.some((item) => item.value === saved)) {
-        return { kind: 'preset', value: saved };
-    }
-    return { kind: 'custom', text: saved };
+const shortEffortLabel = (effort: ThinkingEffort | null): string => {
+    if (effort === null) return THINKING_EFFORT_DEFAULT_LABEL;
+    if (effort === THINKING_EFFORT_OFF) return THINKING_EFFORT_OFF_LABEL;
+    return thinkingEffortLabel(effort);
 };
-
-const isClientValidTimeZone = (tz: string): boolean => {
-    if (tz === '' || tz.length > 64) return false;
-    try {
-        new Intl.DateTimeFormat('en-US', { timeZone: tz });
-        return true;
-    } catch {
-        return false;
-    }
-};
-
-const resolveTimeZoneDraft = (
-    draft: TimeZoneDraft
-): { readonly ok: true; readonly value: string | null } | { readonly ok: false; readonly error: string } => {
-    if (draft.kind === 'unset') return { ok: true, value: null };
-    if (draft.kind === 'preset') return { ok: true, value: draft.value };
-    const trimmed = draft.text.trim();
-    if (trimmed === '') return { ok: true, value: null };
-    if (!isClientValidTimeZone(trimmed)) {
-        return { ok: false, error: `无效的 IANA 时区：${trimmed}` };
-    }
-    return { ok: true, value: trimmed };
-};
-
-interface PriorityOption {
-    readonly value: boolean | null;
-    readonly label: string;
-    readonly disabled: boolean;
-}
-
-const buildPriorityOptions = (
-    globalOn: boolean,
-    canEnable: boolean,
-    savedChoice: boolean | null
-): readonly PriorityOption[] => [
-    { value: null, label: `跟随全局（当前为${globalOn ? '开' : '关'}）`, disabled: false },
-    { value: true, label: '开', disabled: !canEnable && savedChoice !== true },
-    { value: false, label: '关', disabled: false },
-];
 
 export interface ChatSettingsFormProps {
     readonly chatId: number;
@@ -153,6 +121,7 @@ export interface ChatSettingsFormProps {
     readonly templatesError: string | null;
     readonly templates: readonly ChatPromptTemplateSummary[];
     readonly catalogModels: readonly ModelCatalogEntryView[] | undefined;
+    readonly toolStats7d: readonly ToolStatsRow[] | undefined;
     readonly viewerId: number;
     readonly isOwner: boolean;
     readonly onReloadAll: () => void;
@@ -160,7 +129,7 @@ export interface ChatSettingsFormProps {
 }
 
 /**
- * Interactive per-chat settings editor.
+ * Capability Pipeline workbench for per-chat settings.
  * Mounts with `key={detail.settings.updatedAt}` so server updates cleanly reset the draft
  * while mutations execute strictly FIFO via `usePatchChatSettingsMutation` (`scope.id`).
  */
@@ -172,6 +141,7 @@ export const ChatSettingsForm = ({
     templatesError,
     templates,
     catalogModels,
+    toolStats7d,
     viewerId,
     isOwner,
     onReloadAll,
@@ -191,20 +161,20 @@ export const ChatSettingsForm = ({
     const [addendumText, setAddendumText] = useState(addendumStart.text);
     const [paused, setPaused] = useState(settings.paused);
     const [settingsLocked, setSettingsLocked] = useState(settings.settingsLocked);
+    const [toolOverrides, setToolOverrides] = useState<ToolOverrides | null>(() =>
+        settings.toolOverrides === null ? null : { ...settings.toolOverrides }
+    );
     const [geminiPriority, setGeminiPriority] = useState<boolean | null>(settings.geminiPriority);
     const [thinkingEffort, setThinkingEffort] = useState<ThinkingEffort | null>(settings.thinkingEffort);
     const [richReplies, setRichReplies] = useState(settings.richReplies);
+    const [notepadReadOnly, setNotepadReadOnly] = useState(settings.notepadReadOnly);
     const [timeZoneDraft, setTimeZoneDraft] = useState<TimeZoneDraft>(() =>
         timeZoneDraftOf(settings.timezone)
     );
     const [templateIds, setTemplateIds] = useState<readonly number[]>(() => settings.promptTemplateIds ?? []);
     const [promptTemplatesAuto, setPromptTemplatesAuto] = useState(settings.promptTemplatesAuto);
-    const [advancedOpen, setAdvancedOpen] = useState(
-        () =>
-            (settings.promptTemplateIds?.length ?? 0) > 0 ||
-            settings.promptTemplatesAuto ||
-            settings.richReplies ||
-            (settings.timezone !== null && settings.timezone !== undefined)
+    const [templatesOpen, setTemplatesOpen] = useState(
+        () => (settings.promptTemplateIds?.length ?? 0) > 0 || settings.promptTemplatesAuto
     );
     const [textFocused, setTextFocused] = useState(false);
     const [feedback, setFeedback] = useState<
@@ -217,7 +187,7 @@ export const ChatSettingsForm = ({
         clearAddendumDraft(host.storage, chatId);
         setFeedback({ kind: 'saved' });
         host.ui.haptic.notify('success');
-        host.ui.toast({ message: '设置已保存，立即对后续回复生效', tone: 'success' });
+        host.ui.toast({ message: '能力管线配置已应用，立即对后续回复生效', tone: 'success' });
     }, [chatId, host]);
 
     const handleMutationConflict = useCallback(
@@ -275,8 +245,10 @@ export const ChatSettingsForm = ({
     }, [templateIds, templates]);
 
     const composedAddendumLength = addendumLength + templateContentLength;
-
     const resolvedTimeZone = useMemo(() => resolveTimeZoneDraft(timeZoneDraft), [timeZoneDraft]);
+    const defaultTimezone = detail.chatTimezone ?? settings.timezone ?? 'Asia/Shanghai';
+    const effectiveTimezoneLabel =
+        resolvedTimeZone.ok && resolvedTimeZone.value !== null ? resolvedTimeZone.value : defaultTimezone;
 
     const changes = useMemo(
         () =>
@@ -287,14 +259,17 @@ export const ChatSettingsForm = ({
                 templatesAuto: promptTemplatesAuto,
                 paused,
                 settingsLocked,
+                toolOverrides,
                 geminiPriority,
                 thinkingEffort,
                 richReplies,
+                notepadReadOnly,
                 timezone: resolvedTimeZone.ok ? resolvedTimeZone.value : (settings.timezone ?? null),
             }),
         [
             addendumValue,
             geminiPriority,
+            notepadReadOnly,
             paused,
             promptTemplatesAuto,
             resolvedModel,
@@ -304,10 +279,23 @@ export const ChatSettingsForm = ({
             settingsLocked,
             templateIdsValue,
             thinkingEffort,
+            toolOverrides,
         ]
     );
 
-    const dirty = !resolvedModel.ok || !resolvedTimeZone.ok || Object.keys(changes).length > 0;
+    const diffSummary = useMemo(
+        () =>
+            computePipelineDiffSummary({
+                saved: settings,
+                patch: changes,
+                globalDefaultModel: detail.globalDefaultModel,
+                tools: detail.tools,
+                defaultTimezone,
+            }),
+        [changes, defaultTimezone, detail.globalDefaultModel, detail.tools, settings]
+    );
+
+    const dirty = !resolvedModel.ok || !resolvedTimeZone.ok || diffSummary.total > 0;
     const valid =
         resolvedModel.ok &&
         resolvedTimeZone.ok &&
@@ -338,51 +326,75 @@ export const ChatSettingsForm = ({
     );
     const thinkingIssue = useMemo(() => thinkingEffortIssueOf(draftThinking.view), [draftThinking.view]);
 
-    const priorityOptions = useMemo(
+    const presets = useMemo(
         () =>
-            buildPriorityOptions(
-                detail.globalGeminiPriority,
-                detail.geminiPriorityCanEnable,
-                settings.geminiPriority
-            ),
-        [detail.geminiPriorityCanEnable, detail.globalGeminiPriority, settings.geminiPriority]
+            buildPipelinePresets({
+                models,
+                globalDefaultModel: detail.globalDefaultModel,
+                savedEffectiveModel: detail.effectiveModel,
+                serverThinkingView: detail.thinkingEffortView,
+                catalogModels,
+            }),
+        [catalogModels, detail.effectiveModel, detail.globalDefaultModel, detail.thinkingEffortView, models]
     );
 
-    const draftEffectivePriority = useMemo(
-        () =>
-            effectiveGeminiPriorityOf(
-                geminiPriority,
-                detail.globalGeminiPriority,
-                detail.geminiPriorityCanEnable
-            ),
-        [detail.geminiPriorityCanEnable, detail.globalGeminiPriority, geminiPriority]
+    const usage7dByKey = useMemo(
+        () => buildToolUsage7dMap(detail.tools, toolStats7d),
+        [detail.tools, toolStats7d]
     );
 
-    const modelSelectValue = useMemo(() => {
-        if (modelDraft.kind === 'unset') return MODEL_UNSET_OPTION;
-        if (modelDraft.kind === 'menu') return modelDraft.id;
-        return MODEL_CUSTOM_OPTION;
-    }, [modelDraft]);
-
-    const handleModelSelectChange = useCallback((event: ChangeEvent<HTMLSelectElement>) => {
-        const nextValue = event.target.value;
-        setFeedback({ kind: 'idle' });
-        if (nextValue === MODEL_UNSET_OPTION) {
-            setModelDraft({ kind: 'unset' });
-        } else if (nextValue === MODEL_CUSTOM_OPTION) {
-            setModelDraft((current) => ({
-                kind: 'custom',
-                text: current.kind === 'custom' ? current.text : current.kind === 'menu' ? current.id : '',
-            }));
-        } else {
-            setModelDraft({ kind: 'menu', id: nextValue });
+    const enabledToolsCount = useMemo(() => {
+        let count = 0;
+        for (const entry of detail.tools) {
+            if (resolveToolTilePresentation(entry, toolOverrides, isOwner).effectiveEnabled) {
+                count += 1;
+            }
         }
-    }, []);
+        return count;
+    }, [detail.tools, isOwner, toolOverrides]);
 
-    const handleCustomModelChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-        setFeedback({ kind: 'idle' });
-        setModelDraft({ kind: 'custom', text: event.target.value });
-    }, []);
+    const selectedTemplateNames = useMemo(() => {
+        const selected = new Set(templateIds);
+        return templates.filter((item) => selected.has(item.id)).map((item) => item.name);
+    }, [templateIds, templates]);
+
+    const handleApplyPreset = useCallback(
+        (preset: PipelinePreset) => {
+            if (formDisabled) return;
+            host.ui.haptic.selection();
+            setFeedback({ kind: 'idle' });
+            setModelDraft(modelDraftOf(preset.model, models));
+            setThinkingEffort(preset.thinkingEffort);
+        },
+        [formDisabled, host.ui.haptic, models]
+    );
+
+    const handleModelDraftChange = useCallback(
+        (next: ModelDraft) => {
+            host.ui.haptic.selection();
+            setFeedback({ kind: 'idle' });
+            setModelDraft(next);
+        },
+        [host.ui.haptic]
+    );
+
+    const handleThinkingEffortChange = useCallback(
+        (next: ThinkingEffort | null) => {
+            host.ui.haptic.selection();
+            setFeedback({ kind: 'idle' });
+            setThinkingEffort(next);
+        },
+        [host.ui.haptic]
+    );
+
+    const handleGeminiPriorityChange = useCallback(
+        (next: boolean | null) => {
+            host.ui.haptic.selection();
+            setFeedback({ kind: 'idle' });
+            setGeminiPriority(next);
+        },
+        [host.ui.haptic]
+    );
 
     const handleToggleTemplateId = useCallback((templateId: number) => {
         setFeedback({ kind: 'idle' });
@@ -393,6 +405,29 @@ export const ChatSettingsForm = ({
         );
     }, []);
 
+    const handleToggleTool = useCallback(
+        (group: ToolGroupEntry, nextEnabled: boolean) => {
+            host.ui.haptic.selection();
+            setFeedback({ kind: 'idle' });
+            setToolOverrides((current) => toggleToolGroupOverride(current, group, nextEnabled));
+        },
+        [host.ui.haptic]
+    );
+
+    const handleResetAllToolsToEnv = useCallback(() => {
+        host.ui.haptic.selection();
+        setFeedback({ kind: 'idle' });
+        const preserved: ToolOverrides = {};
+        for (const entry of detail.tools) {
+            const savedValue = settings.toolOverrides?.[entry.key];
+            if (savedValue === undefined) continue;
+            if (entry.blocked || (entry.key === 'sms' && !isOwner)) {
+                preserved[entry.key] = savedValue;
+            }
+        }
+        setToolOverrides(Object.keys(preserved).length === 0 ? null : preserved);
+    }, [detail.tools, host.ui.haptic, isOwner, settings.toolOverrides]);
+
     const handleLockChange = useCallback(
         (nextLocked: boolean) => {
             if (nextLocked === settings.settingsLocked) {
@@ -401,9 +436,9 @@ export const ChatSettingsForm = ({
             }
             void host.ui
                 .confirm({
-                    title: nextLocked ? '锁定本聊天设置' : '解除设置锁定',
+                    title: nextLocked ? '锁定本群设置' : '解除设置锁定',
                     message: nextLocked
-                        ? '锁定后，只有机主可以修改本聊天的设置与小本本。确定锁定？'
+                        ? '锁定后，只有机主可以修改本聊天的设置与小本本（成员写操作返回 403 locked）。确定锁定？'
                         : '解除锁定后，本聊天的成员将恢复修改权限。确定解除？',
                     confirmLabel: nextLocked ? '确认锁定' : '确认解锁',
                     cancelLabel: '取消',
@@ -432,348 +467,102 @@ export const ChatSettingsForm = ({
         setAddendumText(settings.promptAddendum ?? '');
         setPaused(settings.paused);
         setSettingsLocked(settings.settingsLocked);
+        setToolOverrides(settings.toolOverrides === null ? null : { ...settings.toolOverrides });
         setGeminiPriority(settings.geminiPriority);
         setThinkingEffort(settings.thinkingEffort);
         setRichReplies(settings.richReplies);
+        setNotepadReadOnly(settings.notepadReadOnly);
         setTimeZoneDraft(timeZoneDraftOf(settings.timezone));
         setTemplateIds(settings.promptTemplateIds ?? []);
         setPromptTemplatesAuto(settings.promptTemplatesAuto);
         setFeedback({ kind: 'idle' });
     }, [chatId, host.storage, models, settings]);
 
-    const handleTimeZoneSelectChange = useCallback((event: ChangeEvent<HTMLSelectElement>) => {
-        const nextValue = event.target.value;
-        setFeedback({ kind: 'idle' });
-        if (nextValue === TIMEZONE_UNSET_OPTION) {
-            setTimeZoneDraft({ kind: 'unset' });
-        } else if (nextValue === TIMEZONE_CUSTOM_OPTION) {
-            setTimeZoneDraft((current) => ({
-                kind: 'custom',
-                text: current.kind === 'custom' ? current.text : current.kind === 'preset' ? current.value : '',
-            }));
-        } else {
-            setTimeZoneDraft({ kind: 'preset', value: nextValue });
-        }
+    const scrollToStage = useCallback((stageId: string) => {
+        if (typeof document === 'undefined') return;
+        const target = document.getElementById(stageId);
+        target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }, []);
 
-    const handleCustomTimeZoneChange = useCallback((event: ChangeEvent<HTMLInputElement>) => {
-        setFeedback({ kind: 'idle' });
-        setTimeZoneDraft({ kind: 'custom', text: event.target.value });
-    }, []);
+    const stageFlowItems = useMemo(
+        () => [
+            {
+                id: 'pipeline-stage-1',
+                n: '1',
+                title: '触发',
+                summary: paused ? '已暂停回复' : '@ · 回复 · /jb · 定时',
+            },
+            {
+                id: 'pipeline-stage-2',
+                n: '2',
+                title: '模型与思考',
+                summary: `${draftEffectiveModel} · ${shortEffortLabel(thinkingEffort)}`,
+            },
+            {
+                id: 'pipeline-stage-3',
+                n: '3',
+                title: '提示词',
+                summary: `附加 ${addendumLength}字 · 模板 ${templateIds.length}`,
+            },
+            {
+                id: 'pipeline-stage-4',
+                n: '4',
+                title: '工具',
+                summary: `${enabledToolsCount}/${detail.tools.length} · 4 域`,
+            },
+            {
+                id: 'pipeline-stage-5',
+                n: '5',
+                title: '输出与记忆',
+                summary: `${richReplies ? '富文本' : '纯文本'} · ${effectiveTimezoneLabel}`,
+            },
+        ],
+        [
+            addendumLength,
+            detail.tools.length,
+            draftEffectiveModel,
+            effectiveTimezoneLabel,
+            enabledToolsCount,
+            paused,
+            richReplies,
+            templateIds.length,
+            thinkingEffort,
+        ]
+    );
 
-    const timeZoneSelectValue = useMemo(() => {
-        if (timeZoneDraft.kind === 'unset') return TIMEZONE_UNSET_OPTION;
-        if (timeZoneDraft.kind === 'preset') return timeZoneDraft.value;
-        return TIMEZONE_CUSTOM_OPTION;
-    }, [timeZoneDraft]);
-
-    const handleToggleAdvanced = useCallback(() => {
-        setAdvancedOpen((open) => !open);
-    }, []);
-
-    const advancedSummary = useMemo(() => {
-        const parts: string[] = [];
-        if (templateIds.length > 0) parts.push(`${templateIds.length} 个模板`);
-        if (promptTemplatesAuto) parts.push('自动模板开');
-        if (richReplies) parts.push('富文本开');
-        if (resolvedTimeZone.ok && resolvedTimeZone.value !== null) parts.push(`时区 ${resolvedTimeZone.value}`);
-        return parts.length === 0 ? '默认收起' : parts.join(' · ');
-    }, [promptTemplatesAuto, resolvedTimeZone, richReplies, templateIds.length]);
-
-    const draftModelDiffers = draftEffectiveModel !== detail.effectiveModel;
+    const estimatedPromptTokens = estimateAddendumTokens(composedAddendumLength);
 
     return (
         <div className={stackLg}>
-            {isObserver ? (
-                <div className={`${banner} ${bannerWarning}`}>
-                    <p className={hint}>当前为机主观察者只读视图，不可修改此聊天配置。</p>
-                </div>
-            ) : !writable ? (
-                <div className={`${banner} ${bannerWarning}`}>
-                    <p className={hint}>本聊天的设置已被机主锁定，当前仅可只读查看。</p>
-                </div>
-            ) : null}
-
-            <Card variant="default" padding="md">
-                <div className={stackLg}>
-                    {/* Model Picker */}
-                    <div className={fieldGroup}>
-                        <div className={fieldLabelRow}>
-                            <label htmlFor="v2-chat-model" className={fieldLabel}>
-                                对话模型
-                            </label>
-                            {draftModelDiffers ? (
-                                <Badge tone="accent">草稿：{draftEffectiveModel}</Badge>
-                            ) : (
-                                <Badge tone="neutral">当前：{detail.effectiveModel}</Badge>
-                            )}
-                        </div>
-                        <select
-                            id="v2-chat-model"
-                            className={select}
-                            value={modelSelectValue}
-                            disabled={formDisabled}
-                            onChange={handleModelSelectChange}
-                        >
-                            <option value={MODEL_UNSET_OPTION}>
-                                跟随全局默认（{detail.globalDefaultModel}）
-                            </option>
-                            {models.map((modelId) => (
-                                <option key={modelId} value={modelId}>
-                                    {modelId}
-                                </option>
-                            ))}
-                            <option value={MODEL_CUSTOM_OPTION}>自定义模型 ID…</option>
-                        </select>
-
-                        {modelDraft.kind === 'custom' ? (
-                            <input
-                                type="text"
-                                className={input}
-                                value={modelDraft.text}
-                                disabled={formDisabled}
-                                placeholder="输入模型 ID，如 gemini-2.5-pro"
-                                aria-label="自定义模型 ID"
-                                onChange={handleCustomModelChange}
-                            />
-                        ) : null}
-
-                        {!resolvedModel.ok ? <p className={errorText}>{resolvedModel.error}</p> : null}
-                    </div>
-
-                    <hr className={divider} />
-
-                    {/* Thinking Effort (recalculated in real time from draft model) */}
-                    <div className={fieldGroup}>
-                        <div className={fieldLabelRow}>
-                            <span className={fieldLabel}>思考等级</span>
-                            {draftThinking.origin !== 'server' ? (
-                                <Badge tone="accent">
-                                    {draftThinking.origin === 'catalog'
-                                        ? '已按目录实时重算'
-                                        : '草稿实时预估'}
-                                </Badge>
-                            ) : null}
-                        </div>
-
-                        <div className={chipGroup} role="radiogroup" aria-label="思考等级">
-                            {thinkingChips.map((item) => {
-                                const active = thinkingEffort === item.value;
-                                return (
-                                    <button
-                                        key={item.value ?? 'default'}
-                                        type="button"
-                                        role="radio"
-                                        aria-checked={active}
-                                        disabled={formDisabled || (item.disabled && !active)}
-                                        className={joinClassNames(chip, active && chipActive)}
-                                        onClick={() => {
-                                            setFeedback({ kind: 'idle' });
-                                            setThinkingEffort(item.value);
-                                            host.ui.haptic.selection();
-                                        }}
-                                    >
-                                        {item.label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-
-                        {thinkingUnsupported ? (
-                            <p className={hint}>{THINKING_EFFORT_UNSUPPORTED_HINT}</p>
-                        ) : (
-                            <p className={hint}>{THINKING_EFFORT_TRADEOFF_HINT}</p>
-                        )}
-                        {thinkingIssue !== null ? <p className={errorText}>{thinkingIssue}</p> : null}
-                    </div>
-
-                    <hr className={divider} />
-
-                    {/* Custom Prompt Addendum */}
-                    <AddendumSection
-                        chatId={chatId}
-                        text={addendumText}
-                        normalizedValue={addendumValue ?? ''}
-                        length={addendumLength}
-                        restoredFromDraft={addendumStart.restoredFromDraft}
-                        templateIds={templateIds}
-                        promptTemplatesAuto={promptTemplatesAuto}
-                        isOwner={isOwner}
+            {/* Presets strip */}
+            <div className={pipelinePresetsBar} role="group" aria-label="快捷能力预设">
+                <span className={pipelinePresetsLabel}>预设</span>
+                {presets.map((preset) => (
+                    <button
+                        key={preset.id}
+                        type="button"
+                        className={pipelinePresetBtn}
                         disabled={formDisabled}
-                        onChange={(nextText) => {
-                            setFeedback({ kind: 'idle' });
-                            setAddendumText(nextText);
-                        }}
-                        onFocusChange={setTextFocused}
-                    />
-
-                    <hr className={divider} />
-
-                    {/* Pause Switch */}
-                    <Toggle
-                        checked={paused}
-                        onChange={(next) => {
-                            setFeedback({ kind: 'idle' });
-                            setPaused(next);
-                        }}
-                        disabled={formDisabled}
-                        label="暂停 bot"
-                        description="暂停后 bot 在本聊天不再响应新消息"
-                    />
-                </div>
-            </Card>
-
-            {/* Collapsible Advanced Settings */}
-            <div className={collapsible}>
-                <button
-                    type="button"
-                    className={collapsibleHeader}
-                    aria-expanded={advancedOpen}
-                    onClick={handleToggleAdvanced}
-                >
-                    <span className={collapsibleTitleGroup}>
-                        <span className={collapsibleTitle}>高级设置</span>
-                        <span className={collapsibleMeta}>{advancedSummary}</span>
-                    </span>
-                    <span className={joinClassNames(chevron, advancedOpen && chevronOpen)} aria-hidden="true">
-                        ›
-                    </span>
-                </button>
-                {advancedOpen ? (
-                    <div className={collapsibleBody}>
-                        <TemplatesSection
-                            status={templatesStatus}
-                            errorMessage={templatesError}
-                            templates={templates}
-                            selectedIds={templateIds}
-                            auto={promptTemplatesAuto}
-                            templateContentLength={templateContentLength}
-                            addendumLength={addendumLength}
-                            draftEffectiveModel={draftEffectiveModel}
-                            savedEffectiveModel={detail.effectiveModel}
-                            viewerId={viewerId}
-                            disabled={formDisabled}
-                            onAutoChange={(nextAuto) => {
-                                setFeedback({ kind: 'idle' });
-                                setPromptTemplatesAuto(nextAuto);
-                            }}
-                            onToggleTemplate={handleToggleTemplateId}
-                            onRetry={onReloadTemplates}
-                        />
-                        <hr className={divider} />
-                        <Toggle
-                            checked={richReplies}
-                            onChange={(next) => {
-                                setFeedback({ kind: 'idle' });
-                                setRichReplies(next);
-                            }}
-                            disabled={formDisabled}
-                            label="富文本回复"
-                            description="实验功能：长回复可能被客户端自动折叠、不便引用"
-                        />
-                        <hr className={divider} />
-                        <div className={fieldGroup}>
-                            <div className={fieldLabelRow}>
-                                <label htmlFor="v2-chat-timezone" className={fieldLabel}>
-                                    群级时区
-                                </label>
-                                <Badge tone="neutral">
-                                    当前：{detail.chatTimezone ?? settings.timezone ?? '默认'}
-                                </Badge>
-                            </div>
-                            <select
-                                id="v2-chat-timezone"
-                                className={select}
-                                value={timeZoneSelectValue}
-                                disabled={formDisabled}
-                                onChange={handleTimeZoneSelectChange}
-                            >
-                                <option value={TIMEZONE_UNSET_OPTION}>
-                                    跟随部署默认（{detail.chatTimezone ?? 'Asia/Shanghai'}）
-                                </option>
-                                {TIMEZONE_PRESETS.map((option) => (
-                                    <option key={option.value} value={option.value}>
-                                        {option.label}
-                                    </option>
-                                ))}
-                                <option value={TIMEZONE_CUSTOM_OPTION}>自定义 IANA 时区…</option>
-                            </select>
-                            {timeZoneDraft.kind === 'custom' ? (
-                                <input
-                                    type="text"
-                                    className={input}
-                                    value={timeZoneDraft.text}
-                                    disabled={formDisabled}
-                                    placeholder="输入 IANA 时区，如 Europe/Paris"
-                                    aria-label="自定义群级 IANA 时区"
-                                    onChange={handleCustomTimeZoneChange}
-                                />
-                            ) : null}
-                            {!resolvedTimeZone.ok ? (
-                                <p className={errorText}>{resolvedTimeZone.error}</p>
-                            ) : null}
-                            <p className={hint}>
-                                仅用于本群定时任务默认时区与面板时间显示，不会写入模型静态提示词，不影响 Prompt Cache。
-                            </p>
-                        </div>
-                    </div>
-                ) : null}
+                        title={preset.description}
+                        onClick={() => handleApplyPreset(preset)}
+                    >
+                        {preset.label}
+                    </button>
+                ))}
             </div>
 
-            {/* Owner-only Governance Controls */}
-            {isOwner && !isObserver ? (
-                <Card variant="default" padding="md">
-                    <div className={stackLg}>
-                        <div className={fieldGroup}>
-                            <div className={fieldLabelRow}>
-                                <span className={fieldLabel}>{GEMINI_PRIORITY_LABEL}</span>
-                                <Badge tone={draftEffectivePriority ? 'accent' : 'neutral'}>
-                                    生效：{draftEffectivePriority ? '开' : '关'}
-                                </Badge>
-                            </div>
-                            <div className={chipGroup} role="radiogroup" aria-label={GEMINI_PRIORITY_LABEL}>
-                                {priorityOptions.map((option) => {
-                                    const active = geminiPriority === option.value;
-                                    return (
-                                        <button
-                                            key={String(option.value)}
-                                            type="button"
-                                            role="radio"
-                                            aria-checked={active}
-                                            disabled={formDisabled || option.disabled}
-                                            className={joinClassNames(chip, active && chipActive)}
-                                            onClick={() => {
-                                                setFeedback({ kind: 'idle' });
-                                                setGeminiPriority(option.value);
-                                                host.ui.haptic.selection();
-                                            }}
-                                        >
-                                            {option.label}
-                                        </button>
-                                    );
-                                })}
-                            </div>
-                            <p className={hint}>{GEMINI_PRIORITY_HELP}</p>
-                            <p className={hint}>{GEMINI_PRIORITY_APPLIES_HINT}</p>
-                            {!detail.geminiPriorityCanEnable ? (
-                                <p className={hint}>{GEMINI_PRIORITY_NOT_ALLOWED_MESSAGE}</p>
-                            ) : null}
-                        </div>
-
-                        <hr className={divider} />
-
-                        <Toggle
-                            checked={settingsLocked}
-                            onChange={handleLockChange}
-                            disabled={saving}
-                            label="锁定本聊天设置"
-                            description="锁定后仅机主可修改本聊天的设置与小本本"
-                        />
-                    </div>
-                </Card>
+            {/* Read-only guard banner (distinct from notepadReadOnly) */}
+            {isObserver ? (
+                <div className={pipelineReadOnlyBanner} role="status">
+                    你没有加入这个群 · 观察者只能查看当前配置，无法提交写操作
+                </div>
+            ) : !writable ? (
+                <div className={pipelineReadOnlyBanner} role="status">
+                    机主已锁定本群设置 · 你只能查看，写操作会返回 403 locked
+                </div>
             ) : null}
 
-            {/* Feedback & Sticky Save Bar */}
+            {/* Feedback banners */}
             {feedback.kind === 'error' ? (
                 <div className={`${banner} ${bannerDanger}`} role="alert">
                     <div className={stack}>
@@ -781,7 +570,7 @@ export const ChatSettingsForm = ({
                         {feedback.suggestRefresh ? (
                             <div>
                                 <Button variant="secondary" size="sm" onClick={onReloadAll}>
-                                    刷新最新配置
+                                    拉取最新配置
                                 </Button>
                             </div>
                         ) : null}
@@ -790,36 +579,247 @@ export const ChatSettingsForm = ({
             ) : null}
 
             {feedback.kind === 'saved' && !dirty ? (
-                <div className={`${banner} ${bannerSuccess}`}>
-                    <p className={hint}>已保存，立即对本聊天后续回复生效。</p>
+                <div className={`${banner} ${bannerSuccess}`} role="status">
+                    <p className={hint}>已应用 · 线上配置已更新，立即对本群后续回复生效。</p>
                 </div>
             ) : null}
 
-            {writable && dirty ? (
-                <div className={saveBar}>
-                    <span className={hint}>
-                        {valid ? '有未保存修改，保存后立即生效' : '请先修正标红字段后再保存'}
-                    </span>
-                    <div className={buttonRow}>
-                        <Button variant="ghost" size="sm" disabled={saving} onClick={handleResetDraft}>
-                            还原
-                        </Button>
-                        <Button
-                            variant="primary"
-                            size="sm"
-                            loading={saving}
-                            disabled={!valid}
-                            onClick={handleSave}
-                        >
-                            保存设置
-                        </Button>
-                    </div>
-                </div>
-            ) : writable ? (
-                <div className={`${banner} ${bannerInfo}`}>
-                    <p className={hint}>所有修改已与服务端同步。</p>
+            {!valid && dirty ? (
+                <div className={`${banner} ${bannerWarning}`} role="status">
+                    <p className={hint}>当前草稿存在校验错误（自定义模型、时区或提示词字数超限），请修正后再应用。</p>
                 </div>
             ) : null}
+
+            {/* Desktop 5-stage horizontal pipeline summary strip */}
+            <nav className={pipelineFlowBar} aria-label="能力管线阶段导航">
+                {stageFlowItems.map((stage, index) => (
+                    <button
+                        key={stage.id}
+                        type="button"
+                        className={pipelineFlowItem}
+                        onClick={() => scrollToStage(stage.id)}
+                    >
+                        <span className={pipelineFlowNum} aria-hidden="true">
+                            {stage.n}
+                        </span>
+                        <span className={pipelineFlowText}>
+                            <span className={pipelineFlowTitle}>{stage.title}</span>
+                            <span className={pipelineFlowSum}>{stage.summary}</span>
+                        </span>
+                        {index < stageFlowItems.length - 1 ? (
+                            <span className={pipelineFlowArrow} aria-hidden="true">
+                                ›
+                            </span>
+                        ) : null}
+                    </button>
+                ))}
+            </nav>
+
+            {/* Responsive 3-column desktop workbench / connected vertical mobile pipeline */}
+            <div className={pipelineMainGrid}>
+                <div className={pipelineLeftCol}>
+                    <PipelineTriggerStage
+                        chatId={chatId}
+                        paused={paused}
+                        disabled={formDisabled}
+                        onPausedChange={(next) => {
+                            setFeedback({ kind: 'idle' });
+                            setPaused(next);
+                        }}
+                    />
+
+                    <div className={pipelineConnector} aria-hidden="true" />
+
+                    <PipelineModelStage
+                        models={models}
+                        globalDefaultModel={detail.globalDefaultModel}
+                        savedEffectiveModel={detail.effectiveModel}
+                        draftEffectiveModel={draftEffectiveModel}
+                        modelDraft={modelDraft}
+                        resolvedModel={resolvedModel}
+                        thinkingEffort={thinkingEffort}
+                        draftThinking={draftThinking}
+                        thinkingChips={thinkingChips}
+                        thinkingUnsupported={thinkingUnsupported}
+                        thinkingIssue={thinkingIssue}
+                        geminiPriority={geminiPriority}
+                        savedGeminiPriority={settings.geminiPriority}
+                        globalGeminiPriority={detail.globalGeminiPriority}
+                        geminiPriorityCanEnable={detail.geminiPriorityCanEnable}
+                        isOwner={isOwner}
+                        isObserver={isObserver}
+                        disabled={formDisabled}
+                        onModelDraftChange={handleModelDraftChange}
+                        onThinkingEffortChange={handleThinkingEffortChange}
+                        onGeminiPriorityChange={handleGeminiPriorityChange}
+                    />
+
+                    <div className={pipelineConnector} aria-hidden="true" />
+
+                    {/* Stage 3: Prompt & Templates */}
+                    <section id="pipeline-stage-3" className={pipelineStageCard} aria-label="阶段 3：提示词">
+                        <div className={pipelineStageHeader}>
+                            <span className={pipelineStageNumber} aria-hidden="true">
+                                3
+                            </span>
+                            <h2 className={pipelineStageTitle}>提示词</h2>
+                            <span className={pipelineStageMeta}>≈ {estimatedPromptTokens} tok</span>
+                        </div>
+
+                        <AddendumSection
+                            chatId={chatId}
+                            text={addendumText}
+                            normalizedValue={addendumValue ?? ''}
+                            length={addendumLength}
+                            restoredFromDraft={addendumStart.restoredFromDraft}
+                            templateIds={templateIds}
+                            promptTemplatesAuto={promptTemplatesAuto}
+                            isOwner={isOwner}
+                            disabled={formDisabled}
+                            onChange={(nextText) => {
+                                setFeedback({ kind: 'idle' });
+                                setAddendumText(nextText);
+                            }}
+                            onFocusChange={setTextFocused}
+                        />
+
+                        <div className={pipelineTemplatePills}>
+                            {selectedTemplateNames.map((name) => (
+                                <span key={name} className={pipelineTemplatePill}>
+                                    {name}
+                                </span>
+                            ))}
+                            {promptTemplatesAuto ? (
+                                <span className={pipelineTemplatePill}>按模型自动匹配</span>
+                            ) : null}
+                            <Link to="/templates" className={pipelineTemplateAddLink}>
+                                + 模板 {templateIds.length}/{templates.length}
+                            </Link>
+                        </div>
+
+                        <div className={collapsible}>
+                            <button
+                                type="button"
+                                className={collapsibleHeader}
+                                aria-expanded={templatesOpen}
+                                onClick={() => setTemplatesOpen((open) => !open)}
+                            >
+                                <span className={collapsibleTitleGroup}>
+                                    <span className={collapsibleTitle}>模板勾选与自动加载</span>
+                                    <span className={collapsibleMeta}>
+                                        手动 {templateIds.length} · 自动{promptTemplatesAuto ? '开' : '关'}
+                                    </span>
+                                </span>
+                                <span
+                                    className={joinClassNames(chevron, templatesOpen && chevronOpen)}
+                                    aria-hidden="true"
+                                >
+                                    ›
+                                </span>
+                            </button>
+                            {templatesOpen ? (
+                                <div className={collapsibleBody}>
+                                    <TemplatesSection
+                                        status={templatesStatus}
+                                        errorMessage={templatesError}
+                                        templates={templates}
+                                        selectedIds={templateIds}
+                                        auto={promptTemplatesAuto}
+                                        templateContentLength={templateContentLength}
+                                        addendumLength={addendumLength}
+                                        draftEffectiveModel={draftEffectiveModel}
+                                        savedEffectiveModel={detail.effectiveModel}
+                                        viewerId={viewerId}
+                                        disabled={formDisabled}
+                                        onAutoChange={(nextAuto) => {
+                                            setFeedback({ kind: 'idle' });
+                                            setPromptTemplatesAuto(nextAuto);
+                                        }}
+                                        onToggleTemplate={handleToggleTemplateId}
+                                        onRetry={onReloadTemplates}
+                                    />
+                                </div>
+                            ) : null}
+                        </div>
+
+                        <p className={hint}>
+                            运行时块只拼在系统提示词之后，静态前缀字节不变（不打穿 Prompt Cache）。
+                        </p>
+                    </section>
+                </div>
+
+                <div className={pipelineConnector} aria-hidden="true" />
+
+                {/* Center Column on Desktop / Stage 4 on Mobile */}
+                <div className={pipelineCenterCol}>
+                    <PipelineToolsStage
+                        chatId={chatId}
+                        tools={detail.tools}
+                        draftOverrides={toolOverrides}
+                        usage7dByKey={usage7dByKey}
+                        hasUsage7d={toolStats7d !== undefined}
+                        writable={writable}
+                        isOwner={isOwner}
+                        disabled={formDisabled}
+                        onToggleTool={handleToggleTool}
+                        onResetAllToEnv={handleResetAllToolsToEnv}
+                    />
+
+                    <div className={pipelineConnector} aria-hidden="true" />
+
+                    <PipelineOutputStage
+                        richReplies={richReplies}
+                        notepadReadOnly={notepadReadOnly}
+                        settingsLocked={settingsLocked}
+                        timeZoneDraft={timeZoneDraft}
+                        resolvedTimeZone={resolvedTimeZone}
+                        effectiveTimezoneLabel={effectiveTimezoneLabel}
+                        isOwner={isOwner}
+                        isObserver={isObserver}
+                        disabled={formDisabled}
+                        saving={saving}
+                        onRichRepliesChange={(next) => {
+                            setFeedback({ kind: 'idle' });
+                            setRichReplies(next);
+                        }}
+                        onNotepadReadOnlyChange={(next) => {
+                            setFeedback({ kind: 'idle' });
+                            setNotepadReadOnly(next);
+                        }}
+                        onSettingsLockedChange={handleLockChange}
+                        onTimeZoneDraftChange={(next) => {
+                            setFeedback({ kind: 'idle' });
+                            setTimeZoneDraft(next);
+                        }}
+                    />
+                </div>
+
+                {/* Right Column Sticky Diff & Recent Audit on Desktop */}
+                <div className={pipelineRightCol}>
+                    <PipelineDiffAside
+                        chatId={chatId}
+                        diff={diffSummary}
+                        recentAudit={detail.recentAudit}
+                        writable={writable}
+                        valid={valid}
+                        saving={saving}
+                        justSaved={feedback.kind === 'saved'}
+                        onRevert={handleResetDraft}
+                        onApply={handleSave}
+                    />
+                </div>
+            </div>
+
+            {/* Mobile Floating Sticky Diff Bar */}
+            <PipelineDiffMobileBar
+                diff={diffSummary}
+                writable={writable}
+                valid={valid}
+                saving={saving}
+                justSaved={feedback.kind === 'saved'}
+                onRevert={handleResetDraft}
+                onApply={handleSave}
+            />
         </div>
     );
 };

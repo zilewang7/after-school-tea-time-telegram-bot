@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useMemo, useState, type ChangeEvent } from 'react';
+import { Link } from 'react-router';
 import { describeReadError, describeWriteError, isPanelApiError } from '../../api';
 import type {
     ModelCatalogEntryView,
@@ -28,10 +29,17 @@ import {
     chip,
     chipActive,
     chipBar,
+    cockpitCrumb,
+    cockpitHeader,
+    cockpitHeaderActions,
+    cockpitHeaderLeft,
+    cockpitMetaMono,
+    cockpitTitle,
+    cockpitTitleRow,
     input,
     list,
     loadingCenter,
-    rowWrap,
+    scopeBadgeOwner,
     stack,
 } from './ops-shared.module.css';
 
@@ -249,39 +257,42 @@ const OpsModelCatalogContent = () => {
 
     return (
         <div className={stack}>
-            <Card>
-                <div className={stack}>
-                    <SectionHeader
-                        title="模型能力目录"
-                        subtitle={modelCatalogMetaTextOf(data)}
-                        action={
-                            <div className={rowWrap}>
-                                <Button
-                                    variant="primary"
-                                    size="sm"
-                                    loading={previewMutation.isPending}
-                                    disabled={applyMutation.isPending}
-                                    onClick={handleRunPreview}
-                                >
-                                    {previewMutation.isPending
-                                        ? '正在拉取上游预演…'
-                                        : '预演刷新（dryRun）'}
-                                </Button>
-                                <Button
-                                    variant="secondary"
-                                    size="sm"
-                                    loading={catalogQuery.isFetching}
-                                    onClick={handleRetry}
-                                >
-                                    重载目录
-                                </Button>
-                            </div>
-                        }
-                    />
-                    <p className={chipBar}>
-                        第一步先以 dryRun 模式拉取上游价格与能力差异并全量展示，核对无误后再确认写入数据库。
-                    </p>
+            <header className={cockpitHeader}>
+                <div className={cockpitHeaderLeft}>
+                    <Link to="/ops/stats" className={cockpitCrumb}>
+                        运维舱 › 费用与模型目录
+                    </Link>
+                    <div className={cockpitTitleRow}>
+                        <h1 className={cockpitTitle}>模型目录与价格</h1>
+                        <span className={scopeBadgeOwner}>仅机主</span>
+                        <span className={cockpitMetaMono}>{modelCatalogMetaTextOf(data)}</span>
+                    </div>
                 </div>
+                <div className={cockpitHeaderActions}>
+                    <Button
+                        variant="primary"
+                        size="sm"
+                        loading={previewMutation.isPending}
+                        disabled={applyMutation.isPending}
+                        onClick={handleRunPreview}
+                    >
+                        {previewMutation.isPending ? '正在拉取上游预演…' : '刷新目录（先预演）'}
+                    </Button>
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={catalogQuery.isFetching}
+                        onClick={handleRetry}
+                    >
+                        重载目录
+                    </Button>
+                </div>
+            </header>
+
+            <Card>
+                <p className={chipBar}>
+                    第一步先以 dryRun 模式拉取上游价格与能力差异并全量展示，核对无误后再确认写入数据库。
+                </p>
             </Card>
 
             {refreshPhase.kind === 'error' ? (

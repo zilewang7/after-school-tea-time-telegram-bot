@@ -65,7 +65,10 @@ export const useChatDraftLifecycleLocks = (dirty: boolean, textFocused: boolean)
 };
 
 /** Shared TanStack Query subscriptions for Chat Settings / Tools pages. */
-export const useChatConfigQueries = (chatId: number | null, options: { readonly includeCatalog?: boolean } = {}) => {
+export const useChatConfigQueries = (
+    chatId: number | null,
+    options: { readonly includeCatalog?: boolean; readonly includeToolStats?: boolean } = {}
+) => {
     const api = usePanelApi();
     const validChatId = chatId !== null;
     const resolvedChatId = chatId ?? 0;
@@ -94,5 +97,12 @@ export const useChatConfigQueries = (chatId: number | null, options: { readonly 
         enabled: options.includeCatalog === true && isOwner,
     });
 
-    return { meQuery, detailQuery, templatesQuery, catalogQuery };
+    const toolStatsQuery = useQuery({
+        queryKey: panelQueryKeys.stats(resolvedChatId, '7d'),
+        queryFn: ({ signal }) => api.getStats(resolvedChatId, '7d', signal),
+        enabled: validChatId && options.includeToolStats === true,
+        staleTime: 60_000,
+    });
+
+    return { meQuery, detailQuery, templatesQuery, catalogQuery, toolStatsQuery };
 };

@@ -32,9 +32,6 @@ import {
     badgesRow,
     chartTitle,
     chartsGrid,
-    chip,
-    chipActive,
-    chipGroup,
     errorRowLink,
     hint,
     kpiCard,
@@ -47,6 +44,10 @@ import {
     modelRow,
     modelRowHead,
     page,
+    pipelineRangeBar,
+    pipelineRangeBtn,
+    pipelineRangeBtnActive,
+    scopeBadgeChat,
     stack,
     stackLg,
     statsRefreshing,
@@ -454,18 +455,21 @@ export const ChatStatsPage = () => {
                 title="群统计"
                 subtitle={subtitle}
                 action={
-                    <Button
-                        variant="secondary"
-                        size="sm"
-                        loading={statsQuery.isFetching && !statsQuery.isPending}
-                        onClick={handleRefresh}
-                    >
-                        刷新
-                    </Button>
+                    <div className={badgesRow}>
+                        <span className={scopeBadgeChat}>群级</span>
+                        <Button
+                            variant="secondary"
+                            size="sm"
+                            loading={statsQuery.isFetching && !statsQuery.isPending}
+                            onClick={handleRefresh}
+                        >
+                            刷新
+                        </Button>
+                    </div>
                 }
             />
 
-            <div className={chipGroup} role="radiogroup" aria-label="统计时间范围">
+            <div className={pipelineRangeBar} role="radiogroup" aria-label="统计时间范围">
                 {STATS_RANGE_KEYS.map((key) => {
                     const active = range === key;
                     return (
@@ -474,7 +478,7 @@ export const ChatStatsPage = () => {
                             type="button"
                             role="radio"
                             aria-checked={active}
-                            className={joinClassNames(chip, active && chipActive)}
+                            className={joinClassNames(pipelineRangeBtn, active && pipelineRangeBtnActive)}
                             onClick={() => setRange(key)}
                         >
                             {RANGE_LABELS[key]}

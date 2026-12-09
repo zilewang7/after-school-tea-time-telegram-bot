@@ -230,8 +230,8 @@ export const OpsActiveRepliesCard = ({
         <Card>
             <div className={stack}>
                 <SectionHeader
-                    title={`在途回复（${formatOpsCount(replies.length)}）`}
-                    subtitle="按开始时间升序排列；卡死时可由机主单点紧急中止（Decision 4A）"
+                    title={`进行中的回复（${formatOpsCount(replies.length)}）`}
+                    subtitle="紧急中止仅限运维舱（机主 · L2 确认）· 成员在 Telegram 消息上点停止"
                 />
                 {replies.length === 0 ? (
                     <EmptyState

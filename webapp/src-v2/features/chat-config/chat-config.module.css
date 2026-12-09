@@ -556,8 +556,9 @@
 
     .kpiValue {
         margin: 0;
-        font-size: var(--kob-text-xl);
-        font-weight: 700;
+        font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+        font-size: var(--kob-text-2xl, var(--kob-text-xl));
+        font-weight: 600;
         color: var(--kob-fg-primary);
         font-variant-numeric: tabular-nums;
     }
@@ -838,5 +839,977 @@
     .errorRowLink:focus-visible {
         outline: none;
         box-shadow: var(--kob-focus-ring);
+    }
+
+    /* ---- Direction-A Capability Pipeline ---- */
+
+    .scopeBadgeChat,
+    .scopeBadgeOwner {
+        display: inline-flex;
+        align-items: center;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.3;
+        padding: 2px 6px;
+        border-radius: 6px;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .scopeBadgeChat {
+        border: 1px solid var(--kob-scope-chat-border, var(--kob-accent));
+        color: var(--kob-scope-chat-fg, var(--kob-accent));
+    }
+
+    .scopeBadgeOwner {
+        border: 1px solid var(--kob-scope-owner-border, var(--kob-live, var(--kob-warning)));
+        color: var(--kob-scope-owner-fg, var(--kob-live, var(--kob-warning)));
+    }
+
+    .pipelineHeader {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .pipelineBreadcrumb {
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-secondary);
+        text-decoration: none;
+    }
+
+    .pipelineBreadcrumb:hover {
+        color: var(--kob-accent);
+        text-decoration: underline;
+    }
+
+    .pipelineHeaderRow {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--kob-space-2);
+    }
+
+    .pipelinePageTitle {
+        margin: 0;
+        font-size: var(--kob-text-2xl, 1.375rem);
+        line-height: 1.25;
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .pipelineRoleMeta {
+        margin-left: auto;
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-secondary);
+    }
+
+    .pipelinePresetsBar {
+        display: flex;
+        align-items: center;
+        gap: var(--kob-space-2);
+        overflow-x: auto;
+        padding-bottom: 2px;
+    }
+
+    .pipelinePresetsLabel {
+        font-size: var(--kob-text-xs);
+        font-weight: 600;
+        color: var(--kob-fg-secondary);
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .pipelinePresetBtn {
+        min-height: 40px;
+        padding: 0 14px;
+        border-radius: var(--kob-radius-pill);
+        border: 1px solid var(--kob-border-subtle);
+        background: var(--kob-surface-card);
+        color: var(--kob-fg-primary);
+        font-family: inherit;
+        font-size: var(--kob-text-sm);
+        font-weight: 600;
+        white-space: nowrap;
+        flex-shrink: 0;
+        cursor: pointer;
+        transition:
+            border-color var(--kob-duration-fast) ease,
+            background-color var(--kob-duration-fast) ease;
+    }
+
+    .pipelinePresetBtn:hover:not(:disabled) {
+        border-color: var(--kob-accent);
+        background: var(--kob-accent-subtle);
+        color: var(--kob-accent);
+    }
+
+    .pipelinePresetBtn:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .pipelinePresetBtn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+    }
+
+    .pipelineReadOnlyBanner {
+        padding: 10px 14px;
+        border-radius: 14px;
+        background: var(--kob-live-subtle, var(--kob-warning-subtle));
+        color: var(--kob-live, var(--kob-warning));
+        font-size: var(--kob-text-sm);
+        line-height: 1.45;
+        font-weight: 600;
+    }
+
+    .pipelineFlowBar {
+        display: none;
+    }
+
+    @media (min-width: 1024px) {
+        .pipelineFlowBar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 4px;
+            background: var(--kob-surface-card);
+            border: 1px solid var(--kob-border-subtle);
+            border-radius: var(--kob-radius-card, 18px);
+            padding: 6px;
+        }
+    }
+
+    .pipelineFlowItem {
+        flex: 1 1 170px;
+        min-width: 0;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: 12px;
+        border: none;
+        background: transparent;
+        color: var(--kob-fg-primary);
+        text-align: left;
+        cursor: pointer;
+        font-family: inherit;
+        transition: background-color var(--kob-duration-fast) ease;
+    }
+
+    .pipelineFlowItem:hover {
+        background: var(--kob-accent-subtle);
+    }
+
+    .pipelineFlowItem:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .pipelineFlowNum {
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
+        background: var(--kob-fg-primary);
+        color: var(--kob-surface-card);
+        font-size: 12px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .pipelineFlowText {
+        min-width: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+    }
+
+    .pipelineFlowTitle {
+        font-size: var(--kob-text-sm);
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .pipelineFlowSum {
+        font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+        font-size: 11px;
+        color: var(--kob-fg-secondary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .pipelineFlowArrow {
+        margin-left: auto;
+        color: var(--kob-fg-muted);
+        font-size: 16px;
+        flex-shrink: 0;
+    }
+
+    .pipelineMainGrid {
+        display: flex;
+        flex-direction: column;
+        padding-bottom: 84px;
+    }
+
+    .pipelineLeftCol,
+    .pipelineCenterCol {
+        display: flex;
+        flex-direction: column;
+        min-width: 0;
+    }
+
+    .pipelineRightCol {
+        display: none;
+    }
+
+    .pipelineConnector {
+        margin-left: 24px;
+        width: 2px;
+        height: 12px;
+        background: var(--kob-border-subtle);
+    }
+
+    @media (min-width: 1024px) {
+        .pipelineMainGrid {
+            display: grid;
+            grid-template-columns: minmax(320px, 1.05fr) minmax(420px, 1.45fr) minmax(270px, 0.85fr);
+            gap: 14px;
+            align-items: start;
+            padding-bottom: 0;
+        }
+
+        .pipelineLeftCol,
+        .pipelineCenterCol {
+            gap: 14px;
+        }
+
+        .pipelineRightCol {
+            display: block;
+            position: sticky;
+            top: 16px;
+        }
+
+        .pipelineConnector {
+            display: none;
+        }
+    }
+
+    .pipelineStageCard {
+        background: var(--kob-surface-card);
+        border: 1px solid var(--kob-border-subtle);
+        border-radius: var(--kob-radius-card, 18px);
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        min-width: 0;
+    }
+
+    .pipelineStageHeader {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    .pipelineStageNumber {
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: var(--kob-fg-primary);
+        color: var(--kob-surface-card);
+        font-size: 12px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+    }
+
+    .pipelineStageTitle {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .pipelineStageMeta {
+        margin-left: auto;
+        font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+        font-size: 11px;
+        color: var(--kob-fg-secondary);
+    }
+
+    .pipelineTriggerRow {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 12px;
+    }
+
+    .pipelineTriggerChip,
+    .pipelineTriggerChipLink,
+    .pipelineTriggerChipJb {
+        display: inline-flex;
+        align-items: center;
+        padding: 4px 8px;
+        border-radius: 8px;
+        font-size: 12px;
+        font-weight: 500;
+        text-decoration: none;
+    }
+
+    .pipelineTriggerChip {
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        color: var(--kob-fg-primary);
+    }
+
+    .pipelineTriggerChipLink {
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        color: var(--kob-fg-primary);
+    }
+
+    .pipelineTriggerChipLink:hover {
+        background: var(--kob-accent-subtle);
+        color: var(--kob-accent);
+    }
+
+    .pipelineTriggerChipJb {
+        background: var(--kob-jb-subtle, color-mix(in srgb, var(--kob-jb, #7136b8) 14%, transparent));
+        color: var(--kob-jb, #7136b8);
+        font-weight: 600;
+    }
+
+    .pipelineModelGrid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    .pipelineModelBtn {
+        min-height: 42px;
+        padding: 6px 8px;
+        border-radius: 12px;
+        border: 1px solid transparent;
+        background: var(--kob-surface-canvas);
+        color: var(--kob-fg-primary);
+        font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+        font-size: 12px;
+        line-height: 1.3;
+        text-align: center;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        cursor: pointer;
+        transition:
+            background-color var(--kob-duration-fast) ease,
+            border-color var(--kob-duration-fast) ease,
+            color var(--kob-duration-fast) ease;
+    }
+
+    .pipelineModelBtn:hover:not(:disabled) {
+        border-color: var(--kob-border-strong);
+    }
+
+    .pipelineModelBtn:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .pipelineModelBtn:disabled {
+        opacity: 0.55;
+        cursor: not-allowed;
+    }
+
+    .pipelineModelBtnActive {
+        background: var(--kob-accent-subtle);
+        border-color: var(--kob-accent);
+        color: var(--kob-accent);
+        font-weight: 600;
+    }
+
+    .pipelineEffortBar {
+        display: flex;
+        flex-wrap: wrap;
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        border-radius: 12px;
+        padding: 3px;
+        gap: 2px;
+    }
+
+    .pipelineEffortBtn {
+        flex: 1 1 auto;
+        min-height: 36px;
+        padding: 0 10px;
+        border-radius: 9px;
+        border: none;
+        background: transparent;
+        color: var(--kob-fg-secondary);
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        white-space: nowrap;
+        transition:
+            background-color var(--kob-duration-fast) ease,
+            color var(--kob-duration-fast) ease;
+    }
+
+    .pipelineEffortBtn:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .pipelineEffortBtn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .pipelineEffortBtnActive {
+        background: var(--kob-surface-card);
+        color: var(--kob-fg-primary);
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    }
+
+    .pipelinePriorityRow {
+        padding-top: 8px;
+        border-top: 1px solid var(--kob-border-subtle);
+    }
+
+    .pipelinePriorityRowDim {
+        opacity: 0.78;
+    }
+
+    .pipelineTemplatePills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+    }
+
+    .pipelineTemplatePill {
+        font-size: 12px;
+        padding: 4px 9px;
+        border-radius: 9px;
+        background: var(--kob-accent-subtle);
+        color: var(--kob-accent);
+        font-weight: 600;
+    }
+
+    .pipelineTemplateAddLink {
+        font-size: 12px;
+        padding: 4px 9px;
+        border-radius: 9px;
+        border: 1px dashed var(--kob-border-strong);
+        color: var(--kob-fg-secondary);
+        text-decoration: none;
+    }
+
+    .pipelineTemplateAddLink:hover {
+        border-color: var(--kob-accent);
+        color: var(--kob-accent);
+    }
+
+    /* ---- Stage 4: 4-Domain 15-Tool Grid ---- */
+
+    .pipelineDomainsGrid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 10px;
+    }
+
+    @media (min-width: 1024px) {
+        .pipelineDomainsGrid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 12px;
+        }
+    }
+
+    .pipelineDomainBlock {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 10px;
+        border-radius: 14px;
+        background: var(--kob-surface-canvas);
+    }
+
+    .pipelineDomainHeader {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+
+    .pipelineDomainDot {
+        width: 8px;
+        height: 8px;
+        border-radius: 2px;
+        flex-shrink: 0;
+    }
+
+    .domainDotHighRisk {
+        background: var(--kob-live, var(--kob-warning));
+    }
+
+    .domainDotMedia {
+        background: var(--kob-accent);
+    }
+
+    .domainDotMemory {
+        background: var(--kob-success);
+    }
+
+    .domainDotDelivery {
+        background: var(--kob-jb, #7136b8);
+    }
+
+    .pipelineDomainTitle {
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--kob-fg-primary);
+    }
+
+    .pipelineDomainKey {
+        font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+        font-size: 11px;
+        color: var(--kob-fg-muted);
+    }
+
+    .pipelineToolGrid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 6px;
+    }
+
+    @media (min-width: 640px) and (max-width: 1023px) {
+        .pipelineToolGrid {
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+    }
+
+    @media (min-width: 1024px) {
+        .pipelineToolGrid {
+            grid-template-columns: minmax(0, 1fr);
+        }
+    }
+
+    .pipelineToolTile {
+        min-height: 54px;
+        border-radius: 12px;
+        padding: 7px 9px;
+        text-align: left;
+        background: var(--kob-surface-card);
+        border: 1px solid var(--kob-border-subtle);
+        color: var(--kob-fg-primary);
+        font-family: inherit;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        cursor: pointer;
+        transition:
+            border-color var(--kob-duration-fast) ease,
+            background-color var(--kob-duration-fast) ease;
+    }
+
+    .pipelineToolTile:hover:not(:disabled) {
+        border-color: var(--kob-border-strong);
+    }
+
+    .pipelineToolTile:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .pipelineToolTile:disabled {
+        cursor: default;
+    }
+
+    .pipelineToolTileOverrideOn {
+        background: var(--kob-accent-subtle);
+        border-color: var(--kob-accent);
+    }
+
+    .pipelineToolTileOff {
+        border-style: dashed;
+    }
+
+    .pipelineToolTileDraft {
+        background: var(--kob-live-subtle, var(--kob-warning-subtle));
+        border-color: var(--kob-live, var(--kob-warning));
+    }
+
+    .pipelineToolTileRestricted {
+        background: var(--kob-surface-chip, var(--kob-surface-subtle));
+        border-color: transparent;
+        opacity: 0.72;
+    }
+
+    .pipelineToolTop {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        width: 100%;
+        min-width: 0;
+    }
+
+    .pipelineToolDot {
+        width: 7px;
+        height: 7px;
+        border-radius: 4px;
+        flex-shrink: 0;
+    }
+
+    .pipelineToolDotOk {
+        background: var(--kob-success);
+    }
+
+    .pipelineToolDotAcc {
+        background: var(--kob-accent);
+    }
+
+    .pipelineToolDotLive {
+        background: var(--kob-live, var(--kob-warning));
+    }
+
+    .pipelineToolDotBad {
+        background: var(--kob-danger);
+    }
+
+    .pipelineToolDotMuted {
+        background: var(--kob-fg-muted);
+    }
+
+    .pipelineToolName {
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--kob-fg-primary);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    .pipelineToolNameStrike {
+        text-decoration: line-through;
+        color: var(--kob-fg-secondary);
+    }
+
+    .pipelineToolCalls {
+        margin-left: auto;
+        font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+        font-size: 10px;
+        color: var(--kob-fg-muted);
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .pipelineToolState {
+        font-size: 10px;
+        line-height: 1.3;
+        color: var(--kob-fg-secondary);
+    }
+
+    .pipelineToolReason {
+        font-size: 10px;
+        line-height: 1.3;
+        color: var(--kob-fg-muted);
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+    }
+
+    .pipelineOutputRow {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--kob-space-3);
+        min-height: 44px;
+    }
+
+    /* ---- Sticky Dark Diff Panel (Desktop) & Floating Diff Bar (Mobile) ---- */
+
+    .diffAside {
+        background: var(--kob-dock-bg, #151a21);
+        color: var(--kob-dock-fg, #ffffff);
+        border-radius: var(--kob-radius-card, 18px);
+        padding: 14px 16px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        box-shadow: var(--kob-dock-shadow, 0 8px 24px rgba(15, 20, 25, 0.22));
+    }
+
+    .diffHeader {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+    }
+
+    .diffTitle {
+        margin: 0;
+        font-size: 15px;
+        font-weight: 700;
+        color: var(--kob-dock-fg, #ffffff);
+    }
+
+    .diffCounts {
+        font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+        font-size: 13px;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+    }
+
+    .diffSignAdd {
+        color: var(--kob-diff-add, #7ee2a8);
+    }
+
+    .diffSignDel {
+        color: var(--kob-diff-del, #ff9c9c);
+    }
+
+    .diffSignMod {
+        color: var(--kob-diff-mod, #f5c26b);
+    }
+
+    .diffDetailList {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        max-height: 260px;
+        overflow-y: auto;
+    }
+
+    .diffDetailBox {
+        font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+        font-size: 11px;
+        line-height: 1.45;
+        padding: 6px 8px;
+        border-radius: 8px;
+        background: rgba(255, 255, 255, 0.07);
+    }
+
+    .diffDetailKey {
+        color: var(--kob-dock-fg, #ffffff);
+        word-break: break-all;
+    }
+
+    .diffDetailChange {
+        color: var(--kob-dock-sub, #aab3bf);
+        word-break: break-word;
+    }
+
+    .diffEmptyText {
+        margin: 0;
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--kob-dock-sub, #aab3bf);
+    }
+
+    .diffFootnote {
+        margin: 0;
+        font-size: 11px;
+        line-height: 1.45;
+        color: var(--kob-dock-sub, #aab3bf);
+    }
+
+    .diffButtonsRow {
+        display: flex;
+        gap: 8px;
+    }
+
+    .diffRevertBtn,
+    .diffApplyBtn {
+        min-height: 44px;
+        padding: 0 14px;
+        border-radius: 12px;
+        font-family: inherit;
+        font-size: 14px;
+        cursor: pointer;
+        transition: opacity var(--kob-duration-fast) ease;
+    }
+
+    .diffRevertBtn {
+        flex: 1;
+        background: transparent;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        color: var(--kob-dock-fg, #ffffff);
+        font-weight: 500;
+    }
+
+    .diffApplyBtn {
+        flex: 2;
+        border: none;
+        background: rgba(255, 255, 255, 0.12);
+        color: var(--kob-dock-sub, #aab3bf);
+        font-weight: 700;
+    }
+
+    .diffApplyBtnActive {
+        background: var(--kob-dock-fg, #ffffff);
+        color: var(--kob-dock-bg, #151a21);
+    }
+
+    .diffRevertBtn:disabled,
+    .diffApplyBtn:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    .diffRevertBtn:focus-visible,
+    .diffApplyBtn:focus-visible {
+        outline: 2px solid var(--kob-dock-fg, #ffffff);
+        outline-offset: 2px;
+    }
+
+    .diffAuditDivider {
+        border-top: 1px solid rgba(255, 255, 255, 0.14);
+        padding-top: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+    }
+
+    .diffAuditHeader {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+    }
+
+    .diffAuditTitle {
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--kob-dock-fg, #ffffff);
+    }
+
+    .diffAuditLink {
+        font-size: 12px;
+        color: var(--kob-dock-sub, #aab3bf);
+        text-decoration: none;
+    }
+
+    .diffAuditLink:hover {
+        color: var(--kob-dock-fg, #ffffff);
+        text-decoration: underline;
+    }
+
+    .diffAuditList {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+    }
+
+    .diffAuditItem {
+        font-size: 11px;
+        line-height: 1.45;
+        color: var(--kob-dock-sub, #aab3bf);
+        word-break: break-word;
+    }
+
+    .diffMobileBar {
+        position: sticky;
+        bottom: calc(var(--kob-bottom-bar-clearance) + var(--kob-space-2));
+        z-index: var(--kob-z-sticky);
+        background: var(--kob-dock-bg, #151a21);
+        color: var(--kob-dock-fg, #ffffff);
+        border-radius: 22px;
+        padding: 8px 8px 8px 14px;
+        box-shadow: var(--kob-dock-shadow, 0 8px 24px rgba(15, 20, 25, 0.22));
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+
+    @media (min-width: 1024px) {
+        .diffMobileBar {
+            display: none;
+        }
+    }
+
+    .diffMobileDrawer {
+        padding: 4px 6px 2px 0;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    }
+
+    .diffBarActions {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .diffMobileExpandBtn {
+        flex: 1;
+        min-width: 0;
+        border: none;
+        background: transparent;
+        color: inherit;
+        text-align: left;
+        padding: 0;
+        cursor: pointer;
+        font-family: inherit;
+    }
+
+    .diffBarMeta {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        min-width: 0;
+    }
+
+    .diffBarNote {
+        font-size: 11px;
+        color: var(--kob-dock-sub, #aab3bf);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    /* ---- Segmented Range Bar (Stats) ---- */
+
+    .pipelineRangeBar {
+        display: inline-flex;
+        flex-wrap: wrap;
+        background: var(--kob-surface-card);
+        border: 1px solid var(--kob-border-subtle);
+        border-radius: 12px;
+        padding: 3px;
+        gap: 2px;
+        align-self: flex-start;
+    }
+
+    .pipelineRangeBtn {
+        min-height: 36px;
+        padding: 0 12px;
+        border-radius: 9px;
+        border: none;
+        background: transparent;
+        color: var(--kob-fg-secondary);
+        font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        transition:
+            background-color var(--kob-duration-fast) ease,
+            color var(--kob-duration-fast) ease;
+    }
+
+    .pipelineRangeBtn:focus-visible {
+        outline: none;
+        box-shadow: var(--kob-focus-ring);
+    }
+
+    .pipelineRangeBtnActive {
+        background: var(--kob-fg-primary);
+        color: var(--kob-surface-card);
     }
 }

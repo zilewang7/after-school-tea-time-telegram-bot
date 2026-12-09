@@ -26,6 +26,11 @@ import {
     bannerDanger,
     bannerSuccess,
     chevron,
+    cockpitCrumb,
+    cockpitHeader,
+    cockpitHeaderLeft,
+    cockpitTitle,
+    cockpitTitleRow,
     errorText,
     fieldGroup,
     fieldLabel,
@@ -37,6 +42,7 @@ import {
     monoText,
     mutedText,
     navCardLink,
+    scopeBadgeOwner,
     select,
     stack,
     stackSm,
@@ -395,7 +401,20 @@ const OpsSettingsContent = ({ me }: { readonly me: MeResponse }) => {
     }, [globalQuery]);
 
     return (
-        <div className={gridTwoCol}>
+        <div className={stack}>
+            <header className={cockpitHeader}>
+                <div className={cockpitHeaderLeft}>
+                    <Link to="/ops/status" className={cockpitCrumb}>
+                        运维舱 › 全局治理
+                    </Link>
+                    <div className={cockpitTitleRow}>
+                        <h1 className={cockpitTitle}>全局设置与治理</h1>
+                        <span className={scopeBadgeOwner}>全局 · 仅机主</span>
+                    </div>
+                </div>
+            </header>
+
+            <div className={gridTwoCol}>
             {globalQuery.isPending ? (
                 <Card>
                     <div className={loadingCenter}>
@@ -449,6 +468,7 @@ const OpsSettingsContent = ({ me }: { readonly me: MeResponse }) => {
                     </div>
                 </div>
             </Card>
+            </div>
         </div>
     );
 };

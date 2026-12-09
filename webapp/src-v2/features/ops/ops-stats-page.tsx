@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 import { describeReadError, isPanelApiError } from '../../api';
 import type { StatsRangeKey, StatsResponse } from '../../contracts';
 import { useHost, useHostHaptics } from '../../host';
@@ -7,6 +8,7 @@ import { usePanelApi } from '../../query';
 import { joinClassNames } from '../../shared';
 import { Button, Card, ErrorState, Spinner } from '../../ui';
 import { opsQueryKeys } from './ops-api';
+import { OpsCatalogEmbed } from './ops-catalog-embed';
 import {
     OpsBarChart,
     OpsStackedBarChart,
@@ -28,19 +30,26 @@ import {
 } from './ops-format';
 import { OpsOwnerGuard } from './ops-owner-guard';
 import {
-    chip,
-    chipActive,
-    chipBar,
+    cockpitCrumb,
+    cockpitHeader,
+    cockpitHeaderActions,
+    cockpitHeaderLeft,
+    cockpitMainSplit,
+    cockpitTitle,
+    cockpitTitleRow,
     dimmed,
     gridTwoCol,
     hintText,
     kpiCard,
-    kpiGrid,
+    kpiGridSix,
     kpiLabel,
     kpiSub,
     kpiValue,
     loadingCenter,
-    rowBetween,
+    rangeSegBtn,
+    rangeSegBtnActive,
+    rangeSegmented,
+    scopeBadgeOwner,
     stack,
 } from './ops-shared.module.css';
 import {
@@ -214,64 +223,106 @@ const OpsStatsContent = () => {
 
     return (
         <div className={joinClassNames(stack, statsQuery.isPlaceholderData && dimmed)}>
-            <div className={rowBetween}>
-                <div className={chipBar} role="group" aria-label="统计时间范围">
-                    {STATS_RANGE_OPTIONS.map((option) => (
-                        <button
-                            key={option.key}
-                            type="button"
-                            className={joinClassNames(chip, range === option.key && chipActive)}
-                            aria-pressed={range === option.key}
-                            onClick={() => handleSelectRange(option.key)}
-                        >
-                            {option.label}
-                        </button>
-                    ))}
+            {/* D-Cost Header */}
+            <header className={cockpitHeader}>
+                <div className={cockpitHeaderLeft}>
+                    <Link to="/ops/status" className={cockpitCrumb}>
+                        运维舱 › 费用与模型目录
+                    </Link>
+                    <div className={cockpitTitleRow}>
+                        <h1 className={cockpitTitle}>全局统计与费用</h1>
+                        <span className={scopeBadgeOwner}>全局 · 仅机主</span>
+                    </div>
                 </div>
-                <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={statsQuery.isFetching}
-                    onClick={handleRefresh}
-                >
-                    刷新统计
-                </Button>
-            </div>
+
+                <div className={cockpitHeaderActions}>
+                    <div className={rangeSegmented} role="group" aria-label="统计时间范围">
+                        {STATS_RANGE_OPTIONS.map((option) => (
+                            <button
+                                key={option.key}
+                                type="button"
+                                className={joinClassNames(rangeSegBtn, range === option.key && rangeSegBtnActive)}
+                                aria-pressed={range === option.key}
+                                onClick={() => handleSelectRange(option.key)}
+                            >
+                                {option.key}
+                            </button>
+                        ))}
+                    </div>
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={statsQuery.isFetching}
+                        onClick={handleRefresh}
+                    >
+                        刷新
+                    </Button>
+                </div>
+            </header>
 
             <p className={hintText}>
                 时区 {data.timeZone} · 窗口 {data.from.slice(0, 10)} ~ {data.to.slice(0, 10)} · 粒度按{bucketUnit}
             </p>
 
-            <div className={kpiGrid}>
+            {/* 6-KPI Strip matching D-Cost.dc.html */}
+            <div className={kpiGridSix}>
                 <div className={kpiCard}>
-                    <p className={kpiLabel}>总回复数</p>
+                    <p className={kpiLabel}>回复</p>
                     <p className={kpiValue}>{formatOpsCount(data.kpis.replies)}</p>
                     <p className={kpiSub}>
-                        重试 {formatOpsCount(data.kpis.retries)} · 触发用户 {formatOpsCount(data.kpis.triggerUsers)}
+                        重试 {formatOpsPercent(data.kpis.retryRatio)} · 触发者 {formatOpsCount(data.kpis.triggerUsers)}
                     </p>
                 </div>
                 <div className={kpiCard}>
-                    <p className={kpiLabel}>估算总费用</p>
-                    <p className={kpiValue}>{formatOpsUsd(totalCostUsd)}</p>
-                    <p className={kpiSub}>
-                        对话 {formatOpsUsd(data.cost.costUsd)} · 生图 {formatOpsUsd(data.cost.imageCostUsd)}
-                    </p>
-                </div>
-                <div className={kpiCard}>
-                    <p className={kpiLabel}>错误率 / 首字 P50</p>
+                    <p className={kpiLabel}>错误率</p>
                     <p className={kpiValue}>{formatOpsPercent(data.kpis.errorRate)}</p>
-                    <p className={kpiSub}>
-                        错误 {formatOpsCount(data.kpis.errorReplies)} · 首字 P50 {formatOpsMs(data.kpis.firstChunkP50Ms)}
-                    </p>
+                    <p className={kpiSub}>{formatOpsCount(data.kpis.errorReplies)} 条</p>
                 </div>
                 <div className={kpiCard}>
-                    <p className={kpiLabel}>缓存命中率</p>
+                    <p className={kpiLabel}>首字 P50 / P95</p>
+                    <p className={kpiValue}>
+                        {formatOpsMs(data.kpis.firstChunkP50Ms)} / {formatOpsMs(data.kpis.firstChunkP95Ms)}
+                    </p>
+                    <p className={kpiSub}>总耗时 P50 {formatOpsMs(data.kpis.durationP50Ms)}</p>
+                </div>
+                <div className={kpiCard}>
+                    <p className={kpiLabel}>工具调用</p>
+                    <p className={kpiValue}>{formatOpsCount(data.kpis.toolCalls)}</p>
+                    <p className={kpiSub}>失败 {formatOpsPercent(data.kpis.toolFailureRate)}</p>
+                </div>
+                <div className={kpiCard}>
+                    <p className={kpiLabel}>缓存命中</p>
                     <p className={kpiValue}>{formatOpsPercent(data.kpis.cacheHitRate)}</p>
                     <p className={kpiSub}>
-                        总耗时 P50 {formatOpsMs(data.kpis.durationP50Ms)} · P95 {formatOpsMs(data.kpis.durationP95Ms)}
+                        {data.kpis.priorityReplies > 0
+                            ? `Priority 命中 ${formatOpsPercent(data.kpis.priorityHitRate)}`
+                            : `用量上报 ${formatOpsCount(data.kpis.repliesWithUsage)} 条`}
+                    </p>
+                </div>
+                <div className={kpiCard}>
+                    <p className={kpiLabel}>费用</p>
+                    <p className={kpiValue}>{formatOpsUsd(totalCostUsd)}</p>
+                    <p className={kpiSub}>
+                        {data.cost.imageGenerations > 0
+                            ? `生图另计 ${formatOpsUsd(data.cost.imageCostUsd)}`
+                            : `定价覆盖 ${formatOpsPercent(data.cost.pricedReplyRatio)}`}
                     </p>
                 </div>
             </div>
+
+            {/* D-Cost Drill-Down Split: Per-Chat Cost Ranking (left) | By Model + Command Type Bar (right) */}
+            <div className={cockpitMainSplit}>
+                {data.chats !== null ? <OpsChatRankingCard chats={data.chats} /> : null}
+                <div className={stack}>
+                    <OpsModelStatsCard rows={data.models} />
+                    {data.commandTypes !== undefined && data.commandTypes.length > 0 ? (
+                        <OpsCommandTypesCard rows={data.commandTypes} />
+                    ) : null}
+                </div>
+            </div>
+
+            {/* Embedded Model Catalog & 2-Step dryRun Refresh matching D-Cost.dc.html */}
+            <OpsCatalogEmbed />
 
             <div className={gridTwoCol}>
                 <OpsStackedBarChart
@@ -294,14 +345,6 @@ const OpsStatsContent = () => {
                     tone="danger"
                 />
             </div>
-
-            {data.chats !== null ? <OpsChatRankingCard chats={data.chats} /> : null}
-
-            {data.commandTypes !== undefined && data.commandTypes.length > 0 ? (
-                <OpsCommandTypesCard rows={data.commandTypes} />
-            ) : null}
-
-            <OpsModelStatsCard rows={data.models} />
 
             <OpsTokenSplitBar
                 title="Token 构成"

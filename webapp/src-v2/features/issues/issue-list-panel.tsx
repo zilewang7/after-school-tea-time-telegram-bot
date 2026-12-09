@@ -28,6 +28,7 @@ import {
     chipActive,
     filterLabel,
     filterRow,
+    headerActions,
     input,
     issueCard,
     issueCardSelected,
@@ -36,6 +37,10 @@ import {
     issueRowTop,
     loadingBox,
     metaText,
+    monoId,
+    scopeBadgeChat,
+    scopeBadgeGlobal,
+    scopeBadgeOwner,
     searchRow,
     secondaryLink,
     select,
@@ -168,17 +173,24 @@ export const IssueListPanel = ({
         subtitle ??
         (isOwner ? '支持按关键词、严重度、状态、类型与来源筛选全部 issue' : '查看并提交你所在聊天的反馈与问题记录');
 
+    const scopeBadgeClass =
+        scope === 'chat' ? scopeBadgeChat : scope === 'ops' ? scopeBadgeOwner : scopeBadgeGlobal;
+    const scopeBadgeText = scope === 'chat' ? '群级' : scope === 'ops' ? '仅机主' : '全局';
+
     return (
         <div className={stack} data-testid={`issue-list-panel-${scope}`}>
             <SectionHeader
                 title={resolvedTitle}
                 subtitle={resolvedSubtitle}
                 action={
-                    newIssueHref !== null ? (
-                        <Link to={newIssueHref} className={actionLink}>
-                            提交反馈
-                        </Link>
-                    ) : null
+                    <div className={headerActions}>
+                        <span className={scopeBadgeClass}>{scopeBadgeText}</span>
+                        {newIssueHref !== null ? (
+                            <Link to={newIssueHref} className={actionLink}>
+                                提交反馈
+                            </Link>
+                        ) : null}
+                    </div>
                 }
             />
 
@@ -369,7 +381,7 @@ export const IssueListPanel = ({
                                 >
                                     <div className={issueRowTop}>
                                         <Link to={`/issues/${issue.id}`} className={issueLink}>
-                                            #{issue.id} {issue.title}
+                                            <span className={monoId}>#{issue.id}</span> {issue.title}
                                         </Link>
                                         {onSelectIssue !== undefined ? (
                                             <Button
@@ -392,7 +404,9 @@ export const IssueListPanel = ({
                                             </Badge>
                                         ) : null}
                                         {issue.toolName !== null ? (
-                                            <Badge tone="neutral">{issue.toolName}</Badge>
+                                            <Badge tone="neutral">
+                                                <span className={monoId}>{issue.toolName}</span>
+                                            </Badge>
                                         ) : null}
                                         {issue.hasNote ? <Badge tone="accent">含处理备注</Badge> : null}
                                     </div>

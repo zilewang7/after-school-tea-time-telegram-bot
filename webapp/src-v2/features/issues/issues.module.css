@@ -168,11 +168,13 @@
         display: flex;
         flex-direction: column;
         gap: var(--kob-space-2);
-        padding: var(--kob-space-3);
+        padding: var(--kob-space-3) var(--kob-space-4);
         border: 1px solid var(--kob-border-subtle);
-        border-radius: var(--kob-card-radius);
+        border-radius: var(--kob-radius-card, 18px);
         background: var(--kob-surface-card);
-        transition: border-color var(--kob-duration-fast) ease;
+        transition:
+            border-color var(--kob-duration-fast) ease,
+            background-color var(--kob-duration-fast) ease;
     }
 
     .issueCard:hover {
@@ -181,6 +183,7 @@
 
     .issueCardSelected {
         border-color: var(--kob-accent);
+        background: var(--kob-accent-subtle);
     }
 
     .issueRowTop {
@@ -415,5 +418,48 @@
     .pickerLink:focus-visible {
         outline: none;
         box-shadow: var(--kob-focus-ring);
+    }
+
+    .monoId {
+        font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-secondary);
+        font-variant-numeric: tabular-nums;
+    }
+
+    .scopeBadgeChat,
+    .scopeBadgeGlobal,
+    .scopeBadgeOwner {
+        display: inline-flex;
+        align-items: center;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1.3;
+        padding: 2px 6px;
+        border-radius: 6px;
+        white-space: nowrap;
+        flex-shrink: 0;
+    }
+
+    .scopeBadgeChat {
+        border: 1px solid var(--kob-scope-chat-border, var(--kob-accent));
+        color: var(--kob-scope-chat-fg, var(--kob-accent));
+    }
+
+    .scopeBadgeGlobal {
+        border: 1px solid var(--kob-scope-personal-border, var(--kob-border-strong));
+        color: var(--kob-scope-personal-fg, var(--kob-fg-secondary));
+    }
+
+    .scopeBadgeOwner {
+        border: 1px solid var(--kob-scope-owner-border, var(--kob-live, var(--kob-warning)));
+        color: var(--kob-scope-owner-fg, var(--kob-live, var(--kob-warning)));
+    }
+
+    .headerActions {
+        display: flex;
+        align-items: center;
+        gap: var(--kob-space-2);
+        flex-wrap: wrap;
     }
 }

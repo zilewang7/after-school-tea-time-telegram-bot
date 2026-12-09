@@ -2,7 +2,7 @@
     display: flex;
     flex-direction: column;
     gap: var(--kob-space-4);
-    max-width: 1320px;
+    max-width: 1400px;
     width: 100%;
     margin: 0 auto;
     padding: var(--kob-space-4);
@@ -99,10 +99,26 @@
     flex-direction: column;
     gap: var(--kob-space-1);
     padding: var(--kob-space-3) var(--kob-space-4);
-    border-radius: var(--kob-radius-md);
+    border-radius: var(--kob-radius-card, 16px);
     background: var(--kob-surface-card);
     border: 1px solid var(--kob-border-subtle);
     min-width: 0;
+}
+
+.kpiCardLive {
+    border-left: 4px solid var(--kob-live, var(--kob-warning));
+}
+
+.kpiCardAccent {
+    border-left: 4px solid var(--kob-accent);
+}
+
+.kpiCardDanger {
+    border-left: 4px solid var(--kob-danger);
+}
+
+.kpiCardSuccess {
+    border-left: 4px solid var(--kob-success);
 }
 
 .kpiLabel {
@@ -113,8 +129,10 @@
 
 .kpiValue {
     margin: 0;
-    font-size: var(--kob-text-xl);
-    font-weight: 700;
+    font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+    font-size: var(--kob-text-2xl, 1.5rem);
+    line-height: 1.25;
+    font-weight: 600;
     color: var(--kob-fg-primary);
     font-variant-numeric: tabular-nums;
     overflow: hidden;
@@ -126,6 +144,13 @@
     margin: 0;
     font-size: var(--kob-text-xs);
     color: var(--kob-fg-secondary);
+}
+
+.kpiSubWarn {
+    margin: 0;
+    font-size: var(--kob-text-xs);
+    color: var(--kob-live, var(--kob-warning));
+    font-weight: 500;
 }
 
 .gridTwoCol {
@@ -544,4 +569,376 @@
     color: var(--kob-fg-muted);
     font-size: var(--kob-text-base);
     flex-shrink: 0;
+}
+
+/* ---- Direction-A Owner Ops & Cost Cockpit ---- */
+
+.cockpitHeader {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--kob-space-3);
+}
+
+.cockpitHeaderLeft {
+    margin-right: auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.cockpitCrumb {
+    font-size: var(--kob-text-xs);
+    color: var(--kob-fg-secondary);
+    text-decoration: none;
+}
+
+.cockpitCrumb:hover {
+    color: var(--kob-accent);
+    text-decoration: underline;
+}
+
+.cockpitTitleRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--kob-space-2);
+}
+
+.cockpitTitle {
+    margin: 0;
+    font-size: var(--kob-text-2xl, 1.5rem);
+    line-height: 1.25;
+    font-weight: 700;
+    color: var(--kob-fg-primary);
+}
+
+.scopeBadgeOwner {
+    display: inline-flex;
+    align-items: center;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.3;
+    padding: 2px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--kob-scope-owner-border, var(--kob-live, var(--kob-warning)));
+    color: var(--kob-scope-owner-fg, var(--kob-live, var(--kob-warning)));
+    white-space: nowrap;
+}
+
+.cockpitMetaMono {
+    font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+    font-size: 12px;
+    color: var(--kob-fg-secondary);
+}
+
+.cockpitHeaderActions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--kob-space-2);
+}
+
+.cockpitPrimaryLink {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-height: var(--kob-control-height-sm);
+    padding: 0 14px;
+    border-radius: 10px;
+    background: var(--kob-accent-bg);
+    color: var(--kob-accent-fg);
+    font-size: var(--kob-text-sm);
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+}
+
+.cockpitPrimaryLink:hover {
+    background: var(--kob-accent-hover);
+}
+
+.cockpitPrimaryLink:focus-visible {
+    outline: none;
+    box-shadow: var(--kob-focus-ring);
+}
+
+.cockpitMainSplit {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--kob-space-4);
+    align-items: start;
+}
+
+@media (min-width: 1024px) {
+    .cockpitMainSplit {
+        grid-template-columns: minmax(0, 1.45fr) minmax(340px, 1fr);
+    }
+}
+
+.cockpitThreeCol {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--kob-space-4);
+    align-items: start;
+}
+
+@media (min-width: 1024px) {
+    .cockpitThreeCol {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+.kpiGridSix {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--kob-space-3);
+}
+
+@media (min-width: 768px) {
+    .kpiGridSix {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (min-width: 1120px) {
+    .kpiGridSix {
+        grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+}
+
+.rangeSegmented {
+    display: inline-flex;
+    flex-wrap: wrap;
+    background: var(--kob-surface-card);
+    border: 1px solid var(--kob-border-subtle);
+    border-radius: 12px;
+    padding: 3px;
+    gap: 2px;
+}
+
+.rangeSegBtn {
+    min-height: 36px;
+    padding: 0 12px;
+    border-radius: 9px;
+    border: none;
+    background: transparent;
+    color: var(--kob-fg-secondary);
+    font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+        background-color var(--kob-duration-fast) ease,
+        color var(--kob-duration-fast) ease;
+}
+
+.rangeSegBtn:focus-visible {
+    outline: none;
+    box-shadow: var(--kob-focus-ring);
+}
+
+.rangeSegBtnActive {
+    background: var(--kob-fg-primary);
+    color: var(--kob-surface-card);
+}
+
+/* ---- Compact Dependency & Platform Rows (D-Ops) ---- */
+
+.depRow {
+    display: grid;
+    grid-template-columns: 12px minmax(0, 1fr) auto;
+    gap: 10px;
+    align-items: center;
+    min-height: 44px;
+    padding: 8px 0;
+    border-top: 1px solid var(--kob-border-subtle);
+}
+
+.depDot {
+    width: 10px;
+    height: 10px;
+    border-radius: 5px;
+    flex-shrink: 0;
+}
+
+.depDotOk {
+    background: var(--kob-success);
+}
+
+.depDotDegraded {
+    background: var(--kob-live, var(--kob-warning));
+}
+
+.depDotDown {
+    background: var(--kob-danger);
+}
+
+.depDotDisabled {
+    background: var(--kob-fg-muted);
+}
+
+.depInfo {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.depLabel {
+    font-size: var(--kob-text-sm);
+    font-weight: 600;
+    color: var(--kob-fg-primary);
+}
+
+.depDetail {
+    margin: 0;
+    font-size: 11px;
+    color: var(--kob-fg-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.depLatency {
+    font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+    font-size: 12px;
+    text-align: right;
+    color: var(--kob-fg-secondary);
+    white-space: nowrap;
+}
+
+.depLatencyWarn {
+    color: var(--kob-live, var(--kob-warning));
+    font-weight: 600;
+}
+
+.platformRow {
+    display: grid;
+    grid-template-columns: 88px auto minmax(0, 1fr);
+    gap: 8px;
+    align-items: center;
+    min-height: 36px;
+    padding: 6px 0;
+    border-top: 1px solid var(--kob-border-subtle);
+    font-size: 13px;
+}
+
+.platformStateOk {
+    color: var(--kob-success);
+    font-weight: 600;
+}
+
+.platformStateOff {
+    color: var(--kob-fg-muted);
+    font-weight: 600;
+}
+
+.platformExtra {
+    font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+    font-size: 12px;
+    color: var(--kob-fg-secondary);
+    text-align: right;
+}
+
+/* ---- Command Type Proportional Bar (D-Cost) ---- */
+
+.cmdBarTrack {
+    display: flex;
+    height: 14px;
+    width: 100%;
+    border-radius: 7px;
+    overflow: hidden;
+    background: var(--kob-surface-chip, var(--kob-surface-subtle));
+    gap: 1px;
+}
+
+.cmdBarSeg {
+    height: 100%;
+    min-width: 3px;
+}
+
+.cmdToneAcc {
+    background: var(--kob-accent);
+}
+
+.cmdToneOk {
+    background: var(--kob-success);
+}
+
+.cmdToneLive {
+    background: var(--kob-live, var(--kob-warning));
+}
+
+.cmdToneJb {
+    background: var(--kob-jb, #7136b8);
+}
+
+.cmdToneMuted {
+    background: var(--kob-fg-muted);
+}
+
+.cmdLegend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px 14px;
+    font-size: 12px;
+}
+
+.cmdLegendItem {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.cmdLegendSwatch {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    flex-shrink: 0;
+}
+
+.errRateHigh {
+    color: var(--kob-danger);
+    font-weight: 600;
+}
+
+/* ---- DryRun Preview Highlight Box (D-Cost) ---- */
+
+.dryRunPreviewBox {
+    border-radius: 12px;
+    background: var(--kob-live-subtle, var(--kob-warning-subtle));
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+}
+
+.dryRunPreviewTitle {
+    font-weight: 700;
+    color: var(--kob-live, var(--kob-warning));
+}
+
+.dryRunLine {
+    font-family: var(--font-mono, var(--kob-font-mono, ui-monospace, monospace));
+    font-size: 12px;
+    color: var(--kob-fg-primary);
+    word-break: break-word;
+}
+
+.catalogStateOn {
+    color: var(--kob-success);
+    font-weight: 600;
+}
+
+.catalogStateOff {
+    color: var(--kob-fg-muted);
+    font-weight: 600;
+}
+
+.catalogSourceDiff {
+    color: var(--kob-live, var(--kob-warning));
+    font-weight: 500;
 }

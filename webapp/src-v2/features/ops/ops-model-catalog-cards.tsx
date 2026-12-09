@@ -23,7 +23,6 @@ import {
     badgeRow,
     banner,
     bannerDanger,
-    bannerInfo,
     bannerSuccess,
     bannerWarning,
     diffScroll,
@@ -69,7 +68,7 @@ export const OpsRefreshResultPanel = ({
         result.outcome === 'failed'
             ? `${banner} ${bannerDanger}`
             : isPreview
-              ? `${banner} ${bannerInfo}`
+              ? `${banner} ${bannerWarning}`
               : `${banner} ${bannerSuccess}`;
 
     return (

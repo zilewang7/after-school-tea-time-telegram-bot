@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router';
 import { match } from 'ts-pattern';
 import { describeReadError, describeWriteError, isPanelApiError } from '../../api';
 import type { OpsWidgetProbeRequest, OpsWidgetProbeResponse } from '../../contracts';
@@ -21,7 +22,7 @@ import {
     OpsStorageCard,
     OpsWidgetProbeCard,
 } from './ops-diagnostics-sections';
-import { formatOpsBytes, formatOpsCount, formatOpsUptime, resolveMcpState } from './ops-format';
+import { formatOpsBytes, formatOpsCount, formatOpsElapsed, formatOpsUptime } from './ops-format';
 import { OpsOwnerGuard } from './ops-owner-guard';
 import {
     banner,
@@ -29,15 +30,30 @@ import {
     bannerInfo,
     bannerSuccess,
     bannerWarning,
-    gridTwoCol,
+    cockpitCrumb,
+    cockpitHeader,
+    cockpitHeaderActions,
+    cockpitHeaderLeft,
+    cockpitMainSplit,
+    cockpitMetaMono,
+    cockpitPrimaryLink,
+    cockpitThreeCol,
+    cockpitTitle,
+    cockpitTitleRow,
     hintText,
     kpiCard,
+    kpiCardAccent,
+    kpiCardDanger,
+    kpiCardLive,
+    kpiCardSuccess,
     kpiGrid,
     kpiLabel,
     kpiSub,
+    kpiSubWarn,
     kpiValue,
     loadingCenter,
     rowBetween,
+    scopeBadgeOwner,
     stack,
 } from './ops-shared.module.css';
 import { OpsActiveRepliesCard, OpsProcessCard, OpsRecentErrorsCard } from './ops-status-sections';
@@ -225,29 +241,49 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
     const data = statusQuery.data;
     const depsData = dependenciesQuery.data;
     const resumableReplies = useMemo(() => (data === undefined ? 0 : readResumableRepliesCount(data)), [data]);
-    const mcpStats = useMemo(() => {
-        const servers = data?.process?.mcpServers ?? [];
-        let online = 0;
-        let degraded = 0;
-        for (const server of servers) {
-            const state = resolveMcpState(server);
-            if (state === 'connected') online += 1;
-            if (state === 'degraded') degraded += 1;
-        }
-        return { total: servers.length, online, degraded };
-    }, [data?.process?.mcpServers]);
 
-    const storageFootprintText = useMemo(() => {
+    const longestActiveMs = useMemo(() => {
+        if (data === undefined || data.active.length === 0) return null;
+        return Math.max(...data.active.map((reply) => reply.elapsedMs));
+    }, [data]);
+
+    const recentErrorsBreakdown = useMemo(() => {
+        if (data === undefined || data.recentErrors.length === 0) return '近期无失败回复';
+        const counts = new Map<string, number>();
+        for (const err of data.recentErrors) {
+            counts.set(err.errorKind, (counts.get(err.errorKind) ?? 0) + 1);
+        }
+        return [...counts.entries()]
+            .slice(0, 3)
+            .map(([kind, count]) => `${kind} ${count}`)
+            .join(' · ');
+    }, [data]);
+
+    const sqliteSizeText = useMemo(() => {
         const storage = depsData?.storage;
         if (storage === undefined) return '—';
-        const parts = [
-            storage.sqliteBytes ?? 0,
-            storage.sqliteWalBytes ?? 0,
-            storage.mediaBlobBytes ?? 0,
-        ];
-        const total = parts.reduce((sum, item) => sum + item, 0);
-        return total > 0 ? formatOpsBytes(total) : '0 B';
+        const mainBytes = (storage.sqliteBytes ?? 0) + (storage.sqliteWalBytes ?? 0);
+        return mainBytes > 0 ? formatOpsBytes(mainBytes) : '—';
     }, [depsData?.storage]);
+
+    const sqliteWalSubText = useMemo(() => {
+        const storage = depsData?.storage;
+        if (storage === undefined) return '等待依赖探活返回存储水位';
+        return `WAL ${formatOpsBytes(storage.sqliteWalBytes)} · 媒体 ${formatOpsBytes(storage.mediaBlobBytes)}`;
+    }, [depsData?.storage]);
+
+    const processSummaryLine = useMemo(() => {
+        if (data?.process === null || data?.process === undefined) return null;
+        const parts = [
+            data.process.version ?? '版本未知',
+            `运行 ${formatOpsUptime(data.process.uptimeSeconds)}`,
+        ];
+        if (data.process.memory !== undefined) {
+            parts.push(`rss ${data.process.memory.rssMb.toFixed(1)} MB`);
+            parts.push(`heap ${data.process.memory.heapUsedMb.toFixed(1)} MB`);
+        }
+        return parts.join(' · ');
+    }, [data]);
 
     const dependenciesErrorMessage = useMemo(() => {
         if (!dependenciesQuery.isError) return null;
@@ -316,6 +352,40 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
 
     return (
         <div className={stack}>
+            {/* D-Ops Cockpit Header */}
+            <header className={cockpitHeader}>
+                <div className={cockpitHeaderLeft}>
+                    <Link to="/" className={cockpitCrumb}>
+                        全部聊天 › 运维舱
+                    </Link>
+                    <div className={cockpitTitleRow}>
+                        <h1 className={cockpitTitle}>运维舱</h1>
+                        <span className={scopeBadgeOwner}>仅机主</span>
+                        {processSummaryLine !== null ? (
+                            <span className={cockpitMetaMono}>{processSummaryLine}</span>
+                        ) : null}
+                    </div>
+                </div>
+                <div className={cockpitHeaderActions}>
+                    {depsData !== undefined ? (
+                        <span className={cockpitMetaMono}>
+                            探活 {formatShortTime(depsData.checkedAt)} · 缓存 30s
+                        </span>
+                    ) : null}
+                    <Button
+                        variant="secondary"
+                        size="sm"
+                        loading={statusQuery.isFetching}
+                        onClick={handleManualRefresh}
+                    >
+                        刷新状态
+                    </Button>
+                    <Link to="/ops/stats" className={cockpitPrimaryLink}>
+                        费用与模型目录 ›
+                    </Link>
+                </div>
+            </header>
+
             {statusQuery.isError ? (
                 <div role="status" className={`${banner} ${bannerWarning}`}>
                     <span>自动刷新失败，当前显示上次成功同步的状态。</span>
@@ -334,33 +404,33 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
                 </div>
             ) : null}
 
+            {/* 4 Accent-Bordered KPI Cards (D-Ops) */}
             <div className={kpiGrid}>
-                <div className={kpiCard}>
-                    <p className={kpiLabel}>在途回复</p>
+                <div className={`${kpiCard} ${kpiCardLive}`}>
+                    <p className={kpiLabel}>进行中的回复</p>
                     <p className={kpiValue}>{formatOpsCount(data.active.length)}</p>
-                    <p className={kpiSub}>{data.active.length === 0 ? '发版安全（无在途）' : '请待生成完成再发版'}</p>
+                    <p className={kpiSub}>
+                        {longestActiveMs !== null
+                            ? `最长 ${formatOpsElapsed(longestActiveMs)}`
+                            : '发版安全（无在途）'}
+                    </p>
                 </div>
-                <div className={kpiCard}>
-                    <p className={kpiLabel}>可续传断点</p>
+                <div className={`${kpiCard} ${kpiCardAccent}`}>
+                    <p className={kpiLabel}>可续写断点</p>
                     <p className={kpiValue}>{formatOpsCount(resumableReplies)}</p>
-                    <p className={kpiSub}>
-                        {resumableReplies === 0 ? '无内存断点' : '重建容器后回退为「重试」'}
+                    <p className={resumableReplies > 0 ? kpiSubWarn : kpiSub}>
+                        {resumableReplies === 0 ? '无内存断点' : '重建容器会丢 → 回退为「重试」'}
                     </p>
                 </div>
-                <div className={kpiCard}>
-                    <p className={kpiLabel}>DB + 媒体水位</p>
-                    <p className={kpiValue}>{storageFootprintText}</p>
-                    <p className={kpiSub}>
-                        MCP {formatOpsCount(mcpStats.online)}/{formatOpsCount(mcpStats.total)}
-                        {mcpStats.degraded > 0 ? `（${formatOpsCount(mcpStats.degraded)} 异常）` : ' 正常'}
-                    </p>
+                <div className={`${kpiCard} ${kpiCardDanger}`}>
+                    <p className={kpiLabel}>最近回复错误</p>
+                    <p className={kpiValue}>{formatOpsCount(data.recentErrors.length)}</p>
+                    <p className={kpiSub}>{recentErrorsBreakdown}</p>
                 </div>
-                <div className={kpiCard}>
-                    <p className={kpiLabel}>运行时长</p>
-                    <p className={kpiValue}>
-                        {data.process !== null ? formatOpsUptime(data.process.uptimeSeconds) : '—'}
-                    </p>
-                    <p className={kpiSub}>最近报错 {formatOpsCount(data.recentErrors.length)} 条</p>
+                <div className={`${kpiCard} ${kpiCardSuccess}`}>
+                    <p className={kpiLabel}>SQLite + WAL</p>
+                    <p className={kpiValue}>{sqliteSizeText}</p>
+                    <p className={kpiSub}>{sqliteWalSubText}</p>
                 </div>
             </div>
 
@@ -369,17 +439,20 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
                     服务器时间 {formatShortTime(data.serverTime)} ·{' '}
                     {isVisible ? '快状态每 5 秒自动刷新' : '后台已暂停自动刷新'}
                 </p>
-                <Button
-                    variant="secondary"
-                    size="sm"
-                    loading={statusQuery.isFetching}
-                    onClick={handleManualRefresh}
-                >
-                    立即刷新
-                </Button>
             </div>
 
-            <div className={gridTwoCol}>
+            {/* Main 3:2 Split: Active Replies + Recent Errors (left) | 6 External Dependencies (right) */}
+            <div className={cockpitMainSplit}>
+                <div className={stack}>
+                    <OpsActiveRepliesCard
+                        replies={data.active}
+                        abortingKey={abortingKey}
+                        onRequestAbort={(target, label) => {
+                            void handleRequestAbort(target, label);
+                        }}
+                    />
+                    <OpsRecentErrorsCard errors={data.recentErrors} />
+                </div>
                 <OpsDependenciesCard
                     data={depsData}
                     isPending={dependenciesQuery.isPending}
@@ -391,14 +464,22 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
                     }}
                     onDismissRefreshError={handleDismissRefreshError}
                 />
+            </div>
+
+            {/* Bottom 3-Column Row: 5 AI Platforms | Storage Watermarks | MCP + Widget Probe */}
+            <div className={cockpitThreeCol}>
+                <OpsPlatformsCard
+                    platforms={depsData?.platforms}
+                    isPending={dependenciesQuery.isPending}
+                />
+                <OpsStorageCard
+                    storage={depsData?.storage}
+                    isPending={dependenciesQuery.isPending}
+                />
                 <div className={stack}>
-                    <OpsActiveRepliesCard
-                        replies={data.active}
-                        abortingKey={abortingKey}
-                        onRequestAbort={(target, label) => {
-                            void handleRequestAbort(target, label);
-                        }}
-                    />
+                    {data.process !== null ? (
+                        <OpsProcessCard process={data.process} resumableReplies={resumableReplies} />
+                    ) : null}
                     <OpsWidgetProbeCard
                         result={widgetProbeResult}
                         isRunning={widgetProbeRunning}
@@ -411,31 +492,12 @@ const OpsStatusContent = ({ onAbortReply }: { readonly onAbortReply?: AbortActiv
                 </div>
             </div>
 
-            <div className={gridTwoCol}>
-                <div className={stack}>
-                    <OpsPlatformsCard
-                        platforms={depsData?.platforms}
-                        isPending={dependenciesQuery.isPending}
-                    />
-                    {data.process !== null ? (
-                        <OpsProcessCard process={data.process} resumableReplies={resumableReplies} />
-                    ) : null}
-                </div>
-                <div className={stack}>
-                    <OpsStorageCard
-                        storage={depsData?.storage}
-                        isPending={dependenciesQuery.isPending}
-                    />
-                    <OpsConfigSummaryCard
-                        config={configSummaryQuery.data}
-                        isPending={configSummaryQuery.isPending}
-                        errorMessage={configErrorMessage}
-                        onRetry={handleRetryConfig}
-                    />
-                </div>
-            </div>
-
-            <OpsRecentErrorsCard errors={data.recentErrors} />
+            <OpsConfigSummaryCard
+                config={configSummaryQuery.data}
+                isPending={configSummaryQuery.isPending}
+                errorMessage={configErrorMessage}
+                onRetry={handleRetryConfig}
+            />
         </div>
     );
 };
