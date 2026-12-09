@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>能力管线 · 群配置</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; min-height: 1900px; position: relative; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; padding-bottom: 104px; box-sizing: border-box">
+  <header style="padding: 14px 16px 10px; display: flex; flex-direction: column; gap: 4px">
+    <a href="Main.dc.html" style="font-size: 12px; color: var(--sub)">前端闲聊群 › 设置</a>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <h1 style="margin: 0; font-size: 22px; line-height: 28px; font-weight: 700">能力管线</h1>
+      <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--acc); color: var(--acc)">群级</span>
+      <span style="margin-left: auto; font-size: 12px; color: var(--sub)">{{roleLabel}}</span>
+    </div>
+  </header>
+
+  <div style="display: flex; gap: 8px; padding: 0 16px 10px; overflow-x: auto">
+    <sc-for list="{{presets}}" as="p" hint-placeholder-count="4">
+      <button onClick="{{p.pick}}" disabled="{{p.disabled}}" style="height: 44px; padding: 0 14px; border-radius: 22px; background: var(--card); font-size: 13px; font-weight: 600; white-space: nowrap; flex-shrink: 0; color: var(--fg)">{{p.label}}</button>
+    </sc-for>
+  </div>
+
+  <sc-if value="{{readOnly}}" hint-placeholder-val="{{ false }}">
+    <div style="margin: 0 16px 10px; padding: 10px 14px; border-radius: 14px; background: var(--lives); color: var(--live); font-size: 13px; line-height: 18px; font-weight: 600">{{readOnlyText}}</div>
+  </sc-if>
+
+  <section style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+    <div style="display: flex; align-items: center; gap: 8px"><span style="width: 24px; height: 24px; border-radius: 12px; background: var(--fg); color: var(--bg); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">1</span><h2 style="margin: 0; font-size: 15px; font-weight: 700">触发</h2></div>
+    <div style="display: flex; flex-wrap: wrap; gap: 6px; font-size: 12px">
+      <span style="padding: 4px 8px; border-radius: 8px; background: var(--chip)">@提及 / 回复 bot</span>
+      <span style="padding: 4px 8px; border-radius: 8px; background: var(--chip)">/chat r</span>
+      <span style="padding: 4px 8px; border-radius: 8px; background: var(--jbs); color: var(--jb)">/jb → 树级策略</span>
+      <span style="padding: 4px 8px; border-radius: 8px; background: var(--chip)">定时任务 agent</span>
+    </div>
+    <button onClick="{{togglePaused}}" style="display: flex; align-items: center; min-height: 44px; text-align: left; gap: 10px"><span style="flex: 1"><span style="display: block; font-size: 14px; font-weight: 600">暂停本群回复</span><span style="display: block; font-size: 12px; color: var(--sub)">暂停期间照常存消息，不触发模型</span></span><span style="width: 44px; height: 26px; border-radius: 13px; background: {{pausedTrack}}; display: flex; align-items: center; padding: 3px; box-sizing: border-box; justify-content: {{pausedAlign}}"><span style="width: 20px; height: 20px; border-radius: 10px; background: #FFFFFF"></span></span></button>
+  </section>
+  <div style="margin-left: 39px; width: 2px; height: 12px; background: var(--line)"></div>
+
+  <section style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; align-items: center; gap: 8px"><span style="width: 24px; height: 24px; border-radius: 12px; background: var(--fg); color: var(--bg); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">2</span><h2 style="margin: 0; font-size: 15px; font-weight: 700">模型与思考</h2><span style="margin-left: auto; font-size: 11px; color: var(--sub)">全局默认 argon</span></div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px">
+      <sc-for list="{{models}}" as="m" hint-placeholder-count="6">
+        <button onClick="{{m.pick}}" style="height: 44px; border-radius: 12px; font-family: 'JetBrains Mono', monospace; font-size: 12px; background: {{m.bg}}; color: {{m.fg}}; border: {{m.border}}; box-sizing: border-box">{{m.id}}</button>
+      </sc-for>
+    </div>
+    <div style="font-size: 12px; color: var(--sub)">生图模型 gemini-nano-banana-3 不能设为对话模型</div>
+    <div style="font-size: 13px; font-weight: 600">思考等级 · 当前模型可选</div>
+    <div style="display: flex; background: var(--chip); border-radius: 12px; padding: 3px; gap: 2px">
+      <sc-for list="{{efforts}}" as="e" hint-placeholder-count="4">
+        <button onClick="{{e.pick}}" style="flex: 1; height: 38px; border-radius: 10px; font-size: 13px; font-weight: 600; background: {{e.bg}}; color: {{e.fg}}">{{e.label}}</button>
+      </sc-for>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px; min-height: 44px; opacity: {{prioOp}}"><span style="flex: 1"><span style="display: block; font-size: 14px; font-weight: 600">Priority PayGo</span><span style="display: block; font-size: 12px; color: var(--sub)">{{prioNote}}</span></span><span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--live); color: var(--live)">仅机主</span></div>
+  </section>
+  <div style="margin-left: 39px; width: 2px; height: 12px; background: var(--line)"></div>
+
+  <section style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+    <div style="display: flex; align-items: center; gap: 8px"><span style="width: 24px; height: 24px; border-radius: 12px; background: var(--fg); color: var(--bg); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">3</span><h2 style="margin: 0; font-size: 15px; font-weight: 700">提示词</h2><span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">≈ 412 tok</span></div>
+    <label style="font-size: 12px; color: var(--sub)" for="addendum">附加提示词（运行时块，不动静态前缀）</label>
+    <textarea id="addendum" rows="3" style="border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; line-height: 19px; resize: none">回答默认用简体中文；技术问题先给结论再给步骤。群里有人发 #N 时按编号定位消息。</textarea>
+    <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center">
+      <span style="font-size: 12px; padding: 5px 9px; border-radius: 9px; background: var(--accs); color: var(--acc); font-weight: 600">前端答疑风格</span>
+      <span style="font-size: 12px; padding: 5px 9px; border-radius: 9px; background: var(--accs); color: var(--acc); font-weight: 600">Claude 简洁输出 · 按模型自动</span>
+      <a href="Templates.dc.html" style="font-size: 12px; padding: 5px 9px; border-radius: 9px; border: 1px dashed var(--line); color: var(--sub)">+ 模板 2/10</a>
+    </div>
+  </section>
+  <div style="margin-left: 39px; width: 2px; height: 12px; background: var(--line)"></div>
+
+  <section style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+    <div style="display: flex; align-items: center; gap: 8px"><span style="width: 24px; height: 24px; border-radius: 12px; background: var(--fg); color: var(--bg); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">4</span><h2 style="margin: 0; font-size: 15px; font-weight: 700">工具</h2><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">{{onCount}}/15 开</span><button onClick="{{resetAll}}" style="margin-left: auto; height: 32px; font-size: 12px; font-weight: 600; color: var(--acc)">全部跟随环境</button></div>
+    <div style="font-size: 11px; color: var(--sub)">右上角数字 = 本群近 7 天调用次数</div>
+    <sc-for list="{{domains}}" as="d" hint-placeholder-count="4">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <div style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 2px; background: {{d.color}}"></span><span style="font-size: 12px; font-weight: 700">{{d.label}}</span><span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">{{d.key}}</span></div>
+        <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px">
+          <sc-for list="{{d.tiles}}" as="t" hint-placeholder-count="3">
+            <button onClick="{{t.tap}}" aria-pressed="{{t.on}}" style="min-height: 56px; border-radius: 12px; padding: 7px 8px; text-align: left; background: {{t.bg}}; border: {{t.border}}; opacity: {{t.op}}; box-sizing: border-box; display: flex; flex-direction: column; gap: 3px">
+              <span style="display: flex; align-items: center; gap: 4px; width: 100%"><span style="width: 7px; height: 7px; border-radius: 4px; background: {{t.dot}}; flex-shrink: 0"></span><span style="font-size: 12px; font-weight: 600; text-decoration: {{t.strike}}; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{t.label}}</span><span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--sub)">{{t.calls}}</span></span>
+              <span style="font-size: 10px; line-height: 13px; color: var(--sub)">{{t.state}}</span>
+            </button>
+          </sc-for>
+        </div>
+      </div>
+    </sc-for>
+  </section>
+  <div style="margin-left: 39px; width: 2px; height: 12px; background: var(--line)"></div>
+
+  <section style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px">
+    <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px"><span style="width: 24px; height: 24px; border-radius: 12px; background: var(--fg); color: var(--bg); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center">5</span><h2 style="margin: 0; font-size: 15px; font-weight: 700">输出与记忆</h2></div>
+    <div style="display: flex; align-items: center; min-height: 44px; border-bottom: 1px solid var(--line)"><span style="flex: 1; font-size: 14px">富文本回复</span><span style="font-size: 13px; color: var(--sub)">关</span></div>
+    <div style="display: flex; align-items: center; min-height: 44px; border-bottom: 1px solid var(--line)"><span style="flex: 1; font-size: 14px">群时区 <span style="font-size: 12px; color: var(--sub)">· 只给定时任务和面板用</span></span><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">Asia/Shanghai</span></div>
+    <div style="display: flex; align-items: center; min-height: 44px"><span style="flex: 1; font-size: 14px">小本本对模型只读</span><span style="font-size: 13px; color: var(--sub)">关</span></div>
+    <div style="display: flex; align-items: center; min-height: 44px; border-top: 1px solid var(--line)"><span style="flex: 1; font-size: 14px">锁定设置 <span style="font-size: 12px; color: var(--sub)">· 锁后成员只读</span></span><span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--live); color: var(--live)">仅机主</span></div>
+  </section>
+
+  <div style="position: absolute; left: 12px; right: 12px; bottom: 18px; background: var(--dock); color: var(--dockfg); border-radius: 22px; padding: 8px 8px 8px 16px; display: flex; align-items: center; gap: 8px; box-shadow: 0 8px 24px rgba(15, 20, 25, 0.2)">
+    <span style="display: flex; flex-direction: column"><span style="font-family: 'JetBrains Mono', monospace; font-size: 14px"><span style="color: #7EE2A8">+{{plus}}</span> <span style="color: #FF9C9C">−{{minus}}</span> <span style="color: #F5C26B">~{{tilde}}</span></span><span style="font-size: 11px; color: var(--docksub)">{{diffNote}}</span></span>
+    <button onClick="{{revert}}" style="margin-left: auto; height: 44px; padding: 0 12px; border-radius: 12px; font-size: 14px; color: var(--dockfg)">还原</button>
+    <button onClick="{{apply}}" style="height: 44px; padding: 0 16px; border-radius: 12px; font-size: 14px; font-weight: 700; background: {{applyBg}}; color: {{applyFg}}">{{applyLabel}}</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"role":{"editor":"enum","options":["owner","member","locked","observer"],"default":"member"},"$preview":{"width":390,"height":1900}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  static cfg() {
+    return {
+      models: {
+        'gemini-4-argon': ['模型默认', '低', '中', '高'],
+        'claude-opus-5-5': ['模型默认', '低', '中', '高', '最大'],
+        'claude-sonnet-5-5': ['模型默认', '低', '中', '高'],
+        'gpt-6': ['模型默认', '低', '中', '高', '极高'],
+        'grok-4.7': ['模型默认', '低', '高'],
+        'deepseek-flash': ['模型默认', '关闭思考']
+      },
+      tools: [
+        ['high_risk_cost', '高费与敏感', 'var(--live)', [
+          ['sms', '发送短信', false, null, '1', 'owner'], ['image', '生成图片', true, true, '9', '']]],
+        ['media_search', '媒体与网络检索', 'var(--acc)', [
+          ['imageSearch', '搜索网络图片', true, null, '17', ''], ['imageFetch', '读取图片', true, null, '28', ''], ['imageReverseSearch', '以图搜图', false, null, '—', 'whitelist'], ['history', '历史检索', true, null, '41', '']]],
+        ['memory_schedule', '记忆、工作区与定时', 'var(--ok)', [
+          ['notepad', '小本本', true, null, '12', ''], ['workspace', '工作区', true, null, '33', ''], ['scheduler', '定时任务', true, true, '6', ''], ['skills', '技能规范', true, null, '4', '']]],
+        ['delivery_ops', '表达、交付与运维', 'var(--jb)', [
+          ['widget', '聊天卡片', false, null, '—', 'blocked'], ['sticker', '发送贴纸', true, null, '19', ''], ['file', '发送文件', true, true, '3', ''], ['reaction', '消息 reaction', false, false, '0', ''], ['harnessIssues', 'Issue 工具', true, null, '2', '']]]
+      ]
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const role = this.props.role ?? 'member';
+    const isOwner = role === 'owner';
+    const canWrite = role === 'owner' || role === 'member';
+    const cfg = Component.cfg();
+    const liveModel = 'gemini-4-argon';
+    const liveEffort = '高';
+    const model = st.model || liveModel;
+    const effortList = cfg.models[model];
+    const effort = st.effort && effortList.includes(st.effort) ? st.effort : (model === liveModel ? liveEffort : '模型默认');
+    const draft = st.draft || {};
+    const applied = st.applied === true;
+    const models = Object.keys(cfg.models).map((id) => ({
+      id,
+      bg: id === model ? 'var(--accs)' : 'var(--bg)',
+      fg: id === model ? 'var(--acc)' : 'var(--fg)',
+      border: id === model ? '1px solid var(--acc)' : '1px solid transparent',
+      pick: () => { if (canWrite) this.setState({ model: id, effort: null, applied: false }); }
+    }));
+    const efforts = effortList.map((label) => ({
+      label,
+      bg: label === effort ? 'var(--card)' : 'transparent',
+      fg: label === effort ? 'var(--fg)' : 'var(--sub)',
+      pick: () => { if (canWrite) this.setState({ effort: label, applied: false }); }
+    }));
+    let plus = 0; let minus = 0; let onCount = 0;
+    const domains = cfg.tools.map(([key, label, color, tiles]) => ({
+      key, label, color,
+      tiles: tiles.map(([id, name, liveOn, override, calls, limit]) => {
+        const locked = limit === 'blocked' || (limit === 'owner' && !isOwner);
+        const on = draft[id] === undefined ? liveOn : draft[id];
+        if (on) onCount += 1;
+        const changed = draft[id] !== undefined && draft[id] !== liveOn;
+        if (changed && on) plus += 1;
+        if (changed && !on) minus += 1;
+        const ovr = changed ? on : override;
+        let state = on ? (ovr === null ? '开 · 跟随环境' : '开 · 面板覆盖') : (ovr === false ? '关 · 面板覆盖' : '关 · 跟随环境');
+        if (limit === 'whitelist' && !on) state = '不在白名单 · 可开';
+        if (limit === 'blocked') state = '受限 · 群聊不支持';
+        if (limit === 'owner' && !isOwner) state = '仅机主可改';
+        if (changed) state = '草稿 · ' + (on ? '将开启' : '将关闭');
+        return {
+          label: name, calls, state, on: on ? 'true' : 'false',
+          dot: limit === 'blocked' ? 'var(--bad)' : (on ? (ovr === null ? 'var(--ok)' : 'var(--acc)') : 'var(--sub)'),
+          bg: limit === 'blocked' ? 'var(--chip)' : (changed ? 'var(--lives)' : (on && ovr !== null ? 'var(--accs)' : 'var(--card)')),
+          border: changed ? '1px solid var(--live)' : (on ? (ovr !== null ? '1px solid var(--acc)' : '1px solid var(--line)') : '1px dashed var(--line)'),
+          strike: on || limit === 'blocked' ? 'none' : 'line-through',
+          op: limit === 'blocked' ? '0.72' : '1',
+          tap: () => { if (canWrite && !locked) this.setState({ draft: { ...draft, [id]: !on }, applied: false }); }
+        };
+      })
+    }));
+    const tilde = (model !== liveModel ? 1 : 0) + (effort !== liveEffort || model !== liveModel ? 1 : 0) + (st.paused ? 1 : 0);
+    const total = plus + minus + tilde;
+    const presets = [
+      { label: '日常闲聊', model: 'gemini-4-argon', effort: '中' },
+      { label: '深度研究', model: 'claude-opus-5-5', effort: '高' },
+      { label: '省钱模式', model: 'deepseek-flash', effort: '关闭思考' },
+      { label: '跟随全局默认', model: 'gemini-4-argon', effort: '模型默认' }
+    ].map((p) => ({ label: p.label, disabled: !canWrite, pick: () => this.setState({ model: p.model, effort: p.effort, applied: false }) }));
+    const roleLabels = { owner: '机主', member: '成员', locked: '成员 · 已锁定', observer: '观察者' };
+    return {
+      vars: Component.themes()[theme],
+      roleLabel: roleLabels[role],
+      readOnly: !canWrite,
+      readOnlyText: role === 'locked' ? '机主已锁定本群设置 · 你只能查看，提交会返回 403 locked' : '你没有加入这个群 · 观察者只能查看当前配置',
+      presets, models, efforts, domains,
+      onCount: String(onCount),
+      pausedTrack: st.paused ? 'var(--acc)' : 'var(--line)',
+      pausedAlign: st.paused ? 'flex-end' : 'flex-start',
+      togglePaused: () => { if (canWrite) this.setState({ paused: !st.paused, applied: false }); },
+      prioOp: isOwner ? '1' : '0.72',
+      prioNote: model.startsWith('gemini') ? '跟随全局：开 · 只对 Vertex 直连的 Gemini 生效' : '当前模型不是 Gemini，开了也不生效',
+      resetAll: () => { if (canWrite) this.setState({ draft: {}, applied: false }); },
+      plus: String(plus), minus: String(minus), tilde: String(tilde),
+      diffNote: applied ? '已应用 · 线上配置已更新' : (total === 0 ? '与线上一致' : '与线上相比 ' + total + ' 处改动'),
+      revert: () => this.setState({ draft: {}, model: null, effort: null, paused: false, applied: false }),
+      apply: () => { if (canWrite && total > 0) this.setState({ applied: true }); },
+      applyLabel: canWrite ? (applied ? '已应用' : '应用') : '只读',
+      applyBg: canWrite && total > 0 && !applied ? 'var(--dockfg)' : 'transparent',
+      applyFg: canWrite && total > 0 && !applied ? 'var(--dock)' : 'var(--docksub)'
+    };
+  }
+}
+</script>
+</body>
+</html>

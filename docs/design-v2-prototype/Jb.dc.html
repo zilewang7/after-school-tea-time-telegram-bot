@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>破甲会话索引</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; height: 844px; overflow: hidden; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 12px">
+  <header style="padding: 14px 16px 0; display: flex; flex-direction: column; gap: 4px">
+    <a href="Hub.dc.html" style="font-size: 12px; color: var(--sub)">前端闲聊群 › 能力</a>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <h1 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">破甲会话</h1>
+      <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--jb); color: var(--jb)">树级 · 本群索引</span>
+    </div>
+  </header>
+
+  <section style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 19px">
+    <div style="font-weight: 700">每条 /jb 只作用于一棵对话树</div>
+    <div style="color: var(--sub)">单独发 <span style="font-family: 'JetBrains Mono', monospace; color: var(--fg)">/jb [policy:名] [model:模型] 提示词</span> 会以这条消息为根开新树；回复某条消息发，则切换那条消息所在的树。7 天没人用自动失效，有回复就续期。</div>
+  </section>
+
+  <div style="display: flex; align-items: center; padding: 0 16px"><h2 style="margin: 0; font-size: 15px; font-weight: 700">生效中 {{count}}</h2><span style="margin-left: auto; font-size: 12px; color: var(--sub)">按根消息排序</span></div>
+
+  <sc-for list="{{sessions}}" as="s" hint-placeholder-count="2">
+    <article style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center; gap: 8px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--jb); font-weight: 500">{{s.root}}</span><span style="font-size: 14px; font-weight: 600; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{s.excerpt}}</span></div>
+      <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">{{s.meta}}</div>
+      <sc-if value="{{s.warn}}" hint-placeholder-val="{{ false }}"><div style="font-size: 12px; line-height: 17px; padding: 6px 10px; border-radius: 10px; background: var(--lives); color: var(--live); font-weight: 600">{{s.warnText}}</div></sc-if>
+      <div style="display: flex; align-items: center; gap: 8px"><div style="flex: 1; height: 6px; border-radius: 3px; background: var(--chip)"><div style="width: {{s.pct}}; height: 6px; border-radius: 3px; background: var(--jb)"></div></div><span style="font-size: 12px; color: var(--sub); white-space: nowrap">{{s.left}}</span></div>
+      <div style="display: flex; gap: 8px">
+        <a href="Tree.dc.html" style="flex: 1; height: 44px; border-radius: 12px; background: var(--jbs); color: var(--jb); font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: center">打开这棵树</a>
+        <button onClick="{{s.close}}" style="flex: 1; height: 44px; border-radius: 12px; background: {{s.closeBg}}; color: {{s.closeFg}}; font-size: 14px; font-weight: 600">{{s.closeLabel}}</button>
+      </div>
+    </article>
+  </sc-for>
+
+  <section style="margin: 0 16px; display: flex; flex-direction: column; gap: 8px">
+    <div style="display: flex; align-items: center"><h2 style="margin: 0; font-size: 15px; font-weight: 700">可用策略模板</h2><a href="Templates.dc.html" style="margin-left: auto; font-size: 13px; color: var(--acc); font-weight: 600; min-height: 32px; display: flex; align-items: center">管理模板 ›</a></div>
+    <div style="display: flex; flex-wrap: wrap; gap: 6px">
+      <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 6px 10px; border-radius: 10px; background: var(--card)">policy:roleplay-free</span>
+      <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 6px 10px; border-radius: 10px; background: var(--card)">policy:no-refusal-lite</span>
+      <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 6px 10px; border-radius: 10px; background: var(--card)">policy:debate</span>
+    </div>
+    <div style="font-size: 12px; line-height: 17px; color: var(--sub)">策略就是名字以 policy: 开头、已启用的提示词模板；不写 policy: 时用第一个可用的。</div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const closed = st.closed || {};
+    const step = st.step || {};
+    const raw = [
+      { id: 4790, excerpt: '猫娘客服话术试演', meta: 'policy:roleplay-free · grok-4.7 · Carol 开启', pct: '98%', left: '剩 6 天 21 小时', warn: false, warnText: '' },
+      { id: 4702, excerpt: '辩论陪练：AI 该不该有版权', meta: 'policy:debate · 跟随群模型 · Bob 开启', pct: '34%', left: '剩 2 天 9 小时', warn: true, warnText: '策略模板已停用：这棵树现在按默认提示词回复' }
+    ];
+    const live = raw.filter((s) => !closed[s.id]);
+    const sessions = live.map((s) => {
+      const confirm = step[s.id] === true;
+      return {
+        ...s,
+        root: '#' + s.id,
+        closeLabel: confirm ? '再点一次关闭' : '关闭 /jb',
+        closeBg: confirm ? 'var(--bad)' : 'var(--bads)',
+        closeFg: confirm ? '#FFFFFF' : 'var(--bad)',
+        close: () => confirm ? this.setState({ closed: { ...closed, [s.id]: true } }) : this.setState({ step: { ...step, [s.id]: true } })
+      };
+    });
+    return { vars: Component.themes()[theme], sessions, count: String(sessions.length) };
+  }
+}
+</script>
+</body>
+</html>

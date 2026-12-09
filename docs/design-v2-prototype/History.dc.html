@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Luoxu 历史检索</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; min-height: 980px; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 10px; padding-bottom: 20px; box-sizing: border-box">
+  <header style="padding: 14px 16px 0; display: flex; flex-direction: column; gap: 4px">
+    <a href="Hub.dc.html" style="font-size: 12px; color: var(--sub)">前端闲聊群 › 能力</a>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <h1 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">历史检索</h1>
+      <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--acc); color: var(--acc)">群级 · 仅成员</span>
+    </div>
+    <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">Luoxu 已索引 182,340 条 · 2023-04-02 起</div>
+  </header>
+
+  <sc-if value="{{blocked}}" hint-placeholder-val="{{ false }}">
+    <div style="margin: 8px 16px; padding: 20px; border-radius: 18px; background: var(--card); font-size: 14px; line-height: 21px; color: var(--sub)">观察者（包括未加群的机主）不能检索原始聊天记录。只有本群成员、且本群开着「历史检索」工具时可用。</div>
+  </sc-if>
+
+  <sc-if value="{{visible}}" hint-placeholder-val="{{ true }}">
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <label style="margin: 0 16px; height: 48px; border-radius: 14px; background: var(--card); display: flex; align-items: center; gap: 8px; padding: 0 14px; color: var(--sub)">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+        <input value="部署 回滚" aria-label="关键词" style="border: 0; outline: 0; background: transparent; font: inherit; font-size: 15px; color: var(--fg); width: 100%">
+      </label>
+      <div style="display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px">
+        <span style="height: 34px; padding: 0 12px; border-radius: 17px; background: var(--card); font-size: 13px; font-weight: 600; display: flex; align-items: center">发言人 · Bob</span>
+        <span style="height: 34px; padding: 0 12px; border-radius: 17px; background: var(--card); font-size: 13px; font-weight: 600; display: flex; align-items: center">近 30 天</span>
+        <span style="height: 34px; padding: 0 12px; border-radius: 17px; background: var(--accs); color: var(--acc); font-size: 13px; font-weight: 600; display: flex; align-items: center">含图片 OCR</span>
+        <sc-if value="{{isOwner}}" hint-placeholder-val="{{ false }}">
+          <button onClick="{{toggleDeleted}}" style="height: 34px; padding: 0 12px; border-radius: 17px; background: {{delBg}}; color: {{delFg}}; font-size: 13px; font-weight: 600">含已删 · 机主</button>
+        </sc-if>
+        <sc-if value="{{isOwner}}" hint-placeholder-val="{{ false }}">
+          <span style="height: 34px; padding: 0 12px; border-radius: 17px; border: 1px dashed var(--live); color: var(--live); font-size: 13px; font-weight: 600; display: flex; align-items: center">只读 SQL · 机主</span>
+        </sc-if>
+      </div>
+      <div style="padding: 0 16px; font-size: 12px; color: var(--sub)">{{resultNote}}</div>
+
+      <sc-for list="{{hits}}" as="h" hint-placeholder-count="4">
+        <article style="margin: 0 16px; background: var(--card); border-radius: 16px; padding: 10px 14px; display: flex; flex-direction: column; gap: 6px">
+          <div style="display: flex; align-items: center; gap: 6px; font-size: 12px"><span style="font-weight: 700">{{h.from}}</span><span style="font-family: 'JetBrains Mono', monospace; color: var(--sub)">{{h.when}}</span>
+            <sc-if value="{{h.ocr}}" hint-placeholder-val="{{ false }}"><span style="font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var(--sub)">OCR</span></sc-if>
+            <sc-if value="{{h.deleted}}" hint-placeholder-val="{{ false }}"><span style="font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: var(--bads); color: var(--bad)">已删除</span></sc-if>
+          </div>
+          <p style="margin: 0; font-size: 14px; line-height: 21px"><sc-for list="{{h.segs}}" as="s" hint-placeholder-count="3"><span style="background: {{s.bg}}; font-weight: {{s.fw}}; border-radius: 3px">{{s.text}}</span></sc-for></p>
+          <div style="display: flex; gap: 8px">
+            <button onClick="{{h.ctx}}" style="height: 36px; padding: 0 12px; border-radius: 10px; background: var(--chip); font-size: 13px; font-weight: 600">{{h.ctxLabel}}</button>
+            <button style="height: 36px; padding: 0 12px; border-radius: 10px; background: var(--accs); color: var(--acc); font-size: 13px; font-weight: 600">在 Telegram 打开</button>
+          </div>
+          <sc-if value="{{h.open}}" hint-placeholder-val="{{ false }}">
+            <div style="border-left: 2px solid var(--line); margin-left: 4px; padding-left: 10px; display: flex; flex-direction: column; gap: 6px">
+              <sc-for list="{{around}}" as="a" hint-placeholder-count="4">
+                <div style="font-size: 13px; line-height: 18px; color: {{a.fg}}"><span style="font-weight: 700">{{a.who}}</span> <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">{{a.t}}</span><br>{{a.text}}</div>
+              </sc-for>
+            </div>
+          </sc-if>
+        </article>
+      </sc-for>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"role":{"editor":"enum","options":["member","owner","observer"],"default":"member"},"$preview":{"width":390,"height":980}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const role = this.props.role ?? 'member';
+    const isOwner = role === 'owner';
+    const withDeleted = isOwner && st.deleted === true;
+    const seg = (parts) => parts.map((p, i) => ({ text: p, bg: i % 2 === 1 ? 'var(--lives)' : 'transparent', fw: i % 2 === 1 ? '700' : '400' }));
+    const raw = [
+      { from: 'Bob', when: '12-06 22:14', ocr: false, deleted: false, segs: seg(['昨晚', '部署', '后 health 一直 503，最后', '回滚', '到 rollback 镜像才好']) },
+      { from: 'Bob', when: '12-03 10:02', ocr: true, deleted: false, segs: seg(['截图里写着：5 秒离线', '回滚', '，先 tag 再 up -d --no-build，', '部署', '前记得 deploy:check']) },
+      { from: 'Bob', when: '11-29 19:40', ocr: false, deleted: true, segs: seg(['别在高峰期', '部署', '，', '回滚', '也要等在途回复结束']) },
+      { from: 'Bob', when: '11-21 08:55', ocr: false, deleted: false, segs: seg(['', '部署', '脚本改了，记得先 rehearse 再上线']) }
+    ];
+    const visibleHits = raw.filter((h) => withDeleted || !h.deleted);
+    const openIndex = st.open ?? 0;
+    const hits = visibleHits.map((h, i) => ({ ...h, open: i === openIndex, ctxLabel: i === openIndex ? '收起上下文' : '前后上下文', ctx: () => this.setState({ open: i === openIndex ? -1 : i }) }));
+    const around = [
+      { who: 'Alice', t: '22:11', text: '线上 bot 不回了？', fg: 'var(--sub)' },
+      { who: 'Bob', t: '22:14', text: '昨晚部署后 health 一直 503，最后回滚到 rollback 镜像才好', fg: 'var(--fg)' },
+      { who: 'k-on-bot', t: '22:15', text: '回滚后 deploy:check --wait 已通过，版本 7acb2a3。', fg: 'var(--sub)' }
+    ];
+    return {
+      vars: Component.themes()[theme],
+      blocked: role === 'observer',
+      visible: role !== 'observer',
+      isOwner,
+      delBg: withDeleted ? 'var(--bads)' : 'var(--card)',
+      delFg: withDeleted ? 'var(--bad)' : 'var(--fg)',
+      toggleDeleted: () => this.setState({ deleted: !withDeleted }),
+      resultNote: isOwner ? (withDeleted ? '4 条结果 · 含 1 条已删除消息（只有机主看得到）' : '3 条结果 · 按时间倒序') : '3 条结果 · 按时间倒序 · 成员检索固定不含已删消息',
+      hits, around
+    };
+  }
+}
+</script>
+</body>
+</html>

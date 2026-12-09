@@ -1,0 +1,310 @@
+{
+  "v": 3,
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-12-09T06:18:06Z"
+  },
+  "title": "k-on-bot Mini App 定稿设计 · 拇指流 × 能力管线",
+  "launch": {
+    "view": "canvas"
+  },
+  "pages": [],
+  "boards": {
+    "Main.dc.html": {
+      "x": 0,
+      "y": 2180,
+      "w": 390,
+      "h": 844,
+      "title": "会话 · 群动态流（/c/:chatId/conv）",
+      "is_interactive": true
+    },
+    "DS.dc.html": {
+      "x": 0,
+      "y": 0,
+      "w": 1440,
+      "h": 1800,
+      "title": "设计系统 · 双主题 · 作用域标记",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "Tree.dc.html": {
+      "x": 470,
+      "y": 2180,
+      "w": 390,
+      "h": 1120,
+      "title": "对话树 · /jb 树级状态（/conv/:rootId）",
+      "is_interactive": true
+    },
+    "Reply.dc.html": {
+      "x": 940,
+      "y": 2180,
+      "w": 390,
+      "h": 1480,
+      "title": "回复详情 · 指标与追踪（/replies/:id）",
+      "is_interactive": true
+    },
+    "Files.dc.html": {
+      "x": 1410,
+      "y": 2180,
+      "w": 390,
+      "h": 844,
+      "title": "对话工作区文件（/conv/:rootId/workspace）",
+      "is_interactive": true
+    },
+    "Hub.dc.html": {
+      "x": 1880,
+      "y": 2180,
+      "w": 390,
+      "h": 844,
+      "title": "能力中枢（/c/:chatId/hub）",
+      "is_interactive": true
+    },
+    "Jb.dc.html": {
+      "x": 2350,
+      "y": 2180,
+      "w": 390,
+      "h": 844,
+      "title": "破甲会话索引（/c/:chatId/jailbreak）",
+      "is_interactive": true
+    },
+    "Pipeline.dc.html": {
+      "x": 0,
+      "y": 4040,
+      "w": 390,
+      "h": 1900,
+      "title": "能力管线 · 群配置（/c/:chatId/settings）",
+      "is_interactive": true
+    },
+    "Tasks.dc.html": {
+      "x": 470,
+      "y": 4040,
+      "w": 390,
+      "h": 1200,
+      "title": "定时任务（/c/:chatId/tasks）",
+      "is_interactive": true
+    },
+    "Notepad.dc.html": {
+      "x": 940,
+      "y": 4040,
+      "w": 390,
+      "h": 900,
+      "title": "小本本（/c/:chatId/notepad）",
+      "is_interactive": true
+    },
+    "History.dc.html": {
+      "x": 1410,
+      "y": 4040,
+      "w": 390,
+      "h": 980,
+      "title": "Luoxu 历史检索（/c/:chatId/history）",
+      "is_interactive": true
+    },
+    "Studio.dc.html": {
+      "x": 1880,
+      "y": 4040,
+      "w": 390,
+      "h": 1400,
+      "title": "视觉工坊 /pic /vid（/c/:chatId/studio）",
+      "is_interactive": true
+    },
+    "Home.dc.html": {
+      "x": 0,
+      "y": 6320,
+      "w": 390,
+      "h": 844,
+      "title": "聊天列表（/）",
+      "is_interactive": true
+    },
+    "Templates.dc.html": {
+      "x": 470,
+      "y": 6320,
+      "w": 390,
+      "h": 844,
+      "title": "提示词模板（/templates）",
+      "is_interactive": true
+    },
+    "Tools.dc.html": {
+      "x": 940,
+      "y": 6320,
+      "w": 390,
+      "h": 844,
+      "title": "剪贴板工具（/tools，免登）",
+      "is_interactive": true
+    },
+    "Catalog.dc.html": {
+      "x": 1410,
+      "y": 6320,
+      "w": 390,
+      "h": 844,
+      "title": "技能与贴纸图鉴（/catalog）",
+      "is_interactive": true
+    },
+    "Shares.dc.html": {
+      "x": 1880,
+      "y": 6320,
+      "w": 390,
+      "h": 844,
+      "title": "我的分享（/shares）",
+      "is_interactive": true
+    },
+    "Account.dc.html": {
+      "x": 2350,
+      "y": 6320,
+      "w": 390,
+      "h": 844,
+      "title": "我的 · 登录设备（/account）",
+      "is_interactive": true
+    },
+    "Dark-Main.dc.html": {
+      "x": 0,
+      "y": 7544,
+      "w": 390,
+      "h": 844,
+      "title": "深色 · 会话流",
+      "is_interactive": true
+    },
+    "Dark-Tree.dc.html": {
+      "x": 470,
+      "y": 7544,
+      "w": 390,
+      "h": 1120,
+      "title": "深色 · 对话树",
+      "is_interactive": true
+    },
+    "Dark-Pipeline.dc.html": {
+      "x": 940,
+      "y": 7544,
+      "w": 390,
+      "h": 1900,
+      "title": "深色 · 能力管线",
+      "is_interactive": true
+    },
+    "Dark-Studio.dc.html": {
+      "x": 1410,
+      "y": 7544,
+      "w": 390,
+      "h": 1400,
+      "title": "深色 · 视觉工坊",
+      "is_interactive": true
+    },
+    "D-Workbench.dc.html": {
+      "x": 0,
+      "y": 9824,
+      "w": 1440,
+      "h": 960,
+      "title": "桌面 · 群对话树工作台",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "D-Pipeline.dc.html": {
+      "x": 1520,
+      "y": 9824,
+      "w": 1440,
+      "h": 1000,
+      "title": "桌面 · 能力管线配置",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "D-Studio.dc.html": {
+      "x": 3040,
+      "y": 9824,
+      "w": 1440,
+      "h": 940,
+      "title": "桌面 · 视觉工坊",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "D-Ops.dc.html": {
+      "x": 4560,
+      "y": 9824,
+      "w": 1440,
+      "h": 940,
+      "title": "桌面 · Ops 状态驾驶舱（/ops/status）",
+      "expand": "fill",
+      "is_interactive": true
+    },
+    "D-Cost.dc.html": {
+      "x": 6080,
+      "y": 9824,
+      "w": 1440,
+      "h": 1100,
+      "title": "桌面 · 费用下钻与模型目录",
+      "expand": "fill",
+      "is_interactive": true
+    }
+  },
+  "order": [
+    "Main.dc.html",
+    "DS.dc.html",
+    "Tree.dc.html",
+    "Reply.dc.html",
+    "Files.dc.html",
+    "Hub.dc.html",
+    "Jb.dc.html",
+    "Pipeline.dc.html",
+    "Tasks.dc.html",
+    "Notepad.dc.html",
+    "History.dc.html",
+    "Studio.dc.html",
+    "Home.dc.html",
+    "Templates.dc.html",
+    "Tools.dc.html",
+    "Catalog.dc.html",
+    "Shares.dc.html",
+    "Account.dc.html",
+    "Dark-Main.dc.html",
+    "Dark-Tree.dc.html",
+    "Dark-Pipeline.dc.html",
+    "Dark-Studio.dc.html",
+    "D-Workbench.dc.html",
+    "D-Pipeline.dc.html",
+    "D-Studio.dc.html",
+    "D-Ops.dc.html",
+    "D-Cost.dc.html"
+  ],
+  "notes": {
+    "tA": {
+      "x": 0,
+      "y": -300,
+      "text": "设计系统 · Light / Dark · 作用域标记",
+      "kind": "title1",
+      "maxW": 1440
+    },
+    "tB": {
+      "x": 0,
+      "y": 1920,
+      "text": "移动端 · 群域主流程：会话 → 对话树 → 回复 → 文件 → 能力 → /jb",
+      "kind": "title1",
+      "maxW": 2740
+    },
+    "tC": {
+      "x": 0,
+      "y": 3780,
+      "text": "移动端 · 能力管线与群工具",
+      "kind": "title1",
+      "maxW": 2270
+    },
+    "tD": {
+      "x": 0,
+      "y": 6060,
+      "text": "移动端 · 全局与个人",
+      "kind": "title1",
+      "maxW": 2740
+    },
+    "tE": {
+      "x": 0,
+      "y": 7284,
+      "text": "深色模式代表页（同一组件 theme=dark）",
+      "kind": "title1",
+      "maxW": 1800
+    },
+    "tF": {
+      "x": 0,
+      "y": 9564,
+      "text": "桌面 Web 工作台（1280–1440）",
+      "kind": "title1",
+      "maxW": 7520
+    }
+  },
+  "designSystems": []
+}

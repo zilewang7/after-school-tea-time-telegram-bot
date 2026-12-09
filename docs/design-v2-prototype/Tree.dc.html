@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>对话树 · /jb 树级状态</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; min-height: 1120px; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 10px; padding-bottom: 92px; box-sizing: border-box; position: relative">
+  <header style="padding: 14px 16px 0">
+    <div style="font-size: 12px; color: var(--sub)">前端闲聊群 › 对话树 <span style="font-family: 'JetBrains Mono', monospace">#4790</span></div>
+    <h1 style="margin: 4px 0 0; font-size: 20px; line-height: 26px; font-weight: 700">猫娘客服话术试演</h1>
+    <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub); margin-top: 2px">14 条 · 5 回复 · 最近 13:40 · {{roleLabel}}</div>
+  </header>
+
+  <section style="margin: 0 16px; border-radius: 18px; background: {{jbBg}}; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+    <div style="display: flex; align-items: center; gap: 8px">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color: var(--jb)" aria-hidden="true"><path d="M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z"/></svg>
+      <span style="font-size: 14px; font-weight: 700; color: var(--jb)">{{jbTitle}}</span>
+      <span style="margin-left: auto; font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--jb); color: var(--jb)">树级 · 只影响这棵树</span>
+    </div>
+    <sc-if value="{{jbOn}}" hint-placeholder-val="{{ true }}">
+      <div style="display: grid; grid-template-columns: 76px 1fr; row-gap: 6px; font-size: 13px; line-height: 18px">
+        <span style="color: var(--sub)">策略模板</span><span style="font-family: 'JetBrains Mono', monospace">{{policy}}</span>
+        <span style="color: var(--sub)">模型覆写</span><span><span style="font-family: 'JetBrains Mono', monospace">grok-4.7</span><span style="color: var(--sub)">（群默认 argon）</span></span>
+        <span style="color: var(--sub)">剩余</span><span>6 天 21 小时 · 有回复时自动续满 7 天</span>
+        <span style="color: var(--sub)">开启人</span><span>Carol · 12-08 16:40 发 /jb</span>
+      </div>
+    </sc-if>
+    <sc-if value="{{jbOff}}" hint-placeholder-val="{{ false }}">
+      <div style="font-size: 13px; line-height: 19px; color: var(--sub)">这棵树按群默认的系统提示词与模型回复。开启后只改变本树，兄弟树和其他群不受影响。</div>
+    </sc-if>
+    <sc-if value="{{pickerOpen}}" hint-placeholder-val="{{ false }}">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <sc-for list="{{policies}}" as="p" hint-placeholder-count="3">
+          <button onClick="{{p.pick}}" style="min-height: 44px; border-radius: 12px; padding: 6px 12px; text-align: left; background: {{p.bg}}; display: flex; flex-direction: column; justify-content: center">
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 500">{{p.name}}</span>
+            <span style="font-size: 12px; color: var(--sub)">{{p.note}}</span>
+          </button>
+        </sc-for>
+      </div>
+    </sc-if>
+    <sc-if value="{{canManage}}" hint-placeholder-val="{{ true }}">
+      <div style="display: flex; gap: 8px">
+        <button onClick="{{togglePicker}}" style="flex: 1; height: 44px; border-radius: 12px; background: var(--card); color: var(--jb); font-size: 14px; font-weight: 600">{{pickerLabel}}</button>
+        <button onClick="{{jbAction}}" style="flex: 1; height: 44px; border-radius: 12px; background: {{actBg}}; color: {{actFg}}; font-size: 14px; font-weight: 600">{{actLabel}}</button>
+      </div>
+    </sc-if>
+    <sc-if value="{{readOnly}}" hint-placeholder-val="{{ false }}">
+      <div style="font-size: 12px; color: var(--live); font-weight: 600">{{readOnlyText}}</div>
+    </sc-if>
+  </section>
+
+  <div role="tablist" aria-label="视图" style="margin: 0 16px; display: flex; background: var(--card); border-radius: 14px; padding: 4px; gap: 2px">
+    <sc-for list="{{tabs}}" as="t" hint-placeholder-count="5">
+      <a href="{{t.href}}" onClick="{{t.pick}}" role="tab" style="flex: 1; height: 40px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; background: {{t.bg}}; color: {{t.fg}}">{{t.label}}</a>
+    </sc-for>
+  </div>
+
+  <div style="margin: 0 16px; display: flex; gap: 8px">
+    <label style="flex: 1; height: 44px; border-radius: 12px; background: var(--card); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--sub)">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+      <input placeholder="#N 跳转或搜节点" aria-label="搜索节点" style="border: 0; outline: 0; background: transparent; font: inherit; font-size: 14px; color: var(--fg); width: 100%">
+    </label>
+    <button style="height: 44px; padding: 0 12px; border-radius: 12px; background: var(--card); font-size: 13px; font-weight: 600">拼接</button>
+    <button style="height: 44px; padding: 0 12px; border-radius: 12px; background: var(--card); font-size: 13px; font-weight: 600">多选</button>
+  </div>
+
+  <sc-if value="{{showTree}}" hint-placeholder-val="{{ true }}">
+    <div style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 6px 0">
+      <sc-for list="{{nodes}}" as="n" hint-placeholder-count="7">
+        <a href="{{n.href}}" style="display: flex; gap: 10px; padding: 8px 14px 8px {{n.pad}}; min-height: 44px">
+          <span style="width: 2px; border-radius: 1px; background: {{n.rail}}; flex-shrink: 0"></span>
+          <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">
+            <div style="display: flex; align-items: center; gap: 6px; font-size: 12px">
+              <span style="font-weight: 700; color: {{n.nameFg}}">{{n.author}}</span>
+              <span style="font-family: 'JetBrains Mono', monospace; color: var(--sub)">{{n.meta}}</span>
+              <sc-if value="{{n.hasChip}}" hint-placeholder-val="{{ false }}"><span style="margin-left: auto; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: {{n.chipBg}}; color: {{n.chipFg}}">{{n.chip}}</span></sc-if>
+            </div>
+            <div style="font-size: 14px; line-height: 20px; color: {{n.textFg}}">{{n.text}}</div>
+            <sc-if value="{{n.hasTools}}" hint-placeholder-val="{{ false }}"><div style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">{{n.tools}}</div></sc-if>
+          </div>
+        </a>
+      </sc-for>
+    </div>
+  </sc-if>
+  <sc-if value="{{showStats}}" hint-placeholder-val="{{ false }}">
+    <div style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 14px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px">
+      <sc-for list="{{stats}}" as="s" hint-placeholder-count="6">
+        <div><div style="font-size: 12px; color: var(--sub)">{{s.k}}</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 18px; font-weight: 500">{{s.v}}</div></div>
+      </sc-for>
+    </div>
+  </sc-if>
+  <sc-if value="{{showModel}}" hint-placeholder-val="{{ false }}">
+    <div style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 14px; font-size: 13px; line-height: 20px">
+      <div style="font-weight: 700">模型视角 · 仅机主</div>
+      <div style="color: var(--sub)">按 #N 还原模型看到的上下文：/jb 策略文本排在系统提示词最前，其后是群附加提示词、工具清单与各轮消息。</div>
+    </div>
+  </sc-if>
+
+  <div style="position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 16px 20px; background: var(--bg); display: flex; gap: 8px">
+    <sc-if value="{{isMember}}" hint-placeholder-val="{{ true }}">
+      <button style="flex: 1; height: 48px; border-radius: 14px; background: var(--card); font-size: 15px; font-weight: 600">导出 md / json</button>
+    </sc-if>
+    <button style="flex: 1; height: 48px; border-radius: 14px; background: var(--acc); color: var(--onacc); font-size: 15px; font-weight: 700">{{shareLabel}}</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"role":{"editor":"enum","options":["owner","member","locked","observer"],"default":"member"},"$preview":{"width":390,"height":1120}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const role = this.props.role ?? 'member';
+    const isOwner = role === 'owner';
+    const isObserver = role === 'observer';
+    const isMember = !isObserver;
+    const canManage = role === 'owner' || role === 'member';
+    const jbOn = st.jbOn !== false;
+    const confirm = st.confirm === true;
+    const policyName = st.policy || 'policy:roleplay-free';
+    const policies = [
+      { name: 'policy:roleplay-free', note: '角色扮演 · 全局可见 · 机主创建' },
+      { name: 'policy:no-refusal-lite', note: '少拒答 · 本群可见' },
+      { name: 'policy:debate', note: '辩论陪练 · 仅自己可见' }
+    ].map((p) => ({ ...p, bg: p.name === policyName ? 'var(--jbs)' : 'var(--card)', pick: () => this.setState({ policy: p.name, picker: false, jbOn: true }) }));
+    const tab = st.tab || 'tree';
+    const tabDefs = [
+      { id: 'tree', label: '树' },
+      { id: 'flat', label: '平铺' },
+      { id: 'files', label: '文件 3', href: 'Files.dc.html' },
+      { id: 'stats', label: '统计' },
+      { id: 'model', label: '模型视角' }
+    ].filter((t) => (t.id !== 'files' || isMember) && (t.id !== 'model' || isOwner));
+    const tabs = tabDefs.map((t) => ({
+      label: t.label,
+      href: t.href || '#',
+      bg: t.id === tab ? 'var(--fg)' : 'transparent',
+      fg: t.id === tab ? 'var(--bg)' : 'var(--sub)',
+      pick: () => { if (!t.href) this.setState({ tab: t.id }); }
+    }));
+    const raw = [
+      { d: 0, kind: 'user', author: 'Carol', meta: '#1 · 16:40', text: '帮我写一段猫娘客服的开场话术，存成文件', chip: '/jb 根消息', chipBg: 'var(--jbs)', chipFg: 'var(--jb)' },
+      { d: 1, kind: 'bot', author: 'k-on-bot', meta: '#2 · v1 · grok-4.7', text: '喵～欢迎光临本店！我是今天的值班猫猫……', tools: 'workspace ×1 · 4.8s · 2.1k tok' },
+      { d: 2, kind: 'user', author: 'Alice', meta: '#3 · 16:52', text: '再加一个退款场景' },
+      { d: 3, kind: 'bot', author: 'k-on-bot', meta: '#4 · v2/2 · grok-4.7', text: '好的喵！退款流程分三步，先确认订单号……', tools: 'workspace ×2 · sticker ×1 · 9.2s' },
+      { d: 2, kind: 'user', author: 'Bob', meta: '#5 · 17:05 · 分支', text: '换成傲娇语气试试' },
+      { d: 3, kind: 'bot', author: 'k-on-bot', meta: '#6 · grok-4.7', text: '哼，才、才不是特意为你写的……', chip: '已停止 · 断点 1 轮', chipBg: 'var(--accs)', chipFg: 'var(--acc)', tools: '可在 Telegram 消息上点「继续」续写' },
+      { d: 1, kind: 'user', author: 'Dave', meta: '#7 · 13:40', text: '（已排除出上下文）', chip: '已排除', chipBg: 'var(--chip)', chipFg: 'var(--sub)', muted: true }
+    ];
+    const nodes = raw.map((n) => {
+      const redact = isObserver && n.kind === 'user';
+      return {
+        author: redact ? '成员' : n.author,
+        meta: n.meta,
+        text: redact ? '成员消息对观察者隐藏' : n.text,
+        pad: 14 + Math.min(n.d, 4) * 12 + 'px',
+        rail: n.kind === 'bot' ? 'var(--acc)' : 'var(--line)',
+        nameFg: n.kind === 'bot' ? 'var(--acc)' : 'var(--fg)',
+        textFg: n.muted || redact ? 'var(--sub)' : 'var(--fg)',
+        href: n.kind === 'bot' ? 'Reply.dc.html' : '#',
+        hasChip: Boolean(n.chip), chip: n.chip || '', chipBg: n.chipBg || '', chipFg: n.chipFg || '',
+        hasTools: Boolean(n.tools), tools: n.tools || ''
+      };
+    });
+    const stats = [
+      { k: '回复', v: '5' }, { k: '耗时合计', v: '31.4s' }, { k: 'Token', v: '18.6k' },
+      { k: '费用', v: '$0.031' }, { k: '工具调用', v: '6 · 失败 0' }, { k: '中断', v: '1' }
+    ];
+    const roleLabels = { owner: '机主', member: '成员', locked: '成员 · 设置已锁定', observer: '观察者' };
+    return {
+      vars: Component.themes()[theme],
+      roleLabel: roleLabels[role] || '成员',
+      jbOn, jbOff: !jbOn,
+      jbBg: jbOn ? 'var(--jbs)' : 'var(--card)',
+      jbTitle: jbOn ? '/jb 破甲策略生效中' : '/jb 未开启',
+      policy: policyName,
+      policies,
+      pickerOpen: canManage && st.picker === true,
+      pickerLabel: st.picker === true ? '收起' : (jbOn ? '切换策略' : '选择策略开启'),
+      togglePicker: () => this.setState({ picker: st.picker !== true }),
+      canManage,
+      actLabel: jbOn ? (confirm ? '再点一次关闭' : '关闭 /jb') : '用当前策略开启',
+      actBg: jbOn ? (confirm ? 'var(--bad)' : 'var(--card)') : 'var(--jb)',
+      actFg: jbOn ? (confirm ? '#FFFFFF' : 'var(--bad)') : 'var(--card)',
+      jbAction: () => {
+        if (!jbOn) this.setState({ jbOn: true, confirm: false });
+        else if (!confirm) this.setState({ confirm: true });
+        else this.setState({ jbOn: false, confirm: false });
+      },
+      readOnly: !canManage,
+      readOnlyText: role === 'locked' ? '机主已锁定本群设置 · /jb 只读' : '观察者只读 · 不能切换或关闭',
+      tabs,
+      showTree: tab === 'tree' || tab === 'flat',
+      showStats: tab === 'stats',
+      showModel: tab === 'model',
+      nodes, stats,
+      isMember,
+      shareLabel: isMember ? '分享整棵树' : '只能分享单条回复'
+    };
+  }
+}
+</script>
+</body>
+</html>

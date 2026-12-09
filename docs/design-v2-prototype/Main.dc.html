@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>会话 · 群动态流</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; height: 844px; position: relative; overflow: hidden; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column">
+  <header style="padding: 14px 16px 8px; display: flex; align-items: center; gap: 12px">
+    <div style="width: 40px; height: 40px; border-radius: 20px; background: var(--accs); color: var(--acc); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 17px; flex-shrink: 0">{{chat.initial}}</div>
+    <div style="flex: 1; min-width: 0">
+      <h1 style="margin: 0; font-size: 18px; line-height: 24px; font-weight: 700">{{chat.title}}</h1>
+      <div style="font-size: 12px; line-height: 16px; color: var(--sub)">{{chat.meta}}</div>
+    </div>
+    <a href="Home.dc.html" aria-label="全部聊天" style="width: 44px; height: 44px; border-radius: 22px; background: var(--card); display: flex; align-items: center; justify-content: center; color: var(--fg)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg></a>
+  </header>
+
+  <div style="display: flex; gap: 8px; padding: 2px 16px 10px; overflow-x: auto">
+    <sc-for list="{{chats}}" as="c" hint-placeholder-count="4">
+      <button onClick="{{c.pick}}" style="height: 44px; padding: 0 16px; border-radius: 22px; white-space: nowrap; font-size: 14px; font-weight: 600; background: {{c.bg}}; color: {{c.fg}}; flex-shrink: 0">{{c.short}}</button>
+    </sc-for>
+  </div>
+
+  <a href="Pipeline.dc.html" style="margin: 0 16px; padding: 10px 12px; background: var(--card); border-radius: 16px; display: flex; align-items: center; gap: 8px">
+    <span style="font-size: 11px; font-weight: 600; color: var(--sub); border: 1px solid var(--line); border-radius: 6px; padding: 1px 5px; flex-shrink: 0">群级</span>
+    <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 500">gemini-4-argon</span>
+    <span style="font-size: 12px; color: var(--sub)">思考 高 · 工具 11/15</span>
+    <svg style="margin-left: auto; color: var(--sub); flex-shrink: 0" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+  </a>
+
+  <section style="margin: 10px 16px 0; padding: 12px 14px; background: var(--card); border-radius: 18px; display: flex; flex-direction: column; gap: 8px">
+    <div style="display: flex; align-items: center; gap: 8px">
+      <span style="width: 8px; height: 8px; border-radius: 4px; background: var(--live)"></span>
+      <span style="font-size: 13px; font-weight: 700; color: var(--live)">{{liveTitle}}</span>
+      <span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">#4824 · 38s</span>
+    </div>
+    <div style="font-size: 14px; line-height: 20px">Bob：比较一下三家长上下文报价</div>
+    <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 16px; color: var(--sub)">claude-sonnet-5-5 · streaming · 正在调用 history.search</div>
+    <div style="display: flex; gap: 8px; margin-top: 2px">
+      <a href="Reply.dc.html" style="flex: 1; height: 44px; border-radius: 12px; background: var(--accs); color: var(--acc); font-size: 14px; font-weight: 600; display: flex; align-items: center; justify-content: center">实时查看</a>
+      <sc-if value="{{isOwner}}" hint-placeholder-val="{{ true }}">
+        <button onClick="{{stopTap}}" style="flex: 1; height: 44px; border-radius: 12px; background: {{stopBg}}; color: {{stopFg}}; font-size: 14px; font-weight: 600">{{stopLabel}}</button>
+      </sc-if>
+    </div>
+    <div style="font-size: 12px; line-height: 16px; color: var(--sub)">{{stopHint}}</div>
+  </section>
+
+  <div style="display: flex; align-items: center; gap: 6px; padding: 14px 16px 6px">
+    <h2 style="margin: 0; font-size: 15px; font-weight: 700; margin-right: auto">对话树</h2>
+    <sc-for list="{{filters}}" as="f" hint-placeholder-count="4">
+      <button onClick="{{f.pick}}" style="height: 32px; padding: 0 10px; border-radius: 16px; font-size: 12px; font-weight: 600; background: {{f.bg}}; color: {{f.fg}}">{{f.label}}</button>
+    </sc-for>
+  </div>
+
+  <div style="margin: 0 16px; background: var(--card); border-radius: 18px; overflow: hidden">
+    <sc-for list="{{rows}}" as="r" hint-placeholder-count="5">
+      <a href="Tree.dc.html" style="display: flex; gap: 10px; align-items: center; padding: 10px 14px; min-height: 44px; border-top: {{r.border}}">
+        <div style="flex: 1; min-width: 0">
+          <div style="font-size: 14px; line-height: 20px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.title}}</div>
+          <div style="font-family: 'JetBrains Mono', monospace; font-size: 11px; line-height: 16px; color: var(--sub)">{{r.meta}}</div>
+        </div>
+        <sc-if value="{{r.hasBadge}}" hint-placeholder-val="{{ true }}">
+          <span style="font-size: 11px; font-weight: 600; padding: 3px 7px; border-radius: 8px; background: {{r.badgeBg}}; color: {{r.badgeFg}}; white-space: nowrap">{{r.badge}}</span>
+        </sc-if>
+      </a>
+    </sc-for>
+  </div>
+
+  <nav aria-label="群导航" style="position: absolute; left: 16px; right: 16px; bottom: 18px; height: 60px; border-radius: 30px; background: var(--dock); display: flex; align-items: center; padding: 0 6px; box-shadow: 0 8px 24px rgba(15, 20, 25, 0.18)">
+    <a href="Main.dc.html" style="flex: 1; height: 48px; border-radius: 24px; background: var(--dockfg); color: var(--dock); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 700"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>会话</a>
+    <a href="Hub.dc.html" style="flex: 1; height: 48px; color: var(--docksub); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 600"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>能力</a>
+    <a href="D-Cost.dc.html" style="flex: 1; height: 48px; color: var(--docksub); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 600"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>统计</a>
+    <button style="flex: 1; height: 48px; color: var(--docksub); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 600"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>反馈</button>
+    <a href="Pipeline.dc.html" style="flex: 1; height: 48px; color: var(--docksub); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 600"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>设置</a>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"role":{"editor":"enum","options":["owner","member"],"default":"owner"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const isOwner = (this.props.role ?? 'owner') === 'owner';
+    const chatList = [
+      { id: 'fe', short: '前端闲聊群', title: '前端闲聊群', initial: '前', meta: '超级群 · 32 人 · 成员' },
+      { id: 'kon', short: 'K-ON 部活', title: 'K-ON 部活', initial: 'K', meta: '超级群 · 11 人 · 成员 · 设置已锁定' },
+      { id: 'dm', short: '私聊', title: '与 k-on-bot 的私聊', initial: '我', meta: '私聊 · 成员' },
+      { id: 'lab', short: '测试群 · 观察', title: '测试群', initial: '测', meta: '群 · 你未加入 · 观察者只读' }
+    ];
+    const chatId = (this.state && this.state.chatId) || 'fe';
+    const chat = chatList.find((c) => c.id === chatId) || chatList[0];
+    const chats = chatList.map((c) => ({
+      ...c,
+      bg: c.id === chatId ? 'var(--fg)' : 'var(--card)',
+      fg: c.id === chatId ? 'var(--bg)' : 'var(--fg)',
+      pick: () => this.setState({ chatId: c.id })
+    }));
+    const filter = (this.state && this.state.filter) || 'all';
+    const filterList = [
+      { id: 'all', label: '全部' },
+      { id: 'live', label: '生成中' },
+      { id: 'jb', label: '/jb' },
+      { id: 'err', label: '出错' }
+    ];
+    const filters = filterList.map((f) => ({
+      ...f,
+      bg: f.id === filter ? 'var(--accs)' : 'transparent',
+      fg: f.id === filter ? 'var(--acc)' : 'var(--sub)',
+      pick: () => this.setState({ filter: f.id })
+    }));
+    const allRows = [
+      { tag: 'live', title: 'Bob：比较一下三家长上下文报价', meta: '#4824 · 3 条 · sonnet-5-5 · 14:21', badge: '生成中', badgeBg: 'var(--lives)', badgeFg: 'var(--live)' },
+      { tag: 'all', title: 'Alice：把 v2 路由表整理成 Markdown 表格', meta: '#4821 · 9 条 · 3 回复 · argon · 14:02', badge: '文件 4', badgeBg: 'var(--chip)', badgeFg: 'var(--sub)' },
+      { tag: 'jb', title: 'Carol：猫娘客服试演（续）', meta: '#4790 · 14 条 · grok-4.7 · 13:40', badge: '/jb · 剩 6 天', badgeBg: 'var(--jbs)', badgeFg: 'var(--jb)' },
+      { tag: 'err', title: 'Dave：翻译这篇 RFC 并列出改动', meta: '#4776 · 2 条 · gpt-6 · 12:55', badge: 'rate_limit', badgeBg: 'var(--bads)', badgeFg: 'var(--bad)' },
+      { tag: 'all', title: '你：周报提醒怎么设', meta: '#4760 · 5 条 · argon · 11:30', badge: '', badgeBg: '', badgeFg: '' }
+    ];
+    const visible = allRows.filter((r) => filter === 'all' || r.tag === filter);
+    const rows = visible.map((r, i) => ({ ...r, hasBadge: r.badge !== '', border: i === 0 ? '0' : '1px solid var(--line)' }));
+    const stop = (this.state && this.state.stop) || 'idle';
+    const stopMap = {
+      idle: { label: '紧急中止', bg: 'var(--bads)', fg: 'var(--bad)' },
+      confirm: { label: '再点一次确认中止', bg: 'var(--bad)', fg: '#FFFFFF' },
+      done: { label: '已发送中止信号', bg: 'var(--chip)', fg: 'var(--sub)' }
+    };
+    const s = stopMap[stop];
+    return {
+      vars: Component.themes()[theme],
+      chat,
+      chats,
+      filters,
+      rows,
+      isOwner,
+      liveTitle: '1 条回复生成中',
+      stopLabel: s.label,
+      stopBg: s.bg,
+      stopFg: s.fg,
+      stopTap: () => this.setState({ stop: stop === 'idle' ? 'confirm' : 'done' }),
+      stopHint: isOwner ? '紧急中止仅机主可用；成员在 Telegram 消息上点停止。' : '要停止请在 Telegram 里点这条消息下的停止按钮。'
+    };
+  }
+}
+</script>
+</body>
+</html>

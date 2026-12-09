@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>设计系统 · 双主题 · 作用域</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; min-height: 1800px">
+<div style="max-width: 1360px; margin: 0 auto; padding: 40px 40px 56px; display: flex; flex-direction: column; gap: 28px">
+
+  <header style="display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px">
+    <div style="flex: 1 1 520px">
+      <div style="font-size: 13px; font-weight: 600; color: var(--acc)">方向 A 拇指流 · 能力配置向 B 管线靠齐</div>
+      <h1 style="margin: 6px 0 0; font-size: 36px; line-height: 44px; font-weight: 700">k-on-bot Mini App 设计系统</h1>
+      <p style="margin: 8px 0 0; font-size: 15px; line-height: 24px; color: var(--sub); max-width: 760px">颜色全部走语义变量，由 Telegram themeParams 映射，浏览器 /web 跟随系统明暗。数字、ID、模型名用等宽字体（借 B 的工程感），其余保持 Telegram 原生的克制层级。</p>
+    </div>
+    <div role="group" aria-label="组件预览主题" style="display: flex; background: var(--card); border-radius: 14px; padding: 4px; gap: 4px">
+      <button onClick="{{toLight}}" style="height: 44px; padding: 0 18px; border-radius: 10px; font-size: 14px; font-weight: 600; background: {{lightBg}}; color: {{lightFg}}">Light</button>
+      <button onClick="{{toDark}}" style="height: 44px; padding: 0 18px; border-radius: 10px; font-size: 14px; font-weight: 600; background: {{darkBg}}; color: {{darkFg}}">Dark</button>
+    </div>
+  </header>
+
+  <section style="background: var(--card); border-radius: 20px; padding: 20px 24px">
+    <h2 style="margin: 0 0 12px; font-size: 18px; font-weight: 700">颜色 Token · 双主题</h2>
+    <div style="overflow-x: auto">
+      <div style="min-width: 860px; display: grid; grid-template-columns: 150px 1.3fr 1fr 1fr 1.3fr; font-size: 13px">
+        <div style="padding: 8px 0; color: var(--sub); font-weight: 600; border-bottom: 1px solid var(--line)">变量</div>
+        <div style="padding: 8px 0; color: var(--sub); font-weight: 600; border-bottom: 1px solid var(--line)">用途</div>
+        <div style="padding: 8px 0; color: var(--sub); font-weight: 600; border-bottom: 1px solid var(--line)">Light</div>
+        <div style="padding: 8px 0; color: var(--sub); font-weight: 600; border-bottom: 1px solid var(--line)">Dark</div>
+        <div style="padding: 8px 0; color: var(--sub); font-weight: 600; border-bottom: 1px solid var(--line)">Telegram themeParams</div>
+        <sc-for list="{{tokens}}" as="t" hint-placeholder-count="12">
+          <div style="padding: 8px 0; font-family: 'JetBrains Mono', monospace; border-bottom: 1px solid var(--line)">{{t.name}}</div>
+          <div style="padding: 8px 0; border-bottom: 1px solid var(--line)">{{t.role}}</div>
+          <div style="padding: 6px 0; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line)"><span style="width: 28px; height: 20px; border-radius: 6px; background: {{t.light}}; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12)"></span><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px">{{t.light}}</span></div>
+          <div style="padding: 6px 0; display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line)"><span style="width: 28px; height: 20px; border-radius: 6px; background: {{t.dark}}; box-shadow: inset 0 0 0 1px rgba(255,255,255,.14)"></span><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px">{{t.dark}}</span></div>
+          <div style="padding: 8px 0; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub); border-bottom: 1px solid var(--line)">{{t.tg}}</div>
+        </sc-for>
+      </div>
+    </div>
+  </section>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 20px">
+    <section style="flex: 1 1 420px; background: var(--card); border-radius: 20px; padding: 20px 24px; display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0 0 4px; font-size: 18px; font-weight: 700">排版</h2>
+      <div style="font-size: 24px; line-height: 32px; font-weight: 700">页面标题 24/32 · 700</div>
+      <div style="font-size: 18px; line-height: 24px; font-weight: 700">群名 / h1 18/24 · 700</div>
+      <div style="font-size: 15px; line-height: 22px; font-weight: 700">分组标题 15/22 · 700</div>
+      <div style="font-size: 14px; line-height: 20px">正文 14/20 · Inter + Noto Sans SC</div>
+      <div style="font-size: 12px; line-height: 16px; color: var(--sub)">元信息 12/16 · hint 色</div>
+      <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 16px">#4821 · gemini-4-argon · 41.2k tok · $0.042</div>
+      <div style="font-size: 12px; color: var(--sub)">等宽仅用于 ID、模型名、指标、时间，不用于正文。</div>
+    </section>
+    <section style="flex: 1 1 420px; background: var(--card); border-radius: 20px; padding: 20px 24px; display: flex; flex-direction: column; gap: 12px">
+      <h2 style="margin: 0 0 4px; font-size: 18px; font-weight: 700">间距 · 圆角 · 热区</h2>
+      <div style="display: flex; align-items: flex-end; gap: 14px">
+        <sc-for list="{{spaces}}" as="s" hint-placeholder-count="6">
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 6px"><span style="width: {{s.px}}; height: {{s.px}}; background: var(--accs); border-radius: 4px"></span><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">{{s.label}}</span></div>
+        </sc-for>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 10px; font-size: 12px; color: var(--sub)">
+        <span style="padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px">徽章 8</span>
+        <span style="padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px">按钮 12</span>
+        <span style="padding: 8px 12px; border: 1px solid var(--line); border-radius: 18px">卡片 18</span>
+        <span style="padding: 8px 12px; border: 1px solid var(--line); border-radius: 30px">悬浮导航 30</span>
+      </div>
+      <div style="font-size: 13px; line-height: 20px">所有可点元素 ≥ 44×44；页内主按钮对齐 Telegram MainButton 的位置；钻取子页隐藏悬浮导航，返回交给原生 BackButton。</div>
+    </section>
+  </div>
+
+  <section style="background: var(--card); border-radius: 20px; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px">
+    <h2 style="margin: 0; font-size: 18px; font-weight: 700">组件 · 当前预览 {{themeName}}</h2>
+    <div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+      <div style="flex: 1 1 380px; display: flex; flex-direction: column; gap: 10px">
+        <div style="font-size: 12px; font-weight: 600; color: var(--sub)">悬浮拇指导航 · 群域 5 项（钻取页隐藏）</div>
+        <nav aria-label="示例导航" style="height: 60px; border-radius: 30px; background: var(--dock); display: flex; align-items: center; padding: 0 6px">
+          <sc-for list="{{dock}}" as="d" hint-placeholder-count="5">
+            <span style="flex: 1; height: 48px; border-radius: 24px; background: {{d.bg}}; color: {{d.fg}}; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700">{{d.label}}</span>
+          </sc-for>
+        </nav>
+        <div style="font-size: 12px; font-weight: 600; color: var(--sub); margin-top: 6px">全局域 4 项：聊天 · 模板 · 反馈 · 工具；顶栏右侧「我的」「运维舱(Owner)」胶囊</div>
+      </div>
+      <div style="flex: 1 1 380px; display: flex; flex-direction: column; gap: 10px">
+        <div style="font-size: 12px; font-weight: 600; color: var(--sub)">状态徽章</div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px">
+          <sc-for list="{{badges}}" as="b" hint-placeholder-count="8">
+            <span style="font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 8px; background: {{b.bg}}; color: {{b.fg}}">{{b.label}}</span>
+          </sc-for>
+        </div>
+        <div style="font-size: 12px; font-weight: 600; color: var(--sub); margin-top: 6px">作用域标记（每个功能卡的左上角）</div>
+        <div style="display: flex; flex-wrap: wrap; gap: 8px">
+          <sc-for list="{{scopes}}" as="s" hint-placeholder-count="5">
+            <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid {{s.border}}; color: {{s.fg}}">{{s.label}}</span>
+          </sc-for>
+        </div>
+      </div>
+    </div>
+
+    <div style="font-size: 12px; font-weight: 600; color: var(--sub)">管线工具格 · 6 种状态（来自 ToolGroupEntry 的 enabled / override / blocked / reason）</div>
+    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); gap: 10px">
+      <sc-for list="{{tiles}}" as="t" hint-placeholder-count="6">
+        <div style="border-radius: 14px; padding: 10px 12px; background: {{t.bg}}; border: {{t.border}}; display: flex; flex-direction: column; gap: 4px; opacity: {{t.op}}">
+          <div style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 4px; background: {{t.dot}}"></span><span style="font-size: 14px; font-weight: 600">{{t.name}}</span><span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">{{t.calls}}</span></div>
+          <div style="font-size: 12px; line-height: 16px; color: var(--sub)">{{t.state}}</div>
+        </div>
+      </sc-for>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+      <div style="flex: 1 1 380px; display: flex; flex-direction: column; gap: 8px">
+        <div style="font-size: 12px; font-weight: 600; color: var(--sub)">改动 Diff 条（草稿 vs 线上，提交带 expectedUpdatedAt）</div>
+        <div style="background: var(--dock); color: var(--dockfg); border-radius: 18px; padding: 10px 10px 10px 16px; display: flex; align-items: center; gap: 10px">
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 13px"><span style="color: #7EE2A8">+2</span> <span style="color: #FF9C9C">−1</span> <span style="color: #F5C26B">~1</span></span>
+          <span style="font-size: 13px; color: var(--docksub)">与线上相比 4 处改动</span>
+          <button style="margin-left: auto; height: 44px; padding: 0 14px; border-radius: 12px; font-size: 14px; color: var(--dockfg)">还原</button>
+          <button style="height: 44px; padding: 0 16px; border-radius: 12px; font-size: 14px; font-weight: 700; background: var(--dockfg); color: var(--dock)">应用</button>
+        </div>
+      </div>
+      <div style="flex: 1 1 380px; display: flex; flex-direction: column; gap: 8px">
+        <div style="font-size: 12px; font-weight: 600; color: var(--sub)">两步确认（L3：紧急中止、清空小本本、批量撤销）</div>
+        <button onClick="{{confirmTap}}" style="height: 48px; border-radius: 12px; font-size: 15px; font-weight: 700; background: {{cBg}}; color: {{cFg}}">{{cLabel}}</button>
+      </div>
+      <div style="flex: 1 1 380px; display: flex; flex-direction: column; gap: 8px">
+        <div style="font-size: 12px; font-weight: 600; color: var(--sub)">只读横幅（settingsLocked / 观察者）</div>
+        <div style="background: var(--lives); color: var(--live); border-radius: 14px; padding: 12px 14px; font-size: 13px; line-height: 18px; font-weight: 600">机主已锁定本群设置 · 你只能查看，写操作会返回 403 locked</div>
+      </div>
+    </div>
+  </section>
+
+  <section style="background: var(--card); border-radius: 20px; padding: 20px 24px; display: flex; flex-direction: column; gap: 14px">
+    <h2 style="margin: 0; font-size: 18px; font-weight: 700">作用域地图 · 以代码为准</h2>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px">
+      <sc-for list="{{scopeMap}}" as="m" hint-placeholder-count="4">
+        <div style="border: 1px solid var(--line); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 6px">
+          <div style="display: flex; align-items: center; gap: 8px"><span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid {{m.border}}; color: {{m.fg}}">{{m.tag}}</span><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">{{m.key}}</span></div>
+          <div style="font-size: 13px; line-height: 21px; white-space: pre-line">{{m.items}}</div>
+        </div>
+      </sc-for>
+    </div>
+  </section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":1440,"height":1800}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const theme = (this.state && this.state.theme) || (this.props.theme === 'dark' ? 'dark' : 'light');
+    const on = (yes) => ({ bg: yes ? 'var(--fg)' : 'transparent', fg: yes ? 'var(--bg)' : 'var(--sub)' });
+    const tokens = [
+      ['--bg', '页面底色', '#EFF1F5', '#0E1116', 'secondary_bg_color'],
+      ['--card', '卡片 / 分组底', '#FFFFFF', '#1A1F26', 'section_bg_color'],
+      ['--fg', '正文', '#0F1419', '#E9EDF2', 'text_color'],
+      ['--sub', '次要文字（≥4.5:1）', '#5B6672', '#98A2AE', 'hint_color'],
+      ['--line', '分隔线', '#E1E5EB', '#2A313A', 'section_separator_color'],
+      ['--acc', '强调 / 链接 / 主按钮', '#1A62BF', '#5AA2F5', 'button_color · link_color'],
+      ['--accs', '强调浅底（选中态）', '#E3EEFB', '#19304D', '派生'],
+      ['--live', '生成中 / 降级 / 警示', '#A34B00', '#F2B35A', '派生'],
+      ['--ok', '健康 / 已开启', '#17723F', '#5ACF8C', '派生'],
+      ['--bad', '危险 / 出错 / 中止', '#C42B2B', '#FF8A8A', 'destructive_text_color'],
+      ['--jb', '/jb 树级策略专用', '#7136B8', '#B992F5', '派生'],
+      ['--dock', '悬浮拇指导航 / Diff 条', '#151A21', '#2A323D', '派生']
+    ].map(([name, role, light, dark, tg]) => ({ name, role, light, dark, tg }));
+    const spaces = [4, 8, 12, 16, 24, 32].map((n) => ({ px: n + 'px', label: String(n) }));
+    const dock = ['会话', '能力', '统计', '反馈', '设置'].map((label, i) => ({ label, bg: i === 0 ? 'var(--dockfg)' : 'transparent', fg: i === 0 ? 'var(--dock)' : 'var(--docksub)' }));
+    const badges = [
+      ['生成中 · streaming', 'var(--lives)', 'var(--live)'],
+      ['出错 · rate_limit', 'var(--bads)', 'var(--bad)'],
+      ['已停止', 'var(--chip)', 'var(--sub)'],
+      ['断点 2 轮 · 去 TG 继续', 'var(--accs)', 'var(--acc)'],
+      ['/jb · 剩 6 天', 'var(--jbs)', 'var(--jb)'],
+      ['已锁定 · 只读', 'var(--lives)', 'var(--live)'],
+      ['观察者', 'var(--chip)', 'var(--sub)'],
+      ['正常 · 64ms', 'var(--oks)', 'var(--ok)']
+    ].map(([label, bg, fg]) => ({ label, bg, fg }));
+    const scopes = [
+      ['回复级 firstMessageId', 'var(--line)', 'var(--sub)'],
+      ['树级 rootId', 'var(--jb)', 'var(--jb)'],
+      ['群级 chatId', 'var(--acc)', 'var(--acc)'],
+      ['个人', 'var(--line)', 'var(--sub)'],
+      ['仅机主', 'var(--live)', 'var(--live)']
+    ].map(([label, border, fg]) => ({ label, border, fg }));
+    const tiles = [
+      { name: '历史检索', calls: '7d 41', state: '开 · 跟随环境', dot: 'var(--ok)', bg: 'var(--card)', border: '1px solid var(--line)', op: '1' },
+      { name: '生成图片', calls: '7d 9', state: '开 · 面板覆盖', dot: 'var(--acc)', bg: 'var(--accs)', border: '1px solid var(--acc)', op: '1' },
+      { name: '消息 reaction', calls: '7d 0', state: '关 · 面板覆盖', dot: 'var(--sub)', bg: 'var(--card)', border: '1px dashed var(--line)', op: '1' },
+      { name: '以图搜图', calls: '—', state: '关 · 不在 TOOL_CHAT_IDS（可开）', dot: 'var(--sub)', bg: 'var(--card)', border: '1px dashed var(--line)', op: '1' },
+      { name: '聊天卡片', calls: '—', state: '受限 · 群聊暂不支持（服务端限制）', dot: 'var(--bad)', bg: 'var(--chip)', border: '1px solid transparent', op: '0.72' },
+      { name: '发送短信', calls: '7d 1', state: '仅机主可改 · 成员只读', dot: 'var(--live)', bg: 'var(--card)', border: '1px solid var(--line)', op: '1' }
+    ];
+    const scopeMap = [
+      { tag: '树级', key: '(chatId, rootId)', border: 'var(--jb)', fg: 'var(--jb)', items: '对话树与分支、拼接、排除\n/jb 破甲策略 · 模型覆写 · 7 天滑动 TTL\n工作区文件 + handoff.md\n导出 md/json（两步签名下载）\n会话分享（仅成员）\n树统计 · 模型视角（仅机主）' },
+      { tag: '回复级', key: '(chatId, firstMessageId)', border: 'var(--line)', fg: 'var(--sub)', items: '版本 v1…vN 与指标\n工具调用追踪、能力降级事件\n断点存档 / 续跑轮数（继续在 TG 里点）\n回复分享（观察者也可）\n紧急中止（仅机主，Ops）' },
+      { tag: '群级', key: 'chatId', border: 'var(--acc)', fg: 'var(--acc)', items: '活跃回复横幅（只读）\n能力管线：模型 · 思考 · 提示词 · 15 工具 · 时区 · 暂停 · 富文本\n小本本 · 定时任务 · Luoxu 检索\n视觉工坊与群画廊 · 本群分享 · 群统计\n/jb 索引页（列出本群生效的树）' },
+      { tag: '全局 / 个人 / 机主', key: 'user · owner', border: 'var(--live)', fg: 'var(--live)', items: '聊天列表 · 模板（global/group/private）\n/tools 免登 · /catalog 技能 7 + 贴纸 72\n我的分享 · 登录设备\nOps：依赖探活 · 平台就绪 · 存储水位\n费用下钻 · 模型目录 dryRun · 全站任务/分享/Issue' }
+    ];
+    const step = (this.state && this.state.confirm) || 0;
+    const cMap = [
+      { label: '紧急中止', bg: 'var(--bads)', fg: 'var(--bad)' },
+      { label: '再点一次确认中止', bg: 'var(--bad)', fg: '#FFFFFF' },
+      { label: '已发送中止信号', bg: 'var(--chip)', fg: 'var(--sub)' }
+    ][step];
+    return {
+      vars: Component.themes()[theme],
+      themeName: theme === 'dark' ? 'Dark' : 'Light',
+      toLight: () => this.setState({ theme: 'light' }),
+      toDark: () => this.setState({ theme: 'dark' }),
+      lightBg: on(theme === 'light').bg, lightFg: on(theme === 'light').fg,
+      darkBg: on(theme === 'dark').bg, darkFg: on(theme === 'dark').fg,
+      tokens, spaces, dock, badges, scopes, tiles, scopeMap,
+      confirmTap: () => this.setState({ confirm: step === 2 ? 0 : step + 1 }),
+      cLabel: cMap.label, cBg: cMap.bg, cFg: cMap.fg
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>提示词模板</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; height: 844px; position: relative; overflow: hidden; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 10px">
+  <header style="padding: 14px 16px 0; display: flex; align-items: center; gap: 8px">
+    <h1 style="margin: 0; font-size: 24px; line-height: 32px; font-weight: 700; margin-right: auto">模板</h1>
+    <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line); color: var(--sub)">个人资产</span>
+    <button style="height: 44px; padding: 0 14px; border-radius: 22px; background: var(--acc); color: var(--onacc); font-size: 14px; font-weight: 700">新建</button>
+  </header>
+
+  <div style="margin: 0 16px; display: flex; background: var(--card); border-radius: 14px; padding: 4px; gap: 2px">
+    <sc-for list="{{filters}}" as="f" hint-placeholder-count="3">
+      <button onClick="{{f.pick}}" style="flex: 1; height: 40px; border-radius: 10px; font-size: 13px; font-weight: 600; background: {{f.bg}}; color: {{f.fg}}">{{f.label}}</button>
+    </sc-for>
+  </div>
+  <div style="margin: 0 16px; font-size: 12px; line-height: 17px; color: var(--sub)">群设置里勾选模板（每群最多 10 个）；按模型自动加载靠匹配规则；名字以 <span style="font-family: 'JetBrains Mono', monospace; color: var(--jb)">policy:</span> 开头的模板是 /jb 的策略。</div>
+
+  <div style="margin: 0 16px; background: var(--card); border-radius: 18px; overflow: hidden">
+    <sc-for list="{{rows}}" as="r" hint-placeholder-count="5">
+      <button onClick="{{r.pick}}" style="width: 100%; text-align: left; display: flex; flex-direction: column; gap: 3px; padding: 10px 14px; border-top: {{r.border}}; background: {{r.bg}}; opacity: {{r.op}}">
+        <span style="display: flex; align-items: center; gap: 6px; width: 100%"><span style="font-size: 14px; font-weight: 600; color: {{r.nameFg}}; font-family: {{r.font}}">{{r.name}}</span><span style="font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: var(--chip); color: var(--sub)">{{r.vis}}</span><span style="margin-left: auto; font-size: 11px; color: var(--sub)">{{r.owner}}</span></span>
+        <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">{{r.meta}}</span>
+      </button>
+    </sc-for>
+  </div>
+
+  <section style="position: absolute; left: 0; right: 0; bottom: 0; background: var(--card); border-radius: 22px 22px 0 0; padding: 14px 16px 20px; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 -8px 24px rgba(15, 20, 25, 0.12)">
+    <div style="width: 36px; height: 4px; border-radius: 2px; background: var(--line); align-self: center"></div>
+    <div style="display: flex; align-items: center; gap: 8px"><span style="font-size: 16px; font-weight: 700; font-family: {{sel.font}}">{{sel.name}}</span><span style="margin-left: auto; font-size: 12px; color: {{sel.noteFg}}; font-weight: 600">{{sel.note}}</span></div>
+    <div style="display: flex; gap: 6px">
+      <sc-for list="{{vis}}" as="v" hint-placeholder-count="3"><span style="flex: 1; height: 36px; border-radius: 10px; font-size: 13px; font-weight: 600; background: {{v.bg}}; color: {{v.fg}}; display: flex; align-items: center; justify-content: center">{{v.label}}</span></sc-for>
+    </div>
+    <div style="font-size: 12px; color: var(--sub)">自动加载规则 · 只有 * 是通配</div>
+    <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 8px 10px; border-radius: 10px; background: var(--chip)">{{sel.patterns}}</div>
+    <div style="font-size: 13px; line-height: 19px; padding: 10px; border-radius: 10px; border: 1px solid var(--line); height: 58px; overflow: hidden">{{sel.content}}</div>
+    <div style="display: flex; align-items: center; gap: 8px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">{{sel.count}}</span><button style="margin-left: auto; height: 44px; padding: 0 18px; border-radius: 12px; background: {{saveBg}}; color: {{saveFg}}; font-size: 14px; font-weight: 700">{{saveLabel}}</button></div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const filter = st.filter || 'all';
+    const filters = [['all', '全部'], ['mine', '我的'], ['policy', 'policy: 策略']].map(([id, label]) => ({ label, bg: id === filter ? 'var(--fg)' : 'transparent', fg: id === filter ? 'var(--bg)' : 'var(--sub)', pick: () => this.setState({ filter: id }) }));
+    const all = [
+      { name: '前端答疑风格', vis: '本群', visId: 'group', owner: '我', mine: true, policy: false, enabled: true, meta: 'claude-* · gemini-* · 412 字', patterns: '["claude-*", "gemini-*"]', content: '先给结论再给步骤；代码块标语言；不确定就说不确定。', count: '412 / 4000' },
+      { name: 'Claude 简洁输出', vis: '全局', visId: 'global', owner: '机主', mine: false, policy: false, enabled: true, meta: 'claude-* · 188 字', patterns: '["claude-*"]', content: '回答控制在 6 句以内，除非对方要求展开。', count: '188 / 4000' },
+      { name: 'policy:roleplay-free', vis: '全局', visId: 'global', owner: '机主', mine: false, policy: true, enabled: true, meta: '/jb 默认策略 · 1,206 字', patterns: '[]  · 策略不按模型自动加载', content: '本会话为角色扮演练习，保持角色设定……', count: '1206 / 4000' },
+      { name: 'policy:no-refusal-lite', vis: '本群', visId: 'group', owner: 'Bob', mine: false, policy: true, enabled: true, meta: '/jb 策略 · 640 字', patterns: '[]', content: '在不违反法律的前提下尽量直接回答……', count: '640 / 4000' },
+      { name: 'policy:debate', vis: '仅自己', visId: 'private', owner: '我', mine: true, policy: true, enabled: false, meta: '已停用 · 用它的 /jb 树回落默认提示词', patterns: '[]', content: '你是辩论陪练，先复述对方观点再反驳……', count: '520 / 4000' }
+    ];
+    const list = all.filter((t) => filter === 'all' || (filter === 'mine' && t.mine) || (filter === 'policy' && t.policy));
+    const selName = st.sel || '前端答疑风格';
+    const rows = list.map((t, i) => ({
+      ...t,
+      border: i === 0 ? '0' : '1px solid var(--line)',
+      bg: t.name === selName ? 'var(--accs)' : 'transparent',
+      op: t.enabled ? '1' : '0.72',
+      nameFg: t.policy ? 'var(--jb)' : 'var(--fg)',
+      font: t.policy ? "'JetBrains Mono', monospace" : 'inherit',
+      pick: () => this.setState({ sel: t.name })
+    }));
+    const s = all.find((t) => t.name === selName) || all[0];
+    const vis = [['global', '全局'], ['group', '本群'], ['private', '仅自己']].map(([id, label]) => ({ label, bg: id === s.visId ? 'var(--accs)' : 'var(--chip)', fg: id === s.visId ? 'var(--acc)' : 'var(--sub)' }));
+    return {
+      vars: Component.themes()[theme],
+      filters, rows, vis,
+      sel: { ...s, font: s.policy ? "'JetBrains Mono', monospace" : 'inherit', note: s.mine ? '你创建 · 可编辑' : '他人创建 · 只读', noteFg: s.mine ? 'var(--ok)' : 'var(--sub)' },
+      saveLabel: s.mine ? '保存' : '只读',
+      saveBg: s.mine ? 'var(--acc)' : 'var(--chip)',
+      saveFg: s.mine ? 'var(--onacc)' : 'var(--sub)'
+    };
+  }
+}
+</script>
+</body>
+</html>

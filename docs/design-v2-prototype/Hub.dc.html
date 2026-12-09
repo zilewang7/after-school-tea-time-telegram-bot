@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>能力中枢</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; height: 844px; position: relative; overflow: hidden; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 12px">
+  <header style="padding: 14px 16px 0">
+    <div style="font-size: 12px; color: var(--sub)">前端闲聊群</div>
+    <h1 style="margin: 2px 0 0; font-size: 22px; line-height: 28px; font-weight: 700">能力</h1>
+  </header>
+
+  <a href="Pipeline.dc.html" style="margin: 0 16px; padding: 12px 14px; background: var(--card); border-radius: 18px; display: flex; flex-direction: column; gap: 8px">
+    <div style="display: flex; align-items: center; gap: 8px"><span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--acc); color: var(--acc)">群级</span><span style="font-size: 15px; font-weight: 700">能力管线</span><span style="margin-left: auto; font-size: 12px; color: var(--sub)">配置 ›</span></div>
+    <div style="display: flex; gap: 3px; height: 8px">
+      <span style="flex: 2; border-radius: 4px; background: var(--live)"></span>
+      <span style="flex: 4; border-radius: 4px; background: var(--acc)"></span>
+      <span style="flex: 4; border-radius: 4px; background: var(--acc)"></span>
+      <span style="flex: 5; border-radius: 4px; background: var(--acc); opacity: 0.55"></span>
+    </div>
+    <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">argon · 思考 高 · 工具 11/15 开 · 1 受限 · 4 个覆写</div>
+  </a>
+
+  <div style="margin: 0 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+    <sc-for list="{{cards}}" as="c" hint-placeholder-count="6">
+      <a href="{{c.href}}" style="background: {{c.bg}}; border-radius: 18px; padding: 14px; min-height: 124px; box-sizing: border-box; display: flex; flex-direction: column; gap: 6px">
+        <div style="display: flex; align-items: center; gap: 6px; color: {{c.tint}}">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{c.icon}}"/></svg>
+          <span style="margin-left: auto; font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 5px; border: 1px solid {{c.tint}}">{{c.scope}}</span>
+        </div>
+        <div style="font-size: 15px; font-weight: 700">{{c.title}}</div>
+        <div style="font-family: 'JetBrains Mono', monospace; font-size: 18px; font-weight: 500">{{c.big}}</div>
+        <div style="font-size: 12px; line-height: 16px; color: var(--sub)">{{c.note}}</div>
+      </a>
+    </sc-for>
+  </div>
+
+  <nav aria-label="群导航" style="position: absolute; left: 16px; right: 16px; bottom: 18px; height: 60px; border-radius: 30px; background: var(--dock); display: flex; align-items: center; padding: 0 6px; box-shadow: 0 8px 24px rgba(15, 20, 25, 0.18)">
+    <a href="Main.dc.html" style="flex: 1; height: 48px; color: var(--docksub); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 600"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>会话</a>
+    <a href="Hub.dc.html" style="flex: 1; height: 48px; border-radius: 24px; background: var(--dockfg); color: var(--dock); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 700"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="2"/><rect x="13" y="4" width="7" height="7" rx="2"/><rect x="4" y="13" width="7" height="7" rx="2"/><rect x="13" y="13" width="7" height="7" rx="2"/></svg>能力</a>
+    <a href="D-Cost.dc.html" style="flex: 1; height: 48px; color: var(--docksub); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 600"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>统计</a>
+    <button style="flex: 1; height: 48px; color: var(--docksub); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 600"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4h11l-2 4 2 4H5"/></svg>反馈</button>
+    <a href="Pipeline.dc.html" style="flex: 1; height: 48px; color: var(--docksub); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11px; font-weight: 600"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>设置</a>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"historyOff":{"editor":"boolean","default":false},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const historyOff = this.props.historyOff === true;
+    const card = 'var(--card)';
+    const cards = [
+      { title: '视觉工坊', big: '队列 1', note: 'ComfyUI 在线 · 本周 23 件作品', href: 'Studio.dc.html', scope: '群级', tint: 'var(--acc)', bg: card, icon: 'M3 5h18v14H3zM8 10a1 1 0 100-2M21 16l-5-5-9 8' },
+      historyOff
+        ? { title: '历史检索', big: '未开启', note: '历史检索工具关着 · 去管线开启', href: 'Pipeline.dc.html', scope: '群级', tint: 'var(--sub)', bg: 'var(--chip)', icon: 'M3 4h18v5H3zM5 9v11h14V9M10 13h4' }
+        : { title: '历史检索', big: '18.2 万条', note: 'Luoxu 已索引 · 仅成员可搜', href: 'History.dc.html', scope: '群级', tint: 'var(--acc)', bg: card, icon: 'M3 4h18v5H3zM5 9v11h14V9M10 13h4' },
+      { title: '小本本', big: '21 / 50', note: '置顶 3 · 模型可写', href: 'Notepad.dc.html', scope: '群级', tint: 'var(--acc)', bg: card, icon: 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3' },
+      { title: '定时任务', big: '待执行 4', note: '下次 15:00 · 周报提醒', href: 'Tasks.dc.html', scope: '群级', tint: 'var(--acc)', bg: card, icon: 'M4 5h16v15H4zM4 10h16M9 3v4M15 3v4' },
+      { title: '本群分享', big: '6 条有效', note: '累计浏览 214', href: 'Shares.dc.html', scope: '群级', tint: 'var(--acc)', bg: card, icon: 'M12 15V3M7 8l5-5 5 5M5 13v7h14v-7' },
+      { title: '破甲会话', big: '1 棵树', note: '/jb 绑在单棵树上，这里只是索引', href: 'Jb.dc.html', scope: '树级索引', tint: 'var(--jb)', bg: 'var(--jbs)', icon: 'M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6z' }
+    ];
+    return { vars: Component.themes()[theme], cards };
+  }
+}
+</script>
+</body>
+</html>

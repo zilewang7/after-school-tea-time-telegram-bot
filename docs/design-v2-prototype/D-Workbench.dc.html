@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>桌面 · 群对话树工作台</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} min-height: 960px; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-wrap: wrap; align-items: stretch">
+  <aside style="flex: 1 1 240px; max-width: 260px; background: var(--card); border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+    <button style="display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 12px; background: var(--chip); text-align: left; min-height: 52px">
+      <span style="width: 36px; height: 36px; border-radius: 18px; background: var(--accs); color: var(--acc); font-weight: 700; display: flex; align-items: center; justify-content: center">前</span>
+      <span style="flex: 1"><span style="display: block; font-size: 14px; font-weight: 700">前端闲聊群</span><span style="display: block; font-size: 11px; color: var(--sub)">超级群 · 成员 · 切换 ⌄</span></span>
+    </button>
+    <sc-for list="{{nav}}" as="g" hint-placeholder-count="4">
+      <div style="display: flex; flex-direction: column; gap: 2px">
+        <div style="font-size: 11px; font-weight: 700; color: {{g.color}}; padding: 0 8px 4px">{{g.title}}</div>
+        <sc-for list="{{g.items}}" as="i" hint-placeholder-count="3">
+          <a href="{{i.href}}" style="height: 36px; padding: 0 8px; border-radius: 10px; display: flex; align-items: center; font-size: 13px; font-weight: {{i.fw}}; background: {{i.bg}}; color: {{i.fg}}">{{i.label}}<span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">{{i.count}}</span></a>
+        </sc-for>
+      </div>
+    </sc-for>
+  </aside>
+
+  <main style="flex: 999 1 560px; min-width: 0; padding: 16px 20px 20px; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box">
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+      <div style="margin-right: auto">
+        <div style="font-size: 12px; color: var(--sub)">前端闲聊群 › 对话树 <span style="font-family: 'JetBrains Mono', monospace">#4790</span> · 14 条 · 5 回复</div>
+        <h1 style="margin: 2px 0 0; font-size: 22px; line-height: 28px; font-weight: 700">猫娘客服话术试演</h1>
+      </div>
+      <div role="tablist" aria-label="视图" style="display: flex; background: var(--card); border-radius: 12px; padding: 3px; gap: 2px">
+        <span style="height: 36px; padding: 0 14px; border-radius: 9px; background: var(--fg); color: var(--bg); font-size: 13px; font-weight: 600; display: flex; align-items: center">树</span>
+        <span style="height: 36px; padding: 0 14px; border-radius: 9px; color: var(--sub); font-size: 13px; font-weight: 600; display: flex; align-items: center">平铺</span>
+        <span style="height: 36px; padding: 0 14px; border-radius: 9px; color: var(--sub); font-size: 13px; font-weight: 600; display: flex; align-items: center">统计</span>
+        <span style="height: 36px; padding: 0 14px; border-radius: 9px; color: var(--sub); font-size: 13px; font-weight: 600; display: flex; align-items: center">模型视角</span>
+      </div>
+      <label style="height: 40px; width: 200px; border-radius: 10px; background: var(--card); display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--sub)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg><input placeholder="#N 跳转 · 搜节点" aria-label="搜节点" style="border: 0; outline: 0; background: transparent; font: inherit; font-size: 13px; color: var(--fg); width: 100%"></label>
+      <button style="height: 40px; padding: 0 12px; border-radius: 10px; background: var(--card); font-size: 13px; font-weight: 600">拼接</button>
+      <button style="height: 40px; padding: 0 12px; border-radius: 10px; background: var(--card); font-size: 13px; font-weight: 600">导出 md / json</button>
+      <button style="height: 40px; padding: 0 14px; border-radius: 10px; background: var(--acc); color: var(--onacc); font-size: 13px; font-weight: 700">分享整棵树</button>
+    </div>
+
+    <div style="background: var(--jbs); border-radius: 14px; padding: 10px 14px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 13px">
+      <span style="font-weight: 700; color: var(--jb)">/jb 生效 · 只作用于这棵树</span>
+      <span style="font-family: 'JetBrains Mono', monospace">policy:roleplay-free</span>
+      <span>模型覆写 <span style="font-family: 'JetBrains Mono', monospace">grok-4.7</span><span style="color: var(--sub)">（群默认 argon）</span></span>
+      <span style="color: var(--sub)">剩 6 天 21 小时 · Carol 开启</span>
+      <span style="margin-left: auto; display: flex; gap: 8px"><button style="height: 36px; padding: 0 12px; border-radius: 10px; background: var(--card); color: var(--jb); font-size: 13px; font-weight: 600">切换策略</button><button onClick="{{jbTap}}" style="height: 36px; padding: 0 12px; border-radius: 10px; background: {{jbBg}}; color: {{jbFg}}; font-size: 13px; font-weight: 600">{{jbLabel}}</button></span>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start">
+      <section style="flex: 58 1 420px; min-width: 0; background: var(--card); border-radius: 16px; padding: 8px 0">
+        <sc-for list="{{nodes}}" as="n" hint-placeholder-count="7">
+          <button onClick="{{n.pick}}" style="width: 100%; text-align: left; display: flex; gap: 10px; padding: 8px 16px 8px {{n.pad}}; background: {{n.bg}}; min-height: 44px">
+            <span style="width: 2px; border-radius: 1px; background: {{n.rail}}; flex-shrink: 0"></span>
+            <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px">
+              <span style="display: flex; align-items: center; gap: 8px; font-size: 12px"><span style="font-weight: 700; color: {{n.nameFg}}">{{n.author}}</span><span style="font-family: 'JetBrains Mono', monospace; color: var(--sub)">{{n.meta}}</span><sc-if value="{{n.hasChip}}" hint-placeholder-val="{{ false }}"><span style="margin-left: auto; font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: {{n.chipBg}}; color: {{n.chipFg}}">{{n.chip}}</span></sc-if></span>
+              <span style="font-size: 14px; line-height: 20px; color: {{n.textFg}}">{{n.text}}</span>
+            </span>
+          </button>
+        </sc-for>
+        <div style="padding: 8px 16px 4px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">点 bot 节点在右侧查看 · #N 跳转会自动展开折叠分支</div>
+      </section>
+
+      <section style="flex: 42 1 360px; min-width: 0; background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px">
+        <div style="display: flex; align-items: center; gap: 8px">
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px; font-weight: 500">{{d.title}}</span>
+          <span style="font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--line); color: var(--sub)">回复级</span>
+          <div role="tablist" aria-label="详情" style="margin-left: auto; display: flex; background: var(--chip); border-radius: 10px; padding: 3px; gap: 2px">
+            <sc-for list="{{tabs}}" as="t" hint-placeholder-count="3"><button role="tab" onClick="{{t.pick}}" style="height: 32px; padding: 0 12px; border-radius: 8px; font-size: 12px; font-weight: 600; background: {{t.bg}}; color: {{t.fg}}">{{t.label}}</button></sc-for>
+          </div>
+        </div>
+        <sc-if value="{{tabMetrics}}" hint-placeholder-val="{{ true }}">
+          <div style="display: flex; flex-direction: column; gap: 12px">
+            <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px">
+              <sc-for list="{{d.metrics}}" as="m" hint-placeholder-count="8"><div><div style="font-size: 11px; color: var(--sub)">{{m.k}}</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 15px; font-weight: 500">{{m.v}}</div></div></sc-for>
+            </div>
+            <div style="font-size: 13px; line-height: 20px; padding: 10px 12px; border-radius: 10px; background: var(--bg)">{{d.body}}</div>
+            <sc-if value="{{d.hasNote}}" hint-placeholder-val="{{ false }}"><div style="font-size: 12px; line-height: 17px; padding: 8px 10px; border-radius: 10px; background: var(--accs); color: var(--acc); font-weight: 600">{{d.note}}</div></sc-if>
+          </div>
+        </sc-if>
+        <sc-if value="{{tabTrace}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <sc-for list="{{d.trace}}" as="t" hint-placeholder-count="6">
+              <div style="display: grid; grid-template-columns: 130px 1fr 52px; align-items: center; gap: 10px; min-height: 24px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px">{{t.name}}</span><span style="position: relative; height: 10px; border-radius: 5px; background: var(--chip)"><span style="position: absolute; top: 0; bottom: 0; left: {{t.left}}; width: {{t.width}}; border-radius: 5px; background: {{t.color}}"></span></span><span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub); text-align: right">{{t.ms}}</span></div>
+            </sc-for>
+            <a href="Reply.dc.html" style="font-size: 12px; color: var(--acc); font-weight: 600; margin-top: 4px">打开完整回复详情 ›</a>
+          </div>
+        </sc-if>
+        <sc-if value="{{tabFiles}}" hint-placeholder-val="{{ false }}">
+          <div style="display: flex; flex-direction: column; gap: 8px">
+            <div style="font-size: 12px; color: var(--sub)">本树工作区 · 3 / 100 文件 · 18.6 KB / 10 MB · 仅成员可见</div>
+            <sc-for list="{{files}}" as="f" hint-placeholder-count="3"><div style="display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--bg)"><span style="font-family: 'JetBrains Mono', monospace; font-size: 13px">{{f.p}}</span><span style="font-size: 12px; color: var(--sub)">{{f.s}}</span><span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">{{f.z}}</span></div></sc-for>
+            <pre style="margin: 0; padding: 10px; border-radius: 10px; background: var(--chip); font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 18px; white-space: pre-wrap"># 猫娘客服话术
+## 开场
+喵～欢迎光临本店！
+## 退款
+1. 先确认订单号……</pre>
+          </div>
+        </sc-if>
+      </section>
+    </div>
+    <div style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">J / K 切换节点 · / 搜索 · E 导出 · 生成中的回复通过 SSE 实时刷新，断线自动退避轮询</div>
+  </main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const it = (label, href, count, on) => ({ label, href: href || '#', count: count || '', fw: on ? '700' : '500', bg: on ? 'var(--accs)' : 'transparent', fg: on ? 'var(--acc)' : 'var(--fg)' });
+    const nav = [
+      { title: '对话与检索', color: 'var(--sub)', items: [it('对话树', 'D-Workbench.dc.html', '12', true), it('历史检索', 'History.dc.html'), it('破甲会话', 'Jb.dc.html', '1')] },
+      { title: '创作与协作', color: 'var(--sub)', items: [it('视觉工坊', 'D-Studio.dc.html', '队列 1'), it('小本本', 'Notepad.dc.html', '21'), it('定时任务', 'Tasks.dc.html', '4'), it('本群分享', 'Shares.dc.html', '6')] },
+      { title: '配置与治理', color: 'var(--sub)', items: [it('能力管线', 'D-Pipeline.dc.html'), it('群统计', 'D-Cost.dc.html'), it('群反馈', '', '1'), it('改动审计')] },
+      { title: '全局与个人', color: 'var(--sub)', items: [it('全部聊天', 'Home.dc.html', '7'), it('提示词模板', 'Templates.dc.html'), it('剪贴板工具', 'Tools.dc.html'), it('登录设备', 'Account.dc.html')] },
+      { title: '运维舱 · 仅机主', color: 'var(--live)', items: [it('状态与探活', 'D-Ops.dc.html'), it('费用与模型目录', 'D-Cost.dc.html')] }
+    ];
+    const sel = st.sel || 4;
+    const raw = [
+      { id: 1, d: 0, bot: false, author: 'Carol', meta: '#1 · 16:40', text: '帮我写一段猫娘客服的开场话术，存成文件', chip: '/jb 根消息', chipBg: 'var(--jbs)', chipFg: 'var(--jb)' },
+      { id: 2, d: 1, bot: true, author: 'k-on-bot', meta: '#2 · v1 · grok-4.7 · 4.8s', text: '喵～欢迎光临本店！我是今天的值班猫猫……' },
+      { id: 3, d: 2, bot: false, author: 'Alice', meta: '#3 · 16:52', text: '再加一个退款场景' },
+      { id: 4, d: 3, bot: true, author: 'k-on-bot', meta: '#4 · v2/2 · grok-4.7 · 9.2s', text: '好的喵！退款流程分三步，先确认订单号……', chip: '降级 1', chipBg: 'var(--lives)', chipFg: 'var(--live)' },
+      { id: 5, d: 2, bot: false, author: 'Bob', meta: '#5 · 17:05 · 分支', text: '换成傲娇语气试试' },
+      { id: 6, d: 3, bot: true, author: 'k-on-bot', meta: '#6 · grok-4.7 · 3.1s', text: '哼，才、才不是特意为你写的……', chip: '已停止 · 断点 1 轮', chipBg: 'var(--accs)', chipFg: 'var(--acc)' },
+      { id: 7, d: 1, bot: false, author: 'Dave', meta: '#7 · 13:40', text: '（已排除出上下文）', chip: '已排除', chipBg: 'var(--chip)', chipFg: 'var(--sub)' }
+    ];
+    const nodes = raw.map((n) => ({
+      ...n,
+      pad: 16 + Math.min(n.d, 4) * 20 + 'px',
+      bg: n.id === sel ? 'var(--accs)' : 'transparent',
+      rail: n.bot ? 'var(--acc)' : 'var(--line)',
+      nameFg: n.bot ? 'var(--acc)' : 'var(--fg)',
+      textFg: n.id === 7 ? 'var(--sub)' : 'var(--fg)',
+      hasChip: Boolean(n.chip), chip: n.chip || '', chipBg: n.chipBg || '', chipFg: n.chipFg || '',
+      pick: () => { if (n.bot) this.setState({ sel: n.id }); }
+    }));
+    const span = (a, b, total) => ({ left: (a / total * 100).toFixed(1) + '%', width: Math.max((b - a) / total * 100, 1.5).toFixed(1) + '%' });
+    const mk = (rows, total) => rows.map(([name, a, b, color]) => ({ name, color, ...span(a, b, total), ms: (b - a >= 1 ? (b - a).toFixed(1) + 's' : Math.round((b - a) * 1000) + 'ms') }));
+    const details = {
+      2: { title: '#2 · v1', metrics: [['总耗时', '4.8s'], ['首字', '1.2s'], ['轮次', '2'], ['费用', '$0.006'], ['输入', '10.1k'], ['缓存', '0'], ['输出', '1.2k'], ['工具', '1 · 失败 0']], body: '喵～欢迎光临本店！我是今天的值班猫猫，有什么可以帮你的喵？话术已写入 cat-cs/script.md。', note: '', trace: mk([['准备上下文', 0, 0.5, 'var(--sub)'], ['第 1 轮 · 模型', 0.5, 2.6, 'var(--acc)'], ['workspace.write', 2.6, 2.9, 'var(--ok)'], ['第 2 轮 · 模型', 2.9, 4.5, 'var(--acc)'], ['投递 Telegram', 4.5, 4.8, 'var(--sub)']], 4.8) },
+      4: { title: '#4 · v2/2', metrics: [['总耗时', '9.2s'], ['首字', '1.4s'], ['轮次', '3'], ['费用', '$0.011'], ['输入', '12.4k'], ['缓存', '8.0k'], ['输出', '1.9k'], ['工具', '3 · 失败 0']], body: '好的喵！退款流程分三步：先确认订单号，再说明原因，最后告诉客人大约 3 个工作日到账。', note: '最大输出上限降级 65536 → 32768 · 从断点续跑 1 轮', trace: mk([['准备上下文', 0, 0.6, 'var(--sub)'], ['第 1 轮 · 模型', 0.6, 3.1, 'var(--acc)'], ['workspace.write', 3.1, 3.4, 'var(--ok)'], ['第 2 轮 · 模型', 3.4, 6.2, 'var(--acc)'], ['send_sticker', 6.4, 6.6, 'var(--ok)'], ['第 3 轮 · 模型', 6.6, 8.8, 'var(--acc)']], 9.2) },
+      6: { title: '#6 · v1', metrics: [['总耗时', '3.1s'], ['首字', '1.1s'], ['轮次', '1'], ['费用', '$0.002'], ['输入', '12.9k'], ['缓存', '8.0k'], ['输出', '0.3k'], ['结果', 'stopped']], body: '哼，才、才不是特意为你写的……（被用户停止）', note: '已保存 1 轮断点：在 Telegram 这条消息下点「继续」接着写；面板只展示，不提供续写按钮', trace: mk([['准备上下文', 0, 0.5, 'var(--sub)'], ['第 1 轮 · 模型', 0.5, 2.9, 'var(--acc)'], ['用户停止', 2.9, 3.1, 'var(--bad)']], 3.1) }
+    };
+    const raw2 = details[sel] || details[4];
+    const d = { ...raw2, metrics: raw2.metrics.map(([k, v]) => ({ k, v })), hasNote: raw2.note !== '' };
+    const tab = st.tab || 'metrics';
+    const tabs = [['metrics', '回复'], ['trace', '追踪'], ['files', '文件 3']].map(([id, label]) => ({ label, bg: id === tab ? 'var(--card)' : 'transparent', fg: id === tab ? 'var(--fg)' : 'var(--sub)', pick: () => this.setState({ tab: id }) }));
+    const jb = st.jb || 0;
+    const jbMap = [{ l: '关闭 /jb', bg: 'var(--card)', fg: 'var(--bad)' }, { l: '再点一次关闭', bg: 'var(--bad)', fg: '#FFFFFF' }, { l: '已关闭', bg: 'var(--chip)', fg: 'var(--sub)' }][jb];
+    return {
+      vars: Component.themes()[theme],
+      nav, nodes, d, tabs,
+      tabMetrics: tab === 'metrics', tabTrace: tab === 'trace', tabFiles: tab === 'files',
+      files: [{ p: 'cat-cs/script.md', s: '话术 · 86 行', z: '12.4 KB' }, { p: 'cat-cs/faq.json', s: 'FAQ 12 条', z: '4.9 KB' }, { p: 'handoff.md', s: '交接摘要', z: '1.3 KB' }],
+      jbLabel: jbMap.l, jbBg: jbMap.bg, jbFg: jbMap.fg,
+      jbTap: () => this.setState({ jb: Math.min(2, jb + 1) })
+    };
+  }
+}
+</script>
+</body>
+</html>

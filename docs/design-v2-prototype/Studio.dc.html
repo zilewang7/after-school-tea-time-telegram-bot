@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>视觉工坊</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; min-height: 1400px; position: relative; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 10px; padding-bottom: 92px; box-sizing: border-box">
+  <header style="padding: 14px 16px 0; display: flex; flex-direction: column; gap: 4px">
+    <a href="Hub.dc.html" style="font-size: 12px; color: var(--sub)">前端闲聊群 › 能力</a>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <h1 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">视觉工坊</h1>
+      <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--acc); color: var(--acc)">群级</span>
+      <span style="margin-left: auto; font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 8px; background: var(--oks); color: var(--ok)">ComfyUI 在线 · 运行 1 · 排队 2</span>
+    </div>
+  </header>
+
+  <div role="tablist" aria-label="工坊" style="margin: 0 16px; display: flex; background: var(--card); border-radius: 14px; padding: 4px; gap: 2px">
+    <sc-for list="{{tabs}}" as="t" hint-placeholder-count="3">
+      <button role="tab" onClick="{{t.pick}}" style="flex: 1; height: 40px; border-radius: 10px; font-size: 13px; font-weight: 600; background: {{t.bg}}; color: {{t.fg}}">{{t.label}}</button>
+    </sc-for>
+  </div>
+
+  <sc-if value="{{isPic}}" hint-placeholder-val="{{ true }}">
+    <section style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; gap: 6px; flex-wrap: wrap">
+        <span style="height: 34px; padding: 0 12px; border-radius: 10px; background: var(--accs); color: var(--acc); font-size: 13px; font-weight: 600; display: flex; align-items: center">Z-Image Turbo · 文生图</span>
+        <span style="height: 34px; padding: 0 12px; border-radius: 10px; background: var(--chip); font-size: 13px; font-weight: 600; display: flex; align-items: center">Z-Image Edit · 改图</span>
+      </div>
+      <label for="prompt" style="font-size: 12px; color: var(--sub)">提示词</label>
+      <textarea id="prompt" rows="3" style="border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--bg); color: var(--fg); font: inherit; font-size: 14px; line-height: 20px; resize: none">放学后的轻音部活动室，夕阳从窗外照进来，桌上摆着红茶和蛋糕，吉他靠在墙边</textarea>
+      <div style="font-size: 12px; color: var(--sub)">参考图 · 从群消息或画廊引用</div>
+      <div style="display: flex; gap: 8px">
+        <div style="width: 64px; height: 64px; border-radius: 12px; background: #F4C9A8; position: relative; overflow: hidden"><span style="position: absolute; left: 10px; bottom: 0; width: 44px; height: 30px; background: #8A5A3C; border-radius: 6px 6px 0 0"></span><span style="position: absolute; right: 8px; top: 8px; width: 14px; height: 14px; border-radius: 7px; background: #FFF4DC"></span></div>
+        <div style="width: 64px; height: 64px; border-radius: 12px; border: 1px dashed var(--line); display: flex; align-items: center; justify-content: center; font-size: 12px; color: var(--sub)">+ 引用</div>
+        <div style="flex: 1; font-size: 12px; line-height: 17px; color: var(--sub); align-self: center">#4688 Alice 的照片 · 本地上传以后再做</div>
+      </div>
+      <div style="font-size: 12px; color: var(--sub)">构图</div>
+      <div style="display: flex; gap: 6px; flex-wrap: wrap">
+        <sc-for list="{{ratios}}" as="r" hint-placeholder-count="5">
+          <button onClick="{{r.pick}}" style="height: 34px; padding: 0 10px; border-radius: 10px; font-family: 'JetBrains Mono', monospace; font-size: 12px; background: {{r.bg}}; color: {{r.fg}}">{{r.label}}</button>
+        </sc-for>
+      </div>
+      <div style="display: flex; align-items: center; gap: 10px">
+        <span style="font-size: 14px; font-weight: 600">张数</span>
+        <button onClick="{{dec}}" aria-label="减少" style="width: 44px; height: 44px; border-radius: 12px; background: var(--chip); font-size: 18px">−</button>
+        <span style="font-family: 'JetBrains Mono', monospace; font-size: 18px; width: 20px; text-align: center">{{count}}</span>
+        <button onClick="{{inc}}" aria-label="增加" style="width: 44px; height: 44px; border-radius: 12px; background: var(--chip); font-size: 18px">+</button>
+        <button onClick="{{toggleSpoiler}}" style="margin-left: auto; height: 44px; padding: 0 12px; border-radius: 12px; background: {{spBg}}; color: {{spFg}}; font-size: 13px; font-weight: 600">{{spLabel}}</button>
+      </div>
+      <button onClick="{{toggleAdv}}" style="display: flex; align-items: center; min-height: 40px; font-size: 13px; font-weight: 600; color: var(--acc)">{{advLabel}}</button>
+      <sc-if value="{{adv}}" hint-placeholder-val="{{ false }}">
+        <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+          <sc-for list="{{advRows}}" as="a" hint-placeholder-count="6">
+            <div style="background: var(--chip); border-radius: 10px; padding: 8px 10px"><div style="font-size: 11px; color: var(--sub)">{{a.k}}</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">{{a.v}}</div></div>
+          </sc-for>
+        </div>
+      </sc-if>
+    </section>
+  </sc-if>
+
+  <sc-if value="{{isVid}}" hint-placeholder-val="{{ false }}">
+    <section style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 10px">
+      <label for="brief" style="font-size: 12px; color: var(--sub)">创意简述 · Grok 先拆分镜</label>
+      <textarea id="brief" rows="3" style="border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--bg); color: var(--fg); font: inherit; font-size: 14px; line-height: 20px; resize: none">猫咪在键盘上睡着，屏幕上的部署日志一行行滚过，最后一行变成绿色的 OK</textarea>
+      <div style="font-size: 12px; color: var(--sub)">分镜数</div>
+      <div style="display: flex; gap: 6px"><sc-for list="{{shots}}" as="s" hint-placeholder-count="5"><button onClick="{{s.pick}}" style="flex: 1; height: 40px; border-radius: 10px; font-family: 'JetBrains Mono', monospace; background: {{s.bg}}; color: {{s.fg}}">{{s.n}}</button></sc-for></div>
+      <div style="font-size: 12px; color: var(--sub)">条件模式</div>
+      <div style="display: flex; gap: 6px; flex-wrap: wrap"><span style="height: 34px; padding: 0 10px; border-radius: 10px; background: var(--accs); color: var(--acc); font-family: 'JetBrains Mono', monospace; font-size: 12px; display: flex; align-items: center">auto</span><span style="height: 34px; padding: 0 10px; border-radius: 10px; background: var(--chip); font-family: 'JetBrains Mono', monospace; font-size: 12px; display: flex; align-items: center">t2va 文生</span><span style="height: 34px; padding: 0 10px; border-radius: 10px; background: var(--chip); font-family: 'JetBrains Mono', monospace; font-size: 12px; display: flex; align-items: center">i2va 图生</span><span style="height: 34px; padding: 0 10px; border-radius: 10px; background: var(--chip); font-family: 'JetBrains Mono', monospace; font-size: 12px; display: flex; align-items: center">fl2va 首尾帧</span><span style="height: 34px; padding: 0 10px; border-radius: 10px; background: var(--chip); font-family: 'JetBrains Mono', monospace; font-size: 12px; display: flex; align-items: center">ref2va 参考图</span></div>
+      <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+        <div style="background: var(--chip); border-radius: 10px; padding: 8px 10px"><div style="font-size: 11px; color: var(--sub)">时长 1–15s</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">6s</div></div>
+        <div style="background: var(--chip); border-radius: 10px; padding: 8px 10px"><div style="font-size: 11px; color: var(--sub)">宽高比</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">16:9</div></div>
+        <div style="background: var(--chip); border-radius: 10px; padding: 8px 10px"><div style="font-size: 11px; color: var(--sub)">直写 H3 Prompt</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">raw=0</div></div>
+        <div style="background: var(--chip); border-radius: 10px; padding: 8px 10px"><div style="font-size: 11px; color: var(--sub)">尺寸 · 32 的倍数</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">1280×704</div></div>
+      </div>
+    </section>
+  </sc-if>
+
+  <sc-if value="{{showQueue}}" hint-placeholder-val="{{ true }}">
+    <section style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center"><h2 style="margin: 0; font-size: 15px; font-weight: 700">我的任务</h2><span style="margin-left: auto; font-size: 12px; color: var(--sub)">实时推送</span></div>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 13px"><span style="font-family: 'JetBrains Mono', monospace">pic · 4 张</span><span style="color: var(--live); font-weight: 600">运行中 62%</span><button style="margin-left: auto; height: 36px; padding: 0 12px; border-radius: 10px; background: var(--bads); color: var(--bad); font-size: 13px; font-weight: 600">取消</button></div>
+      <div style="height: 6px; border-radius: 3px; background: var(--chip)"><div style="width: 62%; height: 6px; border-radius: 3px; background: var(--live)"></div></div>
+      <div style="font-size: 12px; color: var(--sub)">vid · 6s 排队第 2 位</div>
+    </section>
+  </sc-if>
+
+  <section style="margin: 0 16px; display: flex; flex-direction: column; gap: 8px">
+    <div style="display: flex; align-items: center"><h2 style="margin: 0; font-size: 15px; font-weight: 700">群画廊</h2><span style="margin-left: auto; font-size: 12px; color: var(--sub)">本周 23 件</span></div>
+    <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+      <sc-for list="{{gallery}}" as="g" hint-placeholder-count="4">
+        <article style="background: var(--card); border-radius: 16px; overflow: hidden; display: flex; flex-direction: column">
+          <div style="height: 120px; background: {{g.c1}}; position: relative; overflow: hidden">
+            <span style="position: absolute; left: 12%; bottom: 0; width: 46%; height: 46%; background: {{g.c2}}; border-radius: 10px 10px 0 0"></span>
+            <span style="position: absolute; right: 14%; top: 16%; width: 26px; height: 26px; border-radius: 13px; background: {{g.c3}}"></span>
+            <sc-if value="{{g.spoiler}}" hint-placeholder-val="{{ false }}"><span style="position: absolute; inset: 0; background: rgba(20, 24, 30, 0.86); color: #FFFFFF; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center">剧透遮罩 · 点按揭开</span></sc-if>
+          </div>
+          <div style="padding: 8px 10px; display: flex; flex-direction: column; gap: 2px">
+            <div style="font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{g.prompt}}</div>
+            <div style="font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--sub)">{{g.meta}}</div>
+            <button style="margin-top: 4px; height: 36px; border-radius: 10px; background: var(--accs); color: var(--acc); font-size: 12px; font-weight: 600">复用参数</button>
+          </div>
+        </article>
+      </sc-for>
+    </div>
+  </section>
+
+  <div style="position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 16px 20px; background: var(--bg); display: flex; gap: 8px">
+    <button onClick="{{toggleDeliver}}" style="height: 48px; padding: 0 14px; border-radius: 14px; background: var(--card); font-size: 14px; font-weight: 600">{{deliverLabel}}</button>
+    <button style="flex: 1; height: 48px; border-radius: 14px; background: {{goBg}}; color: {{goFg}}; font-size: 15px; font-weight: 700">{{goLabel}}</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"role":{"editor":"enum","options":["member","observer"],"default":"member"},"$preview":{"width":390,"height":1400}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const observer = this.props.role === 'observer';
+    const tab = observer ? 'gallery' : (st.tab || 'pic');
+    const seg = (on) => ({ bg: on ? 'var(--fg)' : 'transparent', fg: on ? 'var(--bg)' : 'var(--sub)' });
+    const tabs = [['pic', '生图 /pic'], ['vid', '视频 /vid'], ['gallery', '只看画廊']].map(([id, label]) => ({ label, ...seg(id === tab), pick: () => { if (!observer) this.setState({ tab: id }); } }));
+    const ratio = st.ratio || 'auto';
+    const ratios = [['auto', '自动'], ['input', '跟随原图'], ['landscape', '横屏'], ['1024', '1024²'], ['832', '832×1216']].map(([id, label]) => ({ label, bg: id === ratio ? 'var(--accs)' : 'var(--chip)', fg: id === ratio ? 'var(--acc)' : 'var(--fg)', pick: () => this.setState({ ratio: id }) }));
+    const count = st.count || 4;
+    const spoiler = st.spoiler === true;
+    const adv = st.adv === true;
+    const shot = st.shot || 3;
+    const shots = [1, 2, 3, 4, 5].map((n) => ({ n: String(n), bg: n === shot ? 'var(--accs)' : 'var(--chip)', fg: n === shot ? 'var(--acc)' : 'var(--fg)', pick: () => this.setState({ shot: n }) }));
+    const deliver = st.deliver !== false;
+    const gallery = [
+      { prompt: '轻音部活动室 · 夕阳红茶', meta: 'Alice · seed 1203984 · 4 张', c1: '#F4C9A8', c2: '#8A5A3C', c3: '#FFF4DC', spoiler: false },
+      { prompt: '雨夜便利店门口的猫', meta: 'Bob · seed 88231 · 2 张', c1: '#2E3A55', c2: '#E8B04A', c3: '#9FB4D9', spoiler: false },
+      { prompt: '泳装立绘 · 海边', meta: 'Carol · seed 55120 · 1 张', c1: '#7FC8E8', c2: '#F2D8B6', c3: '#FFFFFF', spoiler: true },
+      { prompt: 'vid · 猫睡在键盘上', meta: '我 · 6s · 3 分镜', c1: '#C9D6C2', c2: '#3F4A3C', c3: '#F7F3E8', spoiler: false }
+    ];
+    return {
+      vars: Component.themes()[theme],
+      tabs,
+      isPic: tab === 'pic',
+      isVid: tab === 'vid',
+      showQueue: !observer,
+      ratios,
+      count: String(count),
+      dec: () => this.setState({ count: Math.max(1, count - 1) }),
+      inc: () => this.setState({ count: Math.min(8, count + 1) }),
+      spLabel: spoiler ? '剧透遮罩 · 开' : '剧透遮罩 · 关',
+      spBg: spoiler ? 'var(--accs)' : 'var(--chip)',
+      spFg: spoiler ? 'var(--acc)' : 'var(--fg)',
+      toggleSpoiler: () => this.setState({ spoiler: !spoiler }),
+      adv,
+      advLabel: adv ? '收起高级参数' : '高级参数 · 步数 / CFG / Seed / 采样器',
+      toggleAdv: () => this.setState({ adv: !adv }),
+      advRows: [
+        { k: '步数 1–100', v: '8' }, { k: 'CFG 0–100', v: '1.0' }, { k: '像素量 0.1–4 MP', v: '1.0' },
+        { k: 'Seed · 已锁定', v: '1203984' }, { k: '采样器', v: 'euler' }, { k: '调度器', v: 'simple' }
+      ],
+      shots, gallery,
+      deliverLabel: deliver ? '发到群里' : '只进画廊',
+      toggleDeliver: () => this.setState({ deliver: !deliver }),
+      goLabel: observer ? '观察者只能看画廊' : (tab === 'vid' ? '生成 6s 视频' : (tab === 'gallery' ? '去生图' : '生成 ' + count + ' 张')),
+      goBg: observer ? 'var(--chip)' : 'var(--acc)',
+      goFg: observer ? 'var(--sub)' : 'var(--onacc)'
+    };
+  }
+}
+</script>
+</body>
+</html>

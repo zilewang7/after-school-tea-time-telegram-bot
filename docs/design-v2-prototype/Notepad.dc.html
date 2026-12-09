@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>小本本</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; min-height: 900px; position: relative; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 10px; padding-bottom: 92px; box-sizing: border-box">
+  <header style="padding: 14px 16px 0; display: flex; flex-direction: column; gap: 4px">
+    <a href="Hub.dc.html" style="font-size: 12px; color: var(--sub)">前端闲聊群 › 能力</a>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <h1 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">小本本</h1>
+      <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--acc); color: var(--acc)">群级 · 按聊天隔离</span>
+    </div>
+  </header>
+
+  <sc-if value="{{locked}}" hint-placeholder-val="{{ false }}">
+    <div style="margin: 0 16px; padding: 10px 14px; border-radius: 14px; background: var(--lives); color: var(--live); font-size: 13px; font-weight: 600">机主已锁定设置 · 小本本对成员只读</div>
+  </sc-if>
+
+  <div style="margin: 0 16px; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+    <sc-for list="{{quota}}" as="q" hint-placeholder-count="3">
+      <div style="background: var(--card); border-radius: 14px; padding: 10px"><div style="font-size: 11px; color: var(--sub)">{{q.k}}</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 14px">{{q.v}}</div><div style="height: 4px; border-radius: 2px; background: var(--chip); margin-top: 6px"><div style="width: {{q.pct}}; height: 4px; border-radius: 2px; background: {{q.color}}"></div></div></div>
+    </sc-for>
+  </div>
+
+  <button onClick="{{toggleRo}}" style="margin: 0 16px; background: var(--card); border-radius: 14px; padding: 8px 14px; display: flex; align-items: center; gap: 10px; min-height: 52px; text-align: left">
+    <span style="flex: 1"><span style="display: block; font-size: 14px; font-weight: 600">模型只读</span><span style="display: block; font-size: 12px; color: var(--sub)">开启后模型只能读，不能新增或修改条目</span></span>
+    <span style="width: 44px; height: 26px; border-radius: 13px; background: {{roTrack}}; display: flex; align-items: center; padding: 3px; box-sizing: border-box; justify-content: {{roAlign}}"><span style="width: 20px; height: 20px; border-radius: 10px; background: #FFFFFF"></span></span>
+  </button>
+
+  <label style="margin: 0 16px; height: 44px; border-radius: 12px; background: var(--card); display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--sub)">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>
+    <input placeholder="搜标题、内容、key" aria-label="搜索小本本" style="border: 0; outline: 0; background: transparent; font: inherit; font-size: 14px; color: var(--fg); width: 100%">
+  </label>
+  <div style="display: flex; gap: 6px; padding: 0 16px; overflow-x: auto">
+    <sc-for list="{{tags}}" as="t" hint-placeholder-count="5">
+      <button onClick="{{t.pick}}" style="height: 34px; padding: 0 12px; border-radius: 17px; font-size: 13px; font-weight: 600; background: {{t.bg}}; color: {{t.fg}}; white-space: nowrap">{{t.label}}</button>
+    </sc-for>
+  </div>
+
+  <sc-for list="{{entries}}" as="e" hint-placeholder-count="4">
+    <article style="margin: 0 16px; background: var(--card); border-radius: 16px; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px">
+      <div style="display: flex; align-items: center; gap: 6px">
+        <sc-if value="{{e.pinned}}" hint-placeholder-val="{{ false }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="color: var(--acc)" aria-label="已置顶" role="img"><path d="M9 3h6l-1 6 4 4H6l4-4zM12 13v8"/></svg></sc-if>
+        <span style="font-size: 14px; font-weight: 700">{{e.title}}</span>
+        <span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">{{e.key}}</span>
+      </div>
+      <div style="font-size: 13px; line-height: 19px">{{e.content}}</div>
+      <div style="display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--sub)"><span style="padding: 1px 6px; border-radius: 6px; background: {{e.srcBg}}; color: {{e.srcFg}}; font-weight: 600">{{e.source}}</span><span>{{e.tags}}</span><span style="margin-left: auto">{{e.when}}</span></div>
+    </article>
+  </sc-for>
+
+  <div style="position: absolute; left: 0; right: 0; bottom: 0; padding: 12px 16px 20px; background: var(--bg); display: flex; gap: 8px">
+    <button style="height: 48px; padding: 0 14px; border-radius: 14px; background: var(--card); font-size: 14px; font-weight: 600">改动记录</button>
+    <button onClick="{{clearTap}}" style="height: 48px; padding: 0 14px; border-radius: 14px; background: {{clearBg}}; color: {{clearFg}}; font-size: 14px; font-weight: 600">{{clearLabel}}</button>
+    <button style="flex: 1; height: 48px; border-radius: 14px; background: {{newBg}}; color: {{newFg}}; font-size: 15px; font-weight: 700">新建条目</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"role":{"editor":"enum","options":["member","locked"],"default":"member"},"$preview":{"width":390,"height":900}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const locked = this.props.role === 'locked';
+    const tag = st.tag || '全部';
+    const tags = ['全部', '群规', '项目', '生日', '梗'].map((label) => ({ label, bg: label === tag ? 'var(--fg)' : 'var(--card)', fg: label === tag ? 'var(--bg)' : 'var(--fg)', pick: () => this.setState({ tag: label }) }));
+    const model = { srcBg: 'var(--jbs)', srcFg: 'var(--jb)' };
+    const user = { srcBg: 'var(--chip)', srcFg: 'var(--sub)' };
+    const all = [
+      { pinned: true, title: '群规三条', key: 'rules', content: '不刷屏；技术问题先搜再问；bot 回复不对就点「重试」别骂它。', source: '成员', ...user, tags: '#群规', tag: '群规', when: '长期' },
+      { pinned: true, title: 'v2 重写进度', key: 'v2-progress', content: 'Batch 2D 运维诊断已合；下一步 Phase 3 工坊与 /jb 管理 API。', source: '模型 · #4821', ...model, tags: '#项目', tag: '项目', when: '30 天后过期' },
+      { pinned: false, title: 'Alice 生日', key: 'birthday-alice', content: '3 月 14 日，喜欢草莓蛋糕。', source: '模型 · #4402', ...model, tags: '#生日', tag: '生日', when: '长期' },
+      { pinned: false, title: '「重启大法」', key: 'meme-restart', content: '群梗：遇事不决先 docker compose restart（别真这么干）。', source: '成员', ...user, tags: '#梗', tag: '梗', when: '7 天后过期' }
+    ];
+    const entries = all.filter((e) => tag === '全部' || e.tag === tag);
+    const ro = st.ro === true;
+    const clear = st.clear || 0;
+    const clearMap = [{ label: '清空', bg: 'var(--bads)', fg: 'var(--bad)' }, { label: '确认清空 21 条', bg: 'var(--bad)', fg: '#FFFFFF' }, { label: '已清空', bg: 'var(--chip)', fg: 'var(--sub)' }][clear];
+    return {
+      vars: Component.themes()[theme],
+      locked,
+      quota: [
+        { k: '条目', v: '21/50', pct: '42%', color: 'var(--acc)' },
+        { k: '置顶', v: '3/5', pct: '60%', color: 'var(--acc)' },
+        { k: '字数', v: '8.4k/30k', pct: '28%', color: 'var(--acc)' }
+      ],
+      roTrack: ro ? 'var(--acc)' : 'var(--line)',
+      roAlign: ro ? 'flex-end' : 'flex-start',
+      toggleRo: () => { if (!locked) this.setState({ ro: !ro }); },
+      tags, entries,
+      clearLabel: locked ? '清空' : clearMap.label,
+      clearBg: locked ? 'var(--chip)' : clearMap.bg,
+      clearFg: locked ? 'var(--sub)' : clearMap.fg,
+      clearTap: () => { if (!locked) this.setState({ clear: clear === 2 ? 0 : clear + 1 }); },
+      newBg: locked ? 'var(--chip)' : 'var(--acc)',
+      newFg: locked ? 'var(--sub)' : 'var(--onacc)'
+    };
+  }
+}
+</script>
+</body>
+</html>

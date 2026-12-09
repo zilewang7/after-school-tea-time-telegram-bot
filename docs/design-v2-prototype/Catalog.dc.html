@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>技能与贴纸图鉴</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; height: 844px; overflow: hidden; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 10px">
+  <header style="padding: 14px 16px 0; display: flex; flex-direction: column; gap: 4px">
+    <a href="Tools.dc.html" style="font-size: 12px; color: var(--sub)">工具 › 图鉴</a>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <h1 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">技能与贴纸图鉴</h1>
+      <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--line); color: var(--sub)">全局 · 只读</span>
+    </div>
+    <div style="font-size: 12px; line-height: 17px; color: var(--sub)">看模型能调用哪些技能规范、能发哪些贴纸；这里不改任何配置。</div>
+  </header>
+
+  <div style="margin: 0 16px; display: flex; background: var(--card); border-radius: 14px; padding: 4px; gap: 2px">
+    <sc-for list="{{tabs}}" as="t" hint-placeholder-count="2">
+      <button onClick="{{t.pick}}" style="flex: 1; height: 40px; border-radius: 10px; font-size: 13px; font-weight: 600; background: {{t.bg}}; color: {{t.fg}}">{{t.label}}</button>
+    </sc-for>
+  </div>
+
+  <sc-if value="{{isStickers}}" hint-placeholder-val="{{ true }}">
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <div style="margin: 0 16px; font-size: 12px; color: var(--sub)">贴纸包 <span style="font-family: 'JetBrains Mono', monospace; color: var(--fg)">ColorfulHachimi</span> · 点一张复制名字，模型用 send_sticker 按编号发</div>
+      <div style="margin: 0 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px">
+        <sc-for list="{{stickers}}" as="s" hint-placeholder-count="16">
+          <button onClick="{{s.copy}}" style="background: var(--card); border-radius: 14px; padding: 8px 4px; display: flex; flex-direction: column; align-items: center; gap: 4px; min-height: 92px; box-shadow: {{s.ring}}">
+            <span style="width: 44px; height: 44px; border-radius: 22px; background: {{s.c}}; position: relative"><span style="position: absolute; left: 12px; top: 17px; width: 5px; height: 5px; border-radius: 3px; background: #2B2420"></span><span style="position: absolute; right: 12px; top: 17px; width: 5px; height: 5px; border-radius: 3px; background: #2B2420"></span><span style="position: absolute; left: 18px; top: 27px; width: 8px; height: 3px; border-radius: 2px; background: #2B2420"></span></span>
+            <span style="font-size: 11px; line-height: 14px; text-align: center">{{s.label}}</span>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--sub)">#{{s.n}}</span>
+          </button>
+        </sc-for>
+      </div>
+      <div style="margin: 0 16px; font-size: 12px; color: var(--sub)">共 72 张 · 向下滚动看更多</div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{isSkills}}" hint-placeholder-val="{{ false }}">
+    <div style="margin: 0 16px; background: var(--card); border-radius: 18px; overflow: hidden">
+      <sc-for list="{{skills}}" as="k" hint-placeholder-count="7">
+        <div style="padding: 10px 14px; border-top: {{k.border}}; display: flex; flex-direction: column; gap: 3px">
+          <div style="display: flex; align-items: center; gap: 6px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 500">{{k.name}}</span><span style="margin-left: auto; font-size: 11px; color: var(--sub)">{{k.scope}}</span></div>
+          <div style="font-size: 13px; line-height: 18px">{{k.desc}}</div>
+          <div style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">全部聊天 · 需要 {{k.tools}}</div>
+        </div>
+      </sc-for>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const tab = st.tab || 'stickers';
+    const tabs = [['skills', '技能规范 7'], ['stickers', '贴纸 72']].map(([id, label]) => ({ label, bg: id === tab ? 'var(--fg)' : 'transparent', fg: id === tab ? 'var(--bg)' : 'var(--sub)', pick: () => this.setState({ tab: id }) }));
+    const labels = ['眯眼猫嘴', '趴着等待', '蜷手困惑', '起床揉眼', '趴白枕', '吃汉堡', '吃冰棒', '吃棒棒糖', '大口吃蛋糕', '抱着草莓蛋糕', '圣诞装扮', '穿白色猫咪兜帽', '猫爪喵喵', '躲在墙后偷看', '挥手告别', '举爪招呼'];
+    const colors = ['#F6D7B0', '#EBC9A0', '#F2E2C4', '#E6C3A3'];
+    const copied = st.copied ?? -1;
+    const stickers = labels.map((label, i) => ({ label, n: String(i + 1), c: colors[i % 4], ring: copied === i ? '0 0 0 2px var(--acc)' : 'none', copy: () => this.setState({ copied: i }) }));
+    const skills = [
+      ['harness-reporting', '什么时候、怎样把工具问题记成 Issue', 'v1 · 11-24', 'harness_issue'],
+      ['history-sql', 'Luoxu 历史库的只读 SQL 写法', 'v1 · 12-02', 'history'],
+      ['notepad-usage', '小本本条目的 key、置顶与过期约定', 'v1 · 12-07', 'notepad'],
+      ['scheduler-usage', '定时任务的三种触发与 @ 成员规则', 'v1 · 12-07', 'schedule_task'],
+      ['widget-a2ui', 'A2UI 聊天卡片的结构与限制', 'v4 · 11-24', 'send_widget'],
+      ['widget-html', 'HTML 卡片的尺寸、CSP 与回退', 'v4 · 11-24', 'send_widget + WIDGET_ALLOW_HTML'],
+      ['workspace-usage', '工作区文件与 handoff.md 的用法', 'v1 · 11-24', 'workspace']
+    ].map(([name, desc, scope, tools], i) => ({ name, desc, scope, tools, border: i === 0 ? '0' : '1px solid var(--line)' }));
+    return { vars: Component.themes()[theme], tabs, isStickers: tab === 'stickers', isSkills: tab === 'skills', stickers, skills };
+  }
+}
+</script>
+</body>
+</html>

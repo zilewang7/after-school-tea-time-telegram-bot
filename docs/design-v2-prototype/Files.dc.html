@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>对话工作区文件</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; height: 844px; overflow: hidden; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 10px; box-sizing: border-box">
+  <header style="padding: 14px 16px 0; display: flex; flex-direction: column; gap: 4px">
+    <a href="Tree.dc.html" style="font-size: 12px; color: var(--sub)">对话树 <span style="font-family: 'JetBrains Mono', monospace">#4790</span> › 文件</a>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <h1 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">对话工作区</h1>
+      <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--jb); color: var(--jb)">树级 · 仅成员</span>
+    </div>
+    <div style="font-size: 12px; line-height: 17px; color: var(--sub)">模型用 workspace 工具在这棵树里读写草稿；7 天未使用自动清理。</div>
+  </header>
+
+  <sc-if value="{{blocked}}" hint-placeholder-val="{{ false }}">
+    <div style="margin: 8px 16px; padding: 20px; border-radius: 18px; background: var(--card); font-size: 14px; line-height: 21px; color: var(--sub)">观察者（包括未加群的机主）不能查看工作区：文件里可能有成员贴进来的草稿。加入该群后再来。</div>
+  </sc-if>
+
+  <sc-if value="{{visible}}" hint-placeholder-val="{{ true }}">
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <div style="margin: 0 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+        <div style="background: var(--card); border-radius: 14px; padding: 10px 12px"><div style="font-size: 11px; color: var(--sub)">文件</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 15px">3 / 100</div><div style="height: 4px; border-radius: 2px; background: var(--chip); margin-top: 6px"><div style="width: 3%; height: 4px; border-radius: 2px; background: var(--acc)"></div></div></div>
+        <div style="background: var(--card); border-radius: 14px; padding: 10px 12px"><div style="font-size: 11px; color: var(--sub)">本树容量 · 单文件 ≤ 1 MB</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 15px">18.6 KB / 10 MB</div><div style="height: 4px; border-radius: 2px; background: var(--chip); margin-top: 6px"><div style="width: 2%; height: 4px; border-radius: 2px; background: var(--acc)"></div></div></div>
+      </div>
+
+      <div style="margin: 0 16px; background: var(--accs); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px">
+        <div style="display: flex; align-items: center; gap: 8px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 500; color: var(--acc)">handoff.md</span><span style="font-size: 12px; color: var(--sub)">交接摘要 · 16:53</span></div>
+        <div style="font-size: 13px; line-height: 19px">话术已覆盖开场、退款两个场景；傲娇版在 #6 被停止，续写时从「才、才不是」接着写。</div>
+      </div>
+
+      <div style="margin: 0 16px; background: var(--card); border-radius: 18px; overflow: hidden">
+        <sc-for list="{{files}}" as="f" hint-placeholder-count="3">
+          <button onClick="{{f.pick}}" style="width: 100%; text-align: left; display: flex; align-items: center; gap: 10px; padding: 10px 14px; min-height: 56px; border-top: {{f.border}}; background: {{f.bg}}">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color: var(--sub); flex-shrink: 0" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/></svg>
+            <span style="flex: 1; min-width: 0"><span style="display: block; font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 500">{{f.path}}</span><span style="display: block; font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{f.summary}}</span></span>
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">{{f.size}}</span>
+          </button>
+        </sc-for>
+      </div>
+
+      <div style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+        <div style="display: flex; align-items: center; gap: 8px"><span style="font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 500">{{sel.path}}</span><span style="margin-left: auto; font-size: 11px; color: var(--sub)">{{sel.mime}} · {{sel.lines}}</span></div>
+        <pre style="margin: 0; padding: 10px; border-radius: 10px; background: var(--chip); font-family: 'JetBrains Mono', monospace; font-size: 12px; line-height: 18px; white-space: pre-wrap; height: 108px; overflow: hidden">{{sel.preview}}</pre>
+        <div style="display: flex; gap: 8px">
+          <button style="flex: 1; height: 44px; border-radius: 12px; background: var(--chip); font-size: 14px; font-weight: 600">复制</button>
+          <button style="flex: 1; height: 44px; border-radius: 12px; background: var(--accs); color: var(--acc); font-size: 14px; font-weight: 600">下载</button>
+          <button onClick="{{delTap}}" style="flex: 1; height: 44px; border-radius: 12px; background: {{delBg}}; color: {{delFg}}; font-size: 14px; font-weight: 600">{{delLabel}}</button>
+        </div>
+        <div style="font-size: 12px; line-height: 17px; color: var(--sub)">{{delHint}}</div>
+      </div>
+    </div>
+  </sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"role":{"editor":"enum","options":["member","locked","observer"],"default":"member"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const role = this.props.role ?? 'member';
+    const list = [
+      { path: 'cat-cs/script.md', size: '12.4 KB', summary: '猫娘客服话术：开场、退款、傲娇版', mime: 'text/markdown', lines: '86 行', preview: '# 猫娘客服话术\n\n## 开场\n喵～欢迎光临本店！我是今天的值班猫猫，\n有什么可以帮你的喵？\n\n## 退款\n1. 先确认订单号……' },
+      { path: 'cat-cs/faq.json', size: '4.9 KB', summary: '常见问题 12 条，供话术引用', mime: 'application/json', lines: '41 行', preview: '{\n  "faq": [\n    { "q": "多久到账", "a": "3 个工作日喵" },\n    { "q": "能换货吗", "a": "可以喵～" }\n  ]\n}' },
+      { path: 'handoff.md', size: '1.3 KB', summary: '交接摘要（leave_handoff 写入）', mime: 'text/markdown', lines: '9 行', preview: '话术已覆盖开场、退款两个场景；\n傲娇版在 #6 被停止，\n续写时从「才、才不是」接着写。' }
+    ];
+    const pick = st.pick ?? 0;
+    const files = list.map((f, i) => ({ ...f, border: i === 0 ? '0' : '1px solid var(--line)', bg: i === pick ? 'var(--accs)' : 'transparent', pick: () => this.setState({ pick: i, del: 0 }) }));
+    const locked = role === 'locked';
+    const del = st.del || 0;
+    const delMap = locked
+      ? { label: '删除', bg: 'var(--chip)', fg: 'var(--sub)' }
+      : [{ label: '删除', bg: 'var(--bads)', fg: 'var(--bad)' }, { label: '确认删除', bg: 'var(--bad)', fg: '#FFFFFF' }, { label: '已删除', bg: 'var(--chip)', fg: 'var(--sub)' }][del];
+    return {
+      vars: Component.themes()[theme],
+      blocked: role === 'observer',
+      visible: role !== 'observer',
+      files,
+      sel: list[pick],
+      delLabel: delMap.label, delBg: delMap.bg, delFg: delMap.fg,
+      delTap: () => { if (!locked) this.setState({ del: del === 2 ? 0 : del + 1 }); },
+      delHint: locked ? '机主已锁定本群设置：成员不能删除工作区文件（下载与复制不受影响）。' : '下载走两步签名链接，链接几分钟后失效；删除会记入审计（只记文件名，不记内容）。'
+    };
+  }
+}
+</script>
+</body>
+</html>

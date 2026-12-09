@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>桌面 · 统计、费用与模型目录</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} min-height: 1100px; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif">
+<div style="max-width: 1400px; margin: 0 auto; padding: 20px 24px 28px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+    <div style="margin-right: auto">
+      <a href="D-Ops.dc.html" style="font-size: 12px; color: var(--sub)">{{crumb}}</a>
+      <div style="display: flex; align-items: center; gap: 8px"><h1 style="margin: 2px 0 0; font-size: 24px; line-height: 30px; font-weight: 700">{{title}}</h1><span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid {{scopeColor}}; color: {{scopeColor}}">{{scopeTag}}</span></div>
+    </div>
+    <sc-if value="{{drilled}}" hint-placeholder-val="{{ false }}"><button onClick="{{back}}" style="height: 40px; padding: 0 14px; border-radius: 10px; background: var(--card); font-size: 13px; font-weight: 600">‹ 回到全局</button></sc-if>
+    <div style="display: flex; background: var(--card); border-radius: 12px; padding: 3px; gap: 2px">
+      <sc-for list="{{ranges}}" as="r" hint-placeholder-count="5"><button onClick="{{r.pick}}" style="height: 36px; padding: 0 12px; border-radius: 9px; font-family: 'JetBrains Mono', monospace; font-size: 12px; background: {{r.bg}}; color: {{r.fg}}">{{r.label}}</button></sc-for>
+    </div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px">
+    <sc-for list="{{kpis}}" as="k" hint-placeholder-count="6">
+      <div style="background: var(--card); border-radius: 16px; padding: 12px 14px; display: flex; flex-direction: column; gap: 2px">
+        <span style="font-size: 12px; color: var(--sub)">{{k.label}}</span>
+        <span style="font-family: 'JetBrains Mono', monospace; font-size: 24px; line-height: 30px; font-weight: 500">{{k.value}}</span>
+        <span style="font-size: 11px; color: var(--sub)">{{k.note}}</span>
+      </div>
+    </sc-for>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+    <sc-if value="{{showChats}}" hint-placeholder-val="{{ true }}">
+      <section style="flex: 3 1 560px; min-width: 0; background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px">
+        <div style="display: flex; align-items: center"><h2 style="margin: 0; font-size: 15px; font-weight: 700">按聊天</h2><span style="margin-left: auto; font-size: 12px; color: var(--sub)">点一行下钻到该群</span></div>
+        <div style="display: grid; grid-template-columns: minmax(0, 1.6fr) 70px 70px 80px minmax(0, 1fr); gap: 10px; font-size: 11px; color: var(--sub); padding: 6px 0">
+          <span>聊天</span><span style="text-align: right">回复</span><span style="text-align: right">错误率</span><span style="text-align: right">费用</span><span>占比</span>
+        </div>
+        <sc-for list="{{chats}}" as="c" hint-placeholder-count="5">
+          <button onClick="{{c.drill}}" style="display: grid; grid-template-columns: minmax(0, 1.6fr) 70px 70px 80px minmax(0, 1fr); gap: 10px; align-items: center; min-height: 40px; border-top: 1px solid var(--line); text-align: left; font-size: 13px">
+            <span style="font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{c.name}}</span>
+            <span style="font-family: 'JetBrains Mono', monospace; text-align: right">{{c.replies}}</span>
+            <span style="font-family: 'JetBrains Mono', monospace; text-align: right; color: {{c.errColor}}">{{c.err}}</span>
+            <span style="font-family: 'JetBrains Mono', monospace; text-align: right">{{c.cost}}</span>
+            <span style="height: 8px; border-radius: 4px; background: var(--chip); position: relative"><span style="position: absolute; left: 0; top: 0; bottom: 0; width: {{c.share}}; border-radius: 4px; background: var(--acc)"></span></span>
+          </button>
+        </sc-for>
+      </section>
+    </sc-if>
+    <section style="flex: 2 1 400px; min-width: 0; background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px">
+      <h2 style="margin: 0 0 4px; font-size: 15px; font-weight: 700">按模型</h2>
+      <div style="display: grid; grid-template-columns: minmax(0, 1.4fr) 60px 70px 70px; gap: 10px; font-size: 11px; color: var(--sub)"><span>模型</span><span style="text-align: right">回复</span><span style="text-align: right">首字 P50</span><span style="text-align: right">费用</span></div>
+      <sc-for list="{{models}}" as="m" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: minmax(0, 1.4fr) 60px 70px 70px; gap: 10px; align-items: center; min-height: 36px; border-top: 1px solid var(--line); font-size: 12px">
+          <span style="font-family: 'JetBrains Mono', monospace">{{m.id}}</span>
+          <span style="font-family: 'JetBrains Mono', monospace; text-align: right">{{m.replies}}</span>
+          <span style="font-family: 'JetBrains Mono', monospace; text-align: right; color: var(--sub)">{{m.p50}}</span>
+          <span style="font-family: 'JetBrains Mono', monospace; text-align: right">{{m.cost}}</span>
+        </div>
+      </sc-for>
+      <h2 style="margin: 12px 0 4px; font-size: 15px; font-weight: 700">按触发类型</h2>
+      <div style="display: flex; height: 14px; border-radius: 7px; overflow: hidden">
+        <sc-for list="{{cmds}}" as="c" hint-placeholder-count="4"><span style="width: {{c.pct}}; background: {{c.color}}"></span></sc-for>
+      </div>
+      <div style="display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; margin-top: 4px">
+        <sc-for list="{{cmds}}" as="c" hint-placeholder-count="4"><span style="display: flex; align-items: center; gap: 6px"><span style="width: 8px; height: 8px; border-radius: 2px; background: {{c.color}}"></span><span style="font-family: 'JetBrains Mono', monospace">{{c.id}}</span><span style="color: var(--sub)">{{c.n}} · {{c.cost}}</span></span></sc-for>
+      </div>
+    </section>
+  </div>
+
+  <sc-if value="{{showCatalog}}" hint-placeholder-val="{{ true }}">
+    <section style="background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+      <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+        <h2 style="margin: 0; font-size: 15px; font-weight: 700">模型目录与价格</h2>
+        <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--live); color: var(--live)">仅机主</span>
+        <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">catalog 2026-12-08.3 · 价格表 2026-12-01 · models-dev + 官方</span>
+        <button onClick="{{refresh}}" style="margin-left: auto; height: 40px; padding: 0 14px; border-radius: 10px; background: {{rfBg}}; color: {{rfFg}}; font-size: 13px; font-weight: 700">{{rfLabel}}</button>
+      </div>
+      <sc-if value="{{hasPreview}}" hint-placeholder-val="{{ false }}">
+        <div style="border-radius: 12px; background: var(--lives); padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; font-size: 12px">
+          <div style="font-weight: 700; color: var(--live)">{{previewTitle}}</div>
+          <div style="font-family: 'JetBrains Mono', monospace">~ claude-opus-5-5 · standard · 输出 $75 → $60 / M</div>
+          <div style="font-family: 'JetBrains Mono', monospace">~ gemini-4-argon · reasoning.efforts 增加 minimal</div>
+          <div style="font-family: 'JetBrains Mono', monospace; color: var(--sub)">跳过 1 条：grok-4.7 价格来源冲突（保留手工值）</div>
+        </div>
+      </sc-if>
+      <div style="display: grid; grid-template-columns: minmax(0, 1.3fr) 90px 70px minmax(0, 1.3fr) 90px 110px 120px; gap: 10px; font-size: 11px; color: var(--sub)">
+        <span>模型</span><span>平台</span><span>启用</span><span>思考档位</span><span style="text-align: right">上下文</span><span>来源</span><span>单行操作</span>
+      </div>
+      <sc-for list="{{catalog}}" as="c" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: minmax(0, 1.3fr) 90px 70px minmax(0, 1.3fr) 90px 110px 120px; gap: 10px; align-items: center; min-height: 38px; border-top: 1px solid var(--line); font-size: 12px">
+          <span style="font-family: 'JetBrains Mono', monospace">{{c.id}}</span>
+          <span style="color: var(--sub)">{{c.platform}}</span>
+          <span style="font-weight: 600; color: {{c.enColor}}">{{c.enabled}}</span>
+          <span style="font-family: 'JetBrains Mono', monospace; color: var(--sub)">{{c.efforts}}</span>
+          <span style="font-family: 'JetBrains Mono', monospace; text-align: right">{{c.ctx}}</span>
+          <span style="color: {{c.diffColor}}">{{c.source}}</span>
+          <span style="font-size: 11px; padding: 3px 6px; border-radius: 6px; border: 1px dashed var(--line); color: var(--sub); text-align: center">开关 / 改价 · 规划中</span>
+        </div>
+      </sc-for>
+    </section>
+  </sc-if>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"view":{"editor":"enum","options":["global","chat"],"default":"global"},"$preview":{"width":1440,"height":1100}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const chatView = this.props.view === 'chat' || Boolean(st.drill);
+    const chatName = st.drill || '前端闲聊群';
+    const drilled = Boolean(st.drill);
+    const range = st.range || '7d';
+    const ranges = ['24h', '7d', '30d', '90d', 'all'].map((label) => ({ label, bg: label === range ? 'var(--fg)' : 'transparent', fg: label === range ? 'var(--bg)' : 'var(--sub)', pick: () => this.setState({ range: label }) }));
+    const kpis = (chatView
+      ? [['回复', '412', '重试 6%'], ['错误率', '1.9%', 'rate_limit 为主'], ['首字 P50 / P95', '1.3s / 4.8s', ''], ['工具调用', '388', '失败 2.1%'], ['缓存命中', '61%', '提示词前缀稳定'], ['费用', '$4.92', '定价覆盖 97%']]
+      : [['回复', '1,986', '重试 5% · 触发者 38'], ['错误率', '2.4%', '48 条'], ['首字 P50 / P95', '1.4s / 5.2s', ''], ['工具调用', '2,310', '失败 2.6%'], ['缓存命中', '58%', 'Priority 命中 92%'], ['费用', '$21.40', '生图另计 $3.10']]
+    ).map(([label, value, note]) => ({ label, value, note }));
+    const chats = [
+      ['前端闲聊群', '412', '1.9%', '$4.92', '23%'], ['读书会', '368', '0.8%', '$3.10', '15%'], ['私聊 · Alice', '290', '4.1%', '$6.70', '31%'], ['k-on 测试群', '512', '3.2%', '$4.20', '20%'], ['家庭群', '404', '0.5%', '$2.48', '11%']
+    ].map(([name, replies, err, cost, share]) => ({ name, replies, err, cost, share, errColor: parseFloat(err) > 3 ? 'var(--bad)' : 'var(--fg)', drill: () => this.setState({ drill: name }) }));
+    const models = [['gemini-4-argon', '842', '1.2s', '$6.10'], ['claude-sonnet-5-5', '510', '1.6s', '$7.90'], ['claude-opus-5-5', '96', '2.8s', '$4.80'], ['grok-4.7', '301', '0.9s', '$1.60'], ['deepseek-flash', '237', '0.7s', '$1.00']].map(([id, replies, p50, cost]) => ({ id, replies, p50, cost }));
+    const cmds = [['chat', '1,702', '$18.20', '78%', 'var(--acc)'], ['scheduled', '204', '$2.10', '10%', 'var(--ok)'], ['pic', '64', '$3.10', '8%', 'var(--live)'], ['vid', '16', '本地', '4%', 'var(--jb)']].map(([id, n, cost, pct, color]) => ({ id, n, cost, pct, color }));
+    const rf = st.rf || 0;
+    const rfMap = [
+      { l: '刷新目录（先预演）', bg: 'var(--accs)', fg: 'var(--acc)', t: '' },
+      { l: '确认应用 2 项', bg: 'var(--acc)', fg: 'var(--onacc)', t: '预演结果（dryRun，未写入）：价格 1 · 能力 1 · 跳过 1' },
+      { l: '已应用 · catalog 2026-12-09.1', bg: 'var(--chip)', fg: 'var(--sub)', t: '已写入：价格 1 · 能力 1 · 跳过 1' }
+    ][rf];
+    const catalog = [
+      ['gemini-4-argon', 'gemini', true, 'low · medium · high', '1M', '官方 · 12-08', false],
+      ['claude-opus-5-5', 'anthropic', true, 'low … max', '1M', 'models-dev · 价格待更新', true],
+      ['claude-sonnet-5-5', 'anthropic', true, 'low · medium · high', '1M', '官方 · 12-02', false],
+      ['gpt-6', 'openai', true, 'low … xhigh', '400k', 'models-dev · 11-30', false],
+      ['grok-4.7', 'grok', true, 'low · high', '256k', '手工 · 与数据源不一致', true],
+      ['gemini-nano-banana-3', 'gemini', true, '—（生图）', '64k', '官方 · 12-08', false]
+    ].map(([id, platform, en, efforts, ctx, source, diff]) => ({ id, platform, efforts, ctx, source, enabled: en ? '启用' : '停用', enColor: en ? 'var(--ok)' : 'var(--sub)', diffColor: diff ? 'var(--live)' : 'var(--sub)' }));
+    return {
+      vars: Component.themes()[theme],
+      crumb: chatView ? '前端闲聊群 › 群统计' : '运维舱 › 费用与模型目录',
+      title: chatView ? chatName + ' · 统计' : '全局统计与费用',
+      scopeTag: chatView ? '群级' : '全局 · 仅机主',
+      scopeColor: chatView ? 'var(--acc)' : 'var(--live)',
+      drilled, back: () => this.setState({ drill: null }),
+      ranges, kpis, chats, models, cmds, catalog,
+      showChats: !chatView, showCatalog: !chatView,
+      refresh: () => this.setState({ rf: Math.min(2, rf + 1) }),
+      rfLabel: rfMap.l, rfBg: rfMap.bg, rfFg: rfMap.fg,
+      hasPreview: rf > 0, previewTitle: rfMap.t
+    };
+  }
+}
+</script>
+</body>
+</html>

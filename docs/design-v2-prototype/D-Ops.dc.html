@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>桌面 · 运维舱</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} min-height: 940px; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif">
+<div style="max-width: 1400px; margin: 0 auto; padding: 20px 24px 28px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+    <div style="margin-right: auto">
+      <a href="Home.dc.html" style="font-size: 12px; color: var(--sub)">全部聊天 › 运维舱</a>
+      <div style="display: flex; align-items: center; gap: 8px"><h1 style="margin: 2px 0 0; font-size: 24px; line-height: 30px; font-weight: 700">运维舱</h1><span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--live); color: var(--live)">仅机主</span><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">7acb2a3 · 运行 2 天 4 小时 · rss 412 MB · heap 186 MB</span></div>
+    </div>
+    <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">探活 06:41:12 · 缓存 30s</span>
+    <button onClick="{{reprobe}}" style="height: 40px; padding: 0 14px; border-radius: 10px; background: var(--card); font-size: 13px; font-weight: 600">{{probeLabel}}</button>
+    <a href="D-Cost.dc.html" style="height: 40px; padding: 0 14px; border-radius: 10px; background: var(--acc); color: var(--onacc); font-size: 13px; font-weight: 700; display: flex; align-items: center">费用与模型目录 ›</a>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px">
+    <sc-for list="{{kpis}}" as="k" hint-placeholder-count="4">
+      <div style="background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; border-left: 4px solid {{k.color}}">
+        <span style="font-size: 12px; color: var(--sub)">{{k.label}}</span>
+        <span style="font-family: 'JetBrains Mono', monospace; font-size: 28px; line-height: 34px; font-weight: 500">{{k.value}}</span>
+        <span style="font-size: 12px; color: {{k.noteColor}}">{{k.note}}</span>
+      </div>
+    </sc-for>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+    <section style="flex: 3 1 620px; min-width: 0; background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
+      <div style="display: flex; align-items: center"><h2 style="margin: 0; font-size: 15px; font-weight: 700">进行中的回复</h2><span style="margin-left: auto; font-size: 12px; color: var(--sub)">紧急中止只在这里和群页（机主）· 成员在 Telegram 消息上点停止</span></div>
+      <sc-for list="{{active}}" as="a" hint-placeholder-count="2">
+        <div style="display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) 90px 150px; gap: 12px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line)">
+          <span style="min-width: 0"><span style="display: block; font-size: 14px; font-weight: 600">{{a.chat}}</span><span style="display: block; font-size: 12px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{a.trigger}}</span></span>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px">{{a.model}}<br><span style="color: var(--sub)">{{a.cmd}}</span></span>
+          <span style="font-size: 12px; font-weight: 600; padding: 3px 8px; border-radius: 8px; background: {{a.phaseBg}}; color: {{a.phaseFg}}; text-align: center">{{a.phase}}</span>
+          <button onClick="{{a.stop}}" style="height: 40px; border-radius: 10px; font-size: 13px; font-weight: 600; background: {{a.bg}}; color: {{a.fg}}">{{a.label}}</button>
+        </div>
+      </sc-for>
+      <h2 style="margin: 10px 0 0; font-size: 15px; font-weight: 700">最近错误</h2>
+      <sc-for list="{{errors}}" as="e" hint-placeholder-count="3">
+        <div style="display: grid; grid-template-columns: 70px 130px 110px minmax(0, 1fr); gap: 10px; align-items: center; font-size: 12px; padding: 6px 0; border-top: 1px solid var(--line)">
+          <span style="font-family: 'JetBrains Mono', monospace; color: var(--sub)">{{e.at}}</span>
+          <span>{{e.chat}}</span>
+          <span style="font-family: 'JetBrains Mono', monospace; color: var(--bad)">{{e.kind}}</span>
+          <span style="color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{e.summary}}</span>
+        </div>
+      </sc-for>
+    </section>
+
+    <section style="flex: 2 1 400px; min-width: 0; background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px">
+      <h2 style="margin: 0; font-size: 15px; font-weight: 700">外部依赖</h2>
+      <sc-for list="{{deps}}" as="d" hint-placeholder-count="6">
+        <div style="display: grid; grid-template-columns: 12px 1fr 70px; gap: 10px; align-items: center; min-height: 40px; border-top: 1px solid var(--line)">
+          <span style="width: 10px; height: 10px; border-radius: 5px; background: {{d.color}}"></span>
+          <span style="min-width: 0"><span style="display: block; font-size: 14px; font-weight: 600">{{d.label}}</span><span style="display: block; font-size: 11px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{d.detail}}</span></span>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; text-align: right; color: {{d.latColor}}">{{d.latency}}</span>
+        </div>
+      </sc-for>
+    </section>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start">
+    <section style="background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px">
+      <h2 style="margin: 0; font-size: 15px; font-weight: 700">模型平台就绪</h2>
+      <div style="font-size: 12px; color: var(--sub)">只有是否配置、可用模型数、Priority 可用性；不含实时错误率</div>
+      <sc-for list="{{platforms}}" as="p" hint-placeholder-count="5">
+        <div style="display: grid; grid-template-columns: 90px 1fr auto; gap: 8px; align-items: center; min-height: 34px; border-top: 1px solid var(--line); font-size: 13px">
+          <span style="font-family: 'JetBrains Mono', monospace">{{p.name}}</span>
+          <span style="color: {{p.color}}; font-weight: 600">{{p.state}}</span>
+          <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">{{p.extra}}</span>
+        </div>
+      </sc-for>
+    </section>
+    <section style="background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+      <h2 style="margin: 0; font-size: 15px; font-weight: 700">存储水位</h2>
+      <sc-for list="{{storage}}" as="s" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 4px">
+          <div style="display: flex; font-size: 13px"><span>{{s.label}}</span><span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">{{s.value}}</span></div>
+          <span style="height: 8px; border-radius: 4px; background: var(--chip); position: relative"><span style="position: absolute; left: 0; top: 0; bottom: 0; width: {{s.pct}}; border-radius: 4px; background: {{s.color}}"></span></span>
+        </div>
+      </sc-for>
+    </section>
+    <section style="background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px">
+      <h2 style="margin: 0; font-size: 15px; font-weight: 700">MCP · 定时器 · 卡片探针</h2>
+      <sc-for list="{{mcp}}" as="m" hint-placeholder-count="2">
+        <div style="display: flex; align-items: center; gap: 8px; min-height: 34px; border-top: 1px solid var(--line); font-size: 13px"><span style="font-family: 'JetBrains Mono', monospace">{{m.name}}</span><span style="color: var(--sub)">{{m.tools}}</span><span style="margin-left: auto; font-weight: 600; color: {{m.color}}">{{m.state}}</span></div>
+      </sc-for>
+      <div style="display: flex; align-items: center; gap: 8px; min-height: 34px; border-top: 1px solid var(--line); font-size: 13px"><span>定时任务</span><span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">待 14 · 跑 0 · 下次 07:00</span></div>
+      <div style="display: flex; align-items: center; gap: 8px; min-height: 34px; border-top: 1px solid var(--line); font-size: 13px"><span>上次清理</span><span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">04:00 · 2.3s · 删 1,204 行</span></div>
+      <div style="display: flex; gap: 8px; margin-top: 6px">
+        <button onClick="{{probeReady}}" style="flex: 1; height: 40px; border-radius: 10px; background: var(--chip); font-size: 13px; font-weight: 600">检查可用性</button>
+        <button onClick="{{probeSend}}" style="flex: 1; height: 40px; border-radius: 10px; background: var(--accs); color: var(--acc); font-size: 13px; font-weight: 600">{{sendLabel}}</button>
+      </div>
+      <div style="font-size: 12px; line-height: 17px; color: {{probeColor}}">{{probeText}}</div>
+    </section>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":1440,"height":940}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const stops = st.stops || {};
+    const rawActive = [
+      { id: 'a', chat: '前端闲聊群 · #4824', trigger: 'Bob：帮我把这段 SQL 改成窗口函数…', model: 'claude-sonnet-5-5', cmd: 'chat · 18.4s', phase: '流式输出', phaseBg: 'var(--lives)', phaseFg: 'var(--live)' },
+      { id: 'b', chat: '读书会 · #3342', trigger: '定时任务：每日书摘', model: 'gemini-4-argon', cmd: 'scheduled · 4.1s', phase: '等待模型', phaseBg: 'var(--accs)', phaseFg: 'var(--acc)' }
+    ];
+    const active = rawActive.map((a) => {
+      const s = stops[a.id] || 0;
+      const map = [{ l: '紧急中止', bg: 'var(--bads)', fg: 'var(--bad)' }, { l: '确认中止？', bg: 'var(--bad)', fg: '#FFFFFF' }, { l: '已中止', bg: 'var(--chip)', fg: 'var(--sub)' }][s];
+      return { ...a, label: map.l, bg: map.bg, fg: map.fg, stop: () => this.setState({ stops: { ...stops, [a.id]: Math.min(2, s + 1) } }) };
+    });
+    const activeCount = rawActive.filter((a) => (stops[a.id] || 0) < 2).length;
+    const kpis = [
+      { label: '进行中的回复', value: String(activeCount), note: '最长 18.4s', color: 'var(--live)', noteColor: 'var(--sub)' },
+      { label: '可续写断点', value: '3', note: '重建容器会丢 → 回退为「重试」', color: 'var(--acc)', noteColor: 'var(--live)' },
+      { label: '近 24 小时错误', value: '5', note: 'rate_limit 3 · timeout 1 · safety 1', color: 'var(--bad)', noteColor: 'var(--sub)' },
+      { label: 'SQLite + WAL', value: '1.82 GB', note: 'WAL 46 MB · 上次 checkpoint 正常', color: 'var(--ok)', noteColor: 'var(--sub)' }
+    ];
+    const errors = [
+      ['06:12', '前端闲聊群', 'rate_limit', '429 Resource exhausted · gemini-4-argon · 已自动重试 2 次'],
+      ['05:47', '读书会', 'timeout', '首字 90s 超时 · claude-opus-5-5'],
+      ['03:20', '私聊 · Alice', 'safety', '模型拒答（安全过滤）· gpt-6']
+    ].map(([at, chat, kind, summary]) => ({ at, chat, kind, summary }));
+    const color = (s) => ({ ok: 'var(--ok)', degraded: 'var(--live)', down: 'var(--bad)', disabled: 'var(--sub)' }[s]);
+    const deps = [
+      ['ComfyUI', 'ok', '182ms', '队列 跑 1 · 待 0'], ['Luoxu 历史库', 'ok', '64ms', '索引到 06:40'], ['SearXNG', 'degraded', '1.9s', '慢：超过 1.5s 阈值'],
+      ['tgs-converter', 'ok', '21ms', '贴纸转码'], ['widget-render', 'ok', '88ms', 'HTML 卡片截图'], ['GCS', 'ok', '140ms', 'asia-northeast2 · 大文件']
+    ].map(([label, s, latency, detail]) => ({ label, latency, detail: { ok: '正常', degraded: '降级', down: '不可用', disabled: '未配置' }[s] + ' · ' + detail, color: color(s), latColor: s === 'degraded' ? 'var(--live)' : 'var(--sub)' }));
+    const platforms = [
+      ['gemini', true, '6 模型 · Priority 可用'], ['anthropic', true, '3 模型'], ['openai', true, '4 模型'], ['grok', true, '2 模型'], ['deepseek', false, '—']
+    ].map(([name, ok, extra]) => ({ name, extra, state: ok ? '已配置' : '未配置', color: ok ? 'var(--ok)' : 'var(--sub)' }));
+    const storage = [
+      ['SQLite 主库', '1.82 GB', '46%', 'var(--acc)'], ['媒体 blob', '8.6 GB / 20 GB · 41,203 个', '43%', 'var(--acc)'],
+      ['工作区（全局）', '312 MB / 2 GB · 1,180 个', '15%', 'var(--ok)'], ['媒体缓存', '9,812 行 · 1.1 GB', '22%', 'var(--ok)']
+    ].map(([label, value, pct, c]) => ({ label, value, pct, color: c }));
+    const mcp = [
+      { name: 'cmcc', tools: '5 工具', state: '已连接', color: 'var(--ok)' },
+      { name: 'docs-search', tools: '3 工具 · 排除 deepseek', state: '降级 · 连续失败 2', color: 'var(--live)' }
+    ];
+    const probe = st.probe || 'none';
+    const probeMap = {
+      none: ['卡片探针：先检查云端与本地 Bot API、渲染器是否就绪；「发一张」会真的往测试群发一张卡片。', 'var(--sub)'],
+      ready: ['云端 Bot API 可用 · 本地 Bot API 可用 · 渲染器正常（88ms）', 'var(--ok)'],
+      confirm: ['会往 测试群 发一张真实卡片，再点一次确认。', 'var(--live)'],
+      sent: ['已发送到 测试群 · message #8812', 'var(--ok)']
+    }[probe];
+    return {
+      vars: Component.themes()[theme],
+      kpis, active, errors, deps, platforms, storage, mcp,
+      probeLabel: st.reprobed ? '已重新探活' : '重新探活',
+      reprobe: () => this.setState({ reprobed: true }),
+      probeReady: () => this.setState({ probe: 'ready' }),
+      probeSend: () => this.setState({ probe: probe === 'confirm' ? 'sent' : 'confirm' }),
+      sendLabel: probe === 'confirm' ? '确认发送' : '发一张到测试群',
+      probeText: probeMap[0], probeColor: probeMap[1]
+    };
+  }
+}
+</script>
+</body>
+</html>

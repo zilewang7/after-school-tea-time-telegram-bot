@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>我的 · 登录设备</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; height: 844px; overflow: hidden; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 10px">
+  <header style="padding: 14px 16px 0; display: flex; align-items: center; gap: 12px">
+    <span style="width: 52px; height: 52px; border-radius: 26px; background: var(--accs); color: var(--acc); font-size: 20px; font-weight: 700; display: flex; align-items: center; justify-content: center">D</span>
+    <div style="flex: 1">
+      <h1 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">DDC</h1>
+      <div style="font-size: 12px; color: var(--sub)">通过浏览器 /web 登录 · 7 个聊天</div>
+    </div>
+    <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--live); color: var(--live)">机主</span>
+  </header>
+
+  <nav aria-label="个人入口" style="margin: 0 16px; background: var(--card); border-radius: 18px; overflow: hidden">
+    <a href="Shares.dc.html" style="display: flex; align-items: center; min-height: 52px; padding: 0 14px; font-size: 15px">我的分享<span style="margin-left: auto; font-size: 13px; color: var(--sub)">有效 6 ›</span></a>
+    <a href="Catalog.dc.html" style="display: flex; align-items: center; min-height: 52px; padding: 0 14px; font-size: 15px; border-top: 1px solid var(--line)">技能与贴纸图鉴<span style="margin-left: auto; font-size: 13px; color: var(--sub)">只读 ›</span></a>
+    <a href="Templates.dc.html" style="display: flex; align-items: center; min-height: 52px; padding: 0 14px; font-size: 15px; border-top: 1px solid var(--line)">我的模板<span style="margin-left: auto; font-size: 13px; color: var(--sub)">3 ›</span></a>
+  </nav>
+
+  <section style="margin: 0 16px; background: var(--card); border-radius: 18px; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px">
+    <div style="font-size: 14px; font-weight: 600">界面主题</div>
+    <div style="display: flex; background: var(--chip); border-radius: 12px; padding: 3px; gap: 2px">
+      <sc-for list="{{modes}}" as="m" hint-placeholder-count="3">
+        <button onClick="{{m.pick}}" style="flex: 1; height: 38px; border-radius: 10px; font-size: 13px; font-weight: 600; background: {{m.bg}}; color: {{m.fg}}">{{m.label}}</button>
+      </sc-for>
+    </div>
+    <div style="font-size: 12px; color: var(--sub)">在 Telegram 里默认跟随 TG 主题；浏览器里跟随系统。</div>
+  </section>
+
+  <div style="display: flex; align-items: center; padding: 4px 16px 0"><h2 style="margin: 0; font-size: 15px; font-weight: 700">登录设备</h2><span style="margin-left: auto; font-size: 12px; color: var(--sub)">新设备登录会私聊提醒你</span></div>
+  <div style="margin: 0 16px; background: var(--card); border-radius: 18px; overflow: hidden">
+    <sc-for list="{{sessions}}" as="s" hint-placeholder-count="3">
+      <div style="display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-top: {{s.border}}; opacity: {{s.op}}">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color: var(--sub); flex-shrink: 0" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+        <span style="flex: 1; min-width: 0"><span style="display: block; font-size: 14px; font-weight: 600">{{s.device}}</span><span style="display: block; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: var(--sub)">{{s.meta}}</span></span>
+        <sc-if value="{{s.current}}" hint-placeholder-val="{{ false }}"><span style="font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 8px; background: var(--oks); color: var(--ok)">当前</span></sc-if>
+        <sc-if value="{{s.canRevoke}}" hint-placeholder-val="{{ true }}"><button onClick="{{s.revoke}}" style="height: 36px; padding: 0 12px; border-radius: 10px; background: var(--bads); color: var(--bad); font-size: 13px; font-weight: 600">{{s.label}}</button></sc-if>
+      </div>
+    </sc-for>
+  </div>
+
+  <div style="margin: 0 16px; display: flex; gap: 8px">
+    <button onClick="{{othersTap}}" style="flex: 1; height: 48px; border-radius: 14px; background: {{oBg}}; color: {{oFg}}; font-size: 14px; font-weight: 600">{{oLabel}}</button>
+    <button style="flex: 1; height: 48px; border-radius: 14px; background: var(--card); font-size: 14px; font-weight: 600">退出当前登录</button>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"$preview":{"width":390,"height":844}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const propTheme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const mode = st.mode || 'follow';
+    const theme = mode === 'follow' ? propTheme : mode;
+    const modes = [['follow', '跟随'], ['light', '浅色'], ['dark', '深色']].map(([id, label]) => ({ label, bg: id === mode ? 'var(--card)' : 'transparent', fg: id === mode ? 'var(--fg)' : 'var(--sub)', pick: () => this.setState({ mode: id }) }));
+    const gone = st.gone || {};
+    const step = st.step || {};
+    const others = st.others || 0;
+    const raw = [
+      { id: 'a', device: 'Chrome · macOS', meta: '203.0.113.x · 刚刚活跃 · 30 天后到期', current: true },
+      { id: 'b', device: 'Safari · iPhone', meta: '198.51.100.x · 2 小时前 · 12-01 登录', current: false },
+      { id: 'c', device: 'Firefox · Linux', meta: '192.0.2.x · 3 天前 · 11-20 登录', current: false }
+    ];
+    const sessions = raw.map((s, i) => {
+      const removed = gone[s.id] === true || (others === 2 && !s.current);
+      const confirm = step[s.id] === true;
+      return {
+        ...s,
+        border: i === 0 ? '0' : '1px solid var(--line)',
+        op: removed ? '0.5' : '1',
+        meta: removed ? '已吊销' : s.meta,
+        canRevoke: !s.current && !removed,
+        label: confirm ? '确认吊销' : '吊销',
+        revoke: () => confirm ? this.setState({ gone: { ...gone, [s.id]: true } }) : this.setState({ step: { ...step, [s.id]: true } })
+      };
+    });
+    const oMap = [
+      { label: '吊销其余全部设备', bg: 'var(--bads)', fg: 'var(--bad)' },
+      { label: '确认吊销其余 2 台', bg: 'var(--bad)', fg: '#FFFFFF' },
+      { label: '其余设备已吊销', bg: 'var(--chip)', fg: 'var(--sub)' }
+    ][others];
+    return {
+      vars: Component.themes()[theme],
+      modes, sessions,
+      oLabel: oMap.label, oBg: oMap.bg, oFg: oMap.fg,
+      othersTap: () => this.setState({ others: Math.min(2, others + 1) })
+    };
+  }
+}
+</script>
+</body>
+</html>

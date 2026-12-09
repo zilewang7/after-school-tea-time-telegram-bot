@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>定时任务</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} width: 390px; min-height: 1200px; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif; display: flex; flex-direction: column; gap: 10px; padding-bottom: 20px; box-sizing: border-box">
+  <header style="padding: 14px 16px 0; display: flex; flex-direction: column; gap: 4px">
+    <a href="Hub.dc.html" style="font-size: 12px; color: var(--sub)">前端闲聊群 › 能力</a>
+    <div style="display: flex; align-items: center; gap: 8px">
+      <h1 style="margin: 0; font-size: 20px; line-height: 26px; font-weight: 700">定时任务</h1>
+      <span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--acc); color: var(--acc)">群级</span>
+      <span style="margin-left: auto; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">活跃 4/20 · 我的 2/5</span>
+    </div>
+  </header>
+
+  <sc-if value="{{toolOff}}" hint-placeholder-val="{{ false }}">
+    <a href="Pipeline.dc.html" style="margin: 0 16px; padding: 10px 14px; border-radius: 14px; background: var(--lives); color: var(--live); font-size: 13px; font-weight: 600; display: flex">本群没开「定时任务」工具：已有任务照常执行，模型不能新建<span style="margin-left: auto">去开启 ›</span></a>
+  </sc-if>
+  <sc-if value="{{locked}}" hint-placeholder-val="{{ false }}">
+    <div style="margin: 0 16px; padding: 10px 14px; border-radius: 14px; background: var(--lives); color: var(--live); font-size: 13px; line-height: 18px; font-weight: 600">设置已锁定：不能新建，只能编辑或取消你自己创建的任务</div>
+  </sc-if>
+
+  <div style="margin: 0 16px; display: flex; background: var(--card); border-radius: 14px; padding: 4px; gap: 2px">
+    <sc-for list="{{filters}}" as="f" hint-placeholder-count="3">
+      <button onClick="{{f.pick}}" style="flex: 1; height: 40px; border-radius: 10px; font-size: 13px; font-weight: 600; background: {{f.bg}}; color: {{f.fg}}">{{f.label}}</button>
+    </sc-for>
+  </div>
+
+  <sc-for list="{{tasks}}" as="t" hint-placeholder-count="4">
+    <article style="margin: 0 16px; background: var(--card); border-radius: 16px; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px">
+      <div style="display: flex; align-items: center; gap: 8px"><span style="font-size: 14px; font-weight: 700">{{t.title}}</span><span style="font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; background: {{t.modeBg}}; color: {{t.modeFg}}">{{t.mode}}</span><span style="margin-left: auto; font-size: 12px; color: var(--sub)">{{t.owner}}</span></div>
+      <div style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">{{t.rule}}</div>
+      <div style="display: flex; align-items: center; gap: 8px; font-size: 12px"><span style="color: var(--live); font-weight: 600">下次 {{t.next}}</span><span style="color: var(--sub)">{{t.target}}</span></div>
+    </article>
+  </sc-for>
+
+  <section style="margin: 4px 16px 0; background: var(--card); border-radius: 22px; padding: 14px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 -2px 0 var(--line)">
+    <div style="display: flex; align-items: center"><h2 style="margin: 0; font-size: 17px; font-weight: 700">新建任务</h2><span style="margin-left: auto; font-size: 12px; color: var(--sub)">时间按 Asia/Shanghai</span></div>
+    <div style="display: flex; background: var(--chip); border-radius: 12px; padding: 3px; gap: 2px">
+      <sc-for list="{{kinds}}" as="k" hint-placeholder-count="3">
+        <button onClick="{{k.pick}}" style="flex: 1; height: 38px; border-radius: 10px; font-size: 13px; font-weight: 600; background: {{k.bg}}; color: {{k.fg}}">{{k.label}}</button>
+      </sc-for>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; gap: 6px">
+      <sc-for list="{{quick}}" as="q" hint-placeholder-count="4">
+        <span style="font-size: 12px; padding: 6px 10px; border-radius: 10px; background: var(--chip); font-weight: 600">{{q}}</span>
+      </sc-for>
+    </div>
+    <label style="height: 44px; border-radius: 12px; border: 1px solid var(--line); display: flex; align-items: center; padding: 0 12px; gap: 8px"><span style="font-size: 12px; color: var(--sub)">{{fieldLabel}}</span><input value="{{fieldValue}}" aria-label="{{fieldLabel}}" style="flex: 1; border: 0; outline: 0; background: transparent; color: var(--fg); font-family: 'JetBrains Mono', monospace; font-size: 14px"></label>
+    <div style="background: var(--accs); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px">
+      <div style="font-size: 12px; font-weight: 700; color: var(--acc)">接下来 3 次触发</div>
+      <sc-for list="{{nextRuns}}" as="n" hint-placeholder-count="3">
+        <div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">{{n}}</div>
+      </sc-for>
+    </div>
+    <div style="display: flex; background: var(--chip); border-radius: 12px; padding: 3px; gap: 2px">
+      <sc-for list="{{modes}}" as="m" hint-placeholder-count="2">
+        <button onClick="{{m.pick}}" style="flex: 1; height: 38px; border-radius: 10px; font-size: 13px; font-weight: 600; background: {{m.bg}}; color: {{m.fg}}">{{m.label}}</button>
+      </sc-for>
+    </div>
+    <label style="font-size: 12px; color: var(--sub)" for="payload">{{payloadLabel}} <span style="font-family: 'JetBrains Mono', monospace">· 46/2000</span></label>
+    <textarea id="payload" rows="2" style="border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--bg); color: var(--fg); font: inherit; font-size: 14px; line-height: 20px; resize: none">{{payload}}</textarea>
+    <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center">
+      <span style="font-size: 12px; color: var(--sub)">@ 成员</span>
+      <span style="font-size: 12px; padding: 5px 9px; border-radius: 9px; background: var(--accs); color: var(--acc); font-weight: 600">Alice ×</span>
+      <span style="font-size: 12px; padding: 5px 9px; border-radius: 9px; background: var(--accs); color: var(--acc); font-weight: 600">Bob ×</span>
+      <button style="font-size: 12px; height: 32px; padding: 0 10px; border-radius: 9px; border: 1px dashed var(--line); color: var(--sub)">+ 选择（最多 10 人）</button>
+    </div>
+    <div style="font-size: 12px; color: var(--sub)">回复指定消息 <span style="font-family: 'JetBrains Mono', monospace; color: var(--fg)">#4760</span> · 从对话节点进入时自动带上</div>
+    <div style="display: flex; gap: 8px">
+      <button style="flex: 1; height: 48px; border-radius: 14px; background: var(--chip); font-size: 15px; font-weight: 600">取消</button>
+      <button style="flex: 2; height: 48px; border-radius: 14px; background: {{createBg}}; color: {{createFg}}; font-size: 15px; font-weight: 700">{{createLabel}}</button>
+    </div>
+  </section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"role":{"editor":"enum","options":["member","locked"],"default":"member"},"toolOff":{"editor":"boolean","default":false},"$preview":{"width":390,"height":1200}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const locked = this.props.role === 'locked';
+    const seg = (on) => ({ bg: on ? 'var(--card)' : 'transparent', fg: on ? 'var(--fg)' : 'var(--sub)' });
+    const filter = st.filter || 'active';
+    const filters = [['active', '待执行'], ['terminal', '已结束'], ['all', '全部']].map(([id, label]) => ({ label, ...seg(id === filter), pick: () => this.setState({ filter: id }) }));
+    const agentTag = { modeBg: 'var(--jbs)', modeFg: 'var(--jb)' };
+    const staticTag = { modeBg: 'var(--chip)', modeFg: 'var(--sub)' };
+    const all = [
+      { s: 'active', title: '周报提醒', mode: '直发', ...staticTag, owner: '我创建', rule: 'cron 0 9 * * 1 · 每周一 09:00', next: '12-14 09:00', target: '@Alice @Bob' },
+      { s: 'active', title: '整理本周链接', mode: 'AI 执行', ...agentTag, owner: 'Carol', rule: 'cron 0 18 * * 1-5 · 工作日 18:00', next: '今天 18:00', target: '计入模型用量' },
+      { s: 'active', title: '提醒喝水', mode: '直发', ...staticTag, owner: '我创建', rule: 'interval 2h · 已跑 5/8 次', next: '15:00', target: '' },
+      { s: 'active', title: '活动报名截止', mode: '直发', ...staticTag, owner: 'Bob', rule: 'once · 12-12 20:00', next: '12-12 20:00', target: '回复 #4701' },
+      { s: 'terminal', title: '发布后回访', mode: 'AI 执行', ...agentTag, owner: 'Carol', rule: 'once · 已完成', next: '—', target: '12-08 21:00 已发送' }
+    ];
+    const tasks = all.filter((t) => filter === 'all' || t.s === filter);
+    const kind = st.kind || 'cron';
+    const kinds = [['once', '一次'], ['interval', '间隔'], ['cron', 'Cron']].map(([id, label]) => ({ label, ...seg(id === kind), pick: () => this.setState({ kind: id }) }));
+    const byKind = {
+      once: { quick: ['10 分钟后', '30 分钟后', '1 小时后', '明天 09:00'], fieldLabel: '时间', fieldValue: '2026-12-10 09:30', next: ['12-10 周四 09:30', '（只执行一次）', ''] },
+      interval: { quick: ['每 15 分钟', '每 1 小时', '每 2 小时', '最多 8 次'], fieldLabel: '每隔', fieldValue: '2 小时（≥ 15 分钟）', next: ['今天 15:00', '今天 17:00', '今天 19:00'] },
+      cron: { quick: ['每天 09:00', '工作日 09:30', '每周一 10:00'], fieldLabel: '表达式', fieldValue: '30 9 * * 1-5', next: ['12-10 周四 09:30', '12-11 周五 09:30', '12-14 周一 09:30'] }
+    }[kind];
+    const mode = st.mode || 'static';
+    const modes = [['static', '直发提醒'], ['agent', 'AI 主动执行']].map(([id, label]) => ({ label, ...seg(id === mode), pick: () => this.setState({ mode: id }) }));
+    return {
+      vars: Component.themes()[theme],
+      toolOff: this.props.toolOff === true,
+      locked,
+      filters, tasks, kinds,
+      quick: byKind.quick,
+      fieldLabel: byKind.fieldLabel,
+      fieldValue: byKind.fieldValue,
+      nextRuns: byKind.next.filter((n) => n !== ''),
+      modes,
+      payloadLabel: mode === 'agent' ? '给 AI 的任务指令（到点触发一次回复，计入用量）' : '发送文案',
+      payload: mode === 'agent' ? '汇总今天群里分享的前端链接，按主题分三组，每组一句点评。' : '站会时间到啦，今天谁来主持？记得把阻塞写在群里。',
+      createLabel: locked ? '锁定中 · 不能新建' : '创建任务',
+      createBg: locked ? 'var(--chip)' : 'var(--acc)',
+      createFg: locked ? 'var(--sub)' : 'var(--onacc)'
+    };
+  }
+}
+</script>
+</body>
+</html>

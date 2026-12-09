@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>桌面 · 视觉工坊</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer}
+</style>
+</helmet>
+<div style="{{vars}} min-height: 940px; background: var(--bg); color: var(--fg); font-family: Inter, 'Noto Sans SC', sans-serif">
+<div style="max-width: 1400px; margin: 0 auto; padding: 20px 24px 28px; display: flex; flex-direction: column; gap: 14px; box-sizing: border-box">
+  <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+    <div style="margin-right: auto">
+      <a href="D-Workbench.dc.html" style="font-size: 12px; color: var(--sub)">前端闲聊群 › 创作与协作</a>
+      <div style="display: flex; align-items: center; gap: 8px"><h1 style="margin: 2px 0 0; font-size: 24px; line-height: 30px; font-weight: 700">视觉工坊</h1><span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px solid var(--acc); color: var(--acc)">群级</span><span style="font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 6px; border: 1px dashed var(--line); color: var(--sub)">规划中 · 契约已定，路由未实现</span></div>
+    </div>
+    <span style="height: 32px; padding: 0 12px; border-radius: 16px; background: var(--oks); color: var(--ok); font-size: 12px; font-weight: 600; display: flex; align-items: center; gap: 6px"><span style="width: 7px; height: 7px; border-radius: 4px; background: var(--ok)"></span>ComfyUI 正常 · 队列 1</span>
+    <div style="display: flex; background: var(--card); border-radius: 12px; padding: 3px; gap: 2px">
+      <sc-for list="{{kinds}}" as="k" hint-placeholder-count="2"><button onClick="{{k.pick}}" style="height: 36px; padding: 0 14px; border-radius: 9px; font-size: 13px; font-weight: 600; background: {{k.bg}}; color: {{k.fg}}">{{k.label}}</button></sc-for>
+    </div>
+  </div>
+
+  <div style="display: flex; flex-wrap: wrap; gap: 14px; align-items: flex-start">
+    <section style="flex: 0 1 380px; min-width: 300px; background: var(--card); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 12px; box-sizing: border-box">
+      <sc-if value="{{isPic}}" hint-placeholder-val="{{ true }}">
+        <div style="display: flex; flex-direction: column; gap: 12px">
+          <div style="display: flex; gap: 6px"><span style="flex: 1; height: 38px; border-radius: 10px; background: var(--accs); color: var(--acc); font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">Z-Image Turbo</span><span style="flex: 1; height: 38px; border-radius: 10px; background: var(--chip); color: var(--sub); font-size: 13px; font-weight: 600; display: flex; align-items: center; justify-content: center">Z-Image Edit</span></div>
+          <label style="font-size: 12px; color: var(--sub)" for="dp">提示词</label>
+          <textarea id="dp" rows="4" style="border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; line-height: 19px; resize: none">雨夜的东京街角，一只橘猫撑着透明伞坐在便利店门口，霓虹倒影，胶片质感</textarea>
+          <div style="font-size: 12px; color: var(--sub)">参考图 · 从群消息里选 · 0/4</div>
+          <div style="display: flex; gap: 8px"><span style="width: 56px; height: 56px; border-radius: 10px; border: 1px dashed var(--line)"></span><span style="width: 56px; height: 56px; border-radius: 10px; border: 1px dashed var(--line)"></span><span style="width: 56px; height: 56px; border-radius: 10px; border: 1px dashed var(--line)"></span><span style="width: 56px; height: 56px; border-radius: 10px; border: 1px dashed var(--line)"></span></div>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px"><sc-for list="{{ratios}}" as="r" hint-placeholder-count="5"><button onClick="{{r.pick}}" style="height: 34px; padding: 0 12px; border-radius: 9px; font-family: 'JetBrains Mono', monospace; font-size: 12px; background: {{r.bg}}; color: {{r.fg}}">{{r.label}}</button></sc-for></div>
+          <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px">
+            <sc-for list="{{adv}}" as="a" hint-placeholder-count="6"><div style="padding: 8px; border-radius: 10px; background: var(--bg)"><div style="font-size: 11px; color: var(--sub)">{{a.k}}</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">{{a.v}}</div></div></sc-for>
+          </div>
+        </div>
+      </sc-if>
+      <sc-if value="{{isVid}}" hint-placeholder-val="{{ false }}">
+        <div style="display: flex; flex-direction: column; gap: 12px">
+          <label style="font-size: 12px; color: var(--sub)" for="dv">导演说明（模型拆分镜）</label>
+          <textarea id="dv" rows="4" style="border: 1px solid var(--line); border-radius: 12px; padding: 10px; background: var(--bg); color: var(--fg); font: inherit; font-size: 13px; line-height: 19px; resize: none">橘猫在雨里收伞，推开便利店门，店员抬头微笑</textarea>
+          <div style="display: flex; flex-wrap: wrap; gap: 6px"><sc-for list="{{modes}}" as="m" hint-placeholder-count="5"><span style="height: 32px; padding: 0 10px; border-radius: 9px; font-family: 'JetBrains Mono', monospace; font-size: 12px; background: {{m.bg}}; color: {{m.fg}}; display: flex; align-items: center">{{m.label}}</span></sc-for></div>
+          <div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px">
+            <div style="padding: 8px; border-radius: 10px; background: var(--bg)"><div style="font-size: 11px; color: var(--sub)">镜头数</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">3 / 最多 5</div></div>
+            <div style="padding: 8px; border-radius: 10px; background: var(--bg)"><div style="font-size: 11px; color: var(--sub)">时长</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">8 s</div></div>
+            <div style="padding: 8px; border-radius: 10px; background: var(--bg)"><div style="font-size: 11px; color: var(--sub)">尺寸（32 倍数）</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">832 × 480</div></div>
+            <div style="padding: 8px; border-radius: 10px; background: var(--bg)"><div style="font-size: 11px; color: var(--sub)">raw 直出</div><div style="font-family: 'JetBrains Mono', monospace; font-size: 13px">关</div></div>
+          </div>
+        </div>
+      </sc-if>
+      <div style="display: flex; align-items: center; gap: 10px; border-top: 1px solid var(--line); padding-top: 12px">
+        <sc-if value="{{isPic}}" hint-placeholder-val="{{ true }}"><span style="display: flex; align-items: center; gap: 10px">
+        <span style="font-size: 13px">张数</span>
+        <button onClick="{{dec}}" aria-label="减少" style="width: 36px; height: 36px; border-radius: 10px; background: var(--chip); font-size: 16px">−</button>
+        <span style="font-family: 'JetBrains Mono', monospace; font-size: 14px; width: 16px; text-align: center">{{count}}</span>
+        <button onClick="{{inc}}" aria-label="增加" style="width: 36px; height: 36px; border-radius: 10px; background: var(--chip); font-size: 16px">+</button>
+        </span></sc-if>
+        <span style="margin-left: auto; font-size: 12px; color: var(--sub)">剧透遮罩 · 开</span>
+      </div>
+      <sc-if value="{{canGen}}" hint-placeholder-val="{{ true }}">
+        <button onClick="{{gen}}" style="height: 48px; border-radius: 14px; background: var(--acc); color: var(--onacc); font-size: 15px; font-weight: 700">{{genLabel}}</button>
+      </sc-if>
+      <sc-if value="{{observer}}" hint-placeholder-val="{{ false }}">
+        <div style="padding: 10px 12px; border-radius: 12px; background: var(--chip); color: var(--sub); font-size: 13px">观察者只能看画廊，不能提交任务</div>
+      </sc-if>
+      <div style="font-size: 12px; color: var(--sub)">结果自动发回本群（可关）；与 /pic、/vid 命令同一条通路。</div>
+    </section>
+
+    <div style="flex: 1 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 14px">
+      <section style="background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+        <h2 style="margin: 0; font-size: 15px; font-weight: 700">任务队列</h2>
+        <sc-for list="{{jobs}}" as="j" hint-placeholder-count="3">
+          <div style="display: grid; grid-template-columns: 70px 1fr 160px auto; gap: 12px; align-items: center; min-height: 40px">
+            <span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--sub)">{{j.id}}</span>
+            <span style="min-width: 0"><span style="display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{j.title}}</span><span style="display: block; font-size: 11px; color: var(--sub)">{{j.who}}</span></span>
+            <span style="height: 8px; border-radius: 4px; background: var(--chip); position: relative"><span style="position: absolute; left: 0; top: 0; bottom: 0; width: {{j.pct}}; border-radius: 4px; background: {{j.color}}"></span></span>
+            <span style="font-size: 12px; font-weight: 600; color: {{j.color}}; min-width: 64px; text-align: right">{{j.state}}</span>
+          </div>
+        </sc-for>
+      </section>
+      <section style="background: var(--card); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+        <div style="display: flex; align-items: center"><h2 style="margin: 0; font-size: 15px; font-weight: 700">本群画廊</h2><span style="margin-left: auto; font-size: 12px; color: var(--sub)">保留 7 天 · 点卡片复用参数</span></div>
+        <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px">
+          <sc-for list="{{gallery}}" as="g" hint-placeholder-count="8">
+            <button onClick="{{g.reuse}}" style="text-align: left; display: flex; flex-direction: column; gap: 6px">
+              <span style="aspect-ratio: 4 / 3; width: 100%; border-radius: 12px; background: {{g.art}}; position: relative; overflow: hidden; box-shadow: {{g.ring}}">
+                <sc-if value="{{g.spoiler}}" hint-placeholder-val="{{ false }}"><span style="position: absolute; inset: 0; background: rgba(20, 24, 30, 0.78); color: #FFFFFF; font-size: 12px; font-weight: 600; display: flex; align-items: center; justify-content: center">剧透 · 点开</span></sc-if>
+              </span>
+              <span style="font-size: 12px; line-height: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{g.title}}</span>
+              <span style="font-family: 'JetBrains Mono', monospace; font-size: 10px; color: var(--sub)">{{g.meta}}</span>
+            </button>
+          </sc-for>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"theme":{"editor":"enum","options":["light","dark"],"default":"light"},"role":{"editor":"enum","options":["member","observer"],"default":"member"},"$preview":{"width":1440,"height":940}}'>
+class Component extends DCLogic {
+  static themes() {
+    return {
+      light: '--bg:#EFF1F5;--card:#FFFFFF;--fg:#0F1419;--sub:#5B6672;--line:#E1E5EB;--chip:#F1F3F6;--acc:#1A62BF;--accs:#E3EEFB;--onacc:#FFFFFF;--live:#A34B00;--lives:#FDF0DC;--ok:#17723F;--oks:#DFF3E7;--bad:#C42B2B;--bads:#FDE8E8;--jb:#7136B8;--jbs:#F1E9FB;--dock:#151A21;--dockfg:#FFFFFF;--docksub:#AAB3BF;',
+      dark: '--bg:#0E1116;--card:#1A1F26;--fg:#E9EDF2;--sub:#98A2AE;--line:#2A313A;--chip:#232A33;--acc:#5AA2F5;--accs:#19304D;--onacc:#06182E;--live:#F2B35A;--lives:#3A2A12;--ok:#5ACF8C;--oks:#143222;--bad:#FF8A8A;--bads:#3D1A1A;--jb:#B992F5;--jbs:#2C2140;--dock:#2A323D;--dockfg:#F2F5F8;--docksub:#A3ADB9;'
+    };
+  }
+  renderVals() {
+    const st = this.state || {};
+    const theme = this.props.theme === 'dark' ? 'dark' : 'light';
+    const observer = this.props.role === 'observer';
+    const kind = st.kind || 'pic';
+    const kinds = [['pic', '生图 /pic'], ['vid', '视频 /vid']].map(([id, label]) => ({ label, bg: id === kind ? 'var(--fg)' : 'transparent', fg: id === kind ? 'var(--bg)' : 'var(--sub)', pick: () => this.setState({ kind: id }) }));
+    const ratio = st.ratio || '3:4';
+    const ratios = ['1:1', '3:4', '4:3', '9:16', '16:9'].map((label) => ({ label, bg: label === ratio ? 'var(--accs)' : 'var(--chip)', fg: label === ratio ? 'var(--acc)' : 'var(--fg)', pick: () => this.setState({ ratio: label }) }));
+    const adv = [['步数', '8'], ['CFG', '1.0'], ['像素', '1.0 MP'], ['种子', '421337 🔒'], ['采样器', 'euler'], ['调度', 'simple']].map(([k, v]) => ({ k, v }));
+    const modes = ['auto', 't2va', 'i2va', 'fl2va', 'ref2va'].map((label, i) => ({ label, bg: i === 0 ? 'var(--accs)' : 'var(--chip)', fg: i === 0 ? 'var(--acc)' : 'var(--fg)' }));
+    const count = st.count || 4;
+    const sent = st.sent === true;
+    const jobs = [
+      ...(sent ? [{ id: 'pic-0913', title: '雨夜的东京街角，一只橘猫撑着透明伞…', who: '我 · 刚刚 · ' + count + ' 张 · ' + ratio, pct: '4%', color: 'var(--sub)', state: '排队 2' }] : []),
+      { id: 'pic-0912', title: '赛博庙会的舞狮，俯视角', who: 'Alice · 1 分钟前 · 4 张', pct: '62%', color: 'var(--acc)', state: '62% · 取消' },
+      { id: 'vid-0087', title: '海边灯塔延时，三镜头', who: 'Bob · 9 分钟前 · i2va', pct: '100%', color: 'var(--ok)', state: '已发回群' },
+      { id: 'pic-0909', title: '像素风咖啡馆', who: 'Carol · 22 分钟前', pct: '100%', color: 'var(--bad)', state: '失败 · OOM' }
+    ];
+    const arts = [
+      'linear-gradient(160deg, #1B2A4A 0%, #3B4F7A 45%, #E58A3A 100%)', 'radial-gradient(circle at 30% 30%, #F7D08A 0%, #D96B4A 50%, #3A1F2B 100%)',
+      'linear-gradient(200deg, #0F3B3F 0%, #2F8F83 60%, #D9F2E6 100%)', 'linear-gradient(135deg, #3A2D5C 0%, #8F5BB8 50%, #F2C1D9 100%)',
+      'linear-gradient(180deg, #8FB8E8 0%, #E7EEF8 60%, #C9A47A 100%)', 'radial-gradient(circle at 70% 40%, #FFE29A 0%, #E8833A 45%, #2B1A14 100%)',
+      'linear-gradient(120deg, #23313F 0%, #4C6A7E 50%, #9FC4C9 100%)', 'linear-gradient(160deg, #4A1F1F 0%, #B44A3A 55%, #F0C27B 100%)'
+    ];
+    const reused = st.reused ?? -1;
+    const gallery = [
+      ['雨夜便利店的橘猫', 'pic · 3:4 · seed 421337', '3 / 4', false], ['夕阳下的庙会', 'pic · 1:1 · seed 77810', '1 / 1', false],
+      ['湖边小屋', 'pic · 4:3', '4 / 3', false], ['紫色星云猫耳', 'pic · 3:4 · 剧透', '3 / 4', true],
+      ['海边灯塔延时', 'vid · i2va · 8s', '16 / 9', false], ['橘子汽水广告', 'pic · 9:16', '3 / 4', false],
+      ['雾中铁塔', 'pic · 4:3', '4 / 3', false], ['红砖仓库', 'pic · 1:1', '1 / 1', false]
+    ].map(([title, meta, r, spoiler], i) => ({ title, meta: reused === i ? '已填入左侧参数' : meta, ratio: r, spoiler, art: arts[i], ring: reused === i ? '0 0 0 2px var(--acc)' : 'none', reuse: () => this.setState({ reused: i }) }));
+    return {
+      vars: Component.themes()[theme],
+      kinds, isPic: kind === 'pic', isVid: kind === 'vid', ratios, adv, modes,
+      count: String(count),
+      dec: () => this.setState({ count: Math.max(1, count - 1) }),
+      inc: () => this.setState({ count: Math.min(8, count + 1) }),
+      canGen: !observer, observer,
+      genLabel: sent ? '已加入队列' : (kind === 'pic' ? '生成 ' + count + ' 张' : '生成视频'),
+      gen: () => this.setState({ sent: true }),
+      jobs, gallery
+    };
+  }
+}
+</script>
+</body>
+</html>
