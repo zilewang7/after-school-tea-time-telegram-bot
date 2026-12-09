@@ -1,7 +1,7 @@
 /**
  * Offline cases for the SSR share page's rich-answer renderer (v5.3 design
  * 2026-1116-0310 §三.2/§五.6/§八 M2): `src/telegram/formatters/rich-answer-html.ts` is
- * the server port of the Mini App's `parseRichAnswer`, because the public page
+ * the server port of the panel's `parseRichAnswer` (`webapp/src-v2/ui/rich/`), because the public page
  * must stay readable without JavaScript. Both consume the shared fixtures of
  * `fixtures/rich-snapshot-fixtures.mts`, and for every block this test compares
  * the rendered **text, link hrefs and picture captions** — not only the block
@@ -17,12 +17,13 @@ import {
     type RichAnswerHtmlMedia,
 } from '../../src/telegram/formatters/rich-answer-html.js';
 import {
-    inlineRuns,
     parseRichAnswer,
     referencedMediaIndexes as webappReferencedMediaIndexes,
+    richInlineOf,
     type RichAnswerBlock as WebappBlock,
-    type RichAnswerRun,
-} from '../../webapp/src/rich/rich-answer.ts';
+    type RichInline,
+} from '../../webapp/src-v2/ui/rich/rich-answer-model.ts';
+import { linkUrlsOfNodes, plainTextOfNodes } from '../../webapp/src-v2/ui/rich/telegram-nodes-model.ts';
 import {
     RICH_SNAPSHOT_FIXTURES,
     type RichSnapshotFixture,
@@ -65,17 +66,12 @@ const textOfHtml = (html: string): string =>
 const hrefsOfHtml = (html: string): string[] =>
     [...html.matchAll(/href="([^"]*)"/g)].map((match) => textOfHtml(match[1] ?? ''));
 
-const textOfRuns = (runs: readonly RichAnswerRun[]): string => runs.map((run) => run.text).join('');
-
-const hrefsOfRuns = (runs: readonly RichAnswerRun[]): string[] =>
-    runs.flatMap((run) =>
-        run.styles.flatMap((style) => (style.startsWith('text_link:') ? [style.slice('text_link:'.length)] : []))
-    );
+const textOfInline = (nodes: RichInline): string => plainTextOfNodes(nodes);
 
 /**
  * One block as both sides must see it: the structure plus the text and links of
  * every inline segment. The two parsers produce different payloads (HTML vs
- * runs); comparing this projection is what catches a porting drift.
+ * nodes); comparing this projection is what catches a porting drift.
  */
 type NormalBlock = { readonly kind: string; readonly [key: string]: unknown };
 
@@ -84,9 +80,9 @@ const inlineOfServer = (html: string): { text: string; hrefs: string[] } => ({
     hrefs: hrefsOfHtml(html),
 });
 
-const inlineOfWebapp = (runs: readonly RichAnswerRun[]): { text: string; hrefs: string[] } => ({
-    text: textOfRuns(runs),
-    hrefs: hrefsOfRuns(runs),
+const inlineOfWebapp = (nodes: RichInline): { text: string; hrefs: string[] } => ({
+    text: textOfInline(nodes),
+    hrefs: linkUrlsOfNodes(nodes),
 });
 
 const normalServer = (blocks: readonly RichAnswerHtmlBlock[]): NormalBlock[] =>
@@ -128,9 +124,9 @@ const normalWebapp = (blocks: readonly WebappBlock[]): NormalBlock[] =>
     blocks.map((block) => {
         switch (block.kind) {
             case 'paragraph':
-                return { kind: 'paragraph', ...inlineOfWebapp(block.runs) };
+                return { kind: 'paragraph', ...inlineOfWebapp(block.nodes) };
             case 'heading':
-                return { kind: 'heading', size: block.size, ...inlineOfWebapp(block.runs) };
+                return { kind: 'heading', size: block.size, ...inlineOfWebapp(block.nodes) };
             case 'pre':
                 return { kind: 'pre', text: block.text };
             case 'list':
@@ -138,7 +134,7 @@ const normalWebapp = (blocks: readonly WebappBlock[]): NormalBlock[] =>
                     kind: 'list',
                     ordered: block.ordered,
                     start: block.start ?? 1,
-                    items: block.items.map((item) => ({ depth: item.depth, ...inlineOfWebapp(item.runs) })),
+                    items: block.items.map((item) => ({ depth: item.depth, ...inlineOfWebapp(item.nodes) })),
                 };
             case 'quote':
                 return { kind: 'quote', blocks: normalWebapp(block.blocks) };
@@ -159,7 +155,7 @@ const normalWebapp = (blocks: readonly WebappBlock[]): NormalBlock[] =>
 
 /**
  * The picture captions as the page must show them: the stored caption markdown
- * rendered (the webapp's `inlineRuns` is the reference), or the media block's
+ * rendered (the webapp's `richInlineOf` is the reference), or the media block's
  * entity-escaped title as plain text when the media carries no caption.
  */
 const expectedCaptionOf = (
@@ -168,7 +164,7 @@ const expectedCaptionOf = (
     title: string | null
 ): string | null => {
     const stored = fixture.media[mediaIndex]?.caption;
-    if (typeof stored === 'string' && stored.trim() !== '') return textOfRuns(inlineRuns(stored));
+    if (typeof stored === 'string' && stored.trim() !== '') return textOfInline(richInlineOf(stored));
     if (title === null || title === '') return null;
     return title
         .replace(/&quot;/g, '"')

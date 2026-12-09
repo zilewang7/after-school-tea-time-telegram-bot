@@ -502,101 +502,10 @@
         white-space: pre;
     }
 
-    /* --- Rich Answer Renderer --- */
-    .richAnswer {
-        display: flex;
-        flex-direction: column;
-        gap: var(--kob-space-2);
-        font-size: var(--kob-text-base);
-        line-height: var(--kob-leading-normal);
-        color: var(--kob-fg-primary);
-        overflow-wrap: anywhere;
-    }
-
-    .richAnswerCompact {
-        font-size: var(--kob-text-sm);
-        gap: var(--kob-space-1);
-    }
-
-    .richParagraph {
-        margin: 0;
-        white-space: pre-wrap;
-    }
-
-    .richHeading {
-        margin: var(--kob-space-1) 0 0;
-        font-weight: 700;
-        line-height: var(--kob-leading-tight);
-    }
-
-    .richCodeInline {
-        padding: 1px 5px;
-        border-radius: 4px;
-        background: var(--kob-code-bg);
-        font-family: var(--kob-font-mono);
-        font-size: 0.9em;
-    }
-
-    .richQuote {
-        margin: 0;
-        padding: var(--kob-space-1) var(--kob-space-3);
-        border-left: 3px solid var(--kob-accent);
-        background: var(--kob-surface-subtle);
-        border-radius: 0 var(--kob-radius-sm) var(--kob-radius-sm) 0;
-        display: flex;
-        flex-direction: column;
-        gap: var(--kob-space-1);
-    }
-
-    .richInlineQuote {
-        padding-left: var(--kob-space-2);
-        border-left: 2px solid var(--kob-border-strong);
-        color: var(--kob-fg-secondary);
-    }
-
-    .richSpoiler {
-        padding: 0 4px;
-        border-radius: 4px;
-        background: var(--kob-fg-muted);
-        color: transparent;
-        cursor: pointer;
-        user-select: none;
-    }
-
-    .richSpoilerRevealed {
-        background: var(--kob-surface-subtle);
-        color: inherit;
-        user-select: text;
-    }
-
-    .richList {
-        margin: 0;
-        padding-left: var(--kob-space-4);
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-    }
-
-    .richListItem {
-        overflow-wrap: anywhere;
-    }
-
-    .richDivider {
-        border: 0;
-        border-top: 1px solid var(--kob-border-subtle);
-        margin: var(--kob-space-1) 0;
-    }
-
-    .richFigure {
-        margin: 0;
-        display: flex;
-        flex-direction: column;
-        gap: 4px;
-    }
-
-    .richCaption {
-        font-size: var(--kob-text-xs);
-        color: var(--kob-fg-secondary);
+    /* --- Telegram-rendered reply text, folded to its first lines --- */
+    .markdownFolded {
+        overflow: hidden;
+        mask-image: linear-gradient(to bottom, #000 70%, transparent);
     }
 
     /* --- Media Attachments --- */

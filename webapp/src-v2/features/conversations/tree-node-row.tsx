@@ -29,6 +29,7 @@ import {
     treeNodeUser,
 } from './conversations.module.css';
 import { FoldableText } from './foldable-text';
+import { MarkdownTextView } from './markdown-text-view';
 import { MediaAttachmentView } from './media-attachment';
 import { ReplyTargetBlock } from './reply-target-block';
 import { RichAnswerView } from './rich-answer-view';
@@ -315,7 +316,7 @@ const BotTreeRow = ({
                 reply.text === null || reply.text === '' ? (
                     <p className={hintText}>（无正文）</p>
                 ) : (
-                    <p className={nodeBodyText}>{reply.text}</p>
+                    <MarkdownTextView text={reply.text} fold={false} className={nodeBodyText} />
                 )
             ) : (
                 <button
@@ -327,7 +328,12 @@ const BotTreeRow = ({
                     {reply.text === null || reply.text === '' ? (
                         <p className={hintText}>（无正文，点开看版本详情）</p>
                     ) : (
-                        <p className={nodeBodyText}>{reply.text}</p>
+                        <MarkdownTextView
+                            text={reply.text}
+                            fold={false}
+                            interactive={false}
+                            className={nodeBodyText}
+                        />
                     )}
                 </button>
             )}
@@ -340,7 +346,7 @@ const BotTreeRow = ({
 
             {reply.thinkingText !== null && reply.thinkingText !== '' ? (
                 <CollapsiblePanel title="思考" summary={`${thinkingLength} 字`}>
-                    <FoldableText text={reply.thinkingText} foldLines={10} />
+                    <MarkdownTextView text={reply.thinkingText} foldLines={10} />
                 </CollapsiblePanel>
             ) : null}
 

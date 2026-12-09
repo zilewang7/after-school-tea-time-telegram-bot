@@ -26,6 +26,7 @@ import {
     treeNodeSelected,
 } from './conversations.module.css';
 import { FoldableText } from './foldable-text';
+import { MarkdownTextView } from './markdown-text-view';
 import { MediaAttachmentView } from './media-attachment';
 import { ReplyTargetBlock } from './reply-target-block';
 import { RichAnswerView } from './rich-answer-view';
@@ -238,7 +239,7 @@ const BotFlatBubble = ({
                 text === null ? (
                     <p className={hintText}>（无正文）</p>
                 ) : (
-                    <FoldableText text={text} foldLines={12} foldChars={800} />
+                    <MarkdownTextView text={text} foldLines={12} foldChars={800} />
                 )
             ) : (
                 <button
@@ -250,7 +251,7 @@ const BotFlatBubble = ({
                     {text === null ? (
                         <p className={hintText}>（无正文，点开看版本详情）</p>
                     ) : (
-                        <FoldableText text={text} foldLines={12} foldChars={800} />
+                        <MarkdownTextView text={text} foldLines={12} foldChars={800} interactive={false} />
                     )}
                 </button>
             )}

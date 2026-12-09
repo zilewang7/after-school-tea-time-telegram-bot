@@ -1,10 +1,12 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, useCallback } from 'react';
 import type { MediaAttachment } from '../../contracts';
 import { FoldableText } from './foldable-text';
+import { MediaAttachmentView } from './media-attachment';
 
-const LazyRichAnswerRenderer = lazy(async () => {
-    const mod = await import('./rich-answer-renderer');
-    return { default: mod.RichAnswerRenderer };
+// ui/rich pulls in telegram-md-entities: loaded on demand so vendor-tgmd stays off the entry
+const LazyRichAnswerBody = lazy(async () => {
+    const mod = await import('../../ui/rich/rich-answer-body');
+    return { default: mod.RichAnswerBody };
 });
 
 export interface RichAnswerViewProps {
@@ -15,27 +17,34 @@ export interface RichAnswerViewProps {
     readonly showCaptions?: boolean;
 }
 
-/** Lazily loads the telegram-md-entities renderer so vendor-tgmd stays out of initial entry. */
+/** A rich answer snapshot rendered through telegram-md-entities; plain text while it loads. */
 export const RichAnswerView = ({
     markdown,
     media,
     fallbackText = null,
     compact = false,
     showCaptions = true,
-}: RichAnswerViewProps) => (
-    <Suspense
-        fallback={
-            <FoldableText
-                text={fallbackText !== null && fallbackText !== '' ? fallbackText : markdown}
-                foldLines={compact ? 8 : 12}
+}: RichAnswerViewProps) => {
+    const renderMedia = useCallback(
+        (item: MediaAttachment, compactMedia: boolean) => <MediaAttachmentView media={item} compact={compactMedia} />,
+        []
+    );
+    return (
+        <Suspense
+            fallback={
+                <FoldableText
+                    text={fallbackText !== null && fallbackText !== '' ? fallbackText : markdown}
+                    foldLines={compact ? 8 : 12}
+                />
+            }
+        >
+            <LazyRichAnswerBody
+                markdown={markdown}
+                media={media}
+                renderMedia={renderMedia}
+                compact={compact}
+                showCaptions={showCaptions}
             />
-        }
-    >
-        <LazyRichAnswerRenderer
-            markdown={markdown}
-            media={media}
-            compact={compact}
-            showCaptions={showCaptions}
-        />
-    </Suspense>
-);
+        </Suspense>
+    );
+};

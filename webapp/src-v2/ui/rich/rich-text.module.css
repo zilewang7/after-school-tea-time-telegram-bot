@@ -1,0 +1,215 @@
+@layer components {
+    /* --- Telegram-style message text (telegram-md-entities render) --- */
+    .message {
+        margin: 0;
+        font-size: var(--kob-text-base);
+        line-height: var(--kob-leading-normal);
+        color: var(--kob-fg-primary);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+    }
+
+    .messageCompact {
+        font-size: var(--kob-text-sm);
+    }
+
+    .inlineCode {
+        padding: 1px 5px;
+        border-radius: 4px;
+        background: var(--kob-code-bg);
+        color: var(--kob-code-text);
+        font-family: var(--kob-font-mono);
+        font-size: 0.9em;
+    }
+
+    .link {
+        color: var(--kob-link);
+        text-decoration: none;
+        cursor: pointer;
+    }
+
+    .link:hover {
+        text-decoration: underline;
+    }
+
+    .spoiler {
+        padding: 0 2px;
+        border-radius: 4px;
+        background: var(--kob-fg-muted);
+        color: transparent;
+        cursor: pointer;
+        user-select: none;
+        transition:
+            background-color 0.15s,
+            color 0.15s;
+    }
+
+    .spoiler:focus-visible {
+        outline: 2px solid var(--kob-border-focus);
+        outline-offset: 1px;
+    }
+
+    .spoilerRevealed {
+        background: var(--kob-surface-subtle);
+        color: inherit;
+        cursor: text;
+        user-select: text;
+    }
+
+    .quote {
+        position: relative;
+        display: block;
+        margin: var(--kob-space-1) 0;
+        padding: var(--kob-space-1) var(--kob-space-3);
+        border-left: 3px solid var(--kob-accent);
+        border-radius: 0 var(--kob-radius-sm) var(--kob-radius-sm) 0;
+        background: var(--kob-accent-subtle);
+        white-space: pre-wrap;
+    }
+
+    .quoteCollapsed {
+        max-height: 4.6em;
+        overflow: hidden;
+        mask-image: linear-gradient(to bottom, #000 60%, transparent);
+    }
+
+    .quoteToggle {
+        display: block;
+        margin-top: 2px;
+        padding: 2px 0;
+        border: 0;
+        background: transparent;
+        color: var(--kob-link);
+        font-size: var(--kob-text-xs);
+        font-weight: 500;
+        cursor: pointer;
+    }
+
+    /* --- Code blocks --- */
+    .codeBlock {
+        display: block;
+        margin: var(--kob-space-1) 0;
+        border-radius: var(--kob-radius-sm);
+        background: var(--kob-code-bg);
+        border: 1px solid var(--kob-border-subtle);
+        overflow: hidden;
+        white-space: normal;
+    }
+
+    .codeBlockHeader {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--kob-space-2);
+        min-height: 28px;
+        padding: 2px var(--kob-space-2);
+        border-bottom: 1px solid var(--kob-border-subtle);
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-secondary);
+    }
+
+    .codePre {
+        margin: 0;
+        padding: var(--kob-space-2) var(--kob-space-3);
+        overflow-x: auto;
+        font-family: var(--kob-font-mono);
+        font-size: var(--kob-text-xs);
+        line-height: 1.45;
+        color: var(--kob-code-text);
+        white-space: pre;
+    }
+
+    /* --- Rich answer snapshot blocks --- */
+    .richAnswer {
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-2);
+        font-size: var(--kob-text-base);
+        line-height: var(--kob-leading-normal);
+        color: var(--kob-fg-primary);
+        overflow-wrap: anywhere;
+    }
+
+    .richAnswerCompact {
+        font-size: var(--kob-text-sm);
+        gap: var(--kob-space-1);
+    }
+
+    .richParagraph {
+        margin: 0;
+        white-space: pre-wrap;
+    }
+
+    .richHeading {
+        margin: var(--kob-space-1) 0 0;
+        font-weight: 700;
+        line-height: var(--kob-leading-tight);
+    }
+
+    .richQuote {
+        margin: 0;
+        padding: var(--kob-space-1) var(--kob-space-3);
+        border-left: 3px solid var(--kob-accent);
+        background: var(--kob-accent-subtle);
+        border-radius: 0 var(--kob-radius-sm) var(--kob-radius-sm) 0;
+        display: flex;
+        flex-direction: column;
+        gap: var(--kob-space-1);
+    }
+
+    .richList {
+        margin: 0;
+        padding-left: var(--kob-space-4);
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .richListItem {
+        overflow-wrap: anywhere;
+        white-space: pre-wrap;
+    }
+
+    .richDivider {
+        border: 0;
+        border-top: 1px solid var(--kob-border-subtle);
+        margin: var(--kob-space-1) 0;
+    }
+
+    .richFigure {
+        margin: 0;
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+    }
+
+    .richCaption {
+        font-size: var(--kob-text-xs);
+        color: var(--kob-fg-secondary);
+        white-space: pre-wrap;
+    }
+
+    .richTableWrap {
+        max-width: 100%;
+        overflow-x: auto;
+    }
+
+    .richTable {
+        border-collapse: collapse;
+        font-size: var(--kob-text-sm);
+    }
+
+    .richTable th,
+    .richTable td {
+        padding: 4px var(--kob-space-2);
+        border: 1px solid var(--kob-border-subtle);
+        text-align: left;
+        vertical-align: top;
+        white-space: pre-wrap;
+    }
+
+    .richTable th {
+        background: var(--kob-surface-subtle);
+        font-weight: 600;
+    }
+}

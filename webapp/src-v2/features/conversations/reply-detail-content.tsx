@@ -29,8 +29,8 @@ import {
     monoText,
 } from './conversations.module.css';
 import { ExternalLink } from './external-link';
-import { FoldableText } from './foldable-text';
 import { LiveModeBadge } from './live-mode-badge';
+import { MarkdownTextView } from './markdown-text-view';
 import { MediaAttachmentView } from './media-attachment';
 import {
     compactList,
@@ -131,7 +131,7 @@ const ReplyVersionBody = ({ version, focusWidget, isOwner }: ReplyVersionBodyPro
             ) : version.text === '' ? (
                 <p className={hintText}>这一版没有正文</p>
             ) : (
-                <FoldableText text={version.text} foldLines={14} foldChars={1200} />
+                <MarkdownTextView text={version.text} foldLines={14} foldChars={1200} />
             )}
 
             {!hasRichSnapshot
@@ -143,7 +143,7 @@ const ReplyVersionBody = ({ version, focusWidget, isOwner }: ReplyVersionBodyPro
                     title="思考"
                     summary={thinkingLength >= THINKING_SUMMARY_CHARS ? '已截断' : `${thinkingLength} 字`}
                 >
-                    <FoldableText text={version.thinkingText} foldLines={20} foldChars={2000} />
+                    <MarkdownTextView text={version.thinkingText} foldLines={20} foldChars={2000} />
                 </CollapsiblePanel>
             ) : null}
 
