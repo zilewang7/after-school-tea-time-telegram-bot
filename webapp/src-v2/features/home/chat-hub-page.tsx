@@ -128,7 +128,7 @@ export const ChatHubPage = ({ chatId: chatIdProp }: ChatHubPageProps = {}) => {
     });
 
     const conversationsQuery = useQuery({
-        queryKey: panelQueryKeys.chatConversations(safeChatId),
+        queryKey: [...panelQueryKeys.chatConversations(safeChatId), 'summary'] as const,
         queryFn: ({ signal }) => api.getConversations(safeChatId, null, signal),
         enabled: numericChatId !== null,
         retry: false,
@@ -140,7 +140,7 @@ export const ChatHubPage = ({ chatId: chatIdProp }: ChatHubPageProps = {}) => {
     );
 
     const openIssuesQuery = useQuery({
-        queryKey: panelQueryKeys.issues(openIssuesFilter),
+        queryKey: [...panelQueryKeys.issues(openIssuesFilter), 'summary'] as const,
         queryFn: ({ signal }) => api.getIssues(openIssuesFilter, signal),
         enabled: numericChatId !== null,
         retry: false,
