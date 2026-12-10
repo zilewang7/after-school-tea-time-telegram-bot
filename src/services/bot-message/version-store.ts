@@ -424,6 +424,14 @@ export const buildResponseVersion = (
         );
     }
 
+    const interjectionMessageIds = [
+        ...new Set(
+            (session.interjectionMessageIds ?? []).filter(
+                (messageId) => Number.isSafeInteger(messageId) && messageId > 0
+            )
+        ),
+    ].sort((left, right) => left - right);
+
     const version: ResponseVersion = {
         versionId: session.versionCount + 1,
         createdAt: new Date().toISOString(),
@@ -439,6 +447,7 @@ export const buildResponseVersion = (
         ...(session.toolLogLink === undefined ? {} : { toolLogLinkToken: session.toolLogLink.token }),
         groundingData: session.groundingData.length ? session.groundingData : undefined,
         agentStats: session.agentStats,
+        ...(interjectionMessageIds.length > 0 ? { interjectionMessageIds } : {}),
         errorMessage: options?.errorMessage,
         modelParts: options?.modelParts,
         wasStoppedByUser: options?.wasStoppedByUser ?? false,

@@ -168,6 +168,8 @@ export interface BotMessageSession {
     widgetShareUrl?: string;
     groundingData: any[];
     agentStats?: AgentStats;
+    /** Mid-reply interjection message IDs successfully injected during this attempt (sorted ascending) */
+    interjectionMessageIds?: number[];
 
     /**
      * The long-thinking link this reply is showing instead of its thinking

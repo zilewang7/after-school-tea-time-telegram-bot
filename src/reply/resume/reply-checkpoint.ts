@@ -34,6 +34,8 @@ export interface ResumeContextFacts {
     readonly builtAt: number;
     /** Every message of the context, for the context-exclusion check */
     readonly contextMessageIds: readonly number[];
+    /** Mid-reply interjection message IDs already committed before the checkpoint */
+    readonly interjectionMessageIds?: readonly number[];
 }
 
 /** What the request was made of; a continue may only send the same */

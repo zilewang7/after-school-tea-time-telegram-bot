@@ -6,7 +6,8 @@
  * `src/services/context-history-service.ts`, and media-cache/multimodal part
  * assembly lives in `src/services/context-media-service.ts`.
  */
-import { Op } from '@sequelize/core';
+import { Op, QueryTypes } from '@sequelize/core';
+import { sequelize } from '../config.js';
 import { getMessage, getBotResponse, findBotResponseByMessageId, BotResponse } from '../index.js';
 import { getBotName } from '../../config/bot-identity.js';
 import { isRecentSummonCommand } from '../../shared/chat-command-parser.js';
@@ -533,6 +534,70 @@ export const loadWidgetSurfaces = async (
             mode: widget.mode,
             ...(widget.surface === undefined ? {} : { surface: widget.surface }),
         });
+    }
+
+    return byMessageId;
+};
+
+const parseInterjectionMessageIds = (raw: unknown): number[] => {
+    if (raw === null || raw === undefined) return [];
+    let parsed: unknown = raw;
+    if (typeof raw === 'string') {
+        try {
+            parsed = JSON.parse(raw);
+        } catch {
+            return [];
+        }
+    }
+    if (!Array.isArray(parsed)) return [];
+    const unique = new Set<number>();
+    for (const item of parsed) {
+        const value = Number(item);
+        if (Number.isSafeInteger(value) && value > 0) {
+            unique.add(value);
+        }
+    }
+    return [...unique].sort((left, right) => left - right);
+};
+
+/**
+ * The mid-reply interjection message IDs each bot reply absorbed during its
+ * current version's generation, keyed by the reply's first message id.
+ *
+ * Extracted in SQL from `versions[currentVersionIndex].interjectionMessageIds`
+ * so megabytes of base64 media in the `versions` column never enter JS memory.
+ * Missing or malformed entries are skipped, never thrown.
+ */
+export const loadAbsorbedInterjectionIds = async (
+    chatId: number,
+    messageIds: readonly number[]
+): Promise<Map<number, number[]>> => {
+    const byMessageId = new Map<number, number[]>();
+    const ids = [...new Set(messageIds)].filter(
+        (messageId) => Number.isSafeInteger(messageId) && messageId > 0
+    );
+    if (ids.length === 0) return byMessageId;
+
+    const rows: unknown[] = await sequelize.query(
+        `SELECT \`messageId\`,
+                json_extract(json_extract(\`versions\`, '$'),
+                     '$[' || \`currentVersionIndex\` || '].interjectionMessageIds') AS \`interjectionMessageIds\`
+           FROM \`bot_responses\`
+          WHERE \`chatId\` = :chatId AND \`messageId\` IN (${ids.join(', ')})`,
+        { replacements: { chatId }, type: QueryTypes.SELECT }
+    );
+
+    const isRecord = (value: unknown): value is Record<string, unknown> =>
+        typeof value === 'object' && value !== null;
+
+    for (const raw of rows) {
+        if (!isRecord(raw)) continue;
+        const messageId = Number(raw.messageId);
+        if (!Number.isSafeInteger(messageId) || messageId <= 0) continue;
+        const absorbed = parseInterjectionMessageIds(raw.interjectionMessageIds);
+        if (absorbed.length > 0) {
+            byMessageId.set(messageId, absorbed);
+        }
     }
 
     return byMessageId;

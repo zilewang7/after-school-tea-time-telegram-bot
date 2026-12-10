@@ -357,6 +357,9 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
               onInjectedStatus: () => {
                   chatContext.editor.setStatus(INTERJECTION_INJECTED_STATUS);
               },
+              onInjectedCommitted: (ids) => {
+                  chatContext.session.interjectionMessageIds = [...ids];
+              },
               onResumeFactsSync: () => {
                   if (chatContext.resumeFacts === undefined) return;
                   chatContext.resumeFacts = {
@@ -368,6 +371,9 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
                           contextMessageIds: [...built.mutableContextIndex.values()].map(
                               (entry) => entry.messageId
                           ),
+                          ...(chatContext.session.interjectionMessageIds?.length
+                              ? { interjectionMessageIds: [...chatContext.session.interjectionMessageIds] }
+                              : {}),
                       },
                   };
               },

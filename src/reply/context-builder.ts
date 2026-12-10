@@ -6,6 +6,7 @@ import { match } from 'ts-pattern';
 import type { Message } from '../db/messageDTO.js';
 import {
     getContextMessage,
+    loadAbsorbedInterjectionIds,
     loadWidgetSurfaces,
     toContextMessage,
     type ContextMessage,
@@ -656,6 +657,36 @@ export const renderA2uiSurfaceNote = (widget: WidgetSurfaceInfo | undefined): st
 };
 
 /**
+ * Render a one-line note on a historical assistant turn when it absorbed
+ * mid-reply interjections during generation. Maps stored message IDs to this
+ * context's `#N` numbers so the model sees that those messages (which may
+ * appear later in message-ID order) were already visible when the reply was
+ * written.
+ */
+export const renderAbsorbedInterjectionsNote = (
+    absorbedIds: readonly number[] | undefined,
+    index: ContextNumbering,
+    contextNumber: number | undefined
+): string => {
+    if (absorbedIds === undefined || absorbedIds.length === 0) return '';
+    const numbers = [
+        ...new Set(
+            absorbedIds
+                .map((id) => index.numberOf.get(id))
+                .filter((num): num is number => num !== undefined)
+        ),
+    ].sort((left, right) => left - right);
+    if (numbers.length === 0) return '';
+
+    const list = numbers.map((num) => `#${num}`).join('、');
+    const allAfter =
+        contextNumber === undefined || numbers.every((num) => num > contextNumber);
+    return allAfter
+        ? `[system] 生成这条回复期间已收到后续插话 ${list}（虽按消息顺序排在后面，但生成这条回复时已看到）。\n`
+        : `[system] 生成这条回复期间已收到插话 ${list}（生成这条回复时已看到）。\n`;
+};
+
+/**
  * Build the text turn of one of the bot's own messages: `[#N]`, the fact lines
  * about what the reply carried, and its body. The reply's attachment bytes are
  * never part of this turn — see buildAssistantAttachmentTurn for why.
@@ -697,6 +728,11 @@ const buildAssistantTextTurn = (
     if (widgetNote) {
         inputs.legends.add('widget');
     }
+    const interjectionNote = renderAbsorbedInterjectionsNote(
+        inputs.absorbedInterjections.get(msg.messageId),
+        inputs.index,
+        contextNumber
+    );
 
     const parts: UnifiedContentPart[] = [];
 
@@ -704,8 +740,11 @@ const buildAssistantTextTurn = (
     const body =
         stripLeakedWireFormat(msg.text ?? '') ||
         (carriesAttachments || fileNote || widgetNote ? '' : missingAssistantText(msg, contextNumber, inputs.legends));
-    if (numberLabel || fileNote || widgetNote || body) {
-        parts.push({ type: 'text', text: `${numberLabel}${fileNote}${widgetNote}${surfaceNote}${body}` });
+    if (numberLabel || fileNote || widgetNote || interjectionNote || body) {
+        parts.push({
+            type: 'text',
+            text: `${numberLabel}${fileNote}${widgetNote}${surfaceNote}${interjectionNote}${body}`,
+        });
     }
 
     return {
@@ -787,6 +826,8 @@ interface TurnInputs {
     shareExpansion?: ShareContextBudget;
     /** The widget each bot message of the context carried, by message id */
     widgetSurfaces: ReadonlyMap<number, WidgetSurfaceInfo>;
+    /** Mid-reply interjection message IDs each bot message absorbed, by message id */
+    absorbedInterjections: ReadonlyMap<number, readonly number[]>;
     chatTitle: string | null;
     /** Panel model view: previews come from caches only, never the network */
     dryRun: boolean;
@@ -1208,7 +1249,16 @@ export const buildContext = async (
     // who joins the roster, so the users are collected after this batch (one
     // short serial query, see collectContextUsers).
     const contextMessageIds = contextMessages.map((contextMessage) => contextMessage.messageId);
-    const [storedReactions, customEmojiPlan, widgetSurfaces, storedMediaByMessageId] = await Promise.all([
+    const botReplyIds = contextMessages
+        .filter((contextMessage) => contextMessage.fromBotSelf)
+        .map((contextMessage) => contextMessage.messageId);
+    const [
+        storedReactions,
+        customEmojiPlan,
+        widgetSurfaces,
+        absorbedInterjections,
+        storedMediaByMessageId,
+    ] = await Promise.all([
         // Reactions of the messages this context really renders; excluded
         // messages are not in contextMessages and their reactions stay hidden.
         listReactionsForMessages(chatId, contextMessageIds),
@@ -1224,6 +1274,7 @@ export const buildContext = async (
                 )
                 .map((contextMessage) => contextMessage.messageId)
         ),
+        loadAbsorbedInterjectionIds(chatId, botReplyIds),
         // One read for the whole context: a v5 reply's stored pictures are rows
         // of their own and decide whether its attachment turn exists at all, so
         // asking per message would scale with the context length. The map is
@@ -1265,6 +1316,7 @@ export const buildContext = async (
             seenLinkPreviews,
             ...(shareExpansion === undefined ? {} : { shareExpansion }),
             widgetSurfaces,
+            absorbedInterjections,
             chatTitle: opts.chatTitle ?? null,
             dryRun,
             legends,
@@ -1445,6 +1497,7 @@ export const buildInterjectionUserTurns = async (
             seenLinkPreviews,
             ...(shareExpansion === undefined ? {} : { shareExpansion }),
             widgetSurfaces: new Map(),
+            absorbedInterjections: new Map(),
             chatTitle,
             dryRun: false,
             legends,
@@ -1662,7 +1715,16 @@ export const buildScheduledContext = async (
         }
 
         const contextMessageIds = contextMessages.map((contextMessage) => contextMessage.messageId);
-        const [storedReactions, customEmojiPlan, widgetSurfaces, storedMediaByMessageId] = await Promise.all([
+        const botReplyIds = contextMessages
+            .filter((contextMessage) => contextMessage.fromBotSelf)
+            .map((contextMessage) => contextMessage.messageId);
+        const [
+            storedReactions,
+            customEmojiPlan,
+            widgetSurfaces,
+            absorbedInterjections,
+            storedMediaByMessageId,
+        ] = await Promise.all([
             listReactionsForMessages(chatId, contextMessageIds),
             buildCustomEmojiContextPlan(chatId, contextMessageIds, capabilities.supportsImageInput),
             loadWidgetSurfaces(
@@ -1674,6 +1736,7 @@ export const buildScheduledContext = async (
                     )
                     .map((contextMessage) => contextMessage.messageId)
             ),
+            loadAbsorbedInterjectionIds(chatId, botReplyIds),
             listMessageMediaForMessages(chatId, contextMessageIds),
         ]);
         contextUsers = await collectContextUsers(contextMessages, reactionParticipantsOf(storedReactions));
@@ -1699,6 +1762,7 @@ export const buildScheduledContext = async (
                 seenLinkPreviews,
                 ...(shareExpansion === undefined ? {} : { shareExpansion }),
                 widgetSurfaces,
+                absorbedInterjections,
                 chatTitle,
                 dryRun,
                 legends,

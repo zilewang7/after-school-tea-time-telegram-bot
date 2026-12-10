@@ -160,6 +160,11 @@ export interface ResponseVersion {
     media?: StoredReplyMedia[];
     /** Message ids of the pictures sent as separate messages: one id, or the album's ids */
     mediaMessageIds?: number[];
+    /**
+     * Message IDs of mid-reply interjections that were successfully injected
+     * during this version's generation (sorted ascending, deduplicated).
+     */
+    interjectionMessageIds?: number[];
 }
 
 /**

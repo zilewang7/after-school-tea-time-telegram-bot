@@ -154,6 +154,9 @@ const continueFromCheckpoint = async (
         chatContext.commandType === 'chat' &&
         tools.definitions.length > 0 &&
         capabilities.supportsClientTools === true;
+    if (entry.context.interjectionMessageIds?.length) {
+        session.interjectionMessageIds = [...entry.context.interjectionMessageIds];
+    }
     const interjectionChannel = canAcceptInterjections
         ? openInterjectionChannel({
               chatId,
@@ -165,6 +168,9 @@ const continueFromCheckpoint = async (
               chatTitle: chatTitleOf(chat),
               signal,
               includedMessageIds: new Set(entry.context.contextMessageIds),
+              ...(entry.context.interjectionMessageIds?.length
+                  ? { initialInjectedMessageIds: entry.context.interjectionMessageIds }
+                  : {}),
               contextNumbering: {
                   numberOf: new Map(
                       [...mutableContextIndex.values()].map(
@@ -178,6 +184,9 @@ const continueFromCheckpoint = async (
               onInjectedStatus: () => {
                   chatContext.editor.setStatus(INTERJECTION_INJECTED_STATUS);
               },
+              onInjectedCommitted: (ids) => {
+                  session.interjectionMessageIds = [...ids];
+              },
               onResumeFactsSync: () => {
                   if (chatContext.resumeFacts === undefined) return;
                   chatContext.resumeFacts = {
@@ -189,6 +198,9 @@ const continueFromCheckpoint = async (
                           contextMessageIds: [...mutableContextIndex.values()].map(
                               (item) => item.messageId
                           ),
+                          ...(session.interjectionMessageIds?.length
+                              ? { interjectionMessageIds: [...session.interjectionMessageIds] }
+                              : {}),
                       },
                   };
               },

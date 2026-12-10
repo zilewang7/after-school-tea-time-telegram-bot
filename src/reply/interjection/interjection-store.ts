@@ -66,6 +66,8 @@ export interface InterjectionChannel {
     readonly includedMessageIds: Set<number>;
     /** Messages committed to at least one model round (initial context + marked-injected drains) */
     readonly committedMessageIds: Set<number>;
+    /** Mid-reply interjection messages successfully committed into at least one model round */
+    readonly injectedMessageIds: Set<number>;
     /** Messages added by the latest drain, awaiting round commit via `markClaimedInterjectionsInjected` */
     readonly pendingDrainedMessageIds: Set<number>;
     /** Snapshots of messages already rendered into the model context (for mid-reply edit diffs) */
@@ -88,6 +90,8 @@ export interface InterjectionChannel {
     readonly displayNumbering: Map<number, number>;
     /** Optional UI hook to flash a status line on the main reply when injected */
     readonly onInjectedStatus?: () => void;
+    /** Optional hook called whenever committed mid-reply interjection IDs are updated */
+    readonly onInjectedCommitted?: (injectedMessageIds: readonly number[]) => void;
     /** Optional hook to sync updated numbering/contextIndex onto resumeFacts */
     readonly onResumeFactsSync?: () => void;
     phase: ChannelPhase;
@@ -109,10 +113,13 @@ export interface OpenInterjectionChannelInput {
     readonly chatTitle: string | null;
     readonly signal: AbortSignal;
     readonly includedMessageIds: Set<number>;
+    /** Previously committed interjection IDs carried across a resumed checkpoint */
+    readonly initialInjectedMessageIds?: readonly number[];
     readonly contextNumbering: ContextNumbering;
     readonly mutableContextIndex: Map<number, ContextIndexEntry>;
     readonly displayNumbering: Map<number, number>;
     readonly onInjectedStatus?: () => void;
+    readonly onInjectedCommitted?: (injectedMessageIds: readonly number[]) => void;
     readonly onResumeFactsSync?: () => void;
 }
 
@@ -261,6 +268,7 @@ export const openInterjectionChannel = (input: OpenInterjectionChannelInput): In
         signal: input.signal,
         includedMessageIds: input.includedMessageIds,
         committedMessageIds: new Set(input.includedMessageIds),
+        injectedMessageIds: new Set(input.initialInjectedMessageIds ?? []),
         pendingDrainedMessageIds: new Set(),
         renderedSnapshots: new Map(
             [...input.contextNumbering.byId.entries()].map(
@@ -274,6 +282,7 @@ export const openInterjectionChannel = (input: OpenInterjectionChannelInput): In
         mutableContextIndex: input.mutableContextIndex,
         displayNumbering: input.displayNumbering,
         onInjectedStatus: input.onInjectedStatus,
+        onInjectedCommitted: input.onInjectedCommitted,
         onResumeFactsSync: input.onResumeFactsSync,
         phase: 'accepting',
         entries: [],
@@ -527,6 +536,7 @@ export const markClaimedInterjectionsInjected = (
     channel.lastClaimedEntries = [];
     for (const messageId of channel.pendingDrainedMessageIds) {
         channel.committedMessageIds.add(messageId);
+        channel.injectedMessageIds.add(messageId);
     }
     channel.pendingDrainedMessageIds.clear();
 
