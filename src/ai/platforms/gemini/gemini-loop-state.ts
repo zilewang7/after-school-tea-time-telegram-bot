@@ -27,6 +27,7 @@ import {
     buildFunctionCallingOffParts,
     buildFunctionResponseParts,
     buildRoundContents,
+    extractInterjectionMediaParts,
     interruptedCallResult,
     withInterjectionInLastFunctionResponse,
     type GeminiToolRound,
@@ -182,11 +183,12 @@ const buildExecutedToolRound = (
     rawResponseParts: readonly Part[],
     step: ExecutedRoundStep
 ): GeminiToolRound => {
-    const fallbackText = step.interjectionFallbackText;
-    if (step.inlineInterjectionFallback === true && fallbackText !== undefined && fallbackText.length > 0) {
+    const fallbackText = step.interjectionFallbackText ?? '';
+    const mediaParts = extractInterjectionMediaParts(step.interjectionParts);
+    if (step.inlineInterjectionFallback === true && (fallbackText.length > 0 || mediaParts.length > 0)) {
         return {
             modelParts,
-            responseParts: withInterjectionInLastFunctionResponse(rawResponseParts, fallbackText),
+            responseParts: withInterjectionInLastFunctionResponse(rawResponseParts, fallbackText, mediaParts),
         };
     }
     const siblingParts = step.interjectionParts ?? [];
@@ -194,9 +196,7 @@ const buildExecutedToolRound = (
         modelParts,
         responseParts: rawResponseParts,
         ...(siblingParts.length > 0 ? { interjectionParts: siblingParts } : {}),
-        ...(fallbackText !== undefined && fallbackText.length > 0
-            ? { interjectionFallbackText: fallbackText }
-            : {}),
+        ...(fallbackText.length > 0 ? { interjectionFallbackText: fallbackText } : {}),
     };
 };
 
@@ -215,11 +215,14 @@ export const afterInterjectionPartsRejected = (state: GeminiLoopState): GeminiLo
     const latest = state.toolRounds.at(-1);
     if (latest === undefined || (latest.interjectionParts?.length ?? 0) === 0) return state;
 
+    const fallbackText = latest.interjectionFallbackText ?? '';
+    const mediaParts = extractInterjectionMediaParts(latest.interjectionParts);
     const rewrittenLatest: GeminiToolRound = {
         modelParts: latest.modelParts,
-        responseParts: latest.interjectionFallbackText
-            ? withInterjectionInLastFunctionResponse(latest.responseParts, latest.interjectionFallbackText)
-            : latest.responseParts,
+        responseParts:
+            fallbackText.length > 0 || mediaParts.length > 0
+                ? withInterjectionInLastFunctionResponse(latest.responseParts, fallbackText, mediaParts)
+                : latest.responseParts,
     };
     const toolRounds = [...state.toolRounds.slice(0, -1), rewrittenLatest];
     return {

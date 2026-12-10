@@ -7,7 +7,7 @@
  * back (Vertex answers 400 otherwise), so each request repeats ALL earlier
  * tool rounds of the turn, not only the latest one.
  */
-import type { Candidate, Content, FunctionCall, Part } from '@google/genai';
+import type { Candidate, Content, FunctionCall, FunctionResponsePart, Part } from '@google/genai';
 import { transformToGemini } from '../../message-transformer.js';
 import type { ToolCall, ToolResult } from '../../tools/tool-types.js';
 import type { UnifiedMessage } from '../../types.js';
@@ -59,15 +59,58 @@ export const extractInterjectionFallbackText = (
         .trim();
 
 /**
+ * Extract media-only parts (`inlineData` / `fileData`) from Gemini interjection
+ * parts so they can ride inside `functionResponse.parts` when sibling parts on
+ * the tool-result user turn are rejected with HTTP 400 (Vertex forbids text in
+ * `functionResponse.parts`, but accepts media blobs/file refs there).
+ */
+export const extractInterjectionMediaParts = (
+    parts: readonly Part[] | undefined
+): FunctionResponsePart[] => {
+    if (parts === undefined || parts.length === 0) return [];
+    const media: FunctionResponsePart[] = [];
+    for (const part of parts) {
+        if (part.inlineData !== undefined) {
+            media.push({
+                inlineData: {
+                    ...(part.inlineData.mimeType === undefined ? {} : { mimeType: part.inlineData.mimeType }),
+                    ...(part.inlineData.data === undefined ? {} : { data: part.inlineData.data }),
+                    ...(part.inlineData.displayName === undefined
+                        ? {}
+                        : { displayName: part.inlineData.displayName }),
+                },
+                ...(part.videoMetadata === undefined ? {} : { videoMetadata: part.videoMetadata }),
+            });
+        } else if (part.fileData !== undefined) {
+            media.push({
+                fileData: {
+                    ...(part.fileData.mimeType === undefined ? {} : { mimeType: part.fileData.mimeType }),
+                    ...(part.fileData.fileUri === undefined ? {} : { fileUri: part.fileData.fileUri }),
+                    ...(part.fileData.displayName === undefined
+                        ? {}
+                        : { displayName: part.fileData.displayName }),
+                },
+                ...(part.videoMetadata === undefined ? {} : { videoMetadata: part.videoMetadata }),
+            });
+        }
+    }
+    return media;
+};
+
+/**
  * Attach plain-text interjection onto the last functionResponse's structured
- * `response` object (never inside `functionResponse.parts`, which rejects text
- * with HTTP 400 on Vertex).
+ * `response` object and any interjected media (`inlineData` / `fileData`) onto
+ * `functionResponse.parts` (never placing text inside `functionResponse.parts`,
+ * which Vertex rejects with HTTP 400).
  */
 export const withInterjectionInLastFunctionResponse = (
     responseParts: readonly Part[],
-    interjectionText: string
+    interjectionText: string,
+    interjectionMediaParts: readonly FunctionResponsePart[] = []
 ): Part[] => {
-    if (interjectionText.length === 0) return [...responseParts];
+    if (interjectionText.length === 0 && interjectionMediaParts.length === 0) {
+        return [...responseParts];
+    }
     let lastFnIndex = -1;
     for (let index = responseParts.length - 1; index >= 0; index -= 1) {
         if (responseParts[index]?.functionResponse !== undefined) {
@@ -80,14 +123,20 @@ export const withInterjectionInLastFunctionResponse = (
     return responseParts.map((part, index) => {
         if (index !== lastFnIndex || part.functionResponse === undefined) return part;
         const existingResponse = part.functionResponse.response ?? {};
+        const existingParts = part.functionResponse.parts ?? [];
+        const mergedParts =
+            interjectionMediaParts.length > 0
+                ? [...existingParts, ...interjectionMediaParts]
+                : existingParts;
         return {
             ...part,
             functionResponse: {
                 ...part.functionResponse,
-                response: {
-                    ...existingResponse,
-                    interjection: interjectionText,
-                },
+                response:
+                    interjectionText.length > 0
+                        ? { ...existingResponse, interjection: interjectionText }
+                        : existingResponse,
+                ...(mergedParts.length > 0 ? { parts: mergedParts } : {}),
             },
         };
     });

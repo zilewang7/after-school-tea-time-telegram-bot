@@ -357,6 +357,104 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 JSON.stringify(r3UserParts).includes('"interjection":"[system] 新增插话：\\n#2 Alice: 顺便换算成人民币\\n<<EOF"'),
                 'plain text carried inside functionResponse.response.interjection'
             );
+
+            // 400 fallback with sticker/image media: media rides in functionResponse.parts alongside existing tool modelImages
+            resetStub();
+            scripted.push(
+                {
+                    pathPrefix: '/v1beta/models/',
+                    body: sse([
+                        {
+                            candidates: [
+                                {
+                                    content: {
+                                        role: 'model',
+                                        parts: [{ functionCall: { name: 'lookup_price', args: { item: 'cake' } } }],
+                                    },
+                                    finishReason: 'STOP',
+                                },
+                            ],
+                        },
+                    ]),
+                },
+                {
+                    pathPrefix: '/v1beta/models/',
+                    status: 400,
+                    contentType: 'application/json',
+                    body: JSON.stringify({ error: { code: 400, message: 'Requests ending with a model turn are not supported.' } }),
+                },
+                {
+                    pathPrefix: '/v1beta/models/',
+                    body: sse([
+                        {
+                            candidates: [
+                                {
+                                    content: { role: 'model', parts: [{ text: '看到了贴纸' }] },
+                                    finishReason: 'STOP',
+                                },
+                            ],
+                        },
+                    ]),
+                }
+            );
+            const stickerBase64 = Buffer.from('fake-webp-sticker').toString('base64');
+            let mediaDrained = 0;
+            const mediaFallbackHook: InterjectionHook = {
+                drainForNextRound: async () => {
+                    mediaDrained += 1;
+                    return mediaDrained === 1
+                        ? [
+                              {
+                                  role: 'user',
+                                  content: [
+                                      { type: 'text', text: '[system] 新增插话：\n#2 Bob: (a sticker image)\n<<EOF\n' },
+                                      { type: 'image', imageData: stickerBase64, mimeType: 'image/webp' },
+                                  ],
+                              },
+                          ]
+                        : [];
+                },
+            };
+            const mediaFallbackStream = await gemini.sendMessage(INITIAL_MESSAGES, {
+                model: 'gemini-3-flash-preview',
+                systemPrompt: 'static-system-prompt',
+                tools: makeLookupTool(true),
+                maxRetries: 1,
+                interjection: mediaFallbackHook,
+            });
+            const mediaFallbackAnswer = await collectText(mediaFallbackStream);
+            expect(mediaFallbackAnswer.includes('看到了贴纸'), 'media fallback answer received');
+            const m3Contents = recorded[2]?.body.contents;
+            const m3UserParts =
+                Array.isArray(m3Contents) &&
+                typeof m3Contents[2] === 'object' &&
+                m3Contents[2] !== null &&
+                'parts' in m3Contents[2]
+                    ? m3Contents[2].parts
+                    : null;
+            expect(Array.isArray(m3UserParts) && m3UserParts.length === 1, 'media 400 downgrade drops sibling parts');
+            const m3FnPart = Array.isArray(m3UserParts) ? m3UserParts[0] : null;
+            const m3FnResp =
+                typeof m3FnPart === 'object' && m3FnPart !== null && 'functionResponse' in m3FnPart
+                    ? m3FnPart.functionResponse
+                    : null;
+            const m3FnParts =
+                typeof m3FnResp === 'object' && m3FnResp !== null && 'parts' in m3FnResp
+                    ? m3FnResp.parts
+                    : null;
+            expect(
+                Array.isArray(m3FnParts) && m3FnParts.length === 2,
+                `expected 2 inline media parts (tool image + interjected sticker), got ${JSON.stringify(m3FnParts)}`
+            );
+            const m3Serialized = JSON.stringify(m3FnResp);
+            expect(
+                m3Serialized.includes('image/png') && m3Serialized.includes('image/webp') && m3Serialized.includes(stickerBase64),
+                'both tool image and interjected sticker preserved in functionResponse.parts'
+            );
+            expect(
+                m3Serialized.includes('"interjection":"[system] 新增插话：\\n#2 Bob: (a sticker image)\\n<<EOF"'),
+                'interjection text preserved in functionResponse.response.interjection'
+            );
         },
     },
     {
