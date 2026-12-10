@@ -13,7 +13,12 @@ import type { Context } from 'grammy';
 import type { ModelCapabilities } from '../../ai/types.js';
 import { getInterjectionMaxPerSession } from '../../config/tuning.js';
 import type { ContextNumbering } from '../context-assembly.js';
+import { consumePendingEditWhileProcessing } from '../../state.js';
 import type { ContextIndexEntry } from '../context-index.js';
+import {
+    snapshotOfContextMessage,
+    type RenderedMessageSnapshot,
+} from './interjection-edit-diff.js';
 
 export type ChannelPhase = 'accepting' | 'closed';
 
@@ -63,6 +68,12 @@ export interface InterjectionChannel {
     readonly committedMessageIds: Set<number>;
     /** Messages added by the latest drain, awaiting round commit via `markClaimedInterjectionsInjected` */
     readonly pendingDrainedMessageIds: Set<number>;
+    /** Snapshots of messages already rendered into the model context (for mid-reply edit diffs) */
+    readonly renderedSnapshots: Map<number, RenderedMessageSnapshot>;
+    /** Context message IDs edited while this channel is accepting, awaiting next drain */
+    readonly dirtyEditedMessageIds: Set<number>;
+    /** Edit snapshots produced by the latest drain, committed on `markClaimedInterjectionsInjected` */
+    readonly pendingEditDrainSnapshots: Map<number, RenderedMessageSnapshot>;
     /**
      * Messages delegated to another standalone session (user clicked `[单独回复]`
      * or rejected by session cap). Still included in incremental context so the
@@ -251,6 +262,13 @@ export const openInterjectionChannel = (input: OpenInterjectionChannelInput): In
         includedMessageIds: input.includedMessageIds,
         committedMessageIds: new Set(input.includedMessageIds),
         pendingDrainedMessageIds: new Set(),
+        renderedSnapshots: new Map(
+            [...input.contextNumbering.byId.entries()].map(
+                ([messageId, message]) => [messageId, snapshotOfContextMessage(message)] as const
+            )
+        ),
+        dirtyEditedMessageIds: new Set(),
+        pendingEditDrainSnapshots: new Map(),
         delegatedMessageIds: new Set(),
         contextNumbering: input.contextNumbering,
         mutableContextIndex: input.mutableContextIndex,
@@ -452,6 +470,51 @@ export const recordDrainedMessagesAndClaimCovered = (
  * committed into the next round request, and promote drained message IDs into
  * `committedMessageIds`. Returns the transitioned entries.
  */
+/**
+ * Record an edit to a message in `chatId`. Any accepting channel that already
+ * included `messageId` in its context queues it for a compact diff injection on
+ * the next tool round.
+ */
+export const recordContextMessageEdit = (chatId: number, messageId: number): number => {
+    let matched = 0;
+    for (const channel of channelsBySessionKey.values()) {
+        if (channel.chatId !== chatId || channel.phase !== 'accepting') continue;
+        if (messageId === channel.firstMessageId) continue;
+        if (!channel.includedMessageIds.has(messageId)) continue;
+        channel.dirtyEditedMessageIds.add(messageId);
+        matched += 1;
+    }
+    return matched;
+};
+
+/** Synchronously take and clear all dirty edited message IDs queued on this channel */
+export const takeDirtyEditedMessageIds = (channel: InterjectionChannel): number[] => {
+    if (channel.phase !== 'accepting' || channel.dirtyEditedMessageIds.size === 0) return [];
+    const ids = [...channel.dirtyEditedMessageIds].sort((left, right) => left - right);
+    channel.dirtyEditedMessageIds.clear();
+    return ids;
+};
+
+/** Stage edit snapshots from the latest drain until the round commits */
+export const recordDrainedEdits = (
+    channel: InterjectionChannel,
+    snapshots: ReadonlyMap<number, RenderedMessageSnapshot>
+): void => {
+    for (const [messageId, snapshot] of snapshots) {
+        channel.pendingEditDrainSnapshots.set(messageId, snapshot);
+    }
+};
+
+/** Check whether the latest drain staged any context edit diffs awaiting commit */
+export const hasPendingDrainedEdits = (channel: InterjectionChannel): boolean =>
+    channel.pendingEditDrainSnapshots.size > 0;
+
+/**
+ * Synchronously mark the most recently claimed entries as `injected` once
+ * committed into the next round request, promote drained message IDs into
+ * `committedMessageIds`, and commit staged edit snapshots. Returns the
+ * transitioned trigger entries.
+ */
 export const markClaimedInterjectionsInjected = (
     channel: InterjectionChannel
 ): InterjectionEntry[] => {
@@ -466,6 +529,19 @@ export const markClaimedInterjectionsInjected = (
         channel.committedMessageIds.add(messageId);
     }
     channel.pendingDrainedMessageIds.clear();
+
+    if (channel.pendingEditDrainSnapshots.size > 0) {
+        const triggerEditedAndDelivered = channel.pendingEditDrainSnapshots.has(channel.userMessageId);
+        for (const [messageId, snapshot] of channel.pendingEditDrainSnapshots) {
+            channel.renderedSnapshots.set(messageId, snapshot);
+        }
+        channel.pendingEditDrainSnapshots.clear();
+        // If the trigger message's edit was delivered and no newer edit arrived since,
+        // clear the post-finalize "edit detected" retry button flag.
+        if (triggerEditedAndDelivered && !channel.dirtyEditedMessageIds.has(channel.userMessageId)) {
+            consumePendingEditWhileProcessing(channel.chatId, channel.userMessageId);
+        }
+    }
     return injected;
 };
 
@@ -545,6 +621,8 @@ export const closeInterjectionChannel = (
     }
     channel.lastClaimedEntries = [];
     channel.pendingDrainedMessageIds.clear();
+    channel.dirtyEditedMessageIds.clear();
+    channel.pendingEditDrainSnapshots.clear();
 };
 
 /** Synchronously drain the entries that missed the last round for fallback dispatch */

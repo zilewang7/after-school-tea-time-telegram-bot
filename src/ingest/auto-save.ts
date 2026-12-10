@@ -60,6 +60,7 @@ import {
     markPendingEditWhileProcessing,
     showsResumableVersion,
 } from '../state.js';
+import { recordContextMessageEdit } from '../reply/interjection/index.js';
 import {
     applyReplyMarkupSafe,
     buildResponseButtons,
@@ -1074,6 +1075,7 @@ export const autoUpdate = (bot: Bot, options: AutoSaveOptions = {}) => {
             }
 
             if (contentChanged) {
+                recordContextMessageEdit(chatId, messageId);
                 const ownResponse = await BotResponse.findOne({
                     where: { chatId, userMessageId: messageId },
                 });

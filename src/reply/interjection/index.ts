@@ -8,10 +8,14 @@ export {
     clearInterjectionStoreForTests,
     closeInterjectionChannel,
     getAcceptingChannelBySession,
+    hasPendingDrainedEdits,
     listAcceptingChannels,
     markClaimedInterjectionsInjected,
     openInterjectionChannel,
+    recordContextMessageEdit,
+    recordDrainedEdits,
     recordDrainedMessagesAndClaimCovered,
+    takeDirtyEditedMessageIds,
     settleClaimedInterjections,
     takeFallbackInterjections,
     takeMissedContextOnlyInterjections,
@@ -47,3 +51,9 @@ export {
     type StandaloneReplyOptions,
     type StandaloneReplyRunner,
 } from './interjection-ui.js';
+export {
+    computeMessageEditDiff,
+    snapshotOfContextMessage,
+    type MessageEditDiff,
+    type RenderedMessageSnapshot,
+} from './interjection-edit-diff.js';

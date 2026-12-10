@@ -33,12 +33,19 @@ import {
     setContextNumbering,
 } from '../../state.js';
 import { isSubImage } from '../context-assembly.js';
-import { buildInterjectionUserTurns } from '../context-builder.js';
+import { buildInterjectionEditTurns, buildInterjectionUserTurns, type InterjectionEditItem } from '../context-builder.js';
+import {
+    computeMessageEditDiff,
+    snapshotOfContextMessage,
+    type RenderedMessageSnapshot,
+} from './interjection-edit-diff.js';
 import {
     allMessageIdsIncluded,
     claimPendingInterjections,
+    recordDrainedEdits,
     recordDrainedMessagesAndClaimCovered,
     settleClaimedInterjections,
+    takeDirtyEditedMessageIds,
     type InterjectionChannel,
     type InterjectionEntry,
 } from './interjection-store.js';
@@ -371,13 +378,24 @@ export const drainInterjectionsForNextRound = async (
         }
     }
 
-    if (candidateIds.size === 0) return [];
+    const dirtyEditIds = takeDirtyEditedMessageIds(channel).filter(
+        (id) =>
+            id !== channel.firstMessageId &&
+            !exclusions.has(id) &&
+            channel.includedMessageIds.has(id) &&
+            !candidateIds.has(id)
+    );
+
+    if (candidateIds.size === 0 && dirtyEditIds.length === 0) return [];
 
     const orderedIds = [...candidateIds].sort((left, right) => left - right);
 
-    // Bounded wait for freshly arrived media/preview/OCR before reading rows;
+    // Bounded wait for freshly arrived or edited media/preview/OCR before reading rows;
     // skip messages whose video media is omitted (`/add r` / `/chat r`).
-    const mediaWaitIds = orderedIds.filter((id) => !recentOmittedIds.has(id));
+    const mediaWaitIds = [
+        ...orderedIds.filter((id) => !recentOmittedIds.has(id)),
+        ...dirtyEditIds,
+    ];
     await awaitBoundedInterjectionMedia(
         channel.chatId,
         mediaWaitIds,
@@ -401,6 +419,32 @@ export const drainInterjectionsForNextRound = async (
         }
         freshMessages.push(fresh);
     }
+
+    // Re-read edited context messages and compute compact diffs against rendered snapshots
+    const editItems: InterjectionEditItem[] = [];
+    const stagedEditSnapshots = new Map<number, RenderedMessageSnapshot>();
+    const editedFreshById = new Map<number, ContextMessage>();
+    for (const editId of dirtyEditIds) {
+        if (exclusions.has(editId)) continue;
+        const contextNumber = channel.contextNumbering.numberOf.get(editId);
+        if (contextNumber === undefined) continue;
+        const fresh = await getContextMessage(channel.chatId, editId);
+        if (fresh === null || fresh.fromBotSelf || isSubImage(fresh)) continue;
+        const diff = computeMessageEditDiff(
+            channel.renderedSnapshots.get(editId),
+            fresh,
+            contextNumber
+        );
+        if (diff === null) continue;
+        editItems.push({
+            message: fresh,
+            contextNumber,
+            summaryText: diff.summaryText,
+            mediaChanged: diff.mediaChanged,
+        });
+        stagedEditSnapshots.set(editId, diff.nextSnapshot);
+        editedFreshById.set(editId, fresh);
+    }
     if (channel.signal.aborted || channel.phase !== 'accepting') return [];
 
     const freshIdSet = new Set(freshMessages.map((message) => message.messageId));
@@ -414,69 +458,110 @@ export const drainInterjectionsForNextRound = async (
         return true;
     });
     settleEmptyClaimedEntries(channel, emptiedAfterRead, callbacks);
-    if (freshMessages.length === 0) return [];
+    if (freshMessages.length === 0 && editItems.length === 0) return [];
 
-    // Classify every drained message right before rendering (post-await) so any
-    // concurrent `[单独回复]` click or sibling reply starting during media wait
-    // is reflected accurately without race windows.
-    // Precedence: handled_elsewhere > active_interjection > passive_context.
-    const answeredElsewhereIds = new Set<number>();
-    for (const delegatedId of channel.delegatedMessageIds) {
-        if (freshIdSet.has(delegatedId) && !activeTriggerIds.has(delegatedId)) {
-            answeredElsewhereIds.add(delegatedId);
+    const combinedMessages: UnifiedMessage[] = [];
+    let indexChanged = false;
+
+    if (editItems.length > 0) {
+        const builtEdits = await buildInterjectionEditTurns({
+            chatId: channel.chatId,
+            edits: editItems,
+            capabilities: channel.capabilities,
+        });
+        if (channel.signal.aborted || channel.phase !== 'accepting') return [];
+        combinedMessages.push(...builtEdits.messages);
+        recordDrainedEdits(channel, stagedEditSnapshots);
+        for (const [editId, fresh] of editedFreshById) {
+            channel.contextNumbering.byId.set(editId, fresh);
+        }
+        for (const [contextNumber, images] of builtEdits.updatedImagesByNumber) {
+            const existingEntry = channel.mutableContextIndex.get(contextNumber);
+            if (existingEntry !== undefined) {
+                channel.mutableContextIndex.set(contextNumber, {
+                    ...existingEntry,
+                    images,
+                    imageCount: images.length,
+                });
+                indexChanged = true;
+            }
         }
     }
-    for (const inFlightId of getRepliesInFlight(channel.chatId)) {
-        if (
-            inFlightId !== channel.userMessageId &&
-            freshIdSet.has(inFlightId) &&
-            !activeTriggerIds.has(inFlightId)
-        ) {
-            answeredElsewhereIds.add(inFlightId);
+
+    if (freshMessages.length > 0) {
+        // Classify every drained message right before rendering (post-await) so any
+        // concurrent `[单独回复]` click or sibling reply starting during media wait
+        // is reflected accurately without race windows.
+        // Precedence: handled_elsewhere > active_interjection > passive_context.
+        const answeredElsewhereIds = new Set<number>();
+        for (const delegatedId of channel.delegatedMessageIds) {
+            if (freshIdSet.has(delegatedId) && !activeTriggerIds.has(delegatedId)) {
+                answeredElsewhereIds.add(delegatedId);
+            }
+        }
+        for (const inFlightId of getRepliesInFlight(channel.chatId)) {
+            if (
+                inFlightId !== channel.userMessageId &&
+                freshIdSet.has(inFlightId) &&
+                !activeTriggerIds.has(inFlightId)
+            ) {
+                answeredElsewhereIds.add(inFlightId);
+            }
+        }
+
+        const activeInterjectionIds = new Set<number>();
+        for (const triggerId of activeTriggerIds) {
+            if (freshIdSet.has(triggerId) && !answeredElsewhereIds.has(triggerId)) {
+                activeInterjectionIds.add(triggerId);
+            }
+        }
+
+        const built = await buildInterjectionUserTurns({
+            chatId: channel.chatId,
+            messages: freshMessages,
+            numbering: channel.contextNumbering,
+            exclusions,
+            capabilities: channel.capabilities,
+            chatTitle: channel.chatTitle,
+            introText: INTERJECTION_INTRO_HEADER,
+            answeredElsewhereIds,
+            activeInterjectionIds,
+            activeInterjectionNote: ACTIVE_INTERJECTION_NOTE,
+        });
+        if (channel.signal.aborted || channel.phase !== 'accepting') return [];
+        if (built.messages.length === 0) {
+            settleEmptyClaimedEntries(channel, claimedEntries, callbacks);
+        } else {
+            // Commit drained IDs and reconcile any pending trigger entries that flushed
+            // from mention-batcher while this drain was awaiting media/build.
+            recordDrainedMessagesAndClaimCovered(
+                channel,
+                freshMessages.map((message) => message.messageId),
+                roundNumber,
+                answeredElsewhereIds
+            );
+            for (const fresh of freshMessages) {
+                channel.renderedSnapshots.set(fresh.messageId, snapshotOfContextMessage(fresh));
+            }
+
+            // Update shared contextIndex and published `#N -> messageId` links in place
+            for (const entry of built.appendedEntries) {
+                channel.mutableContextIndex.set(entry.number, entry);
+                channel.displayNumbering.set(entry.number, entry.messageId);
+            }
+            setContextNumbering(
+                channel.chatId,
+                channel.userMessageId,
+                new Map(channel.displayNumbering)
+            );
+            indexChanged = true;
+            combinedMessages.push(...built.messages);
         }
     }
 
-    const activeInterjectionIds = new Set<number>();
-    for (const triggerId of activeTriggerIds) {
-        if (freshIdSet.has(triggerId) && !answeredElsewhereIds.has(triggerId)) {
-            activeInterjectionIds.add(triggerId);
-        }
+    if (indexChanged) {
+        channel.onResumeFactsSync?.();
     }
 
-    const built = await buildInterjectionUserTurns({
-        chatId: channel.chatId,
-        messages: freshMessages,
-        numbering: channel.contextNumbering,
-        exclusions,
-        capabilities: channel.capabilities,
-        chatTitle: channel.chatTitle,
-        introText: INTERJECTION_INTRO_HEADER,
-        answeredElsewhereIds,
-        activeInterjectionIds,
-        activeInterjectionNote: ACTIVE_INTERJECTION_NOTE,
-    });
-    if (channel.signal.aborted || channel.phase !== 'accepting') return [];
-    if (built.messages.length === 0) {
-        settleEmptyClaimedEntries(channel, claimedEntries, callbacks);
-        return [];
-    }
-
-    // Commit drained IDs and reconcile any pending trigger entries that flushed
-    // from mention-batcher while this drain was awaiting media/build.
-    recordDrainedMessagesAndClaimCovered(
-        channel,
-        freshMessages.map((message) => message.messageId),
-        roundNumber,
-        answeredElsewhereIds
-    );
-
-    // Update shared contextIndex and published `#N -> messageId` links in place
-    for (const entry of built.appendedEntries) {
-        channel.mutableContextIndex.set(entry.number, entry);
-        channel.displayNumbering.set(entry.number, entry.messageId);
-    }
-    setContextNumbering(channel.chatId, channel.userMessageId, new Map(channel.displayNumbering));
-    channel.onResumeFactsSync?.();
-
-    return built.messages;
+    return combinedMessages;
 };

@@ -1498,6 +1498,71 @@ export const buildInterjectionUserTurns = async (
     };
 };
 
+export interface InterjectionEditItem {
+    readonly message: ContextMessage;
+    readonly contextNumber: number;
+    readonly summaryText: string;
+    readonly mediaChanged: boolean;
+}
+
+export interface BuildInterjectionEditTurnsInput {
+    readonly chatId: number;
+    readonly edits: readonly InterjectionEditItem[];
+    readonly capabilities: ModelCapabilities;
+}
+
+export interface BuiltInterjectionEditTurns {
+    readonly messages: UnifiedMessage[];
+    /** Updated context images by `#N` number when an edit replaced a message's media */
+    readonly updatedImagesByNumber: ReadonlyMap<number, readonly ContextImage[]>;
+}
+
+/**
+ * Render mid-reply edits to already-included context messages as compact diff
+ * user turns, attaching replacement media when an edited message changed its
+ * file so the model and subsequent image tools see the updated picture.
+ */
+export const buildInterjectionEditTurns = async (
+    input: BuildInterjectionEditTurnsInput
+): Promise<BuiltInterjectionEditTurns> => {
+    const { chatId, edits, capabilities } = input;
+    if (edits.length === 0) {
+        return { messages: [], updatedImagesByNumber: new Map() };
+    }
+
+    const mediaChangedIds = edits
+        .filter((item) => item.mediaChanged)
+        .map((item) => item.message.messageId);
+    const storedMediaByMessageId =
+        mediaChangedIds.length > 0
+            ? await listMessageMediaForMessages(chatId, mediaChangedIds)
+            : new Map();
+
+    const updatedImagesByNumber = new Map<number, readonly ContextImage[]>();
+    const rawMessages: UnifiedMessage[] = [];
+
+    for (const item of edits) {
+        const parts: UnifiedContentPart[] = [{ type: 'text', text: item.summaryText }];
+        if (item.mediaChanged) {
+            const contents = await loadMessageFiles(
+                item.message,
+                storedMediaByMessageId.get(item.message.messageId) ?? []
+            );
+            parts.push(...contents.parts);
+            updatedImagesByNumber.set(
+                item.contextNumber,
+                contextImagesOf(contents.parts, 'attachment')
+            );
+        }
+        rawMessages.push({ role: 'user', content: parts });
+    }
+
+    return {
+        messages: applyModelCapabilities(rawMessages, capabilities),
+        updatedImagesByNumber,
+    };
+};
+
 export interface BuildScheduledContextInput {
     readonly chatId: number;
     /** Optional existing message in DB whose reply tree should precede the scheduled trigger */

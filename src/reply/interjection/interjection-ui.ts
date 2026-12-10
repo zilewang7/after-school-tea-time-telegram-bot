@@ -24,6 +24,7 @@ import { findTargetInterjectionChannel } from './interjection-router.js';
 import {
     areMessagesRecentlyAbsorbed,
     closeInterjectionChannel,
+    hasPendingDrainedEdits,
     markClaimedInterjectionsInjected,
     takeFallbackInterjections,
     takeMissedContextOnlyInterjections,
@@ -75,9 +76,12 @@ export const createInterjectionHook = (channel: InterjectionChannel): Interjecti
             },
         }),
     markInjected: () => {
+        const hadEditDiffs = hasPendingDrainedEdits(channel);
         const injected = markClaimedInterjectionsInjected(channel);
-        if (injected.length > 0) {
+        if (injected.length > 0 || hadEditDiffs) {
             channel.onInjectedStatus?.();
+        }
+        if (injected.length > 0) {
             void cleanupInjectedInterjectionNotices(injected).catch((error: unknown) => {
                 console.warn('[interjection] failed to clean injected notices:', error);
             });
