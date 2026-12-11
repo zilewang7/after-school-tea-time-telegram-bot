@@ -1,0 +1,158 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320" role="img" aria-label="K-ON-BOT — After School Tea Time Telegram AI Agent">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0e1116"/>
+      <stop offset="55%" stop-color="#131820"/>
+      <stop offset="100%" stop-color="#161b24"/>
+    </linearGradient>
+    <radialGradient id="amberGlow" cx="82%" cy="52%" r="36%">
+      <stop offset="0%" stop-color="#f2b35a" stop-opacity="0.18"/>
+      <stop offset="60%" stop-color="#f2b35a" stop-opacity="0.04"/>
+      <stop offset="100%" stop-color="#f2b35a" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="blueGlow" cx="16%" cy="22%" r="42%">
+      <stop offset="0%" stop-color="#5aa2f5" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#5aa2f5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="steamGrad" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#f2b35a" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#f5c26b" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="teaFill" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#f2b35a" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#a34b00" stop-opacity="0.12"/>
+    </linearGradient>
+  </defs>
+
+  <style>
+    .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Noto Sans SC", "PingFang SC", "Segoe UI", sans-serif; }
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    @keyframes statusPulse {
+      0%, 100% { transform: scale(1); opacity: 0.7; }
+      50% { transform: scale(2.1); opacity: 0; }
+    }
+    @keyframes steamRise {
+      0% { transform: translateY(8px); opacity: 0; }
+      35% { opacity: 0.85; }
+      75% { opacity: 0.45; }
+      100% { transform: translateY(-14px); opacity: 0; }
+    }
+    @keyframes eqBounce {
+      0%, 100% { transform: scaleY(0.32); }
+      50% { transform: scaleY(1); }
+    }
+    @keyframes typingDot {
+      0%, 80%, 100% { opacity: 0.25; transform: translateY(0); }
+      40% { opacity: 1; transform: translateY(-2px); }
+    }
+    @keyframes gentleFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-4px); }
+    }
+
+    .pulse-ring { transform-box: fill-box; transform-origin: center; animation: statusPulse 2.4s ease-in-out infinite; }
+    .steam-1 { animation: steamRise 3.4s ease-in-out infinite; }
+    .steam-2 { animation: steamRise 3.4s ease-in-out 1.1s infinite; }
+    .steam-3 { animation: steamRise 3.4s ease-in-out 2.2s infinite; }
+    .eq-bar { transform-box: fill-box; transform-origin: bottom; }
+    .eq-1 { animation: eqBounce 1.5s ease-in-out 0.0s infinite; }
+    .eq-2 { animation: eqBounce 1.3s ease-in-out 0.25s infinite; }
+    .eq-3 { animation: eqBounce 1.7s ease-in-out 0.5s infinite; }
+    .eq-4 { animation: eqBounce 1.4s ease-in-out 0.15s infinite; }
+    .eq-5 { animation: eqBounce 1.6s ease-in-out 0.4s infinite; }
+    .dot-1 { animation: typingDot 1.4s ease-in-out 0.0s infinite; }
+    .dot-2 { animation: typingDot 1.4s ease-in-out 0.2s infinite; }
+    .dot-3 { animation: typingDot 1.4s ease-in-out 0.4s infinite; }
+    .emblem-float { animation: gentleFloat 4.8s ease-in-out infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .pulse-ring, .steam-1, .steam-2, .steam-3, .eq-bar, .dot-1, .dot-2, .dot-3, .emblem-float {
+        animation: none !important;
+      }
+    }
+  </style>
+
+  <!-- Card Background & Ambient Glows -->
+  <rect x="1" y="1" width="1198" height="318" rx="18" fill="url(#bgGrad)" stroke="#2a313a" stroke-width="1.5"/>
+  <rect x="1" y="1" width="1198" height="318" rx="18" fill="url(#amberGlow)"/>
+  <rect x="1" y="1" width="1198" height="318" rx="18" fill="url(#blueGlow)"/>
+
+  <!-- Subtle Grid Accent Lines -->
+  <g stroke="#2a313a" stroke-opacity="0.35" stroke-width="1">
+    <line x1="818" y1="36" x2="818" y2="284" stroke-dasharray="4 6"/>
+  </g>
+
+  <!-- Left Column: Identity & Value Prop -->
+  <g transform="translate(56, 44)">
+    <!-- Status Pill -->
+    <rect x="0" y="0" width="352" height="30" rx="15" fill="#1a1f26" stroke="#2a313a" stroke-width="1"/>
+    <circle cx="18" cy="15" r="4.5" fill="#5acf8c" class="pulse-ring"/>
+    <circle cx="18" cy="15" r="4" fill="#5acf8c"/>
+    <text x="32" y="19.5" class="mono" font-size="12" fill="#98a2ae">Bot API 10.4 · Multi-Model · Mini App v2</text>
+
+    <!-- Main Title -->
+    <text x="0" y="92" class="sans" font-size="52" font-weight="800" letter-spacing="-1.2" fill="#e9edf2">K-ON-BOT</text>
+    <rect x="272" y="62" width="142" height="28" rx="14" fill="#3a2a12" stroke="#f2b35a" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="343" y="80.5" text-anchor="middle" class="sans" font-size="13" font-weight="600" fill="#f2b35a">放課後ティータイム</text>
+
+    <!-- Subtitle -->
+    <text x="0" y="130" class="sans" font-size="17.5" font-weight="600" fill="#d0d7e0">有灵性的 Telegram 群聊多模态 AI 伙伴</text>
+    <text x="0" y="160" class="sans" font-size="14" fill="#98a2ae">听得懂语境与动态贴纸 · 接得住中途插话与编辑 Diff · 能现场写交互卡片，也会自省记笔记</text>
+
+    <!-- Capability Chips -->
+    <g transform="translate(0, 194)">
+      <rect x="0" y="0" width="154" height="32" rx="8" fill="#1a1f26" stroke="#2a313a" stroke-width="1"/>
+      <text x="77" y="20.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="500" fill="#e9edf2">⚡ 插话 &amp; 编辑感知</text>
+
+      <rect x="166" y="0" width="156" height="32" rx="8" fill="#1a1f26" stroke="#2a313a" stroke-width="1"/>
+      <text x="244" y="20.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="500" fill="#e9edf2">🎴 A2UI / HTML 卡片</text>
+
+      <rect x="334" y="0" width="156" height="32" rx="8" fill="#1a1f26" stroke="#2a313a" stroke-width="1"/>
+      <text x="412" y="20.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="500" fill="#e9edf2">🧠 回复树 &amp; 小本本</text>
+
+      <rect x="502" y="0" width="146" height="32" rx="8" fill="#1a1f26" stroke="#2a313a" stroke-width="1"/>
+      <text x="575" y="20.5" text-anchor="middle" class="sans" font-size="12.5" font-weight="500" fill="#e9edf2">🎛️ Mini App v2</text>
+    </g>
+  </g>
+
+  <!-- Right Column: Animated Tea-Time & Equalizer Emblem -->
+  <g transform="translate(860, 44)">
+    <!-- Soft Card Backplate -->
+    <rect x="0" y="6" width="286" height="224" rx="18" fill="#1a1f26" fill-opacity="0.65" stroke="#2a313a" stroke-width="1"/>
+
+    <g class="emblem-float">
+      <!-- Rising Tea Steam -->
+      <path d="M90 104 C84 90, 96 78, 90 64" fill="none" stroke="url(#steamGrad)" stroke-width="2.6" stroke-linecap="round" class="steam-1"/>
+      <path d="M114 100 C108 84, 120 72, 114 54" fill="none" stroke="url(#steamGrad)" stroke-width="2.8" stroke-linecap="round" class="steam-2"/>
+      <path d="M138 104 C132 90, 144 78, 138 64" fill="none" stroke="url(#steamGrad)" stroke-width="2.6" stroke-linecap="round" class="steam-3"/>
+
+      <!-- Geometric Teacup -->
+      <path d="M72 116 L72 156 Q72 184 104 184 L124 184 Q156 184 156 156 L156 116 Z" fill="url(#teaFill)" stroke="#e9edf2" stroke-width="2.2" stroke-linejoin="round"/>
+      <!-- Cup Rim Highlight -->
+      <ellipse cx="114" cy="116" rx="42" ry="6" fill="#232a33" stroke="#e9edf2" stroke-width="2"/>
+      <!-- Cup Handle -->
+      <path d="M156 128 Q182 128 182 146 Q182 164 156 164" fill="none" stroke="#e9edf2" stroke-width="2.2" stroke-linecap="round"/>
+      <!-- Saucer -->
+      <line x1="60" y1="194" x2="168" y2="194" stroke="#98a2ae" stroke-width="2.2" stroke-linecap="round"/>
+    </g>
+
+    <!-- 5-Bar Live Equalizer -->
+    <g transform="translate(204, 118)">
+      <rect x="0"  y="10" width="7" height="62" rx="3.5" fill="#5aa2f5" class="eq-bar eq-1"/>
+      <rect x="13" y="0"  width="7" height="72" rx="3.5" fill="#f2b35a" class="eq-bar eq-2"/>
+      <rect x="26" y="16" width="7" height="56" rx="3.5" fill="#5aa2f5" class="eq-bar eq-3"/>
+      <rect x="39" y="6"  width="7" height="66" rx="3.5" fill="#f5c26b" class="eq-bar eq-4"/>
+      <rect x="52" y="20" width="7" height="52" rx="3.5" fill="#5acf8c" class="eq-bar eq-5"/>
+    </g>
+
+    <!-- Floating Typing Pill -->
+    <g transform="translate(66, 208)">
+      <rect x="0" y="0" width="154" height="28" rx="14" fill="#141920" stroke="#2a313a" stroke-width="1"/>
+      <circle cx="22" cy="14" r="3" fill="#5aa2f5" class="dot-1"/>
+      <circle cx="34" cy="14" r="3" fill="#5aa2f5" class="dot-2"/>
+      <circle cx="46" cy="14" r="3" fill="#5aa2f5" class="dot-3"/>
+      <text x="62" y="18.5" class="mono" font-size="11.5" fill="#98a2ae">listening...</text>
+    </g>
+  </g>
+</svg>

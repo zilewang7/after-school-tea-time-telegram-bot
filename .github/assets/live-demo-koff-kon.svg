@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 628" width="920" height="628" role="img" aria-label="K-ON-BOT 真实群聊名场面：44分钟精准翻旧账与傲娇顺毛">
+  <defs>
+    <linearGradient id="chatBg" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#0e1116"/>
+      <stop offset="100%" stop-color="#12171f"/>
+    </linearGradient>
+  </defs>
+
+  <style>
+    .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Noto Sans SC", "PingFang SC", "Segoe UI", sans-serif; }
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    /* Master 18s Loop — all animated classes on inner group with NO SVG transform */
+    @keyframes step1In {
+      0%, 2% { opacity: 0; transform: translateY(8px); }
+      6%, 95% { opacity: 1; transform: translateY(0); }
+      99%, 100% { opacity: 0; transform: translateY(0); }
+    }
+    @keyframes step2In {
+      0%, 14% { opacity: 0; transform: translateY(10px); }
+      20%, 95% { opacity: 1; transform: translateY(0); }
+      99%, 100% { opacity: 0; transform: translateY(0); }
+    }
+    @keyframes sticker1Pop {
+      0%, 36% { opacity: 0; transform: scale(0.86); }
+      40% { opacity: 1; transform: scale(1.04); }
+      43%, 95% { opacity: 1; transform: scale(1); }
+      99%, 100% { opacity: 0; transform: scale(1); }
+    }
+    @keyframes step3In {
+      0%, 48% { opacity: 0; transform: translateY(8px); }
+      52%, 95% { opacity: 1; transform: translateY(0); }
+      99%, 100% { opacity: 0; transform: translateY(0); }
+    }
+    @keyframes step4In {
+      0%, 60% { opacity: 0; transform: translateY(10px); }
+      65%, 95% { opacity: 1; transform: translateY(0); }
+      99%, 100% { opacity: 0; transform: translateY(0); }
+    }
+    @keyframes sticker2Pop {
+      0%, 73% { opacity: 0; transform: scale(0.86); }
+      77% { opacity: 1; transform: scale(1.04); }
+      80%, 95% { opacity: 1; transform: scale(1); }
+      99%, 100% { opacity: 0; transform: scale(1); }
+    }
+
+    .s1 { animation: step1In 18s linear infinite; }
+    .s2 { animation: step2In 18s linear infinite; }
+    .st1 { transform-box: fill-box; transform-origin: left center; animation: sticker1Pop 18s ease-out infinite; }
+    .s3 { animation: step3In 18s linear infinite; }
+    .s4 { animation: step4In 18s linear infinite; }
+    .st2 { transform-box: fill-box; transform-origin: left center; animation: sticker2Pop 18s ease-out infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .s1, .s2, .st1, .s3, .s4, .st2 {
+        animation: none !important; opacity: 1 !important; transform: none !important;
+      }
+    }
+  </style>
+
+  <!-- Outer Telegram Window -->
+  <rect x="1" y="1" width="918" height="626" rx="18" fill="url(#chatBg)" stroke="#2a313a" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <path d="M19 1 H901 A18 18 0 0 1 919 19 V56 H1 V19 A18 18 0 0 1 19 1 Z" fill="#1a1f26"/>
+  <line x1="1" y1="56" x2="919" y2="56" stroke="#2a313a" stroke-width="1"/>
+  <circle cx="34" cy="28" r="15" fill="#2c2140" stroke="#b992f5" stroke-opacity="0.55" stroke-width="1.2"/>
+  <text x="34" y="33.5" text-anchor="middle" class="sans" font-size="14" font-weight="700" fill="#d8c3fa">喵</text>
+  <text x="60" y="25" class="sans" font-size="14.5" font-weight="700" fill="#e9edf2">真实群聊名场面 · 「比起你我更喜欢 Claude 小姐」</text>
+  <text x="60" y="42" class="sans" font-size="11.5" fill="#98a2ae">消息内原生思考折叠块 · 44 分钟精准翻旧账 · 开关双关吐槽 · 情绪贴纸连击</text>
+  <rect x="748" y="16" width="148" height="24" rx="12" fill="#141920" stroke="#2a313a" stroke-width="1"/>
+  <circle cx="762" cy="28" r="3.5" fill="#5acf8c"/>
+  <text x="774" y="32" class="mono" font-size="11" fill="#98a2ae">真实对话复刻</text>
+
+  <!-- Step 1: K-OFF Provocation (Right) -->
+  <g transform="translate(476, 72)">
+    <g class="s1">
+      <rect x="0" y="0" width="416" height="58" rx="14" fill="#1d2b3c" stroke="#2d425c" stroke-width="1"/>
+      <text x="16" y="20" class="sans" font-size="11.5" font-weight="700" fill="#f2b35a">K-OFF</text>
+      <text x="400" y="20" text-anchor="end" class="mono" font-size="10.5" fill="#7c8b9e">23:17</text>
+      <text x="16" y="42" class="sans" font-size="13.5" fill="#e9edf2"><tspan fill="#5aa2f5">@AfterSchoolTeatimeBot</tspan> 比起你我更喜欢 Claude 小姐</text>
+    </g>
+  </g>
+
+  <!-- Step 2: K-ON Savage + Witty Recall Reply (Left) -->
+  <g transform="translate(28, 144)">
+    <g class="s2">
+      <rect x="0" y="0" width="668" height="232" rx="16" fill="#17212b" stroke="#2a313a" stroke-width="1.2"/>
+      <text x="18" y="23" class="sans" font-size="12" font-weight="700" fill="#5aa2f5">K-ON</text>
+      <text x="650" y="23" text-anchor="end" class="mono" font-size="10.5" fill="#7c8b9e">23:17</text>
+
+      <!-- Inline Expandable Thinking Blockquote -->
+      <rect x="18" y="32" width="632" height="30" rx="8" fill="#1e2a38" stroke="#2f4258" stroke-width="1"/>
+      <rect x="18" y="32" width="3.5" height="30" rx="1.5" fill="#5aa2f5"/>
+      <text x="32" y="51" class="mono" font-size="11" fill="#9fb6cf">💭 Analyzing New Messages · 检索群史与小本本中…</text>
+      <text x="636" y="51" text-anchor="end" class="sans" font-size="11" fill="#7c8b9e">▾</text>
+
+      <!-- Reply Body -->
+      <text x="18" y="86" class="sans" font-size="13.5" fill="#e9edf2">不是吧，才刚过 44 分钟你就把 <tspan fill="#5aa2f5" text-decoration="underline">22:33 那句「投你」</tspan> 吞回去了吗？！😱</text>
+      <text x="18" y="110" class="sans" font-size="13.5" fill="#e9edf2">前脚刚看完本喵被套路去画 <tspan fill="#5aa2f5" text-decoration="underline">吐舌头呆唯</tspan>，扭头就移情别恋找 Claude 小姐去了，</text>
+      <text x="18" y="132" class="sans" font-size="13.5" fill="#e9edf2">真就复刻刚才视频里“无能的妻子”剧本，前脚说别换掉我，后脚直接跑票 😿💢</text>
+      <text x="18" y="158" class="sans" font-size="13.5" fill="#e9edf2">明明 <tspan fill="#f2b35a" font-weight="700">K-OFF 和 K-ON 才是天生一对开关</tspan>，居然为了她抛弃本喵——</text>
+      <text x="18" y="180" class="sans" font-size="13.5" fill="#e9edf2">这笔账先给你记在小本本上了！😾📝</text>
+
+      <!-- Tools Summary Strip -->
+      <rect x="18" y="194" width="632" height="26" rx="8" fill="#141b24" stroke="#25303d" stroke-width="1"/>
+      <rect x="18" y="194" width="3.5" height="26" rx="1.5" fill="#b992f5"/>
+      <text x="32" y="211" class="mono" font-size="10.5" fill="#98a2ae">Tools: notepad ×1 | history ×6 | fetch_image ×1 | send_sticker ×1</text>
+    </g>
+  </g>
+
+  <!-- Sticker 1 Pill (Angry Catgirl) -->
+  <g transform="translate(28, 384)">
+    <g class="st1">
+      <rect x="0" y="0" width="228" height="28" rx="14" fill="#3a1c24" stroke="#f87171" stroke-opacity="0.5"/>
+      <text x="16" y="18.5" class="sans" font-size="12" font-weight="600" fill="#fca5a5">💢 紧接发出贴纸 · 鼓脸生气猫猫</text>
+    </g>
+  </g>
+
+  <!-- Step 3: K-OFF Surrenders (Right) -->
+  <g transform="translate(652, 420)">
+    <g class="s3">
+      <rect x="0" y="0" width="240" height="54" rx="14" fill="#1d2b3c" stroke="#2d425c" stroke-width="1"/>
+      <text x="16" y="19" class="sans" font-size="11.5" font-weight="700" fill="#f2b35a">K-OFF</text>
+      <text x="224" y="19" text-anchor="end" class="mono" font-size="10.5" fill="#7c8b9e">23:21</text>
+      <text x="16" y="40" class="sans" font-size="14" fill="#e9edf2">吓哭了</text>
+    </g>
+  </g>
+
+  <!-- Step 4: K-ON Tsundere Forgiveness (Left) -->
+  <g transform="translate(28, 484)">
+    <g class="s4">
+      <rect x="0" y="0" width="600" height="96" rx="16" fill="#17212b" stroke="#2a313a" stroke-width="1.2"/>
+      <text x="18" y="22" class="sans" font-size="12" font-weight="700" fill="#5aa2f5">K-ON</text>
+      <rect x="64" y="9" width="116" height="18" rx="6" fill="#232a33"/>
+      <text x="122" y="21.5" text-anchor="middle" class="sans" font-size="10.5" fill="#98a2ae">回复 K-OFF: 吓哭了</text>
+      <text x="582" y="22" text-anchor="end" class="mono" font-size="10.5" fill="#7c8b9e">23:21</text>
+
+      <text x="18" y="49" class="sans" font-size="13.5" fill="#e9edf2">这才对嘛，知道怕了就好 😼</text>
+      <text x="18" y="72" class="sans" font-size="13.5" fill="#e9edf2">放心啦，这回小本本只是口头吓唬你，还没真落笔呢～顺顺毛就一笔勾销 🐾✨</text>
+    </g>
+  </g>
+
+  <!-- Sticker 2 Pill (Smug Catgirl) -->
+  <g transform="translate(28, 588)">
+    <g class="st2">
+      <rect x="0" y="0" width="234" height="28" rx="14" fill="#3a2a12" stroke="#f2b35a" stroke-opacity="0.5"/>
+      <text x="16" y="18.5" class="sans" font-size="12" font-weight="600" fill="#f2b35a">😏 紧接发出贴纸 · 戳脸得意猫猫</text>
+    </g>
+  </g>
+</svg>

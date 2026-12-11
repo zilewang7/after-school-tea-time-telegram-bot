@@ -1,0 +1,169 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 520" width="1160" height="520" role="img" aria-label="K-ON-BOT System Architecture and Sidecar Topology">
+  <defs>
+    <linearGradient id="archBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0e1116"/>
+      <stop offset="100%" stop-color="#141920"/>
+    </linearGradient>
+    <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#5aa2f5"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#f2b35a"/>
+    </marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#5acf8c"/>
+    </marker>
+    <marker id="arrowPurple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#b992f5"/>
+    </marker>
+  </defs>
+
+  <style>
+    .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, "Noto Sans SC", "PingFang SC", "Segoe UI", sans-serif; }
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+
+    @keyframes dashFlow {
+      from { stroke-dashoffset: 24; }
+      to { stroke-dashoffset: 0; }
+    }
+    .flow { stroke-dasharray: 6 6; animation: dashFlow 1.5s linear infinite; }
+    .flow-slow { stroke-dasharray: 6 6; animation: dashFlow 2.2s linear infinite; }
+
+    @media (prefers-reduced-motion: reduce) {
+      .flow, .flow-slow { animation: none !important; }
+    }
+  </style>
+
+  <!-- Canvas -->
+  <rect x="1" y="1" width="1158" height="518" rx="18" fill="url(#archBg)" stroke="#2a313a" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <text x="36" y="38" class="sans" font-size="16" font-weight="700" fill="#e9edf2">System Architecture &amp; Sidecar Topology</text>
+  <text x="1124" y="38" text-anchor="end" class="mono" font-size="11.5" fill="#98a2ae">Single Node 26 Process + Isolated Sidecars · SQLite WAL</text>
+
+  <!-- Column Headers -->
+  <text x="36" y="68" class="mono" font-size="11" font-weight="600" fill="#5aa2f5">01 · INGRESS &amp; MEDIA</text>
+  <text x="344" y="68" class="mono" font-size="11" font-weight="600" fill="#f2b35a">02 · CORE ENGINE (k-on-bot)</text>
+  <text x="844" y="68" class="mono" font-size="11" font-weight="600" fill="#5acf8c">03 · SIDECARS &amp; WEB SURFACES</text>
+
+  <!-- ==================== COLUMN 1: INGRESS ==================== -->
+  <g transform="translate(36, 84)">
+    <!-- Telegram Clients -->
+    <rect x="0" y="0" width="244" height="106" rx="14" fill="#1a1f26" stroke="#2a313a" stroke-width="1.2"/>
+    <text x="18" y="28" class="sans" font-size="14" font-weight="700" fill="#e9edf2">Telegram Clients</text>
+    <text x="18" y="50" class="sans" font-size="12" fill="#98a2ae">群聊 / 私聊 / 贴纸 / Emoji 表态</text>
+    <text x="18" y="70" class="sans" font-size="12" fill="#98a2ae">支持 2 GB 大文件与音视频</text>
+    <rect x="18" y="80" width="118" height="18" rx="6" fill="#19304d"/>
+    <text x="77" y="92.5" text-anchor="middle" class="mono" font-size="10" fill="#5aa2f5">Reply-Tree Native</text>
+
+    <!-- Local Bot API -->
+    <rect x="0" y="146" width="244" height="106" rx="14" fill="#1a1f26" stroke="#2a313a" stroke-width="1.2"/>
+    <text x="18" y="174" class="sans" font-size="14" font-weight="700" fill="#e9edf2">telegram-bot-api</text>
+    <text x="18" y="196" class="mono" font-size="11.5" fill="#5aa2f5">10.4 --local (bigfile)</text>
+    <text x="18" y="216" class="sans" font-size="12" fill="#98a2ae">共享卷突破 20 MB 限制</text>
+    <text x="18" y="235" class="sans" font-size="11.5" fill="#98a2ae">大媒体可直传 GCS → Vertex AI</text>
+
+    <!-- grammY + Mention Batcher -->
+    <rect x="0" y="292" width="244" height="106" rx="14" fill="#1a1f26" stroke="#5aa2f5" stroke-opacity="0.5" stroke-width="1.2"/>
+    <text x="18" y="320" class="sans" font-size="14" font-weight="700" fill="#e9edf2">grammY + Batcher</text>
+    <text x="18" y="342" class="sans" font-size="12" fill="#98a2ae">连发消息 / 转发流防抖合并</text>
+    <text x="18" y="362" class="sans" font-size="12" fill="#98a2ae">白名单鉴权 &amp; 流式限频编辑</text>
+    <rect x="18" y="372" width="128" height="18" rx="6" fill="#232a33"/>
+    <text x="82" y="384.5" text-anchor="middle" class="mono" font-size="10" fill="#98a2ae">Fail-Closed Gate</text>
+  </g>
+
+  <!-- Vertical Connectors in Col 1 -->
+  <path d="M158 190 L158 228" fill="none" stroke="#5aa2f5" stroke-width="2" class="flow" marker-end="url(#arrowBlue)"/>
+  <path d="M158 336 L158 374" fill="none" stroke="#5aa2f5" stroke-width="2" class="flow" marker-end="url(#arrowBlue)"/>
+
+  <!-- ==================== COLUMN 2: CORE ENGINE ==================== -->
+  <g transform="translate(344, 84)">
+    <!-- Outer Core Container -->
+    <rect x="0" y="0" width="432" height="398" rx="16" fill="#161c24" stroke="#f2b35a" stroke-opacity="0.4" stroke-width="1.5"/>
+
+    <!-- Layer A: Context & Interjection -->
+    <rect x="16" y="16" width="400" height="104" rx="12" fill="#1a1f26" stroke="#2a313a" stroke-width="1"/>
+    <text x="32" y="40" class="sans" font-size="13.5" font-weight="700" fill="#f2b35a">Context Tree · Interjection · Edit-Diff</text>
+    <text x="32" y="61" class="sans" font-size="12" fill="#d0d7e0">回复树装配 (#N 索引) · 中途插话吸收 · 消息编辑 Diff 注入</text>
+    <text x="32" y="81" class="sans" font-size="12" fill="#98a2ae">SQLite WAL + 外置 Blob Store (2 GiB LRU) · 缓存友好 Prompt 分层</text>
+    <rect x="32" y="92" width="116" height="18" rx="6" fill="#3a2a12"/>
+    <text x="90" y="104.5" text-anchor="middle" class="mono" font-size="10" fill="#f2b35a">56.5% Cache Hit</text>
+    <rect x="156" y="92" width="120" height="18" rx="6" fill="#232a33"/>
+    <text x="216" y="104.5" text-anchor="middle" class="mono" font-size="10" fill="#98a2ae">Resumable Turns</text>
+
+    <!-- Layer B: Multi-Model Router -->
+    <rect x="16" y="136" width="400" height="104" rx="12" fill="#1a1f26" stroke="#b992f5" stroke-opacity="0.45" stroke-width="1"/>
+    <text x="32" y="160" class="sans" font-size="13.5" font-weight="700" fill="#b992f5">Multi-Model Router &amp; Cost Telemetry</text>
+    <text x="32" y="181" class="sans" font-size="12" fill="#d0d7e0">按群/会话/指令灵活路由多平台模型，支持思考强度与中断续跑</text>
+    <g transform="translate(32, 196)">
+      <rect x="0"   y="0" width="66" height="24" rx="6" fill="#2c2140"/>
+      <text x="33"  y="16" text-anchor="middle" class="mono" font-size="10.5" fill="#d8c3fa">Gemini</text>
+      <rect x="74"  y="0" width="66" height="24" rx="6" fill="#2c2140"/>
+      <text x="107" y="16" text-anchor="middle" class="mono" font-size="10.5" fill="#d8c3fa">OpenAI</text>
+      <rect x="148" y="0" width="66" height="24" rx="6" fill="#2c2140"/>
+      <text x="181" y="16" text-anchor="middle" class="mono" font-size="10.5" fill="#d8c3fa">Claude</text>
+      <rect x="222" y="0" width="56" height="24" rx="6" fill="#2c2140"/>
+      <text x="250" y="16" text-anchor="middle" class="mono" font-size="10.5" fill="#d8c3fa">Grok</text>
+      <rect x="286" y="0" width="80" height="24" rx="6" fill="#2c2140"/>
+      <text x="326" y="16" text-anchor="middle" class="mono" font-size="10.5" fill="#d8c3fa">DeepSeek</text>
+    </g>
+
+    <!-- Layer C: Tools, Skills & MCP -->
+    <rect x="16" y="256" width="400" height="126" rx="12" fill="#1a1f26" stroke="#2a313a" stroke-width="1"/>
+    <text x="32" y="280" class="sans" font-size="13.5" font-weight="700" fill="#5aa2f5">18 Built-in Tools · 7 Skills · HTTP MCP</text>
+    <text x="32" y="300" class="sans" font-size="11.5" fill="#98a2ae">按群开关的 15 组能力开关 + 渐进式 Skill 加载 + 不占搜索预算的交付工具</text>
+    <g transform="translate(32, 314)" class="mono" font-size="10">
+      <rect x="0"   y="0" width="68" height="22" rx="6" fill="#232a33"/><text x="34"  y="14.5" text-anchor="middle" fill="#e9edf2">history</text>
+      <rect x="74"  y="0" width="68" height="22" rx="6" fill="#232a33"/><text x="108" y="14.5" text-anchor="middle" fill="#e9edf2">notepad</text>
+      <rect x="148" y="0" width="82" height="22" rx="6" fill="#232a33"/><text x="189" y="14.5" text-anchor="middle" fill="#e9edf2">workspace</text>
+      <rect x="236" y="0" width="86" height="22" rx="6" fill="#232a33"/><text x="279" y="14.5" text-anchor="middle" fill="#e9edf2">send_widget</text>
+      <rect x="328" y="0" width="40" height="22" rx="6" fill="#19304d"/><text x="348" y="14.5" text-anchor="middle" fill="#5aa2f5">MCP</text>
+
+      <rect x="0"   y="30" width="90" height="22" rx="6" fill="#232a33"/><text x="45"  y="44.5" text-anchor="middle" fill="#e9edf2">send_sticker</text>
+      <rect x="96"  y="30" width="84" height="22" rx="6" fill="#232a33"/><text x="138" y="44.5" text-anchor="middle" fill="#e9edf2">crop_image</text>
+      <rect x="186" y="30" width="100" height="22" rx="6" fill="#232a33"/><text x="236" y="44.5" text-anchor="middle" fill="#e9edf2">extract_frames</text>
+      <rect x="292" y="30" width="76" height="22" rx="6" fill="#232a33"/><text x="330" y="44.5" text-anchor="middle" fill="#e9edf2">schedule</text>
+    </g>
+  </g>
+
+  <!-- ==================== COLUMN 3: SIDECARS & SURFACES ==================== -->
+  <g transform="translate(844, 84)">
+    <!-- widget-render (sandboxed) -->
+    <rect x="0" y="0" width="280" height="90" rx="14" fill="#14241c" stroke="#5acf8c" stroke-dasharray="5 3" stroke-width="1.3"/>
+    <text x="16" y="26" class="sans" font-size="13.5" font-weight="700" fill="#5acf8c">widget-render (沙盒隔离)</text>
+    <text x="16" y="47" class="mono" font-size="10.5" fill="#98a2ae">internal: true · 无外网 Chromium CDP</text>
+    <text x="16" y="69" class="sans" font-size="12" fill="#d0d7e0">A2UI / HTML 卡片 &amp; 分享卡渲染 PNG</text>
+
+    <!-- tgs-converter -->
+    <rect x="0" y="104" width="280" height="86" rx="14" fill="#1a1f26" stroke="#2a313a" stroke-width="1.2"/>
+    <text x="16" y="130" class="sans" font-size="13.5" font-weight="700" fill="#e9edf2">tgs-converter (媒体侧车)</text>
+    <text x="16" y="151" class="sans" font-size="12" fill="#98a2ae">.tgs 动态贴纸 → .webm / PNG</text>
+    <text x="16" y="171" class="sans" font-size="12" fill="#98a2ae">GIF 规范化 · 视频抽帧 · 自定义 Emoji 图集</text>
+
+    <!-- External Integrations -->
+    <rect x="0" y="204" width="280" height="86" rx="14" fill="#1a1f26" stroke="#2a313a" stroke-width="1.2"/>
+    <text x="16" y="230" class="sans" font-size="13.5" font-weight="700" fill="#e9edf2">External Ecosystem</text>
+    <text x="16" y="251" class="sans" font-size="12" fill="#98a2ae">Luoxu (归档 SQL / OCR / B站弹幕)</text>
+    <text x="16" y="271" class="sans" font-size="12" fill="#98a2ae">SearXNG · Yandex/SauceNAO · ComfyUI</text>
+
+    <!-- Mini App v2 & SSR Pages -->
+    <rect x="0" y="304" width="280" height="94" rx="14" fill="#1a1f26" stroke="#f2b35a" stroke-opacity="0.55" stroke-width="1.2"/>
+    <text x="16" y="330" class="sans" font-size="13.5" font-weight="700" fill="#f2b35a">Mini App v2 &amp; SSR Pages</text>
+    <text x="16" y="351" class="sans" font-size="12" fill="#d0d7e0">Hono + React 19 · SSE 实时状态 · 费用统计</text>
+    <text x="16" y="372" class="mono" font-size="10.5" fill="#98a2ae">/t/ 思考链 · /g/ 溯源 · /s/ 分享 · Studio</text>
+  </g>
+
+  <!-- ==================== CROSS-COLUMN ANIMATED FLOWS ==================== -->
+  <!-- Col 1 -> Col 2 -->
+  <path d="M280 429 L312 429 L312 152 L342 152" fill="none" stroke="#5aa2f5" stroke-width="2" class="flow" marker-end="url(#arrowBlue)"/>
+
+  <!-- Col 2 -> Col 3 -->
+  <!-- Core -> widget-render -->
+  <path d="M776 382 L808 382 L808 129 L842 129" fill="none" stroke="#5acf8c" stroke-width="2" class="flow" marker-end="url(#arrowGreen)"/>
+  <!-- Core -> tgs-converter -->
+  <path d="M776 152 L816 152 L816 231 L842 231" fill="none" stroke="#5aa2f5" stroke-width="2" class="flow-slow" marker-end="url(#arrowBlue)"/>
+  <!-- Core -> External Ecosystem -->
+  <path d="M776 404 L824 404 L824 331 L842 331" fill="none" stroke="#b992f5" stroke-width="2" class="flow-slow" marker-end="url(#arrowPurple)"/>
+  <!-- Core -> Mini App v2 -->
+  <path d="M776 435 L842 435" fill="none" stroke="#f2b35a" stroke-width="2" class="flow" marker-end="url(#arrowAmber)"/>
+</svg>
