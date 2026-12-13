@@ -48,6 +48,8 @@ export {
     getGlobalDefaultModelSource,
     DEFAULT_GEMINI_PRIORITY_SETTING_KEY,
     getGlobalGeminiPriority,
+    KEEP_VIDEOS_IN_CONTEXT_SETTING_KEY,
+    getGlobalKeepVideosInContext,
     canEnableGeminiPriority,
     resolveGeminiPriority,
     type ChatSettings,

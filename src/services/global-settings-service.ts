@@ -12,6 +12,7 @@ import { GLOBAL_AUDIT_SCOPE, writeSettingsAudit } from '../db/queries/settings-a
 import {
     DEFAULT_GEMINI_PRIORITY_SETTING_KEY,
     DEFAULT_MODEL_SETTING_KEY,
+    KEEP_VIDEOS_IN_CONTEXT_SETTING_KEY,
     getGlobalDefaultModel,
     getStoredGlobalSetting,
     storeGlobalSetting,
@@ -34,6 +35,7 @@ export interface GlobalSettingsUpdateResult {
 const STORAGE_KEYS: Readonly<Record<GlobalSettingKey, string>> = {
     defaultModel: DEFAULT_MODEL_SETTING_KEY,
     defaultGeminiPriority: DEFAULT_GEMINI_PRIORITY_SETTING_KEY,
+    keepVideosInContext: KEEP_VIDEOS_IN_CONTEXT_SETTING_KEY,
 };
 
 const persistGlobalSettings = async (changes: readonly GlobalSettingChange[], actorId: number): Promise<void> => {

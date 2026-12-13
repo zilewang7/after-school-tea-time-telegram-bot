@@ -39,6 +39,7 @@ const AUDIT_KEY_LABELS: Readonly<Partial<Record<string, string>>> = {
     ...CHAT_SETTING_V2_LABELS,
     defaultModel: '全局默认模型',
     defaultGeminiPriority: '全局 Priority PayGo',
+    keepVideosInContext: '上下文保留视频',
     exclude: '排除消息',
     include: '恢复消息',
     link: '拼接对话',
@@ -58,6 +59,7 @@ const ON_OFF_AUDIT_KEYS = [
     'notepadReadOnly',
     'geminiPriority',
     'defaultGeminiPriority',
+    'keepVideosInContext',
     'promptTemplatesAuto',
 ] as const;
 
@@ -249,6 +251,7 @@ export const formatAuditValue = (key: string, value: string | null): string =>
         .with({ key: 'defaultModel', value: P.nullish }, () => '环境变量默认')
         .with({ key: 'geminiPriority', value: P.nullish }, () => '跟随全局')
         .with({ key: 'defaultGeminiPriority', value: P.nullish }, () => '关（未设置）')
+        .with({ key: 'keepVideosInContext', value: P.nullish }, () => '开（未设置）')
         .with({ key: 'toolOverrides' }, ({ value: raw }) => formatToolOverridesAuditValue(raw))
         .with({ key: 'promptTemplateIds', value: P.nullish }, () => '无')
         .with({ key: 'promptTemplateIds', value: P.string }, ({ value: raw }) =>

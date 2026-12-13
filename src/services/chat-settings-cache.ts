@@ -56,6 +56,9 @@ export const DEFAULT_MODEL_SETTING_KEY = 'defaultModel';
 /** global_settings key of the global Priority PayGo switch: 'true' / 'false', no row = off */
 export const DEFAULT_GEMINI_PRIORITY_SETTING_KEY = 'defaultGeminiPriority';
 
+/** global_settings key of the context video retention switch: 'true' / 'false', no row = on */
+export const KEEP_VIDEOS_IN_CONTEXT_SETTING_KEY = 'keepVideosInContext';
+
 /** Last resort when DEFAULT_MODEL is unset or empty (`.env.example` leaves it empty) */
 const FALLBACK_DEFAULT_MODEL = 'gemini-4-neon';
 
@@ -148,6 +151,10 @@ export const getGlobalDefaultModelSource = (): 'panel' | 'env' =>
 /** The global Priority PayGo switch; off unless the owner turned it on */
 export const getGlobalGeminiPriority = (): boolean =>
     getStoredGlobalSetting(DEFAULT_GEMINI_PRIORITY_SETTING_KEY) === 'true';
+
+/** Whether video/video_note files stay attached on later turns; on unless turned off */
+export const getGlobalKeepVideosInContext = (): boolean =>
+    getStoredGlobalSetting(KEEP_VIDEOS_IN_CONTEXT_SETTING_KEY) !== 'false';
 
 /**
  * Whether the chat may have Priority PayGo on: always while the global switch

@@ -26,6 +26,10 @@ export const toGlobalSettingsPatch = (body: JsonRecord): GlobalSettingsPatch => 
                 if (typeof value !== 'boolean') throw invalid(`${key} 必须是布尔值`);
                 patch.defaultGeminiPriority = value;
             })
+            .with('keepVideosInContext', () => {
+                if (typeof value !== 'boolean') throw invalid(`${key} 必须是布尔值`);
+                patch.keepVideosInContext = value;
+            })
             .exhaustive();
     }
     return patch;

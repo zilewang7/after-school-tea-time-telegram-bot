@@ -83,6 +83,7 @@ const GlobalSettingsEditor = ({ global, models, onSaved }: GlobalSettingsEditorP
     const initialChoice = useMemo(() => initialModelChoice(global, models), [global, models]);
     const [choice, setChoice] = useState<ModelChoiceMode>(initialChoice);
     const [geminiPriority, setGeminiPriority] = useState<boolean>(global.defaultGeminiPriority);
+    const [keepVideosInContext, setKeepVideosInContext] = useState<boolean>(global.keepVideosInContext);
     const [savedMessage, setSavedMessage] = useState<string | null>(null);
     const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -115,8 +116,9 @@ const GlobalSettingsEditor = ({ global, models, onSaved }: GlobalSettingsEditorP
     }, [choice, global.defaultModel, global.source]);
 
     const priorityChanged = geminiPriority !== global.defaultGeminiPriority;
+    const keepVideosChanged = keepVideosInContext !== global.keepVideosInContext;
     const modelChanged = resolvedModelTarget.patchValue !== undefined;
-    const dirty = modelChanged || priorityChanged;
+    const dirty = modelChanged || priorityChanged || keepVideosChanged;
 
     useHostClosingConfirmation(dirty);
 
@@ -168,13 +170,24 @@ const GlobalSettingsEditor = ({ global, models, onSaved }: GlobalSettingsEditorP
         [haptics]
     );
 
+    const handleKeepVideosToggle = useCallback(
+        (checked: boolean) => {
+            haptics.selection();
+            setKeepVideosInContext(checked);
+            setSavedMessage(null);
+            setErrorMessage(null);
+        },
+        [haptics]
+    );
+
     const handleReset = useCallback(() => {
         haptics.impact('light');
         setChoice(initialChoice);
         setGeminiPriority(global.defaultGeminiPriority);
+        setKeepVideosInContext(global.keepVideosInContext);
         setSavedMessage(null);
         setErrorMessage(null);
-    }, [global.defaultGeminiPriority, haptics, initialChoice]);
+    }, [global.defaultGeminiPriority, global.keepVideosInContext, haptics, initialChoice]);
 
     const handleSave = useCallback(() => {
         if (!dirty || !resolvedModelTarget.valid || saveMutation.isPending) return;
@@ -186,8 +199,20 @@ const GlobalSettingsEditor = ({ global, models, onSaved }: GlobalSettingsEditorP
         if (priorityChanged) {
             patch.defaultGeminiPriority = geminiPriority;
         }
+        if (keepVideosChanged) {
+            patch.keepVideosInContext = keepVideosInContext;
+        }
         saveMutation.mutate(patch);
-    }, [dirty, geminiPriority, haptics, priorityChanged, resolvedModelTarget, saveMutation]);
+    }, [
+        dirty,
+        geminiPriority,
+        haptics,
+        keepVideosChanged,
+        keepVideosInContext,
+        priorityChanged,
+        resolvedModelTarget,
+        saveMutation,
+    ]);
 
     const primaryAction = useMemo(
         () =>
@@ -301,6 +326,17 @@ const GlobalSettingsEditor = ({ global, models, onSaved }: GlobalSettingsEditorP
                     />
                     <p className={hintText}>{GLOBAL_GEMINI_PRIORITY_SCOPE_HINT}</p>
                     <p className={hintText}>{GEMINI_PRIORITY_APPLIES_HINT}</p>
+                </div>
+
+                <div className={fieldGroup}>
+                    <Toggle
+                        checked={keepVideosInContext}
+                        disabled={saveMutation.isPending}
+                        label="上下文保留视频"
+                        description="开启时视频和圆形视频在后续轮次继续附带原文件；关闭后仅首次进入上下文的那轮附带，并要求模型在首轮描述视频内容"
+                        onChange={handleKeepVideosToggle}
+                    />
+                    <p className={hintText}>仅作用于普通视频与圆形视频（GIF 动图和动态贴纸不受影响）。</p>
                 </div>
 
                 <div className={actionBarInline}>
@@ -437,7 +473,7 @@ const OpsSettingsContent = ({ me }: { readonly me: MeResponse }) => {
                 </Card>
             ) : (
                 <GlobalSettingsEditor
-                    key={`${globalQuery.data.source}:${globalQuery.data.defaultModel}:${String(globalQuery.data.defaultGeminiPriority)}`}
+                    key={`${globalQuery.data.source}:${globalQuery.data.defaultModel}:${String(globalQuery.data.defaultGeminiPriority)}:${String(globalQuery.data.keepVideosInContext)}`}
                     global={globalQuery.data}
                     models={me.models}
                     onSaved={handleSaved}

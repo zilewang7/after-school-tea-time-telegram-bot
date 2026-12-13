@@ -11,12 +11,18 @@ export interface GlobalSettingsPatch {
     defaultModel?: string | null;
     /** The global Priority PayGo switch; booleans only (no row reads as off) */
     defaultGeminiPriority?: boolean;
+    /** Keep video/video_note files in context across later turns; booleans only (no row reads as on) */
+    keepVideosInContext?: boolean;
 }
 
 export type GlobalSettingKey = keyof GlobalSettingsPatch;
 
 /** Fixed order of keys in writes and audit rows */
-export const GLOBAL_SETTING_KEYS: readonly GlobalSettingKey[] = ['defaultModel', 'defaultGeminiPriority'];
+export const GLOBAL_SETTING_KEYS: readonly GlobalSettingKey[] = [
+    'defaultModel',
+    'defaultGeminiPriority',
+    'keepVideosInContext',
+];
 
 export interface GlobalSettingChange {
     key: GlobalSettingKey;
@@ -47,6 +53,7 @@ const storedTextOf = (key: GlobalSettingKey, patch: GlobalSettingsPatch): Normal
     match(key)
         .with('defaultModel', () => normalizeModelId(patch.defaultModel))
         .with('defaultGeminiPriority', () => normalizeSwitchText(patch.defaultGeminiPriority, key))
+        .with('keepVideosInContext', () => normalizeSwitchText(patch.keepVideosInContext, key))
         .exhaustive();
 
 const isChange = (change: GlobalSettingChange): boolean =>
@@ -54,6 +61,8 @@ const isChange = (change: GlobalSettingChange): boolean =>
         .with('defaultModel', () => change.oldValue !== change.newValue)
         // No row reads as off, so writing 'false' there changes nothing
         .with('defaultGeminiPriority', () => (change.oldValue === 'true') !== (change.newValue === 'true'))
+        // No row reads as on, so writing 'true' there changes nothing
+        .with('keepVideosInContext', () => (change.oldValue !== 'false') !== (change.newValue !== 'false'))
         .exhaustive();
 
 /**

@@ -227,11 +227,13 @@ export interface GlobalSettingsResponse {
     defaultModel: string;
     source: 'panel' | 'env';
     defaultGeminiPriority: boolean;
+    keepVideosInContext: boolean;
 }
 
 export interface GlobalSettingsPatch {
     defaultModel?: string | null;
     defaultGeminiPriority?: boolean;
+    keepVideosInContext?: boolean;
 }
 
 export interface AuditEntry extends ChatAuditEntry {

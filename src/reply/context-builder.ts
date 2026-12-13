@@ -14,9 +14,15 @@ import {
 } from '../db/queries/context-queries.js';
 import type { MessageFileContents } from '../services/context-media-service.js';
 import { findBotReplyBodyMessageIds } from '../db/queries/bot-reply-body-queries.js';
+import { listMessageLinksForSources } from '../db/queries/chat-command-queries.js';
 import { listReactionsForMessages } from '../db/queries/reaction-queries.js';
 import { loadMessageFileBatch, loadMessageFiles } from './context-message-files.js';
 import { assembleContextMessages, isSubImage, type ContextNumbering } from './context-assembly.js';
+import {
+    findPriorReplyVideoIds,
+    hasRetainableVideoCandidates,
+    omitPriorTurnVideos,
+} from './context-video-retention.js';
 import {
     extractFirstUrl,
     getLinkPreviewOutcome,
@@ -45,7 +51,7 @@ import {
 } from '../ai/system-prompt/runtime-context.js';
 import { isFormatLegendEnabled } from '../config/prompt-disclosure.js';
 import { getRepliesInFlight, isBotReplyInFlight, setContextNumbering } from '../state.js';
-import { getGlobalDefaultModel } from '../services/chat-settings-service.js';
+import { getGlobalDefaultModel, getGlobalKeepVideosInContext } from '../services/chat-settings-service.js';
 import { stripPerQueryResultCitations } from '../shared/citation-markers.js';
 import { countCodePoints } from '../shared/code-points.js';
 import { neutralizeWireFormat } from '../shared/wire-neutralize.js';
@@ -163,10 +169,22 @@ const audioVisualKinds = (parts: UnifiedContentPart[]): Array<'video' | 'audio'>
 
 // Models tend to reply from the surrounding text and skip attached video/audio,
 // and to repeat the same description in every following reply.
-const buildAudioVisualNudge = (kinds: Array<'video' | 'audio'>): string => {
+const buildAudioVisualNudge = (
+    kinds: Array<'video' | 'audio'>,
+    requireVideoDescription: boolean
+): string => {
     const noun = kinds.join(' and ');
-    return `[system] A ${noun} file is attached to this message and visible to you.`;
+    const base = `[system] A ${noun} file is attached to this message and visible to you.`;
+    if (!requireVideoDescription || !kinds.includes('video')) return base;
+    return `${base} Because videos are only kept in the first turn they enter context, actually watch the video and weave a concrete description of its real content into your reply so later turns can rely on it.`;
 };
+
+/** Whether a non-sticker video part is a regular video/video_note (not a GIF animation) */
+const isRetainedVideoPart = (part: UnifiedContentPart): boolean =>
+    part.type === 'media' &&
+    Boolean(part.mimeType?.startsWith('video/')) &&
+    !isAnimatedSticker(part) &&
+    part.mediaKind !== 'animation';
 
 // Sticker clips are tone, not content: describing them is optional, and the
 // description must not be repeated in every following reply.
@@ -201,14 +219,20 @@ const mediaVisibleToModel = (
  * model will actually receive, so a filtered-out attachment never gets a nudge
  * that talks about media the model cannot see.
  */
-const buildMediaNudges = (visibleParts: UnifiedContentPart[]): string[] => {
+const buildMediaNudges = (
+    visibleParts: UnifiedContentPart[],
+    requireVideoDescription = false
+): string[] => {
     const nudges: string[] = [];
 
-    // Plain video/audio files: a concrete description of the real content is required.
-    // Sticker clips are excluded — they get their own, softer nudge below.
-    const kinds = audioVisualKinds(visibleParts.filter((part) => !isAnimatedSticker(part)));
+    // Plain video/audio files; sticker clips get their own softer nudge below.
+    // When video retention is off, only regular videos/video_notes (not GIFs) are
+    // omitted on later turns and therefore need a description in their first turn.
+    const nonStickerParts = visibleParts.filter((part) => !isAnimatedSticker(part));
+    const kinds = audioVisualKinds(nonStickerParts);
     if (kinds.length) {
-        nudges.push(buildAudioVisualNudge(kinds));
+        const needsDescription = requireVideoDescription && nonStickerParts.some(isRetainedVideoPart);
+        nudges.push(buildAudioVisualNudge(kinds, needsDescription));
     }
 
     if (visibleParts.some(isAnimatedSticker)) {
@@ -408,7 +432,8 @@ const headerAnnotationsOf = (
     msg: ContextMessage,
     replyAnnotations: string[],
     mediaVisible: boolean,
-    legends?: Set<LegendKey>
+    legends?: Set<LegendKey>,
+    omittedAfterFirstTurn = false
 ): string[] => {
     const annotations: string[] = [];
     if (msg.fromBotSelf) {
@@ -437,14 +462,20 @@ const headerAnnotationsOf = (
         if (legendKey !== null) legends?.add(legendKey);
     }
     if (msg.mediaHint) {
-        // A `/chat r` video is here for its words only; a failure hint already
-        // says "you cannot see it" and must not collect a second suffix
+        // A `/chat r` video or a video omitted after its first turn is here for
+        // its words only; a failure hint already says "you cannot see it" and
+        // must not collect a second suffix
         const hint =
             msg.mediaOmitted && !msg.mediaHint.includes('you cannot see it')
-                ? `${msg.mediaHint} — not included in this context, you cannot see it`
+                ? omittedAfterFirstTurn
+                    ? `${msg.mediaHint} — omitted in later turns, rely on earlier replies`
+                    : `${msg.mediaHint} — not included in this context, you cannot see it`
                 : msg.mediaHint;
-        // failure hints already end with "you cannot see it" — don't double up
-        const invisible = !mediaVisible && !hint.includes('you cannot see it');
+        // failure / omission hints already explain invisibility — don't double up
+        const invisible =
+            !mediaVisible &&
+            !hint.includes('you cannot see it') &&
+            !omittedAfterFirstTurn;
         annotations.push(`[sent ${hint}${invisible ? ' — not visible to you' : ''}]`);
     }
     // Every user message says something about itself. A header with no body, no
@@ -477,9 +508,16 @@ const renderMessageHeader = (
     contextNumber: number | undefined,
     replyAnnotations: string[],
     mediaVisible: boolean,
-    legends?: Set<LegendKey>
+    legends?: Set<LegendKey>,
+    omittedAfterFirstTurn = false
 ): string => {
-    const annotations = headerAnnotationsOf(msg, replyAnnotations, mediaVisible, legends);
+    const annotations = headerAnnotationsOf(
+        msg,
+        replyAnnotations,
+        mediaVisible,
+        legends,
+        omittedAfterFirstTurn
+    );
     const numberPrefix = contextNumber === undefined ? '' : `#${contextNumber} `;
     return `${numberPrefix}${msg.userName}${annotations.length ? ' ' + annotations.join(' ') : ''}`;
 };
@@ -805,6 +843,10 @@ interface TurnInputs {
     dryRun: boolean;
     /** Server-generated marker families actually emitted in this context */
     legends: Set<LegendKey>;
+    /** True when global video retention is off: first-turn videos must be described */
+    requireVideoDescription?: boolean;
+    /** Video message ids omitted because an earlier completed bot reply already saw them */
+    priorTurnOmittedVideoIds?: ReadonlySet<number>;
 }
 
 /**
@@ -849,7 +891,8 @@ const buildUserMessage = async (
         index.numberOf.get(msg.messageId),
         replyAnnotations,
         mediaVisible,
-        inputs.legends
+        inputs.legends,
+        inputs.priorTurnOmittedVideoIds?.has(msg.messageId) === true
     );
 
     // Every part that carries bytes the model looks at (the message's own
@@ -985,7 +1028,7 @@ const buildUserMessage = async (
     const visibleParts = [...fileContents, ...previewParts, ...messageLinkParts].filter((part) =>
         partVisibleToModel(part, capabilities)
     );
-    for (const nudge of buildMediaNudges(visibleParts)) {
+    for (const nudge of buildMediaNudges(visibleParts, inputs.requireVideoDescription === true)) {
         parts.push({ type: 'text', text: nudge });
     }
 
@@ -1064,6 +1107,8 @@ export interface BuildContextOptions {
     triggerText?: string;
     /** The reply's stop signal: abandons the model-image derivatives of this build */
     signal?: AbortSignal;
+    /** Override global `keepVideosInContext` setting (defaults to getGlobalKeepVideosInContext()) */
+    keepVideosInContext?: boolean;
 }
 
 /**
@@ -1256,16 +1301,18 @@ export const buildContext = async (
     // One read per source for the whole context. The reaction rows also decide
     // who joins the roster, so the users are collected after this batch (one
     // short serial query, see collectContextUsers).
+    const keepVideosInContext = opts.keepVideosInContext ?? getGlobalKeepVideosInContext();
     const contextMessageIds = contextMessages.map((contextMessage) => contextMessage.messageId);
     const botReplyIds = contextMessages
         .filter((contextMessage) => contextMessage.fromBotSelf)
         .map((contextMessage) => contextMessage.messageId);
+    const checkVideoRetention = !keepVideosInContext && hasRetainableVideoCandidates(contextMessages);
     const [
         storedReactions,
         customEmojiPlan,
         widgetSurfaces,
         absorbedInterjections,
-        messageFiles,
+        retentionLinks,
     ] = await Promise.all([
         // Reactions of the messages this context really renders; excluded
         // messages are not in contextMessages and their reactions stay hidden.
@@ -1283,11 +1330,22 @@ export const buildContext = async (
                 .map((contextMessage) => contextMessage.messageId)
         ),
         loadAbsorbedInterjectionIds(chatId, botReplyIds),
-        // One read per attachment source for the whole context (v5 reply
-        // pictures, album items); asking per message would scale with the
-        // context length
-        loadMessageFileBatch(chatId, contextMessages, modelCapabilities),
+        checkVideoRetention ? listMessageLinksForSources(chatId, contextMessageIds) : Promise.resolve([]),
     ]);
+    const priorTurnOmittedVideoIds = checkVideoRetention
+        ? findPriorReplyVideoIds({
+              messages: contextMessages,
+              links: retentionLinks,
+              absorbedInterjections,
+              inFlightBotReplyIds: new Set(
+                  botReplyIds.filter((replyId) => isBotReplyInFlight(chatId, replyId))
+              ),
+          })
+        : new Set<number>();
+    const effectiveMessages = omitPriorTurnVideos(contextMessages, priorTurnOmittedVideoIds);
+    // One read per attachment source for the whole context (v5 reply
+    // pictures, album items); prior-turn omitted videos are skipped before I/O
+    const messageFiles = await loadMessageFileBatch(chatId, effectiveMessages, modelCapabilities);
     const contextUsers = await collectContextUsers(contextMessages, reactionParticipantsOf(storedReactions));
     // Grouped and ordered in the reply layer: the ai layer renders the view and
     // never reads the database (design 2026-1120-1312 §4.3).
@@ -1304,7 +1362,7 @@ export const buildContext = async (
     // expansion and no preview suppression at all.
     const shareExpansion = shareContextExpansionEnabled() ? createShareContextBudget() : undefined;
     const legends = new Set<LegendKey>();
-    for (const contextMsg of contextMessages) {
+    for (const contextMsg of effectiveMessages) {
         // Loaded once: the turn is built from these parts, and the tool index
         // keeps the pictures among them before any capability filtering
         const contents = await loadMessageFiles(contextMsg, messageFiles);
@@ -1323,6 +1381,8 @@ export const buildContext = async (
             chatTitle: opts.chatTitle ?? null,
             dryRun,
             legends,
+            requireVideoDescription: !keepVideosInContext,
+            priorTurnOmittedVideoIds,
         });
         // One message can build two turns (a bot reply's text, then its
         // attachments in a user-role carrier); both belong to the same message
@@ -1505,6 +1565,7 @@ export const buildInterjectionUserTurns = async (
             chatTitle,
             dryRun: false,
             legends,
+            requireVideoDescription: !getGlobalKeepVideosInContext(),
         });
         turns.push({ messageId: message.messageId, message: built.message, images: built.images });
     }
@@ -1716,16 +1777,18 @@ export const buildScheduledContext = async (
             await publishContextNumbering(chatId, numberingKey, index);
         }
 
+        const keepVideosInContext = getGlobalKeepVideosInContext();
         const contextMessageIds = contextMessages.map((contextMessage) => contextMessage.messageId);
         const botReplyIds = contextMessages
             .filter((contextMessage) => contextMessage.fromBotSelf)
             .map((contextMessage) => contextMessage.messageId);
+        const checkVideoRetention = !keepVideosInContext && hasRetainableVideoCandidates(contextMessages);
         const [
             storedReactions,
             customEmojiPlan,
             widgetSurfaces,
             absorbedInterjections,
-            messageFiles,
+            retentionLinks,
         ] = await Promise.all([
             listReactionsForMessages(chatId, contextMessageIds),
             buildCustomEmojiContextPlan(chatId, contextMessageIds, capabilities.supportsImageInput),
@@ -1739,8 +1802,20 @@ export const buildScheduledContext = async (
                     .map((contextMessage) => contextMessage.messageId)
             ),
             loadAbsorbedInterjectionIds(chatId, botReplyIds),
-            loadMessageFileBatch(chatId, contextMessages, capabilities),
+            checkVideoRetention ? listMessageLinksForSources(chatId, contextMessageIds) : Promise.resolve([]),
         ]);
+        const priorTurnOmittedVideoIds = checkVideoRetention
+            ? findPriorReplyVideoIds({
+                  messages: contextMessages,
+                  links: retentionLinks,
+                  absorbedInterjections,
+                  inFlightBotReplyIds: new Set(
+                      botReplyIds.filter((replyId) => isBotReplyInFlight(chatId, replyId))
+                  ),
+              })
+            : new Set<number>();
+        const effectiveMessages = omitPriorTurnVideos(contextMessages, priorTurnOmittedVideoIds);
+        const messageFiles = await loadMessageFileBatch(chatId, effectiveMessages, capabilities);
         contextUsers = await collectContextUsers(contextMessages, reactionParticipantsOf(storedReactions));
         runtimeReactions = buildRuntimeReactionView(storedReactions, index);
 
@@ -1748,7 +1823,7 @@ export const buildScheduledContext = async (
         const seenLinkPreviews = new Map<string, number>();
         const shareExpansion = shareContextExpansionEnabled() ? createShareContextBudget() : undefined;
 
-        for (const contextMsg of contextMessages) {
+        for (const contextMsg of effectiveMessages) {
             const contents = await loadMessageFiles(contextMsg, messageFiles);
             const builtTurns = await buildMessageContent(contextMsg, contents, {
                 capabilities,
@@ -1765,6 +1840,8 @@ export const buildScheduledContext = async (
                 chatTitle,
                 dryRun,
                 legends,
+                requireVideoDescription: !keepVideosInContext,
+                priorTurnOmittedVideoIds,
             });
             for (const built of builtTurns) {
                 turns.push({ messageId: contextMsg.messageId, message: built.message, images: built.images });

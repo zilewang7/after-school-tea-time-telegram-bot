@@ -10,6 +10,7 @@ import {
     getGlobalDefaultModel,
     getGlobalDefaultModelSource,
     getGlobalGeminiPriority,
+    getGlobalKeepVideosInContext,
     updateGlobalSettings,
 } from '../../services/chat-settings-service.js';
 import {
@@ -29,12 +30,15 @@ export interface GlobalSettingsView {
     source: 'panel' | 'env';
     /** The global Priority PayGo switch; off unless the owner turned it on */
     defaultGeminiPriority: boolean;
+    /** Whether video/video_note files stay attached across later turns; on unless turned off */
+    keepVideosInContext: boolean;
 }
 
 const globalSettingsView = (): GlobalSettingsView => ({
     defaultModel: getGlobalDefaultModel(),
     source: getGlobalDefaultModelSource(),
     defaultGeminiPriority: getGlobalGeminiPriority(),
+    keepVideosInContext: getGlobalKeepVideosInContext(),
 });
 
 export interface GlobalRouteDeps {

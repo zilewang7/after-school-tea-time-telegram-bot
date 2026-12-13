@@ -1302,10 +1302,16 @@ cases.push(
             clockMs += 60_000;
             const initial = await jsonOf(await call(app, '/api/global', { user: OWNER }));
             expect(
-                JSON.stringify(Object.keys(initial).sort()) === JSON.stringify(['defaultGeminiPriority', 'defaultModel', 'source']),
+                JSON.stringify(Object.keys(initial).sort()) ===
+                    JSON.stringify(['defaultGeminiPriority', 'defaultModel', 'keepVideosInContext', 'source']),
                 `response keys (got ${JSON.stringify(initial)})`
             );
-            expect(initial.defaultGeminiPriority === false && initial.source === 'env', 'starts off, model from the env');
+            expect(
+                initial.defaultGeminiPriority === false &&
+                    initial.keepVideosInContext === true &&
+                    initial.source === 'env',
+                'starts off for priority, on for keepVideosInContext, model from the env'
+            );
 
             const before = await globalAuditCount();
             const switchOnly = await jsonOf(await patchGlobal(OWNER, { defaultGeminiPriority: true }));
@@ -1334,8 +1340,18 @@ cases.push(
                     ]),
                 'audited in the fixed key order, the switch as text'
             );
-            const unchanged = await patchGlobal(OWNER, { defaultGeminiPriority: false, defaultModel: null });
+            const unchanged = await patchGlobal(OWNER, {
+                defaultGeminiPriority: false,
+                defaultModel: null,
+                keepVideosInContext: true,
+            });
             expect(unchanged.status === 200 && (await globalAuditCount()) === before + 4, 'the values it already has write nothing');
+
+            const videosOff = await jsonOf(await patchGlobal(OWNER, { keepVideosInContext: false }));
+            expect(videosOff.keepVideosInContext === false, 'keepVideosInContext can be turned off');
+            const videosOn = await jsonOf(await patchGlobal(OWNER, { keepVideosInContext: true }));
+            expect(videosOn.keepVideosInContext === true, 'keepVideosInContext can be turned back on');
+            expect((await globalAuditCount()) === before + 6, 'toggling keepVideosInContext audits both transitions');
 
             const afterValid = await globalAuditCount();
             const invalidBodies: [string, unknown][] = [

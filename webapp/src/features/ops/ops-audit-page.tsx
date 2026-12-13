@@ -40,6 +40,7 @@ const formatAuditKeyLabel = (key: string): string => {
     if (isChatSettingKey(key)) return CHAT_SETTING_LABELS[key];
     if (key === 'defaultModel') return '全局默认模型';
     if (key === 'defaultGeminiPriority') return '全局 Priority PayGo';
+    if (key === 'keepVideosInContext') return '上下文保留视频';
     if (key === 'modelCatalogRefresh') return '模型目录刷新';
     return key;
 };

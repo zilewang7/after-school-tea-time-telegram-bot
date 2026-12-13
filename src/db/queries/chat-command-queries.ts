@@ -16,17 +16,34 @@ export interface ChatCommandRecentCandidateRow extends ChatCommandCandidateRow {
     date: Date;
 }
 
+export interface MessageLinkEdge {
+    readonly sourceMessageId: number;
+    readonly linkedMessageId: number;
+}
+
+/** Directed `/chat` / `/add` link edges originating from any of `sourceMessageIds`. */
+export const listMessageLinksForSources = async (
+    chatId: number,
+    sourceMessageIds: readonly number[]
+): Promise<MessageLinkEdge[]> => {
+    if (sourceMessageIds.length === 0) return [];
+    const links = await MessageLink.findAll({
+        where: { chatId, sourceMessageId: { [Op.in]: [...sourceMessageIds] } },
+        attributes: ['sourceMessageId', 'linkedMessageId'],
+    });
+    return links.map((link) => ({
+        sourceMessageId: link.sourceMessageId,
+        linkedMessageId: link.linkedMessageId,
+    }));
+};
+
 /** Distinct `linkedMessageId` targets linked from any of `sourceMessageIds` in a chat. */
 export const listLinkedMessageIdsForSources = async (
     chatId: number,
     sourceMessageIds: readonly number[]
 ): Promise<number[]> => {
-    if (sourceMessageIds.length === 0) return [];
-    const links = await MessageLink.findAll({
-        where: { chatId, sourceMessageId: { [Op.in]: [...sourceMessageIds] } },
-        attributes: ['linkedMessageId'],
-    });
-    return [...new Set(links.map((link) => link.linkedMessageId))];
+    const edges = await listMessageLinksForSources(chatId, sourceMessageIds);
+    return [...new Set(edges.map((edge) => edge.linkedMessageId))];
 };
 
 /** Messages strictly between `targetMessageId` and `commandMessageId`, ascending. */

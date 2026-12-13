@@ -14,6 +14,7 @@ import { sequelize } from './config.js';
  * means the default applies:
  * - defaultModel: a model id; missing = the env value
  * - defaultGeminiPriority: 'true' / 'false'; missing = off
+ * - keepVideosInContext: 'true' / 'false'; missing = on
  * Held in memory by chat-settings-service, its only writer.
  */
 export class GlobalSetting extends Model<
