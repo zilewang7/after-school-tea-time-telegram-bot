@@ -6,7 +6,8 @@
  *
  * And how `layOutChunks` writes a layout over the chat: entities chunks exactly
  * as before, rich chunks as rich_message edits and sendRichMessage, a refused
- * rich chunk reported and counted as not delivered.
+ * rich chunk reported and counted as not delivered, and the chunks it sends
+ * standalone when the question was deleted after the reply's first message.
  */
 import type { GrammyError } from 'grammy';
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
@@ -561,10 +562,57 @@ results.push(
                         chat_id: chatId,
                         text: '第二条',
                         entities: [],
-                        reply_parameters: { message_id: USER_MESSAGE_ID },
+                        // The layout follows the reply's first message: a deleted
+                        // question leaves the chunk standalone instead of refused
+                        reply_parameters: { message_id: USER_MESSAGE_ID, allow_sending_without_reply: true },
                         reply_markup: BUTTONS,
                     }),
-            `the send replies to the question and carries the buttons (got ${JSON.stringify(send?.payload)})`
+            `the send replies to the question, degrading if it is gone, and carries the buttons (got ${JSON.stringify(send?.payload)})`
+        );
+    })
+);
+
+results.push(
+    await runCase('layOutChunks: a question deleted after the first message leaves the missing chunks standalone, not refused', async () => {
+        // A version switch or refresh long after the question was deleted: Telegram
+        // refuses a strict reply to it, and takes one that may go without it
+        const refused: string[] = [];
+        const telegram = createFakeTelegram({
+            refuse: (call) => {
+                const replyParameters = call.payload.reply_parameters;
+                const strictReplyToQuestion =
+                    typeof replyParameters === 'object' &&
+                    replyParameters !== null &&
+                    'message_id' in replyParameters &&
+                    replyParameters.message_id === USER_MESSAGE_ID &&
+                    !('allow_sending_without_reply' in replyParameters && replyParameters.allow_sending_without_reply === true);
+                if (!strictReplyToQuestion) return null;
+                refused.push(call.method);
+                return { error_code: 400, description: 'Bad Request: message to be replied not found' };
+            },
+        });
+        const laidOut = await layOutChunks({
+            api: telegram.api,
+            chatId: (nextLayoutChat -= 1),
+            userMessageId: USER_MESSAGE_ID,
+            firstMessageId: FIRST_MESSAGE_ID,
+            messageIds: [FIRST_MESSAGE_ID],
+            chunks: [...ENTITIES_CHUNKS, { richMarkdown: '第三条' }],
+        });
+        expect(refused.length === 0, `nothing was refused (got ${JSON.stringify(refused)})`);
+        expect(
+            laidOut.allDelivered && laidOut.richDelivered && laidOut.messageIds.length === 3,
+            `every chunk is in the chat (got ${JSON.stringify(laidOut)})`
+        );
+        const sends = telegram.calls.filter((call) => call.method === 'sendMessage' || call.method === 'sendRichMessage');
+        expect(
+            sends.length === 2 &&
+                sends.every(
+                    (call) =>
+                        JSON.stringify(call.payload.reply_parameters) ===
+                        JSON.stringify({ message_id: USER_MESSAGE_ID, allow_sending_without_reply: true })
+                ),
+            `entities and rich sends both may go without the question (got ${JSON.stringify(sends.map((call) => call.payload.reply_parameters))})`
         );
     })
 );
@@ -596,7 +644,7 @@ results.push(
                     JSON.stringify({
                         chat_id: chatId,
                         rich_message: { markdown: '## 标题\n\n| a | b |\n|---|---|' },
-                        reply_parameters: { message_id: USER_MESSAGE_ID },
+                        reply_parameters: { message_id: USER_MESSAGE_ID, allow_sending_without_reply: true },
                         reply_markup: BUTTONS,
                     }),
             `the rich chunk the chat lacks is sent as a rich message (got ${JSON.stringify(send?.payload)})`
@@ -654,11 +702,12 @@ results.push(
 
 results.push(
     await runCase('layOutChunks: richDelivered tells the rich chunks apart from the entities ones around them', async () => {
+        // A chat that no longer takes the bot's messages refuses every send
         const refuseSends = () =>
             createFakeTelegram({
                 refuse: (call) =>
                     call.method === 'sendMessage'
-                        ? { error_code: 400, description: 'Bad Request: message to be replied not found' }
+                        ? { error_code: 400, description: 'Bad Request: not enough rights to send text messages to the chat' }
                         : null,
             });
         const linkChunk = { text: '🔍 链接', entities: [], linkPreviewOptions: { url: 'https://miniapp.test/g/x' } };

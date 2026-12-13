@@ -52,7 +52,15 @@ export interface RuntimeTraits {
 export interface UnifiedContentPart {
     type: 'text' | 'image' | 'media';
     text?: string;
-    imageData?: string; // base64 encoded image data
+    imageData?: string; // base64 encoded image data (the original: delivery, crops and references read this)
+    /**
+     * Base64 of the bounded derivative the model sees instead of `imageData`
+     * (design 2026-1213-0215). Only the wire transformers read it; absent =
+     * the model gets `imageData`.
+     */
+    modelImageData?: string;
+    /** MIME of `modelImageData` */
+    modelMimeType?: string;
     mediaData?: string; // base64 encoded media data (audio/video/other)
     fileUri?: string; // GCS gs:// reference for large media (used instead of inline base64)
     sizeBytes?: number; // original file size in bytes (for logging / observability)

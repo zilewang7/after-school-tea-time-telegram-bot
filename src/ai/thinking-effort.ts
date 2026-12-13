@@ -23,6 +23,7 @@
 import { match } from 'ts-pattern';
 import type { ModelCatalogReasoning, ModelEffort } from '../config/model-capabilities.js';
 import { isModelEffort, MODEL_EFFORTS } from '../config/model-capabilities.js';
+import { getGeminiDefaultThinkingEffort } from '../config/tuning.js';
 import { THINKING_EFFORT_OFF } from '../shared/contracts/thinking-effort.js';
 import type { RuntimeTraits, ThinkingEffortRequest } from './types.js';
 import { resolveRuntimeTraits } from './model-traits.js';
@@ -39,6 +40,8 @@ export const codePolicyDefaultEffortOf = (model: string): ModelEffort | null => 
     return match(platformTypeOf(id))
         .returnType<ModelEffort | null>()
         .with('gemini', () => {
+            const configured = getGeminiDefaultThinkingEffort();
+            if (configured !== null) return configured;
             if (id.startsWith('gemini-4-hydrogen') || id.startsWith('gemini-4-neon')) return 'xhigh';
             if (id.startsWith('gemini-4')) return 'high';
             return null;
@@ -121,7 +124,16 @@ export const resolveThinkingEffort = (
     if (resolvedTraits.capabilities === null || reasoning === null) return codeDefault();
     return match(requested)
         .returnType<ResolvedThinkingEffort>()
-        .with(null, () => modelDefault())
+        .with(null, () => {
+            if (platformTypeOf(model) === 'gemini') {
+                const configured = getGeminiDefaultThinkingEffort();
+                const efforts = reasoning.efforts ?? [];
+                if (configured !== null && efforts.includes(configured)) {
+                    return { mode: 'explicit', value: configured, clamped: false, source: 'model-default' };
+                }
+            }
+            return modelDefault();
+        })
         .with(THINKING_EFFORT_OFF, () =>
             reasoning.toggle === true
                 ? { mode: 'off', value: null, clamped: false, source: 'chat' }

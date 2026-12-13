@@ -19,7 +19,7 @@ import {
 import type { ReplyPartKind } from '../../shared/reply-part.js';
 import { isErr, to } from '../../shared/result.js';
 import {
-    replyParametersOf,
+    followUpReplyParametersOf,
     threadOptionOf,
     transportChatTitleOf,
 } from '../../telegram/reply-transport.js';
@@ -121,8 +121,12 @@ export const editCurrentMessageButtons = async (
     return outcome === 'updated' || outcome === 'not_modified';
 };
 
+/**
+ * Where an attachment goes: it follows the reply's text, so a question deleted
+ * while the reply was written leaves it standalone instead of refused.
+ */
 const mediaTargetOf = (chatContext: ChatContext) => {
-    const replyParameters = replyParametersOf(chatContext.transport);
+    const replyParameters = followUpReplyParametersOf(chatContext.transport);
     return {
         ...(replyParameters === undefined ? {} : { reply_parameters: replyParameters }),
         ...threadOptionOf(chatContext.transport),
@@ -259,7 +263,8 @@ export const deliverReplySticker = async (
     sticker: StickerDelivery
 ): Promise<boolean> => {
     const { transport, chatId, session } = chatContext;
-    const replyParameters = replyParametersOf(transport);
+    // An attachment after the text: a deleted question leaves it standalone
+    const replyParameters = followUpReplyParametersOf(transport);
 
     const sent = await to(
         runApiCall(chatId, () =>
@@ -369,7 +374,8 @@ export const deliverReplyWidgetLink = async (
             shareToken: share?.token ?? null,
         }),
         replyToMessageId: transport.replyToMessageId,
-        allowSendingWithoutReply: transport.allowSendingWithoutReply,
+        // An attachment after the text: a deleted question leaves it standalone
+        allowSendingWithoutReply: true,
         threadId: transport.threadId,
     });
     const sent = await sendReplyWidgetLinkMessage({ chatId, api: transport.api, message });

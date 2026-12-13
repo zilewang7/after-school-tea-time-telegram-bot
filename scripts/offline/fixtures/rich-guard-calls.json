@@ -513,7 +513,8 @@
         "chat_id": "<chat>",
         "photo": "<input file>",
         "reply_parameters": {
-          "message_id": "<message 1>"
+          "message_id": "<message 1>",
+          "allow_sending_without_reply": true
         },
         "caption": "一张图"
       }
@@ -1005,7 +1006,8 @@
         "chat_id": "<chat>",
         "text": "（续）",
         "reply_parameters": {
-          "message_id": "<message 1>"
+          "message_id": "<message 1>",
+          "allow_sending_without_reply": true
         },
         "reply_markup": {
           "inline_keyboard": [
@@ -1129,7 +1131,8 @@
         "chat_id": "<chat>",
         "text": "（续）",
         "reply_parameters": {
-          "message_id": "<message 1>"
+          "message_id": "<message 1>",
+          "allow_sending_without_reply": true
         },
         "reply_markup": {
           "inline_keyboard": [
@@ -1238,7 +1241,8 @@
         "chat_id": "<chat>",
         "photo": "<input file>",
         "reply_parameters": {
-          "message_id": "<message 1>"
+          "message_id": "<message 1>",
+          "allow_sending_without_reply": true
         }
       }
     },
@@ -1383,7 +1387,8 @@
           }
         ],
         "reply_parameters": {
-          "message_id": "<message 1>"
+          "message_id": "<message 1>",
+          "allow_sending_without_reply": true
         },
         "link_preview_options": {
           "url": "https://miniapp.test/g/<token>",
@@ -2217,7 +2222,8 @@
         "chat_id": "<chat>",
         "text": "（续）",
         "reply_parameters": {
-          "message_id": "<message 1>"
+          "message_id": "<message 1>",
+          "allow_sending_without_reply": true
         },
         "reply_markup": {
           "inline_keyboard": [
@@ -3889,7 +3895,8 @@
         "chat_id": "<chat>",
         "text": "（续）",
         "reply_parameters": {
-          "message_id": "<message 1>"
+          "message_id": "<message 1>",
+          "allow_sending_without_reply": true
         },
         "reply_markup": {
           "inline_keyboard": [
@@ -4329,7 +4336,8 @@
         "chat_id": "<chat>",
         "photo": "<input file>",
         "reply_parameters": {
-          "message_id": "<message 1>"
+          "message_id": "<message 1>",
+          "allow_sending_without_reply": true
         }
       }
     },

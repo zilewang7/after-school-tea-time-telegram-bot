@@ -30,6 +30,14 @@ export const headerOf = (
     chunk: GenerateContentResponse | null | undefined,
     name: string
 ): string | null => chunk?.sdkHttpResponse?.headers?.[name] ?? null;
+/** Combine the platform lane label with the upstream relay header (`via=hub:<id>`). */
+export const formatViaLabel = (viaLabel: string | undefined, routedVia: string | null): string => {
+    if (routedVia !== null) {
+        return viaLabel === 'hub' || viaLabel === 'hub-secondary' || viaLabel === 'image-hub' ? `${viaLabel}:${routedVia}` : routedVia;
+    }
+    return viaLabel ?? '-';
+};
+
 
 export interface GeminiRequestUsage {
     /** Routed channel header, else the lane the platform picked, else '-' */

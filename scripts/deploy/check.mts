@@ -1,7 +1,7 @@
 /**
  * Read-only checks around a release. Nothing here restarts or changes anything.
  *
- *   pnpm deploy:check          before a release: image revision, verification, in-flight replies, stop signal
+ *   pnpm deploy:check          before a release: image provenance, verification, in-flight replies, stop signal
  *   pnpm deploy:check --wait   after a release: wait for the new container to answer /api/health
  *
  * A release prebuilds the immutable runtime image (`pnpm deploy:build`) while
@@ -11,6 +11,11 @@
  * replies in progress, verifies that `origin/master` passed `pnpm verify` and
  * matches local `k-on-bot:latest`, and checks whether `docker stop` reaches
  * the bot cleanly.
+ *
+ * Labels alone can be forged by a hand build, so both modes also require the
+ * image to be the one `deploy:build` tagged `k-on-bot:<short>` with a verified
+ * tree label (`provenance.mts`): `k-on-bot:latest` for the target before a
+ * release, and the running container for the commit it claims in both modes.
  */
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -19,10 +24,17 @@ import {
     hasPassedVerify,
     isCommitKnownLocally,
     PRODUCTION_IMAGE_LATEST,
+    readContainerImageId,
+    readImageId,
     readImageRevision,
+    readImageVerifiedTree,
+    readVerifiedTrees,
     runCommand,
     shortCommit,
+    treeOfCommit,
+    versionImageTag,
 } from './image.mts';
+import { assessImageProvenance, shortImageId, type ProvenanceVerdict } from './provenance.mts';
 import { ageSecondsOf } from './reply-age.mts';
 import { stopSignalProblem } from './stop-signal.mts';
 
@@ -36,6 +48,7 @@ const RELEASE_BRANCH = 'master';
 const REPLY_MAX_AGE_MS = 25 * 60 * 1000;
 const WAIT_TIMEOUT_MS = 5 * 60 * 1000;
 const POLL_INTERVAL_MS = 2000;
+const COMMIT_PATTERN = /^[0-9a-f]{4,40}$/;
 
 /** The commit pushed to origin/master: asked from the remote, not from the local ref */
 const readTargetCommit = (): string | null => {
@@ -59,6 +72,51 @@ const readRepliesInProgress = (): ReplyInProgress[] =>
     queryProduction(
         "SELECT chatId, messageId, updatedAt FROM bot_responses WHERE buttonState = 'processing' ORDER BY updatedAt DESC"
     ).map((row) => ({ chatId: row.chatId, messageId: row.messageId, ageSeconds: ageSecondsOf(row.updatedAt) }));
+
+/** Reads the docker and git facts about one image and judges its provenance */
+const assessImage = (
+    subject: string,
+    imageId: string,
+    commitShort: string,
+    missingLabel: 'problem' | 'warning'
+): ProvenanceVerdict =>
+    assessImageProvenance({
+        subject,
+        commitShort,
+        imageId,
+        versionTagImageId: readImageId(versionImageTag(commitShort)),
+        verifiedTree: readImageVerifiedTree(imageId),
+        expectedTree: treeOfCommit(REPOSITORY_ROOT, commitShort),
+        verifiedTrees: readVerifiedTrees(REPOSITORY_ROOT),
+        missingLabel,
+    });
+
+const printNotes = (notes: readonly string[]): void => {
+    for (const note of notes) console.log(`         note: ${note}`);
+};
+
+/**
+ * Is the production container running the image `deploy:build` made for the
+ * commit it claims? `claimedCommit` falls back to the image's revision label.
+ * Images released before the verified-tree label existed lack it: a warning.
+ */
+const checkRunningImage = (claimedCommit: string | null): string[] => {
+    const runningImageId = readContainerImageId(PRODUCTION_CONTAINER);
+    if (runningImageId === null) {
+        console.log(`running  container \`${PRODUCTION_CONTAINER}\` not found`);
+        return [];
+    }
+    const claimed = claimedCommit ?? readImageRevision(runningImageId).revision;
+    console.log(`running  ${shortImageId(runningImageId)}  (${claimed ?? 'names no commit'})`);
+    if (claimed === null) {
+        return [
+            `the running container \`${PRODUCTION_CONTAINER}\` (${shortImageId(runningImageId)}) names no commit; what is live cannot be traced to git`,
+        ];
+    }
+    const verdict = assessImage(`the running container \`${PRODUCTION_CONTAINER}\``, runningImageId, claimed, 'warning');
+    printNotes(verdict.warnings);
+    return [...verdict.problems];
+};
 
 /** Prints the state before a release; returns the reasons not to release now */
 const checkBefore = (target: string): string[] => {
@@ -91,7 +149,23 @@ const checkBefore = (target: string): string[] => {
             `local image \`${PRODUCTION_IMAGE_LATEST}\` is built for ${imageInfo.revision ?? 'an unknown commit'}, not ${targetShort}; run \`pnpm deploy:build\` first`
         );
     } else {
-        console.log(`image    ${PRODUCTION_IMAGE_LATEST}  (${imageInfo.revision})`);
+        const latestId = readImageId(PRODUCTION_IMAGE_LATEST);
+        console.log(`image    ${PRODUCTION_IMAGE_LATEST}  ${latestId === null ? '' : `${shortImageId(latestId)} `}(${imageInfo.revision})`);
+        if (latestId !== null) {
+            // What a release ships must carry the label: deploy:build, the step before this one, always sets it
+            const verdict = assessImage(`local image \`${PRODUCTION_IMAGE_LATEST}\``, latestId, targetShort, 'problem');
+            printNotes(verdict.warnings);
+            reasons.push(...verdict.problems);
+        }
+    }
+
+    const liveCommit = live?.version && COMMIT_PATTERN.test(live.version) ? live.version : null;
+    const runningProblems = checkRunningImage(liveCommit);
+    if (runningProblems.length > 0) {
+        console.log(
+            '         production runs code that cannot be traced to a verified commit; a release replaces it, but decide that knowingly'
+        );
+        reasons.push(...runningProblems);
     }
 
     const unpushed = isCommitKnownLocally(REPOSITORY_ROOT, target) ? countCommits(`${target}..${RELEASE_BRANCH}`) : null;
@@ -167,6 +241,7 @@ const waitForRelease = async (target: string): Promise<string[]> => {
     if (live.version === null || !target.startsWith(live.version)) {
         reasons.push(`production runs ${live.version ?? 'an unknown commit'}, not ${shortCommit(target)}`);
     }
+    reasons.push(...checkRunningImage(shortCommit(target)));
     return reasons;
 };
 

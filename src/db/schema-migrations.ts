@@ -795,6 +795,34 @@ const migrateStudioReferenceMessages = async (transaction: Transaction): Promise
   await ensureColumn('studio_generations', 'referenceMessagesJson', 'TEXT', transaction);
 };
 
+/** The per-lane token sums of reply_metrics, in the DTO's order */
+const REPLY_METRICS_LANE_COLUMNS: readonly string[] = [
+  'hubRounds',
+  'hubPromptTokens',
+  'hubCachedTokens',
+  'hubOutputTokens',
+  'hubImageOutputTokens',
+  'hubSecondaryRounds',
+  'hubSecondaryPromptTokens',
+  'hubSecondaryCachedTokens',
+  'hubSecondaryOutputTokens',
+  'hubSecondaryImageOutputTokens',
+];
+
+/**
+ * The token part the Hub lanes served (audit P1-7), so a reply that moved
+ * between the Hub and own Vertex is priced per lane. Nullable with no
+ * backfill: NULL marks a row from before the split and is priced at list
+ * price; new rows write 0 for a class without rounds. Additive, so rolling
+ * the code back needs no schema change.
+ */
+const migrateReplyMetricsLaneColumns = async (transaction: Transaction): Promise<void> => {
+  if (!(await tableExists('reply_metrics', transaction))) return;
+  for (const column of REPLY_METRICS_LANE_COLUMNS) {
+    await ensureColumn('reply_metrics', column, 'INTEGER DEFAULT NULL', transaction);
+  }
+};
+
 const migrateThinkingLinks = async (transaction: Transaction): Promise<void> => {
   await sequelize.query(`
     CREATE TABLE IF NOT EXISTS thinking_links (
@@ -1544,6 +1572,7 @@ export const MIGRATION_STEPS: readonly MigrationStep[] = [
     phase: 'pre-sync',
     up: migrateStudioReferenceMessages,
   },
+  { version: 54, name: '20261213_reply_metrics_lane_usage', phase: 'pre-sync', up: migrateReplyMetricsLaneColumns },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATION_STEPS.length;

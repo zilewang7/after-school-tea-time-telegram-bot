@@ -381,7 +381,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const usage = usageLines(resumed.lines);
             expect(
                 usage.length === 2 &&
-                    usage.every((line) => line.includes('via=large-media')) &&
+                    usage.every((line) => line.includes('via=vertex-large-media')) &&
                     json(usage.map((line) => /round=(\d+)/.exec(line)?.[1])) === '["2","3"]',
                 `both requests ride the large-media lane (got ${json(usage)})`
             );

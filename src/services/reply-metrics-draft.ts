@@ -126,13 +126,23 @@ const addReported = (total: number | null, next: number | null): number | null =
 export interface ImageGenerationRecordOutcome {
     /** Present on failed upstream attempts; recorded without incrementing generations */
     readonly failureKind?: string;
+    /**
+     * The lane that served the call (its usage sink's route, e.g. `image-hub`);
+     * null / absent when unknown. Entries are kept per model and route, so the
+     * cost applies the lane's multiplier.
+     */
+    readonly route?: string | null;
 }
 
+/** null and '' both mean the lane is unknown: the entry carries no route */
+const routeKeyOf = (route: string | null | undefined): string | undefined =>
+    route === null || route === undefined || route === '' ? undefined : route;
+
 /**
- * One generate_image call outcome. Successful calls increment `generations` and
- * add token usage; failed calls (with `outcome.failureKind`) increment
- * `failures` and `failureKinds[kind]` without counting as successful
- * generations or affecting billing.
+ * One generate_image call outcome, added to the entry of its model and route.
+ * Successful calls increment `generations` and add token usage; failed calls
+ * (with `outcome.failureKind`) increment `failures` and `failureKinds[kind]`
+ * without counting as successful generations or affecting billing.
  */
 export const recordImageGeneration = (
     draft: ReplyMetricsDraft,
@@ -140,8 +150,11 @@ export const recordImageGeneration = (
     usage: RoundUsage | null,
     outcome?: ImageGenerationRecordOutcome
 ): void => {
-    const index = draft.imageGenerations.findIndex((entry) => entry.model === model);
+    const route = routeKeyOf(outcome?.route);
+    const index = draft.imageGenerations.findIndex((entry) => entry.model === model && entry.route === route);
     const existing = index === -1 ? undefined : draft.imageGenerations[index];
+    // Absent rather than undefined, so an entry without a route serializes as before
+    const routeField = route === undefined ? {} : { route };
     const failureKind = outcome?.failureKind;
     if (failureKind !== undefined) {
         const nextFailureKinds: Record<string, number> = {
@@ -150,6 +163,7 @@ export const recordImageGeneration = (
         };
         const next: ImageGenerationUsage = {
             model,
+            ...routeField,
             generations: existing?.generations ?? 0,
             generationsWithUsage: existing?.generationsWithUsage ?? 0,
             promptTokens: existing?.promptTokens ?? null,
@@ -168,6 +182,7 @@ export const recordImageGeneration = (
 
     const next: ImageGenerationUsage = {
         model,
+        ...routeField,
         generations: (existing?.generations ?? 0) + 1,
         generationsWithUsage: (existing?.generationsWithUsage ?? 0) + (usage === null ? 0 : 1),
         promptTokens: addReported(existing?.promptTokens ?? null, usage?.promptTokens ?? null),

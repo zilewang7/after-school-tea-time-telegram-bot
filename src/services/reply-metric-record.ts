@@ -6,6 +6,7 @@
 import { match } from 'ts-pattern';
 import type { AgentStats, AgentToolUsage } from '../ai/types.js';
 import type { ReplyUsageTotals } from '../ai/usage/usage-types.js';
+import { EMPTY_LANE_USAGE } from '../config/lane-cost-class.js';
 import {
     insertReplyMetric,
     type ReplyMetricInput,
@@ -105,6 +106,41 @@ const recoveryAndTierOf = (usage: ReplyUsageTotals): RecoveryAndTierColumns => (
     priorityOutputTokens: usage.priority?.outputTokens ?? null,
 });
 
+type LaneColumns = Pick<
+    ReplyMetricInput,
+    | 'hubRounds'
+    | 'hubPromptTokens'
+    | 'hubCachedTokens'
+    | 'hubOutputTokens'
+    | 'hubImageOutputTokens'
+    | 'hubSecondaryRounds'
+    | 'hubSecondaryPromptTokens'
+    | 'hubSecondaryCachedTokens'
+    | 'hubSecondaryOutputTokens'
+    | 'hubSecondaryImageOutputTokens'
+>;
+
+/**
+ * The Hub lanes' token part. 0 when a class served no round, never NULL:
+ * NULL is kept for rows from before the split, which are priced at list price.
+ */
+const laneColumnsOf = (usage: ReplyUsageTotals): LaneColumns => {
+    const hub = usage.hubLane ?? EMPTY_LANE_USAGE;
+    const secondary = usage.hubSecondaryLane ?? EMPTY_LANE_USAGE;
+    return {
+        hubRounds: hub.rounds,
+        hubPromptTokens: hub.promptTokens,
+        hubCachedTokens: hub.cachedTokens,
+        hubOutputTokens: hub.outputTokens,
+        hubImageOutputTokens: hub.imageOutputTokens,
+        hubSecondaryRounds: secondary.rounds,
+        hubSecondaryPromptTokens: secondary.promptTokens,
+        hubSecondaryCachedTokens: secondary.cachedTokens,
+        hubSecondaryOutputTokens: secondary.outputTokens,
+        hubSecondaryImageOutputTokens: secondary.imageOutputTokens,
+    };
+};
+
 export const buildReplyMetricInput = (source: ReplyMetricSource, attempt: FinalizedAttempt): ReplyMetricInput => {
     const { metrics } = source;
     const usage = metrics.usage.totals();
@@ -158,6 +194,7 @@ export const buildReplyMetricInput = (source: ReplyMetricSource, attempt: Finali
         hasSticker,
         hasFile,
         ...recoveryAndTierOf(usage),
+        ...laneColumnsOf(usage),
         resumedRounds: metrics.resumedRounds,
         checkpointRounds: metrics.checkpointRounds,
         thinkingEffortRequested: metrics.thinkingEffortRequested,

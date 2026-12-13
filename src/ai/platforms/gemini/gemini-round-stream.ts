@@ -18,7 +18,8 @@ import type { RoundTextSeparator } from '../../tools/round-text-separator.js';
 import { extractGroundingMetadata } from './gemini-grounding.js';
 import { geminiPartToChunk } from './gemini-part-chunks.js';
 import type { ThoughtSummaryFilter } from './gemini-thought-summary.js';
-import { headerOf, type GeminiRequestUsage } from './gemini-usage-log.js';
+import { EmptyGeminiStreamError } from './gemini-hub-circuit.js';
+import { formatViaLabel, headerOf, type GeminiRequestUsage } from './gemini-usage-log.js';
 import type { OpenedGeminiRound } from './gemini-round-open.js';
 
 export interface CollectedGeminiRound {
@@ -101,7 +102,7 @@ export async function* consumeGeminiRound(
     let previousChunkAt: number | null = null;
 
     const usageSoFar = (): GeminiRequestUsage => ({
-        via: routedVia ?? viaLabel ?? '-',
+        via: formatViaLabel(viaLabel, routedVia),
         fallbackAttempts,
         usage: lastChunk?.usageMetadata,
         groundingCount: groundings.length,
@@ -135,6 +136,9 @@ export async function* consumeGeminiRound(
     }
 
     let brokeAfterFinish: { readonly error: unknown } | null = null;
+    // A prompt-level block (PROHIBITED_CONTENT, BLOCKLIST) arrives as a chunk
+    // with promptFeedback and no candidate: a finished answer, not an outage
+    let blockReason: string | null = null;
     try {
         for await (const chunk of opened.stream) {
             const chunkAt = Date.now();
@@ -149,6 +153,7 @@ export async function* consumeGeminiRound(
             fallbackAttempts ??= headerOf(chunk, 'x-axonhub-fallback-attempts');
             const candidate = chunk.candidates?.[0];
             finishReason = candidate?.finishReason ?? finishReason;
+            blockReason ??= chunk.promptFeedback?.blockReason ?? null;
 
             for (const part of candidate?.content?.parts ?? []) {
                 parts.push(part);
@@ -199,6 +204,25 @@ export async function* consumeGeminiRound(
                 usage: usageSoFar(),
             };
         }
+    }
+
+    if (blockReason !== null && parts.length === 0) {
+        console.warn(`[gemini] prompt blocked reason=${blockReason}; the round ends without an answer`);
+    }
+
+    // HTTP 200 with an empty SSE stream (0 chunks, or 0 parts with no finishReason
+    // and no prompt block) is treated as a broken stream so Hub fallback and
+    // round recovery can handle it.
+    if (chunkCount === 0 || (parts.length === 0 && finishReason === undefined && blockReason === null)) {
+        yield* shownThinking(thoughtSummary.flushBroken());
+        return {
+            kind: 'broken',
+            error: new EmptyGeminiStreamError(),
+            showedAnswer: showedText || showedImage,
+            showedThinking,
+            leadingShown,
+            usage: usageSoFar(),
+        };
     }
 
     // The round ended: its last block is complete (or was cut by the end)

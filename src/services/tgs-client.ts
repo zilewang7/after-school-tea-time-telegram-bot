@@ -818,17 +818,43 @@ export interface ResizedImageForUpload {
 }
 
 /**
- * Downscale and re-encode a large image via tgs-converter `POST /resize-image`.
- * Strictly validates JPEG magic bytes and ensures the result is smaller than
- * the input; returns null on unconfigured sidecar, timeout, non-2xx, or any
- * failure so the caller falls back cleanly to the original image.
+ * One `/resize-image` answer, with why it failed. `rejected` is the sidecar
+ * refusing these bytes (a 4xx: format, pixel limit, bad parameters) and is as
+ * deterministic as a success; the other failures are transient.
  */
-export const resizeImageForUpload = async (
+export type ImageResizeOutcome =
+    | {
+          readonly ok: true;
+          readonly data: Buffer;
+          readonly mimeType: 'image/jpeg';
+          /** Source size after EXIF rotation (the sidecar's X-Source-*), when reported */
+          readonly sourceWidth: number | null;
+          readonly sourceHeight: number | null;
+          readonly outputWidth: number | null;
+          readonly outputHeight: number | null;
+      }
+    | {
+          readonly ok: false;
+          readonly reason: 'unavailable' | 'timeout' | 'rejected' | 'failed' | 'aborted';
+      };
+
+const positiveHeader = (res: Response, name: string): number | null => {
+    const value = Number(res.headers.get(name));
+    return Number.isInteger(value) && value > 0 ? value : null;
+};
+
+/**
+ * Downscale and re-encode an image via tgs-converter `POST /resize-image`.
+ * The answer must be JPEG (magic bytes checked); whether it is worth using
+ * (smaller than the input) is the caller's decision.
+ */
+export const requestImageResize = async (
     data: Buffer,
     options: ResizeImageForUploadOptions = {}
-): Promise<ResizedImageForUpload | null> => {
+): Promise<ImageResizeOutcome> => {
     const baseUrl = options.converterUrl === undefined ? TGS_CONVERTER_URL : options.converterUrl;
-    if (!baseUrl || data.length === 0) return null;
+    if (!baseUrl) return { ok: false, reason: 'unavailable' };
+    if (data.length === 0) return { ok: false, reason: 'rejected' };
 
     const maxSide = options.maxSide ?? RESIZE_IMAGE_DEFAULT_MAX_SIDE;
     const quality = options.quality ?? RESIZE_IMAGE_DEFAULT_QUALITY;
@@ -848,37 +874,63 @@ export const resizeImageForUpload = async (
         });
         if (!res.ok) {
             console.warn(`[tgs-client] resize-image failed: HTTP ${res.status}`);
-            return null;
+            await res.body?.cancel().catch(() => undefined);
+            return { ok: false, reason: res.status >= 400 && res.status < 500 ? 'rejected' : 'failed' };
         }
         const contentLength = Number(res.headers.get('content-length'));
         if (Number.isFinite(contentLength) && contentLength > RESIZE_IMAGE_MAX_RESPONSE_BYTES) {
             console.warn(`[tgs-client] resize-image response exceeds ${RESIZE_IMAGE_MAX_RESPONSE_BYTES} bytes`);
-            return null;
+            await res.body?.cancel().catch(() => undefined);
+            return { ok: false, reason: 'failed' };
         }
         const arrayBuffer = await res.arrayBuffer();
         if (arrayBuffer.byteLength === 0 || arrayBuffer.byteLength > RESIZE_IMAGE_MAX_RESPONSE_BYTES) {
             console.warn('[tgs-client] resize-image returned an empty or oversized body');
-            return null;
+            return { ok: false, reason: 'failed' };
         }
         const resized = Buffer.from(arrayBuffer);
         if (sniffImageMime(resized) !== 'image/jpeg') {
             console.warn('[tgs-client] resize-image returned non-JPEG magic bytes');
-            return null;
+            return { ok: false, reason: 'failed' };
         }
-        if (resized.length >= data.length) {
-            console.log(
-                `[tgs-client] resize-image output (${resized.length}B) not smaller than input (${data.length}B), keeping original`
-            );
-            return null;
-        }
-        return { data: resized, mimeType: 'image/jpeg' };
+        return {
+            ok: true,
+            data: resized,
+            mimeType: 'image/jpeg',
+            sourceWidth: positiveHeader(res, 'x-source-width'),
+            sourceHeight: positiveHeader(res, 'x-source-height'),
+            outputWidth: positiveHeader(res, 'x-output-width'),
+            outputHeight: positiveHeader(res, 'x-output-height'),
+        };
     } catch (error) {
+        if (options.signal?.aborted === true) return { ok: false, reason: 'aborted' };
         const message = error instanceof Error ? error.message : String(error);
         console.warn(`[tgs-client] resize-image request error: ${message}`);
-        return null;
+        return { ok: false, reason: request.timedOut() ? 'timeout' : 'failed' };
     } finally {
         request.dispose();
     }
+};
+
+/**
+ * Downscale and re-encode a large image via tgs-converter `POST /resize-image`.
+ * Strictly validates JPEG magic bytes and ensures the result is smaller than
+ * the input; returns null on unconfigured sidecar, timeout, non-2xx, or any
+ * failure so the caller falls back cleanly to the original image.
+ */
+export const resizeImageForUpload = async (
+    data: Buffer,
+    options: ResizeImageForUploadOptions = {}
+): Promise<ResizedImageForUpload | null> => {
+    const outcome = await requestImageResize(data, options);
+    if (!outcome.ok) return null;
+    if (outcome.data.length >= data.length) {
+        console.log(
+            `[tgs-client] resize-image output (${outcome.data.length}B) not smaller than input (${data.length}B), keeping original`
+        );
+        return null;
+    }
+    return { data: outcome.data, mimeType: 'image/jpeg' };
 };
 
 // ---------------------------------------------------------------------------

@@ -51,6 +51,17 @@ const REPLY_METRICS_COLUMNS = [
     // Added with runtime capability tracking (2026-1120)
     'catalogVersion',
     'capabilityEvents',
+    // Added with the per-lane Hub cost split (audit P1-7, 2026-1213)
+    'hubRounds',
+    'hubPromptTokens',
+    'hubCachedTokens',
+    'hubOutputTokens',
+    'hubImageOutputTokens',
+    'hubSecondaryRounds',
+    'hubSecondaryPromptTokens',
+    'hubSecondaryCachedTokens',
+    'hubSecondaryOutputTokens',
+    'hubSecondaryImageOutputTokens',
 ];
 
 // In name order, as appliedMigrations reads them
@@ -61,6 +72,7 @@ const MIGRATION_NAMES = [
     '20261116_trial_quota_metrics',
     '20261119_prompt_templates',
     '20261120_reply_metrics_capability_columns',
+    '20261213_reply_metrics_lane_usage',
 ];
 
 // reply_metrics and chat_settings as they were before this change

@@ -58,6 +58,12 @@ export interface ToolModelImage {
     readonly mimeType: SniffedMediaMime | 'video/mp4';
     /** Short model-facing label, e.g. `[s3] 标题 — example.com` */
     readonly caption: string;
+    /**
+     * The bytes are already the model-facing version (a derivative, a
+     * stand-in thumbnail, or an original the tool judged fine); the reply's
+     * derivative pass leaves them alone (design 2026-1213-0215).
+     */
+    readonly modelReady?: boolean;
 }
 
 /**

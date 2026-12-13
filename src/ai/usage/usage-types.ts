@@ -4,7 +4,10 @@
  * said zero.
  */
 
+import type { LaneUsageTotals } from '../../config/lane-cost-class.js';
 import type { CapabilityEvent } from '../../shared/capability-event.js';
+
+export type { LaneUsageTotals };
 
 /** One finished model round */
 export interface RoundUsage {
@@ -32,6 +35,14 @@ export type ServedTier = 'standard' | 'priority';
 /** Facts about a finished round that are not counts to add up */
 export interface RoundMeta {
     readonly servedTier?: ServedTier;
+    /**
+     * The lane label that actually served this round (Gemini: `hub`,
+     * `image-hub`, `large-media`, `hub-secondary`, `vertex-fallback`,
+     * `vertex-large-media`, `image-vertex`, `image-vertex-fallback`,
+     * `opencode-go`); null / undefined = the default client. Its cost class
+     * (config/lane-cost-class.ts) decides which lane totals the round adds to.
+     */
+    readonly route?: string | null;
 }
 
 /** The part of a reply's usage that was served at the priority tier */
@@ -47,7 +58,11 @@ export interface PriorityUsageTotals {
 export interface ReplyUsageTotals extends RoundUsage {
     /** Rounds reported, with or without usage */
     readonly rounds: number;
-    /** The lane that served the reply (Gemini); null elsewhere */
+    /**
+     * The lane of the last served round (Gemini); null elsewhere. One label
+     * per reply: a reply that moved between lanes is priced per lane from
+     * hubLane / hubSecondaryLane, never from this label.
+     */
     readonly route: string | null;
     /** Failed round attempts that were retried automatically */
     readonly roundRetries: number;
@@ -55,6 +70,10 @@ export interface ReplyUsageTotals extends RoundUsage {
     readonly tierRequested: 'priority' | null;
     /** What the rounds served at the priority tier add up to; null when none was */
     readonly priority: PriorityUsageTotals | null;
+    /** What the rounds served by the primary Hub lanes (hub, image-hub, large-media) add up to; null when none was */
+    readonly hubLane: LaneUsageTotals | null;
+    /** What the rounds served by the secondary Hub key add up to; null when none was */
+    readonly hubSecondaryLane: LaneUsageTotals | null;
     /** Capability fallback/rejection events collected via noteCapabilityEvent */
     readonly capabilityEvents?: readonly CapabilityEvent[];
 }

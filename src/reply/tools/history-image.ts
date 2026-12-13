@@ -65,6 +65,11 @@ export interface ResolvedHistoryImage {
     /** Why this is not the original, when it is not */
     readonly note: string | null;
     readonly items: readonly HistoryImageItem[];
+    /**
+     * The archive's thumbnail of this picture; present only when `data` is the
+     * original. fetch_image shows it when the original cannot be shrunk.
+     */
+    readonly loadThumbnail?: () => Promise<{ readonly data: Buffer; readonly mimeType: SniffedImageMime } | null>;
 }
 
 export type HistoryImageOutcome =
@@ -206,6 +211,16 @@ const downloadPicture = async (
     return { ok: true, picture: retried, servedThumbnail: true, fromThumbnailRetry: true };
 };
 
+/** The archive's thumbnail as a still picture; null when it has none we can read */
+const thumbnailLoaderOf =
+    (options: HistoryImageOptions, channelId: number, messageId: number, item: HistoryImageItem, signal: AbortSignal) =>
+    async (): Promise<{ readonly data: Buffer; readonly mimeType: SniffedImageMime } | null> => {
+        const thumbnail = await options.service.imageBytes(channelId, messageId, item.which, { thumb: true, signal });
+        if (thumbnail === null) return null;
+        const mimeType = sniffImageMime(thumbnail.data);
+        return mimeType === null ? null : { data: thumbnail.data, mimeType };
+    };
+
 const noteOf = (
     view: 'original' | 'thumbnail',
     download: Download,
@@ -300,6 +315,17 @@ export const loadHistoryImage = async (
             height: item.height,
             note: noteOf(view, download, item, oversized, animated),
             items: manifest.images,
+            ...(wantThumbnail || download.servedThumbnail || download.picture.fromFrame
+                ? {}
+                : {
+                      loadThumbnail: thumbnailLoaderOf(
+                          options,
+                          resolved.channelId,
+                          resolved.messageId,
+                          item,
+                          signal
+                      ),
+                  }),
         },
     };
 };

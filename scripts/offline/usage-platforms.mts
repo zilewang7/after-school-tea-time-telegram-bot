@@ -421,7 +421,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 )
             );
             expect(large.error === null && geminiRequests === requestsBefore + 1, `gs:// media is one request (got ${json(large)})`);
-            expectTotals(largeSink, { rounds: 1, promptTokens: 9000, route: 'large-media' }, 'its lane is the route');
+            expectTotals(largeSink, { rounds: 1, promptTokens: 9000, route: 'vertex-large-media' }, 'its lane is the route');
         },
     },
     {

@@ -9,6 +9,7 @@ import type { Context } from 'grammy';
 import { match } from 'ts-pattern';
 import type { InterjectionHook } from '../../ai/types.js';
 import { isOwnerUser } from '../../config/owner.js';
+import { deriveMessageImages } from '../../services/model-image/message-images.js';
 import { saveMessageLinks } from '../../db/queries/context-queries.js';
 import { to } from '../../shared/result.js';
 import { runApiCall } from '../../telegram/edit-coordinator.js';
@@ -62,19 +63,24 @@ export const getStandaloneReplyRunner = (): StandaloneReplyRunner | null => regi
 
 /** Build the L2 InterjectionHook backed by an open L3 InterjectionChannel */
 export const createInterjectionHook = (channel: InterjectionChannel): InterjectionHook => ({
-    drainForNextRound: (roundNumber) =>
-        drainInterjectionsForNextRound(channel, roundNumber, {
-            onEntriesAlreadyIncluded: (entries) => {
-                void cleanupInjectedInterjectionNotices(entries).catch((error: unknown) => {
-                    console.warn('[interjection] failed to clean already-included notices:', error);
-                });
-            },
-            onEntriesCancelled: (entries) => {
-                void cleanupSupersededInterjectionNotices(entries).catch((error: unknown) => {
-                    console.warn('[interjection] failed to clean cancelled notices:', error);
-                });
-            },
-        }),
+    // Drained once and replayed as is on later rounds: the pictures become their
+    // model-facing derivatives here, so every platform sends the same bytes
+    drainForNextRound: async (roundNumber) =>
+        deriveMessageImages(
+            await drainInterjectionsForNextRound(channel, roundNumber, {
+                onEntriesAlreadyIncluded: (entries) => {
+                    void cleanupInjectedInterjectionNotices(entries).catch((error: unknown) => {
+                        console.warn('[interjection] failed to clean already-included notices:', error);
+                    });
+                },
+                onEntriesCancelled: (entries) => {
+                    void cleanupSupersededInterjectionNotices(entries).catch((error: unknown) => {
+                        console.warn('[interjection] failed to clean cancelled notices:', error);
+                    });
+                },
+            }),
+            { label: 'interjection', signal: channel.signal }
+        ),
     markInjected: () => {
         const hadEditDiffs = hasPendingDrainedEdits(channel);
         const prevInjectedCount = channel.injectedMessageIds.size;

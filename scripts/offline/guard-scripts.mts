@@ -5,6 +5,8 @@
  * - `--dry-run` safety across `gcs-share-watch.mjs`, `gcs-egress-guard.mjs`,
  *   and `argon-watch.mjs`: zero state file writes and zero alert webhook calls.
  * - `argon-watch.mjs` thought-only SSE exclusion and top-level failure alert.
+ * - `gcs-share-watch.mjs` probes the same large-media lane as the bot, exits
+ *   without probing when there is none, and grants only with GUARD_AUTO_GRANT=1.
  *
  * Every test runs in an isolated temporary directory against local HTTP stubs
  * and never touches host state files, real credentials, or external alert URLs.
@@ -17,9 +19,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
-import { startStubServer } from './support/stub-server.mts';
+import { startStubServer, type StubServer } from './support/stub-server.mts';
 import { CliUsageError, parseArgs } from '../guard/gcs-share.mjs';
 import { runEgressGuard } from '../guard/gcs-egress-guard.mjs';
+import { resolveLargeMediaLane, runShareWatch } from '../guard/gcs-share-watch.mjs';
 import { extractVisibleAnswerText } from '../guard/argon-watch.mjs';
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -77,6 +80,94 @@ const readRequestBody = async (request: import('node:http').IncomingMessage): Pr
 
 const alertStub = await startStubServer();
 const upstreamStub = await startStubServer();
+// Stands in for hosts the share watch must never probe
+const decoyStub = await startStubServer();
+
+const SERVICE_AGENT = 'service-999888777666@gcp-sa-aiplatform.iam.gserviceaccount.com';
+
+/** Records each upstream request's path and API key, then answers with `answer` */
+const recordUpstream = (
+    stub: StubServer,
+    answer: { status: number; message: string }
+): Array<{ path: string; apiKey: string }> => {
+    const requests: Array<{ path: string; apiKey: string }> = [];
+    stub.handle((request, response) => {
+        const apiKey = request.headers['x-goog-api-key'];
+        requests.push({ path: request.url ?? '', apiKey: typeof apiKey === 'string' ? apiKey : '' });
+        response.writeHead(answer.status, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: answer.message } }));
+    });
+    return requests;
+};
+
+const recordAlerts = (): string[] => {
+    const alertRequests: string[] = [];
+    alertStub.handle((request, response) => {
+        void readRequestBody(request).then((body) => {
+            alertRequests.push(body);
+            response.writeHead(200, { 'content-type': 'text/plain' });
+            response.end('ok');
+        });
+    });
+    return alertRequests;
+};
+
+/** Runs `body` with these env values (undefined = unset) and console.log silenced, then restores both */
+const withEnvAndQuietLog = async (
+    values: Record<string, string | undefined>,
+    body: (logged: string[]) => Promise<void>
+): Promise<void> => {
+    const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
+    const originalLog = console.log;
+    const logged: string[] = [];
+    console.log = (...args: unknown[]) => {
+        logged.push(args.map(String).join(' '));
+    };
+    try {
+        for (const [key, value] of Object.entries(values)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+        await body(logged);
+    } finally {
+        console.log = originalLog;
+        for (const [key, value] of Object.entries(saved)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+        }
+    }
+};
+
+type GrantServiceAgent = NonNullable<Parameters<typeof runShareWatch>[0]['grant']>;
+type GrantOptions = Parameters<GrantServiceAgent>[0];
+
+/** A grant that records its calls instead of touching bucket IAM */
+const spyGrant = (): { calls: GrantOptions[]; grant: GrantServiceAgent } => {
+    const calls: GrantOptions[] = [];
+    const grant: GrantServiceAgent = async (options) => {
+        calls.push(options);
+        return {
+            changed: true,
+            binding: { role: options.role ?? 'roles/storage.legacyObjectReader', members: [`serviceAccount:${options.serviceAccount}`] },
+        };
+    };
+    return { calls, grant };
+};
+
+/** Env of a production-like Hub large-media lane pointed at the upstream stub */
+const laneEnv = (stateFile: string): Record<string, string | undefined> => ({
+    GOOGLE_APPLICATION_CREDENTIALS: dummySaPath,
+    GCS_BUCKET: 'test-bucket',
+    GEMINI_API_URL: upstreamStub.url,
+    GEMINI_API_KEY: 'primary-key',
+    GEMINI_LARGE_MEDIA_API_URL: undefined,
+    GEMINI_LARGE_MEDIA_API_KEY: 'large-media-key',
+    HUB_GEMINI_API_URL: decoyStub.url,
+    HUB_GEMINI_API_KEY: 'legacy-hub-key',
+    SHOUTRRR_ALERT_URL: alertStub.url,
+    GCS_GUARD_STATE_FILE: stateFile,
+    GUARD_AUTO_GRANT: undefined,
+});
 
 const results: CaseResult[] = [];
 
@@ -165,13 +256,14 @@ try {
                 {
                     GOOGLE_APPLICATION_CREDENTIALS: dummySaPath,
                     GCS_BUCKET: 'test-bucket',
-                    GEMINI_LARGE_MEDIA_API_URL: upstreamStub.url,
+                    GEMINI_API_URL: upstreamStub.url,
                     GEMINI_LARGE_MEDIA_API_KEY: 'test-key',
                     SHOUTRRR_ALERT_URL: alertStub.url,
                 },
                 workDirDegraded
             );
             expect(degradedOutcome.code === 0, `degraded --dry-run exits 0 (stderr: ${degradedOutcome.stderr})`);
+            expect(degradedOutcome.stdout.includes('probe: gs-unsupported'), 'degraded --dry-run really probed the lane');
             expect(!existsSync(statePathDegraded), 'degraded --dry-run does not create state file');
             expect(alertRequests.length === 0, 'degraded --dry-run sends zero alerts');
 
@@ -188,6 +280,7 @@ try {
                 );
             });
 
+            const decoyRequests = recordUpstream(decoyStub, { status: 500, message: 'decoy' });
             const workDirNoAuto = mkdtempSync(join(tempDir, 'share-watch-noauto-'));
             const statePathNoAuto = join(workDirNoAuto, 'tmp', 'gcs-guard-state.json');
             const noAutoOutcome = await runGuardProcess(
@@ -196,6 +289,7 @@ try {
                 {
                     GOOGLE_APPLICATION_CREDENTIALS: dummySaPath,
                     GCS_BUCKET: 'test-bucket',
+                    GEMINI_API_URL: decoyStub.url,
                     GEMINI_LARGE_MEDIA_API_URL: upstreamStub.url,
                     GEMINI_LARGE_MEDIA_API_KEY: 'test-key',
                     SHOUTRRR_ALERT_URL: alertStub.url,
@@ -204,8 +298,168 @@ try {
                 workDirNoAuto
             );
             expect(noAutoOutcome.code === 0, `needs-grant --dry-run exits 0 (stderr: ${noAutoOutcome.stderr})`);
+            expect(
+                noAutoOutcome.stdout.includes('service-999888777666@gcp-sa-aiplatform.iam.gserviceaccount.com'),
+                'needs-grant --dry-run logs the service agent it found'
+            );
             expect(!existsSync(statePathNoAuto), 'needs-grant --dry-run does not create state file');
             expect(alertRequests.length === 0, 'needs-grant --dry-run with GUARD_AUTO_GRANT=0 sends zero alerts');
+            expect(decoyRequests.length === 0, 'GEMINI_LARGE_MEDIA_API_URL wins over GEMINI_API_URL');
+            alertStub.reset();
+            upstreamStub.reset();
+            decoyStub.reset();
+        })
+    );
+
+    results.push(
+        await runCase('gcs-share-watch resolves the large-media lane with the bot env precedence', async () => {
+            const noUrl = resolveLargeMediaLane({ GEMINI_LARGE_MEDIA_API_KEY: 'lm', GEMINI_LARGE_MEDIA_API_URL: 'https://origin' });
+            expect(noUrl.kind === 'no-lane', 'no GEMINI_API_URL: the bot sends gs:// media to its own Vertex, no lane');
+
+            const legacyOnly = resolveLargeMediaLane({
+                GEMINI_API_URL: 'https://hub',
+                GEMINI_API_KEY: 'primary',
+                HUB_GEMINI_API_URL: 'https://legacy',
+                HUB_GEMINI_API_KEY: 'legacy',
+            });
+            expect(legacyOnly.kind === 'no-lane', 'never falls back to HUB_GEMINI_API_KEY or GEMINI_API_KEY');
+
+            const emptyKey = resolveLargeMediaLane({ GEMINI_API_URL: 'https://hub', GEMINI_LARGE_MEDIA_API_KEY: '' });
+            expect(emptyKey.kind === 'no-lane', 'an empty GEMINI_LARGE_MEDIA_API_KEY counts as unset, as in the bot');
+
+            const primaryHost = resolveLargeMediaLane({
+                GEMINI_API_URL: 'https://hub',
+                HUB_GEMINI_API_URL: 'https://legacy',
+                GEMINI_LARGE_MEDIA_API_KEY: 'lm',
+            });
+            expect(
+                primaryHost.kind === 'lane' && primaryHost.base === 'https://hub' && primaryHost.key === 'lm',
+                'without GEMINI_LARGE_MEDIA_API_URL the lane uses GEMINI_API_URL, never HUB_GEMINI_API_URL'
+            );
+
+            const originHost = resolveLargeMediaLane({
+                GEMINI_API_URL: 'https://hub',
+                GEMINI_LARGE_MEDIA_API_URL: 'https://origin',
+                GEMINI_LARGE_MEDIA_API_KEY: 'lm',
+            });
+            expect(originHost.kind === 'lane' && originHost.base === 'https://origin', 'GEMINI_LARGE_MEDIA_API_URL wins');
+
+            // End to end: the probe reaches GEMINI_API_URL with the large-media key only
+            const upstreamRequests = recordUpstream(upstreamStub, { status: 404, message: 'No such object: test-bucket/media/x' });
+            const decoyRequests = recordUpstream(decoyStub, { status: 500, message: 'decoy' });
+            const workDir = mkdtempSync(join(tempDir, 'share-watch-target-'));
+            const outcome = await runGuardProcess(
+                'gcs-share-watch.mjs',
+                ['--dry-run', '--force', '--json'],
+                {
+                    GOOGLE_APPLICATION_CREDENTIALS: dummySaPath,
+                    GCS_BUCKET: 'test-bucket',
+                    GEMINI_API_URL: upstreamStub.url,
+                    GEMINI_API_KEY: 'primary-key',
+                    GEMINI_LARGE_MEDIA_API_KEY: 'large-media-key',
+                    HUB_GEMINI_API_URL: decoyStub.url,
+                    HUB_GEMINI_API_KEY: 'legacy-hub-key',
+                    SHOUTRRR_ALERT_URL: alertStub.url,
+                },
+                workDir
+            );
+            expect(outcome.code === 0, `probe exits 0 (stderr: ${outcome.stderr})`);
+            expect(outcome.stdout.includes('"kind":"authorised"'), 'probe reports the lane as authorised');
+            expect(upstreamRequests.length === 2, `both request modes probe GEMINI_API_URL (got ${upstreamRequests.length})`);
+            expect(
+                upstreamRequests.every((entry) => entry.apiKey === 'large-media-key'),
+                'every probe carries GEMINI_LARGE_MEDIA_API_KEY'
+            );
+            expect(
+                upstreamRequests.some((entry) => entry.path.includes(':streamGenerateContent')) &&
+                    upstreamRequests.some((entry) => entry.path.includes(':generateContent')),
+                'streaming and plain modes are both probed'
+            );
+            expect(decoyRequests.length === 0, 'HUB_GEMINI_API_URL is never probed');
+            upstreamStub.reset();
+            decoyStub.reset();
+        })
+    );
+
+    results.push(
+        await runCase('gcs-share-watch exits 0 without probing when GEMINI_LARGE_MEDIA_API_KEY is unset', async () => {
+            const alertRequests = recordAlerts();
+            const upstreamRequests = recordUpstream(upstreamStub, { status: 403, message: `${SERVICE_AGENT} denied` });
+            const decoyRequests = recordUpstream(decoyStub, { status: 403, message: `${SERVICE_AGENT} denied` });
+            const workDir = mkdtempSync(join(tempDir, 'share-watch-no-lane-'));
+            const outcome = await runGuardProcess(
+                'gcs-share-watch.mjs',
+                ['--force'],
+                {
+                    GOOGLE_APPLICATION_CREDENTIALS: dummySaPath,
+                    GCS_BUCKET: 'test-bucket',
+                    GEMINI_API_URL: upstreamStub.url,
+                    GEMINI_API_KEY: 'primary-key',
+                    HUB_GEMINI_API_URL: decoyStub.url,
+                    HUB_GEMINI_API_KEY: 'legacy-hub-key',
+                    SHOUTRRR_ALERT_URL: alertStub.url,
+                    GUARD_AUTO_GRANT: '1',
+                },
+                workDir
+            );
+            expect(outcome.code === 0, `exits 0 (stderr: ${outcome.stderr})`);
+            expect(
+                outcome.stdout.includes('nothing to watch') && outcome.stdout.includes('GEMINI_LARGE_MEDIA_API_KEY'),
+                'says why there is nothing to watch'
+            );
+            expect(upstreamRequests.length === 0 && decoyRequests.length === 0, 'probes nothing');
+            expect(alertRequests.length === 0, 'sends no alert');
+            expect(!existsSync(join(workDir, 'tmp', 'gcs-guard-state.json')), 'writes no state');
+            alertStub.reset();
+            upstreamStub.reset();
+            decoyStub.reset();
+        })
+    );
+
+    results.push(
+        await runCase('gcs-share-watch only alerts by default: no grant, one alert per new service agent', async () => {
+            const alertRequests = recordAlerts();
+            recordUpstream(upstreamStub, { status: 403, message: `${SERVICE_AGENT} does not have storage.objects.get access` });
+            const stateFile = join(mkdtempSync(join(tempDir, 'share-watch-alert-only-')), 'state.json');
+            const spy = spyGrant();
+
+            await withEnvAndQuietLog(laneEnv(stateFile), async (logged) => {
+                await runShareWatch({ dryRun: false, force: true, asJson: false, grant: spy.grant });
+                expect(spy.calls.length === 0, 'unset GUARD_AUTO_GRANT does not grant');
+                expect(alertRequests.length === 1, `one alert is sent (got ${alertRequests.length})`);
+                expect(alertRequests[0]?.includes(SERVICE_AGENT) === true, 'the alert names the service agent');
+                expect(logged.some((line) => line.includes(SERVICE_AGENT)), 'the service agent is logged');
+                expect(readFileSync(stateFile, 'utf8').includes(SERVICE_AGENT), 'the alerted service agent is recorded');
+
+                await runShareWatch({ dryRun: false, force: true, asJson: false, grant: spy.grant });
+                expect(alertRequests.length === 1, 'the same service agent is not alerted again');
+
+                for (const value of ['0', 'true', 'yes']) {
+                    process.env.GUARD_AUTO_GRANT = value;
+                    await runShareWatch({ dryRun: false, force: true, asJson: false, grant: spy.grant });
+                    expect(spy.calls.length === 0, `GUARD_AUTO_GRANT=${value} does not grant`);
+                }
+            });
+            alertStub.reset();
+            upstreamStub.reset();
+        })
+    );
+
+    results.push(
+        await runCase('gcs-share-watch grants with GUARD_AUTO_GRANT=1 and announces the grant', async () => {
+            const alertRequests = recordAlerts();
+            recordUpstream(upstreamStub, { status: 403, message: `${SERVICE_AGENT} does not have storage.objects.get access` });
+            const stateFile = join(mkdtempSync(join(tempDir, 'share-watch-auto-grant-')), 'state.json');
+            const spy = spyGrant();
+
+            await withEnvAndQuietLog({ ...laneEnv(stateFile), GUARD_AUTO_GRANT: '1' }, async () => {
+                await runShareWatch({ dryRun: false, force: true, asJson: false, grant: spy.grant });
+            });
+            expect(spy.calls.length === 1, `grants once (got ${spy.calls.length})`);
+            expect(spy.calls[0]?.serviceAccount === SERVICE_AGENT, 'grants the service agent the probe found');
+            expect(spy.calls[0]?.prefix === 'media/' && spy.calls[0]?.dryRun === false, 'grants under media/ for real');
+            expect(alertRequests.length === 1, 'one alert announces the grant');
+            expect(alertRequests[0]?.includes('已自动授权') === true, 'the alert says access was granted');
             alertStub.reset();
             upstreamStub.reset();
         })
@@ -393,7 +647,7 @@ try {
         })
     );
 } finally {
-    await Promise.all([alertStub.close(), upstreamStub.close()]);
+    await Promise.all([alertStub.close(), upstreamStub.close(), decoyStub.close()]);
 }
 
 reportResults(results);

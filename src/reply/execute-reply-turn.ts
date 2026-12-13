@@ -226,6 +226,7 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
             model,
             chatTitle: chatTitleOf(chat),
             chatAddendum: addendumText,
+            signal: chatContext.session.streamController.signal,
             ...modeContextOptions,
         })
     );

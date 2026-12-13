@@ -1503,7 +1503,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             expect(
                 usage.length === 3 &&
                     usage[0]?.includes('round=1 calls=1') === true &&
-                    usage[0]?.includes('via=large-media') === true &&
+                    usage[0]?.includes('via=vertex-large-media') === true &&
                     usage[1]?.includes('round=2 calls=0') === true,
                 `one usage line per round on the large-media lane (got ${json(usage)})`
             );
@@ -1553,7 +1553,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             expect(
                 usage.length === 2 &&
                     usage[0]?.includes('round=1 calls=0') === true &&
-                    usage[0]?.includes('via=large-media') === true,
+                    usage[0]?.includes('via=vertex-large-media') === true,
                 `the retried round rides the large-media lane (got ${json(usage)})`
             );
         },
@@ -1594,9 +1594,9 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             expect(
                 usage.length === 3 &&
                     usage[0]?.includes('round=1 calls=1') === true &&
-                    usage[0]?.includes('via=large-media') === true &&
+                    usage[0]?.includes('via=vertex-large-media') === true &&
                     usage[1]?.includes('round=2 calls=0') === true &&
-                    usage[1]?.includes('via=large-media') === true,
+                    usage[1]?.includes('via=vertex-large-media') === true,
                 `both rounds rode the large-media lane (got ${json(usage)})`
             );
         },
@@ -1675,7 +1675,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                         usage[0]?.includes('round=1 calls=1') === true &&
                         usage[1]?.includes('round=2 calls=1') === true &&
                         usage[2]?.includes('round=3 calls=0') === true &&
-                        usage.slice(0, 3).every((line) => line.includes('via=large-media')),
+                        usage.slice(0, 3).every((line) => line.includes('via=vertex-large-media')),
                     `every round rides the large-media lane (got ${json(usage)})`
                 );
             });

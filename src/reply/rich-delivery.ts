@@ -57,7 +57,7 @@ import {
 } from '../telegram/formatters/rich-reply-body.js';
 import { thinkingLinkSummaryOf, toThinkingLinkChunk } from '../telegram/formatters/thinking-link.js';
 import {
-    replyParametersOf,
+    followUpReplyParametersOf,
     type ReplyTransport,
 } from '../telegram/reply-transport.js';
 import type { StreamingEditor } from '../telegram/streaming-editor.js';
@@ -573,7 +573,9 @@ export const deliverRichFinal = async (
         };
         let refusal: string | undefined;
         let message: Message | undefined;
-        const replyParameters = replyParametersOf(holder.transport);
+        // The layout follows the reply's first message: a question deleted
+        // meanwhile must not cut off the chunks it still has to send
+        const replyParameters = followUpReplyParametersOf(holder.transport);
         const laidOut = await layOutChunks({
             api: holder.transport.api,
             chatId: holder.chatId,

@@ -1,7 +1,16 @@
 /**
  * The per-reply usage collector. A field stays null until some round reports
- * it, then it is the sum of what the rounds reported.
+ * it, then it is the sum of what the rounds reported. Rounds served by a Hub
+ * lane are also added to their cost class's lane totals, so pricing can apply
+ * each class's multiplier to its own part (audit P1-7).
  */
+import {
+    EMPTY_LANE_USAGE,
+    addLaneUsage,
+    laneCostClassOf,
+    type DiscountedLaneClass,
+    type LaneUsageTotals,
+} from '../../config/lane-cost-class.js';
 import {
     MAX_CAPABILITY_EVENTS_PER_ATTEMPT,
     type CapabilityEvent,
@@ -33,6 +42,16 @@ const addCount = (total: number | null, count: number | null): number | null => 
     return (total ?? 0) + count;
 };
 
+/** A lane's totals plus one round; a round without usage still counts as served */
+const addLaneRound = (lane: LaneUsageTotals | null, usage: RoundUsage | null): LaneUsageTotals =>
+    addLaneUsage(lane ?? EMPTY_LANE_USAGE, {
+        rounds: 1,
+        promptTokens: usage?.promptTokens ?? 0,
+        cachedTokens: usage?.cachedTokens ?? 0,
+        outputTokens: usage?.outputTokens ?? 0,
+        imageOutputTokens: usage?.imageOutputTokens ?? 0,
+    });
+
 export const createUsageSink = (options?: UsageSinkOptions): UsageSink => {
     const sums: Record<UsageField, number | null> = {
         promptTokens: null,
@@ -47,6 +66,7 @@ export const createUsageSink = (options?: UsageSinkOptions): UsageSink => {
     let roundRetries = 0;
     let tierRequested: 'priority' | null = null;
     let priority: PriorityUsageTotals | null = null;
+    const lanes: Record<DiscountedLaneClass, LaneUsageTotals | null> = { hub: null, 'hub-secondary': null };
     const capabilityEvents: CapabilityEvent[] = [];
 
     return {
@@ -61,6 +81,8 @@ export const createUsageSink = (options?: UsageSinkOptions): UsageSink => {
                     outputTokens: (priority?.outputTokens ?? 0) + (usage?.outputTokens ?? 0),
                 };
             }
+            const costClass = laneCostClassOf(meta?.route);
+            if (costClass !== 'list') lanes[costClass] = addLaneRound(lanes[costClass], usage);
             if (usage === null) return;
             for (const field of USAGE_FIELDS) {
                 sums[field] = addCount(sums[field], usage[field]);
@@ -88,6 +110,8 @@ export const createUsageSink = (options?: UsageSinkOptions): UsageSink => {
             roundRetries,
             tierRequested,
             priority,
+            hubLane: lanes.hub,
+            hubSecondaryLane: lanes['hub-secondary'],
             capabilityEvents,
         }),
     };

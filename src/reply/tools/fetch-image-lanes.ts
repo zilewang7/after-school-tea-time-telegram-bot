@@ -6,9 +6,15 @@
  */
 import type { StickerPreview, StickerSetApi } from '../../services/sticker-set-service.js';
 import { downloadStickerPreview, StickerSetError } from '../../services/sticker-set-service.js';
-import type { HistoryImageOptions } from './history-image.js';
+import type { HistoryImageOptions, ResolvedHistoryImage } from './history-image.js';
 import { formatHistoryImageResult, loadHistoryImage } from './history-image.js';
-import { candidateCaption, downloadCandidateMedia, MAX_ORIGINAL_IMAGE_BYTES } from './image-source-download.js';
+import {
+    candidateCaption,
+    downloadCandidateMedia,
+    MAX_ORIGINAL_IMAGE_BYTES,
+    type ImageDownloadDependencies,
+} from './image-source-download.js';
+import { MODEL_VIEW_HINT, modelViewOfStill, type FetchModelView, type ModelViewStill } from './fetch-model-view.js';
 import { formatFetchResult, mediaToolErrors } from './image-tool-text.js';
 import {
     laneSummaryOf,
@@ -21,6 +27,35 @@ import type { FetchSource } from './media-tool-args.js';
 import type { ReplyMediaState, SearchCandidate } from './reply-media-state.js';
 import { padPackIndex, resolveStickerQuery } from './sticker-query.js';
 import { traceParts, traceUrl } from './tool-trace.js';
+
+/** Two notes in one clause; either may be absent */
+const joinNotes = (first: string | null | undefined, second: string | null | undefined): string | undefined => {
+    const notes = [first, second].filter((note): note is string => note !== null && note !== undefined && note !== '');
+    return notes.length === 0 ? undefined : notes.join('，');
+};
+
+/** The size a result states: the measured original once the model sees a smaller version */
+const statedSize = (
+    view: FetchModelView | null,
+    width: number | null | undefined,
+    height: number | null | undefined
+): { readonly width: number | undefined; readonly height: number | undefined } =>
+    view !== null && view.scaled && view.originalSize !== null
+        ? { width: view.originalSize.width, height: view.originalSize.height }
+        : { width: width ?? undefined, height: height ?? undefined };
+
+/** The hint line a single read ends with when the model sees a smaller version */
+const withViewHint = (content: string, view: FetchModelView | null): string =>
+    view !== null && view.scaled ? `${content}\n${MODEL_VIEW_HINT}` : content;
+
+/** The search thumbnail: the stand-in when a large original cannot be shrunk */
+const thumbnailStillOf = async (
+    candidate: SearchCandidate,
+    dependencies: ImageDownloadDependencies
+): Promise<ModelViewStill | null> => {
+    const thumbnail = await downloadCandidateMedia(candidate, dependencies, { preferThumbnail: true });
+    return thumbnail.ok ? thumbnail.media.still : null;
+};
 
 /** The two lanes that download a public url through the shared downloader */
 type MediaFetchSource =
@@ -94,11 +129,28 @@ const readMediaSource = async (
         animated && context.canSeeAnimated && context.dependencies.transcodeAnimation !== undefined
             ? await context.dependencies.transcodeAnimation(media.deliverable.data)
             : null;
-    const note = animated
-        ? mp4 === null
-            ? '动图，给你看的是第一帧'
-            : '动图，已转成 mp4 给你看动作'
-        : media.deliverable.note;
+    // The model sees a bounded derivative of the still; the state keeps the original
+    const hasSeparateThumbnail = candidate.thumbnailUrl !== candidate.imageUrl && context.view !== 'thumbnail';
+    const view =
+        mp4 === null
+            ? await modelViewOfStill({
+                  still: media.still,
+                  signal: context.signal,
+                  label: 'fetch_image',
+                  ...(hasSeparateThumbnail
+                      ? { loadFallback: () => thumbnailStillOf(candidate, context.dependencies) }
+                      : {}),
+              })
+            : null;
+    const note = joinNotes(
+        animated
+            ? mp4 === null
+                ? '动图，给你看的是第一帧'
+                : '动图，已转成 mp4 给你看动作'
+            : media.deliverable.note,
+        view?.note
+    );
+    const size = statedSize(view, candidate.width, candidate.height);
     const candidateId = source.kind === 'candidate' ? source.id : undefined;
     const label =
         source.kind === 'candidate'
@@ -110,8 +162,10 @@ const readMediaSource = async (
         status: 'read',
         read: {
             kind: 'image',
-            data: mp4 ?? media.still.data,
-            mimeType: mp4 === null ? media.still.mimeType : 'video/mp4',
+            data: mp4 ?? view?.data ?? media.still.data,
+            mimeType: mp4 === null ? (view?.mimeType ?? media.still.mimeType) : 'video/mp4',
+            modelReady: true,
+            scaledForModel: view?.scaled === true,
             register: (id) => {
                 context.state.fetched.set(id, {
                     id,
@@ -128,24 +182,25 @@ const readMediaSource = async (
                 const caption =
                     source.kind === 'candidate' ? candidateCaption(candidate) : `[${id}] ${candidate.domain}`;
                 return {
-                    content: formatFetchResult({
-                        image: {
-                            id,
-                            mimeType: media.deliverable.mimeType,
-                            dataLength: media.deliverable.data.length,
-                            sourcePage: candidate.sourcePage,
-                            ...(candidate.width === undefined ? {} : { width: candidate.width }),
-                            ...(candidate.height === undefined ? {} : { height: candidate.height }),
-                        },
-                        ...(candidateId === undefined ? {} : { fromCandidateId: candidateId }),
-                        ...(note === undefined ? {} : { note }),
-                    }),
+                    content: withViewHint(
+                        formatFetchResult({
+                            image: {
+                                id,
+                                mimeType: media.deliverable.mimeType,
+                                dataLength: media.deliverable.data.length,
+                                sourcePage: candidate.sourcePage,
+                                ...(size.width === undefined ? {} : { width: size.width }),
+                                ...(size.height === undefined ? {} : { height: size.height }),
+                            },
+                            ...(candidateId === undefined ? {} : { fromCandidateId: candidateId }),
+                            ...(note === undefined ? {} : { note }),
+                        }),
+                        view
+                    ),
                     caption: mp4 === null ? caption : `${caption}（动图，转成视频看动作）`,
                     traceResult: traceParts(
                         id,
-                        candidate.width !== undefined && candidate.height !== undefined
-                            ? `${candidate.width}×${candidate.height}`
-                            : null
+                        size.width !== undefined && size.height !== undefined ? `${size.width}×${size.height}` : null
                     ),
                 };
             },
@@ -153,8 +208,8 @@ const readMediaSource = async (
                 label,
                 mimeType: media.deliverable.mimeType,
                 dataLength: media.deliverable.data.length,
-                width: candidate.width,
-                height: candidate.height,
+                width: size.width,
+                height: size.height,
                 note,
             }),
             sourcePage: candidate.sourcePage,
@@ -182,14 +237,32 @@ const readHistorySource = async (
     if (!resolved.ok) return { ok: false, error: resolved.error };
     const { image } = resolved;
     const label = `${image.reference} 第 ${image.index}/${image.total} 张（${image.label}）`;
+    // The model sees a bounded derivative; the state keeps the archived original
+    const view = await modelViewOfStill({
+        still: { data: image.data, mimeType: image.mimeType },
+        signal: context.signal,
+        label: 'fetch_image history',
+        ...(image.loadThumbnail === undefined ? {} : { loadFallback: image.loadThumbnail }),
+    });
+    const size = statedSize(view, image.width, image.height);
+    const stated: ResolvedHistoryImage = view.scaled
+        ? {
+              ...image,
+              width: size.width ?? null,
+              height: size.height ?? null,
+              note: joinNotes(image.note, view.note) ?? null,
+          }
+        : image;
 
     return {
         ok: true,
         status: 'read',
         read: {
             kind: 'image',
-            data: image.data,
-            mimeType: image.mimeType,
+            data: view.data,
+            mimeType: view.mimeType,
+            modelReady: true,
+            scaledForModel: view.scaled,
             register: (id) => {
                 context.state.fetched.set(id, {
                     id,
@@ -202,21 +275,21 @@ const readHistorySource = async (
                 });
             },
             materialize: (id) => ({
-                content: formatHistoryImageResult(id, image),
+                content: withViewHint(formatHistoryImageResult(id, stated), view),
                 caption: label,
                 traceResult: traceParts(
                     `${id} ${image.label}`,
                     image.total > 1 ? `${image.index}/${image.total}` : null,
-                    image.width !== null && image.height !== null ? `${image.width}×${image.height}` : null
+                    stated.width !== null && stated.height !== null ? `${stated.width}×${stated.height}` : null
                 ),
             }),
             summary: laneSummaryOf({
                 label,
                 mimeType: image.mimeType,
                 dataLength: image.data.length,
-                width: image.width,
-                height: image.height,
-                note: image.note,
+                width: stated.width,
+                height: stated.height,
+                note: stated.note,
             }),
             sourcePage: image.sourcePage,
             citation: { uri: image.sourcePage, title: `${image.reference} ${image.label}` },

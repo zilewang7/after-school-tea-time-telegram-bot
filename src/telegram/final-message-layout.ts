@@ -28,6 +28,7 @@ import {
     richMediaFieldOf,
     type RichMediaPayload,
 } from './formatters/rich-inline-media/payload.js';
+import { followUpReplyParametersOf } from './reply-transport.js';
 
 export type { RichMediaPayload } from './formatters/rich-inline-media/payload.js';
 export { richMediaPayloadOf } from './formatters/rich-inline-media/payload.js';
@@ -101,7 +102,11 @@ const runLedgerCallback = async (
 export interface LayOutChunksInput {
     readonly api: Api<RawApi>;
     readonly chatId: number;
-    /** The user message the reply answers; a sent chunk replies to it when `replyParameters` is absent and > 0 */
+    /**
+     * The user message the reply answers; a sent chunk replies to it when
+     * `replyParameters` is absent and > 0, falling back to a standalone message
+     * if it was deleted (the reply's first message is already out)
+     */
     readonly userMessageId: number;
     /** Explicit reply_parameters (supports `allow_sending_without_reply` and standalone replies) */
     readonly replyParameters?: ReplyParameters;
@@ -215,11 +220,7 @@ export const layOutChunks = async (input: LayOutChunksInput): Promise<LayOutChun
     }
 
     const replyParameters: ReplyParameters | undefined =
-        input.replyParameters !== undefined
-            ? input.replyParameters
-            : userMessageId > 0
-              ? { message_id: userMessageId }
-              : undefined;
+        input.replyParameters ?? followUpReplyParametersOf({ replyToMessageId: userMessageId });
     const threadOption =
         input.threadId !== undefined && input.threadId !== null && input.threadId > 0
             ? { message_thread_id: input.threadId }

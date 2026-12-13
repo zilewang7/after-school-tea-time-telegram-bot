@@ -55,7 +55,7 @@ import {
 } from '../../telegram/formatters/thinking-link.js';
 import {
     createStreamingEditor,
-    replyParametersOf,
+    followUpReplyParametersOf,
     threadOptionOf,
 } from '../../telegram/index.js';
 import { buildResponseButtons } from '../../telegram/response-buttons.js';
@@ -73,6 +73,7 @@ import {
     extractModelParts,
     extractRawOutputText,
 } from './reply-delivery-plan.js';
+import { emptyResponseState, responseFromState } from './response-from-state.js';
 
 /** Streaming budget; the final layout re-renders per message (TELEGRAM_MAX_LENGTH) */
 const MESSAGE_LENGTH_LIMIT = STREAMING_MAX_LENGTH;
@@ -317,8 +318,10 @@ const createContinuationMessage = async (chatContext: ChatContext): Promise<numb
     const buttons = buildResponseButtons(chatContext.currentButtonState);
 
     // Create new processing message with button
-    // Use a simple status placeholder - StreamingEditor will manage actual status
-    const replyParameters = replyParametersOf(transport);
+    // Use a simple status placeholder - StreamingEditor will manage actual status.
+    // The reply is already under way: a question deleted meanwhile must not
+    // cut it off here.
+    const replyParameters = followUpReplyParametersOf(transport);
     const sendResult = await to(
         runApiCall(chatId, () =>
             transport.api.sendMessage(chatId, CONTINUATION_PLACEHOLDER, {
@@ -660,22 +663,7 @@ export const processStream = async (
 ): Promise<AIResponse> => {
     const { session } = chatContext;
 
-    let state: ResponseState = {
-        textBuffer: '',
-        thinkingBuffer: '',
-        fullText: '',
-        fullThinking: '',
-        thinkingTruncatedChars: 0,
-        images: [],
-        stickers: [],
-        files: [],
-        widgets: [],
-        groundingData: [],
-        agentStats: undefined,
-        modelParts: undefined,
-        rawResponse: undefined,
-        isDone: false,
-    };
+    let state: ResponseState = emptyResponseState();
 
     let lastUpdateTime = Date.now();
 
@@ -873,19 +861,16 @@ export const processStream = async (
             // Create continuation message (also switches editor to new message)
             const newMessageId = await createContinuationMessage(chatContext);
             if (!newMessageId) {
-                // Nothing new was asked for yet during a resume's replay: ending
-                // here would store a cut copy of the kept rounds as a finished
-                // reply and lose the checkpoint. As an error the new version
-                // keeps it and offers "继续" again.
-                if (replayed) {
-                    throw new Error(
-                        'Failed to create a continuation message while replaying the kept rounds'
-                    );
-                }
-                console.error(
-                    '[response-handler] Failed to create continuation message, stopping stream'
+                // The rest of the answer has nowhere to go. Ending the stream
+                // here would store the cut reply as a finished one (outcome
+                // 'ok'), and during a resume's replay lose the checkpoint too.
+                // As an error the version records the failure and offers 重试,
+                // or "继续" when a checkpoint is at hand.
+                throw new Error(
+                    replayed
+                        ? 'Failed to create a continuation message while replaying the kept rounds'
+                        : 'Failed to create a continuation message'
                 );
-                break;
             }
             // A running tool's status moves along to the new message
             chatContext.editor.setStatus(shownToolStatus?.text);
@@ -933,21 +918,5 @@ export const processStream = async (
     state.fullText = cleanReplyBody(state.fullText);
     session.textBuffer = state.fullText;
 
-    return {
-        text: state.textBuffer,
-        thinkingText: state.thinkingBuffer,
-        images: state.images,
-        imageCaption: state.imageCaption,
-        imageCaptions: state.imageCaptions ?? [],
-        imageSpoilers: state.imageSpoilers ?? [],
-        imageAsStickers: state.imageAsStickers ?? [],
-        stickers: state.stickers,
-        files: state.files,
-        widgets: state.widgets,
-        groundingData: state.groundingData,
-        agentStats: state.agentStats,
-        modelParts: state.modelParts,
-        rawResponse: state.rawResponse,
-        streamEnded: state.isDone,
-    };
+    return responseFromState(state);
 };

@@ -1,25 +1,33 @@
 #!/usr/bin/env node
 /**
- * Keep the gs:// large-media path working.
+ * Watch the Hub large-media lane: gs:// media the bot sends through
+ * GEMINI_LARGE_MEDIA_API_KEY are read from our bucket by whichever upstream
+ * GCP project the Hub routes to, and each project has its own AiPlatform
+ * service agent. gcs-egress-guard.mjs cannot see those reads; this probe is
+ * the only watch on that lane.
  *
- * The hub balances across several upstream GCP projects, each with its own
- * AiPlatform service agent, and new projects can join the pool over time. A
- * single grant is therefore not enough: this script asks the hub to open a
- * throwaway object (a dummy name under media/ costs nothing -- an unauthorised
- * project answers 403 and names its service agent, an authorised one answers
- * 404) and grants read-only access to any service agent that is not covered yet.
- * Every automatic grant is announced by SMS, so the operator always knows which
- * project just gained access.
+ * The probe asks the Hub to open a throwaway object (a dummy name under media/
+ * costs nothing -- an unauthorised project answers 403 and names its service
+ * agent, an authorised one answers 404). A service agent without access is
+ * alerted by SMS (once per new set of agents) and logged; it is NOT granted
+ * unless GUARD_AUTO_GRANT=1. Granting bucket access to whatever project the
+ * Hub routes to was removed on purpose on 2026-10-16; the owner decides each
+ * grant (`node scripts/guard/gcs-share.mjs grant --sa <SA>`).
  *
- * Both request modes are probed, because they route to different candidate
- * sets: the bot streams (streamGenerateContent) while a non-streaming probe can
- * land on channels the bot never uses. The large-media key is preferred when
- * configured, since the bot sends gs:// media through that key.
+ * The target is resolved exactly like the bot (gemini-platform.ts): the lane
+ * exists only when GEMINI_API_URL and GEMINI_LARGE_MEDIA_API_KEY are both set,
+ * and goes to GEMINI_LARGE_MEDIA_API_URL ?? GEMINI_API_URL. Without the lane
+ * the script exits 0 and probes nothing. Both request modes are probed,
+ * because they route to different candidate sets: the bot streams
+ * (streamGenerateContent) while a non-streaming probe can land elsewhere.
  *
  *   node scripts/guard/gcs-share-watch.mjs [--dry-run] [--force] [--json]
  *
- * Env: GUARD_WATCH_INTERVAL_MIN=30 (throttle), GUARD_AUTO_GRANT=1 (0 = alert
- * only), GUARD_PROBE_MODEL=gemini-3.1-pro-preview.
+ * Env:
+ *   GUARD_AUTO_GRANT=1          grant read access to new service agents and SMS
+ *                               the grant; any other value or unset = alert only
+ *   GUARD_WATCH_INTERVAL_MIN=30 throttle between probes
+ *   GUARD_PROBE_MODEL=gemini-3.1-pro-preview
  */
 import { config as loadDotenv } from 'dotenv';
 import {
@@ -49,27 +57,35 @@ import {
  *   | { kind: 'gs-unsupported' | 'hub-unavailable' | 'unknown', detail: string, results: SingleProbeResult[] }
  * } ProbeResult
  * @typedef {{ base: string, key: string, bucket: string }} ProbeTarget
+ * @typedef {{ kind: 'lane', base: string, key: string } | { kind: 'no-lane', reason: string }} LargeMediaLane
  */
 
 /**
- * The dedicated key for requests that carry gs:// media, when one is set.
+ * Where the bot sends gs:// media, with the same env precedence as the
+ * GeminiPlatform constructor. Never falls back to HUB_GEMINI_* or
+ * GEMINI_API_KEY: that would probe a channel the bot does not use.
+ * @param {Record<string, string | undefined>} env
+ * @returns {LargeMediaLane}
+ */
+export const resolveLargeMediaLane = (env) => {
+    const apiUrl = env.GEMINI_API_URL;
+    if (!apiUrl) {
+        return { kind: 'no-lane', reason: 'GEMINI_API_URL is unset, so the bot sends gs:// media to its own Vertex project' };
+    }
+    const key = env.GEMINI_LARGE_MEDIA_API_KEY;
+    if (!key) {
+        return { kind: 'no-lane', reason: 'GEMINI_LARGE_MEDIA_API_KEY is unset, so the bot has no Hub large-media lane' };
+    }
+    return { kind: 'lane', base: env.GEMINI_LARGE_MEDIA_API_URL ?? apiUrl, key };
+};
+
+/**
+ * @param {{ base: string, key: string }} lane
  * @returns {ProbeTarget}
  */
-const probeTarget = () => {
-    // Probe the host large media actually uses (the primary host's CDN cuts long
-    // requests at 100s), falling back to the bot's endpoint.
-    const base =
-        process.env.GEMINI_LARGE_MEDIA_API_URL ??
-        process.env.HUB_GEMINI_API_URL ??
-        process.env.GEMINI_API_URL;
-    const key =
-        process.env.GEMINI_LARGE_MEDIA_API_KEY ??
-        process.env.HUB_GEMINI_API_KEY ??
-        process.env.GEMINI_API_KEY;
+const probeTarget = ({ base, key }) => {
     const bucket = process.env.GCS_BUCKET;
-    if (!base || !key || !bucket) {
-        throw new Error('HUB_GEMINI_API_URL, GEMINI_LARGE_MEDIA_API_KEY (or GEMINI_API_KEY) and GCS_BUCKET are required');
-    }
+    if (!bucket) throw new Error('GCS_BUCKET is required');
     return { base, key, bucket };
 };
 
@@ -122,11 +138,11 @@ const probeOnce = async ({ base, key, bucket, streaming, probeModel }) => {
 };
 
 /**
+ * @param {ProbeTarget} target
  * @param {string} probeModel
  * @returns {Promise<ProbeResult>}
  */
-const probe = async (probeModel) => {
-    const target = probeTarget();
+const probe = async (target, probeModel) => {
     /** @type {SingleProbeResult[]} */
     const results = [];
     // Sequential on purpose: the first probe may already identify an un-granted
@@ -164,10 +180,10 @@ const probe = async (probeModel) => {
  * Alert only when the probe enters a degraded state, not on every run.
  * @param {GuardState} state
  * @param {Exclude<ProbeResult, { kind: 'needs-grant' }>} result
- * @param {{ dryRun: boolean, asJson: boolean }} options
+ * @param {{ dryRun: boolean, asJson: boolean, alert: typeof sendAlert }} options
  * @returns {Promise<void>}
  */
-const reportDegraded = async (state, result, { dryRun, asJson }) => {
+const reportDegraded = async (state, result, { dryRun, asJson, alert }) => {
     const previous = state.shareWatch?.lastKind;
     if (!dryRun) {
         state.shareWatch = { ...state.shareWatch, lastKind: result.kind };
@@ -179,7 +195,7 @@ const reportDegraded = async (state, result, { dryRun, asJson }) => {
         if (!asJson) console.log(`[dry-run] would alert: k-on-bot 大文件通道异常 (${result.kind})`);
         return;
     }
-    await sendAlert(
+    await alert(
         'k-on-bot 大文件通道异常',
         [
             '共享授权巡检发现 gs:// 大文件链路可能不可用：',
@@ -190,14 +206,59 @@ const reportDegraded = async (state, result, { dryRun, asJson }) => {
 };
 
 /**
- * @param {{ dryRun: boolean, force: boolean, asJson: boolean }} options
+ * Alert-only path: name the service agents that lack access, once per new set.
+ * @param {GuardState} state
+ * @param {string[]} serviceAgents
+ * @param {{ dryRun: boolean, asJson: boolean, alert: typeof sendAlert }} options
  * @returns {Promise<void>}
  */
-export const runShareWatch = async ({ dryRun, force, asJson }) => {
-    const autoGrant = (process.env.GUARD_AUTO_GRANT ?? '1') !== '0';
+const reportNeedsGrant = async (state, serviceAgents, { dryRun, asJson, alert }) => {
+    const listed = serviceAgents.join('\n');
+    if (!asJson) console.log(`probe: service agent(s) without bucket access; auto-grant is off (GUARD_AUTO_GRANT=1 enables it)\n${listed}`);
+    const alreadyAlerted = new Set(state.shareWatch?.lastKind === 'needs-grant' ? (state.shareWatch.pendingServiceAgents ?? []) : []);
+    const isNew = serviceAgents.some((serviceAgent) => !alreadyAlerted.has(serviceAgent));
+    if (dryRun) {
+        if (isNew && !asJson) console.log('[dry-run] would alert: k-on-bot 大文件需要授权新项目');
+        return;
+    }
+    if (isNew) {
+        await alert(
+            'k-on-bot 大文件需要授权新项目',
+            [
+                'hub 上游项目没有桶读权限，gs:// 大文件会失败或回退到自有 Vertex（自动授权已关闭）：',
+                listed,
+                '确认是可信项目后手动授权：cd ~/dockers/k-on-bot && node scripts/guard/gcs-share.mjs grant --sa <SA>',
+            ].join('\n')
+        );
+    }
+    // Recorded after the alert went out, so a failed alert is retried next run
+    state.shareWatch = { ...state.shareWatch, lastKind: 'needs-grant', pendingServiceAgents: serviceAgents };
+    writeState(state);
+};
+
+/**
+ * @param {{
+ *   dryRun: boolean,
+ *   force: boolean,
+ *   asJson: boolean,
+ *   grant?: typeof grantServiceAgent,
+ *   alert?: typeof sendAlert,
+ * }} options
+ * @returns {Promise<void>}
+ */
+export const runShareWatch = async ({ dryRun, force, asJson, grant = grantServiceAgent, alert = sendAlert }) => {
+    // Granting is opt-in: the owner decided on 2026-10-16 not to auto-grant
+    const autoGrant = process.env.GUARD_AUTO_GRANT === '1';
     const intervalMinutes = envNumber('GUARD_WATCH_INTERVAL_MIN', 30);
     const probeModel = process.env.GUARD_PROBE_MODEL ?? 'gemini-3.1-pro-preview';
 
+    const lane = resolveLargeMediaLane(process.env);
+    if (lane.kind === 'no-lane') {
+        if (asJson) console.log(JSON.stringify({ kind: 'no-lane', detail: lane.reason }));
+        else console.log(`nothing to watch: ${lane.reason}`);
+        return;
+    }
+    const target = probeTarget(lane);
     requireCredentials();
 
     const state = readState();
@@ -212,44 +273,31 @@ export const runShareWatch = async ({ dryRun, force, asJson }) => {
         writeState(state);
     }
 
-    const result = await probe(probeModel);
+    const result = await probe(target, probeModel);
     if (asJson) console.log(JSON.stringify(result));
 
     if (result.kind !== 'needs-grant') {
         if (!asJson) console.log(`probe: ${result.kind}${result.detail ? ` (${result.detail})` : ''}`);
-        await reportDegraded(state, result, { dryRun, asJson });
+        await reportDegraded(state, result, { dryRun, asJson, alert });
         return;
     }
 
     const { serviceAgents } = result;
-    const listed = serviceAgents.join('\n');
     if (!autoGrant) {
-        if (!asJson) console.log(`probe: new upstream project(s); auto-grant disabled\n${listed}`);
-        if (dryRun) {
-            if (!asJson) console.log('[dry-run] would alert: k-on-bot 大文件需要授权新项目');
-            return;
-        }
-        await sendAlert(
-            'k-on-bot 大文件需要授权新项目',
-            [
-                'hub 上游新项目需要桶读权限（自动授权已关闭）：',
-                listed,
-                '手动授权：cd ~/dockers/k-on-bot && node scripts/guard/gcs-share.mjs grant --sa <SA>',
-            ].join('\n')
-        );
+        await reportNeedsGrant(state, serviceAgents, { dryRun, asJson, alert });
         return;
     }
 
     /** @type {string[]} */
     const granted = [];
     for (const serviceAgent of serviceAgents) {
-        const { changed } = await grantServiceAgent({ serviceAccount: serviceAgent, prefix: DEFAULT_PREFIX, dryRun });
+        const { changed } = await grant({ serviceAccount: serviceAgent, prefix: DEFAULT_PREFIX, dryRun });
         if (!asJson) console.log(changed ? `granted ${serviceAgent}` : `already granted ${serviceAgent} (waiting for IAM to propagate)`);
         if (changed && !dryRun) granted.push(serviceAgent);
     }
     if (granted.length === 0 || dryRun) return;
 
-    await sendAlert(
+    await alert(
         'k-on-bot 已自动授权新的 hub 上游项目',
         [
             '为保持 >20MB 大文件可用，已给新的上游项目开通桶只读权限：',

@@ -206,6 +206,13 @@ const roundUsageOf = (sink: UsageSink | undefined): RoundUsage | null => {
     return reported ? usage : null;
 };
 
+/**
+ * The lane that served the image call, as its sink recorded it; null without
+ * a sink or before a lane opened. It keys the metrics entry, so a Hub lane's
+ * generations are priced at the Hub multiplier.
+ */
+const routeOf = (sink: UsageSink | undefined): string | null => sink?.totals().route ?? null;
+
 const defaultResizeImage: ImageReferenceResizer = (data, signal) =>
     resizeImageForUpload(data, { signal });
 
@@ -484,7 +491,10 @@ export const createGenerateImageTool = (
                         failureLogDetail(outcome.failure)
                 );
                 // Record failed upstream attempt per model without counting as successful generation
-                recordImageGeneration?.(modelId, null, { failureKind: outcome.failure.kind });
+                recordImageGeneration?.(modelId, null, {
+                    failureKind: outcome.failure.kind,
+                    route: routeOf(usageSink),
+                });
                 return imageToolError(
                     describeImageGenerationFailure(outcome.failure, args.model, outcome.timeoutMs),
                     {
@@ -507,7 +517,7 @@ export const createGenerateImageTool = (
                     `(${state.generated.size}/${MAX_GENERATED_IMAGES} for this reply, not sent)`
             );
             // After the picture is kept: only successful generations are billed
-            recordImageGeneration?.(modelId, roundUsageOf(usageSink));
+            recordImageGeneration?.(modelId, roundUsageOf(usageSink), { route: routeOf(usageSink) });
             return imageToolSuccess(
                 drawn,
                 args,

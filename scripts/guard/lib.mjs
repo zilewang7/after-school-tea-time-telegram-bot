@@ -16,7 +16,7 @@ import { Storage } from '@google-cloud/storage';
  * @typedef {import('@google-cloud/storage').Policy} GcsPolicy
  * @typedef {NonNullable<GcsPolicy['bindings']>[number]} GcsPolicyBinding
  * @typedef {{ lastSentAt: number, count: number }} AlertWindowState
- * @typedef {{ lastRunAt?: number, lastKind?: string }} ShareWatchState
+ * @typedef {{ lastRunAt?: number, lastKind?: string, pendingServiceAgents?: string[] }} ShareWatchState
  * @typedef {{ alerts?: Record<string, AlertWindowState>, lastErrorAt?: number, shareWatch?: ShareWatchState }} GuardState
  */
 
@@ -113,6 +113,10 @@ const parseGuardState = (raw) => {
         const shareWatch = {};
         if (typeof raw.shareWatch.lastRunAt === 'number') shareWatch.lastRunAt = raw.shareWatch.lastRunAt;
         if (typeof raw.shareWatch.lastKind === 'string') shareWatch.lastKind = raw.shareWatch.lastKind;
+        const pending = raw.shareWatch.pendingServiceAgents;
+        if (Array.isArray(pending)) {
+            shareWatch.pendingServiceAgents = pending.filter((entry) => typeof entry === 'string');
+        }
         state.shareWatch = shareWatch;
     }
     return state;

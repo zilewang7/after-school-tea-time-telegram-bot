@@ -6,6 +6,8 @@
  * incident tuning.
  */
 
+import { isModelEffort, type ModelEffort } from './model-capabilities.js';
+
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export const TUNING_DEFAULTS = {
@@ -25,6 +27,19 @@ export const TUNING_DEFAULTS = {
     interjectionMediaWaitMs: 6_000,
     interjectionMaxPerSession: 10,
     interjectionMaxPassivePerRound: 10,
+    // Measured first-token p50 12s / p90 69s (see FIRST_TOKEN_TIMEOUT_MS in
+    // gemini-platform.ts): a cut below p90 kills healthy slow replies
+    geminiProxyFirstChunkTimeoutMs: 90_000,
+    geminiImageProxyTimeoutMs: 60_000,
+    // gs:// media needs 50s to over 5 minutes before the first token
+    geminiLargeMediaProxyTimeoutMs: 300_000,
+    geminiImageVertexFallbackMaxRetries: 3,
+    geminiProxyRetryDelayMs: 800,
+    geminiHubCbFailureThreshold: 3,
+    geminiHubCbCooldownMs: 300_000,
+    geminiHubCostMultiplier: 1,
+    geminiHubSecondaryCostMultiplier: 1,
+    geminiHubSecondaryMaxToolRounds: 1,
 } as const;
 
 export type ComfyTimeoutEnvKey =
@@ -47,6 +62,17 @@ export type CustomEmojiTuningKey =
     | 'CUSTOM_EMOJI_CONTEXT_LIMIT'
     | 'CUSTOM_EMOJI_CONTEXT_BYTES'
     | 'CUSTOM_EMOJI_CONTEXT_TIMEOUT_MS';
+
+/**
+ * A boolean env flag: 1/true/yes/on and 0/false/no/off (any case); anything
+ * else, or unset, is the default.
+ */
+const envFlag = (name: string, fallback: boolean): boolean => {
+    const raw = process.env[name]?.trim().toLowerCase();
+    if (raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on') return true;
+    if (raw === '0' || raw === 'false' || raw === 'no' || raw === 'off') return false;
+    return fallback;
+};
 
 const parsePositiveIntStrict = (raw: string | undefined, fallback: number): number => {
     if (raw === undefined || raw.trim() === '') return fallback;
@@ -141,3 +167,112 @@ export const getInterjectionMaxPassivePerRound = (): number =>
         process.env.INTERJECTION_MAX_PASSIVE_PER_ROUND,
         TUNING_DEFAULTS.interjectionMaxPassivePerRound,
     );
+
+/** Whether Hub requests fall back to the local Vertex SA (ADC) when credentials exist. */
+export const isGeminiVertexFallbackEnabled = (): boolean => envFlag('GEMINI_VERTEX_FALLBACK', true);
+
+/** First-chunk timeout (ms) for chat requests routed through a custom Hub endpoint. */
+export const getGeminiProxyFirstChunkTimeoutMs = (): number =>
+    parsePositiveIntStrict(
+        process.env.GEMINI_PROXY_FIRST_CHUNK_TIMEOUT_MS,
+        TUNING_DEFAULTS.geminiProxyFirstChunkTimeoutMs,
+    );
+
+/** Timeout (ms) for image-generation requests routed through a custom Hub endpoint. */
+export const getGeminiImageProxyTimeoutMs = (): number =>
+    parsePositiveIntStrict(
+        process.env.GEMINI_IMAGE_PROXY_TIMEOUT_MS,
+        TUNING_DEFAULTS.geminiImageProxyTimeoutMs,
+    );
+
+/** First-chunk timeout (ms) for gs:// large-media requests routed through a custom Hub endpoint. */
+export const getGeminiLargeMediaProxyTimeoutMs = (): number =>
+    parsePositiveIntStrict(
+        process.env.GEMINI_LARGE_MEDIA_PROXY_TIMEOUT_MS,
+        TUNING_DEFAULTS.geminiLargeMediaProxyTimeoutMs,
+    );
+
+/**
+ * Retry budget of the own-Vertex fallback for image models. /picbanana asks
+ * for 50 attempts to ride out Hub congestion; once the Hub has failed, that
+ * budget must not move wholesale to the operator's own project.
+ */
+export const getGeminiImageVertexFallbackMaxRetries = (): number =>
+    parsePositiveIntStrict(
+        process.env.GEMINI_IMAGE_VERTEX_FALLBACK_MAX_RETRIES,
+        TUNING_DEFAULTS.geminiImageVertexFallbackMaxRetries,
+    );
+
+/** Short backoff (ms) before retrying once on the Hub to trigger upstream channel failover. */
+export const getGeminiProxyRetryDelayMs = (): number =>
+    parsePositiveIntStrict(
+        process.env.GEMINI_PROXY_RETRY_DELAY_MS,
+        TUNING_DEFAULTS.geminiProxyRetryDelayMs,
+    );
+
+/** Consecutive Hub failures required to trip the Hub circuit breaker. */
+export const getGeminiHubCbFailureThreshold = (): number =>
+    parsePositiveIntStrict(
+        process.env.GEMINI_HUB_CB_FAILURE_THRESHOLD,
+        TUNING_DEFAULTS.geminiHubCbFailureThreshold,
+    );
+
+/** Cooldown duration (ms) before an open Hub circuit breaker allows one half-open probe. */
+export const getGeminiHubCbCooldownMs = (): number =>
+    parsePositiveIntStrict(
+        process.env.GEMINI_HUB_CB_COOLDOWN_MS,
+        TUNING_DEFAULTS.geminiHubCbCooldownMs,
+    );
+
+/** Cost multiplier applied to Hub routes (`hub`, `image-hub`) relative to list prices. */
+export const getGeminiHubCostMultiplier = (): number => {
+    const raw = process.env.GEMINI_HUB_COST_MULTIPLIER;
+    if (raw === undefined || raw.trim() === '') return TUNING_DEFAULTS.geminiHubCostMultiplier;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : TUNING_DEFAULTS.geminiHubCostMultiplier;
+};
+
+/** Cost multiplier applied to the secondary Hub lane (`hub-secondary`) relative to list prices. */
+export const getGeminiHubSecondaryCostMultiplier = (): number => {
+    const raw = process.env.GEMINI_HUB_SECONDARY_COST_MULTIPLIER;
+    if (raw === undefined || raw.trim() === '') return TUNING_DEFAULTS.geminiHubSecondaryCostMultiplier;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : TUNING_DEFAULTS.geminiHubSecondaryCostMultiplier;
+};
+
+/** Optional secondary Hub API key (e.g. 1.0x AI Studio lane for single-round fallback). */
+export const getGeminiHubSecondaryApiKey = (): string | null => {
+    const raw = process.env.GEMINI_HUB_SECONDARY_API_KEY?.trim();
+    return raw ? raw : null;
+};
+
+/** Optional base URL override for the secondary Hub key (defaults to GEMINI_API_URL). */
+export const getGeminiHubSecondaryApiUrl = (): string | null => {
+    const raw = process.env.GEMINI_HUB_SECONDARY_API_URL?.trim();
+    return raw ? raw : null;
+};
+
+/**
+ * Maximum prior tool rounds eligible for the secondary Hub key (default 1 = Round 1 only).
+ * Once a reply enters Round 2+, skipping a no-cache 1.0x secondary channel in favor of own
+ * Vertex preserves implicit prefix caching across the remaining tool loop.
+ */
+export const getGeminiHubSecondaryMaxToolRounds = (): number => {
+    const raw = process.env.GEMINI_HUB_SECONDARY_MAX_TOOL_ROUNDS;
+    if (raw === undefined || raw.trim() === '') return TUNING_DEFAULTS.geminiHubSecondaryMaxToolRounds;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : TUNING_DEFAULTS.geminiHubSecondaryMaxToolRounds;
+};
+
+/** Optional global default thinking effort override for Gemini models when chat setting is null. */
+export const getGeminiDefaultThinkingEffort = (): ModelEffort | null => {
+    const raw = process.env.GEMINI_DEFAULT_THINKING_EFFORT?.trim().toLowerCase();
+    if (raw === undefined || raw === '') return null;
+    return isModelEffort(raw) ? raw : null;
+};
+
+/**
+ * When true and GEMINI_IMAGE_API_URL/KEY are unset, route image generation
+ * models (e.g. gemini-nano-banana-3) directly to own Vertex SA instead of Hub.
+ */
+export const getGeminiImageUseVertex = (): boolean => envFlag('GEMINI_IMAGE_USE_VERTEX', false);

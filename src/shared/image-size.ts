@@ -88,6 +88,15 @@ const readBufferSize = (data: Buffer): ImageSize | null => {
     return size && size.width > 0 && size.height > 0 ? size : null;
 };
 
+/** The same header read on raw bytes; `null` for an unsupported or truncated format */
+export const readImageSizeOfBytes = (data: Buffer): ImageSize | null => {
+    try {
+        return readBufferSize(data);
+    } catch {
+        return null;
+    }
+};
+
 /** `null` for an unsupported or truncated format — callers fall back to a default */
 export const readImageSize = (base64: string): ImageSize | null => {
     // Base64 decodes in 4-character groups; a ragged slice would corrupt the tail

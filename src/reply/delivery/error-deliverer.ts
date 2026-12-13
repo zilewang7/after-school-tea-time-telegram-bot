@@ -24,6 +24,7 @@ import {
     type ChatContext,
 } from './chat-context.js';
 import { sendFinalResponse, showsResumable } from './final-deliverer.js';
+import { emptyResponseState, responseFromState } from './response-from-state.js';
 
 /**
  * Handle error during response processing.
@@ -45,22 +46,10 @@ export const handleResponseError = async (
 
     if (isAborted) {
         // Treat abort as normal stop, not error
-        // Build response from current state; the attachments earlier tool
-        // rounds buffered go out with it, as on the normal stop path
-        const response = {
-            text: chatContext.currentState?.textBuffer || '',
-            thinkingText: chatContext.currentState?.thinkingBuffer || '',
-            images: chatContext.currentState?.images || [],
-            imageCaption: chatContext.currentState?.imageCaption,
-            imageCaptions: chatContext.currentState?.imageCaptions ?? [],
-            stickers: chatContext.currentState?.stickers ?? [],
-            files: chatContext.currentState?.files ?? [],
-            widgets: chatContext.currentState?.widgets ?? [],
-            groundingData: chatContext.currentState?.groundingData || [],
-            agentStats: chatContext.currentState?.agentStats,
-            modelParts: chatContext.currentState?.modelParts,
-            rawResponse: chatContext.currentState?.rawResponse,
-        };
+        // Build response from current state, exactly as the normal stop path
+        // does: the attachments earlier tool rounds buffered go out with it,
+        // spoiler and sticker flags included
+        const response = responseFromState(chatContext.currentState ?? emptyResponseState());
 
         // Use normal final response flow with stopped flag
         await sendFinalResponse(chatContext, response);

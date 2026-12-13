@@ -17,6 +17,11 @@ import type { ThoughtSummaryFilterState } from './gemini-thought-summary.js';
 
 const GEMINI_CHECKPOINT_KIND = 'gemini-tool-loop';
 
+/** One list feeds both the type and the resume pattern, so they cannot drift apart */
+export const GEMINI_CHECKPOINT_BACKENDS = ['hub', 'hub-secondary', 'vertex-fallback', 'large-media', 'direct'] as const;
+
+export type GeminiCheckpointBackend = (typeof GEMINI_CHECKPOINT_BACKENDS)[number];
+
 /** ToolLoopCheckpoint.state of a Gemini checkpoint */
 export interface GeminiCheckpointState {
     readonly kind: typeof GEMINI_CHECKPOINT_KIND;
@@ -27,6 +32,14 @@ export interface GeminiCheckpointState {
     readonly separator: RoundTextSeparatorState;
     /** Whether the reply's thinking is a summarizer stream; decided once per reply */
     readonly thoughtSummary: ThoughtSummaryFilterState;
+    /** Which backend produced the rounds up to this checkpoint (for cross-backend resume) */
+    readonly backend?: GeminiCheckpointBackend;
+    /**
+     * Tool rounds produced by an earlier backend before the reply switched
+     * lanes (their thought signatures are foreign to the current one); absent
+     * when the reply never switched
+     */
+    readonly switchedAtToolRound?: number;
 }
 
 /** Everything a checkpoint holds, and everything a resume starts from */
@@ -39,6 +52,8 @@ export interface GeminiSnapshot {
     readonly journal: readonly StreamChunk[];
     readonly separator: RoundTextSeparatorState;
     readonly thoughtSummary: ThoughtSummaryFilterState;
+    readonly backend?: GeminiCheckpointBackend;
+    readonly switchedAtToolRound?: number;
 }
 
 export const toGeminiCheckpoint = (snapshot: GeminiSnapshot): ToolLoopCheckpoint => {
@@ -48,6 +63,8 @@ export const toGeminiCheckpoint = (snapshot: GeminiSnapshot): ToolLoopCheckpoint
         elapsedMs: snapshot.elapsedMs,
         separator: snapshot.separator,
         thoughtSummary: snapshot.thoughtSummary,
+        ...(snapshot.backend === undefined ? {} : { backend: snapshot.backend }),
+        ...(snapshot.switchedAtToolRound === undefined ? {} : { switchedAtToolRound: snapshot.switchedAtToolRound }),
     };
     return {
         platform: 'gemini',
@@ -68,6 +85,8 @@ const checkpointStatePattern = {
     elapsedMs: P.number,
     separator: { textShown: P.boolean, separatorPending: P.boolean },
     thoughtSummary: { mode: P.union('detecting', 'filtering', 'passthrough'), emitted: P.boolean },
+    backend: P.optional(P.union(...GEMINI_CHECKPOINT_BACKENDS)),
+    switchedAtToolRound: P.optional(P.number.int().gte(0)),
     loop: {
         roundNumber: P.number.int().gte(2),
         request: roundRequestPattern,
@@ -117,5 +136,7 @@ export const geminiSnapshotOf = (checkpoint: ToolLoopCheckpoint): GeminiSnapshot
         journal: checkpoint.journal,
         separator: state.separator,
         thoughtSummary: state.thoughtSummary,
+        ...(state.backend === undefined ? {} : { backend: state.backend }),
+        ...(state.switchedAtToolRound === undefined ? {} : { switchedAtToolRound: state.switchedAtToolRound }),
     };
 };

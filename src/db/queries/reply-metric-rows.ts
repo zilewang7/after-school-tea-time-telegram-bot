@@ -37,6 +37,13 @@ export interface ToolUsageEntry {
  */
 export interface ImageGenerationUsage {
     readonly model: string;
+    /**
+     * The lane that served these generations (the image call's usage-sink
+     * route, e.g. `image-hub`, `image-vertex`); absent on entries from before
+     * it was recorded and for models without a lane. Entries are kept per
+     * model and route, so each is priced at its lane's multiplier.
+     */
+    readonly route?: string;
     readonly generations: number;
     readonly generationsWithUsage: number;
     readonly promptTokens: number | null;
@@ -98,6 +105,24 @@ export interface ReplyMetricInput {
     readonly priorityCachedTokens: number | null;
     /** Reasoning included, like outputTokens */
     readonly priorityOutputTokens: number | null;
+    /**
+     * The token part the Hub lanes served (audit P1-7): hub* for the primary
+     * Hub lanes (hub, image-hub, large-media), hubSecondary* for the secondary
+     * key. Same meaning as the totals (output includes reasoning and image
+     * output). A new reply row writes 0 for a class without rounds; NULL marks
+     * a row from before the split (priced at list price). Optional on the
+     * input so fixtures and non-reply rows may leave them NULL.
+     */
+    readonly hubRounds?: number | null;
+    readonly hubPromptTokens?: number | null;
+    readonly hubCachedTokens?: number | null;
+    readonly hubOutputTokens?: number | null;
+    readonly hubImageOutputTokens?: number | null;
+    readonly hubSecondaryRounds?: number | null;
+    readonly hubSecondaryPromptTokens?: number | null;
+    readonly hubSecondaryCachedTokens?: number | null;
+    readonly hubSecondaryOutputTokens?: number | null;
+    readonly hubSecondaryImageOutputTokens?: number | null;
     /** Rounds carried over from a checkpoint; null when the attempt is not a resume */
     readonly resumedRounds: number | null;
     /** Rounds the checkpoint saved when this attempt failed or stopped; null when none was saved */
@@ -118,6 +143,16 @@ export interface ReplyMetricInput {
 
 export interface ReplyMetricRecord extends ReplyMetricInput {
     readonly id: number;
+    readonly hubRounds: number | null;
+    readonly hubPromptTokens: number | null;
+    readonly hubCachedTokens: number | null;
+    readonly hubOutputTokens: number | null;
+    readonly hubImageOutputTokens: number | null;
+    readonly hubSecondaryRounds: number | null;
+    readonly hubSecondaryPromptTokens: number | null;
+    readonly hubSecondaryCachedTokens: number | null;
+    readonly hubSecondaryOutputTokens: number | null;
+    readonly hubSecondaryImageOutputTokens: number | null;
     readonly thinkingEffortRequested: string | null;
     readonly thinkingEffortSent: string | null;
     readonly thinkingEffortFallback: string | null;
@@ -175,6 +210,7 @@ const imageGenerationEntryOf = (value: unknown): ImageGenerationUsage | null => 
     const failureKinds = parseFailureKinds(value.failureKinds);
     return {
         model: value.model,
+        ...(typeof value.route === 'string' && value.route !== '' ? { route: value.route } : {}),
         generations,
         generationsWithUsage: integerOrNull(value.generationsWithUsage) ?? 0,
         promptTokens: integerOrNull(value.promptTokens),
@@ -304,6 +340,16 @@ export const parseReplyMetricRow = (row: unknown): ReplyMetricRecord | null => {
         priorityPromptTokens: integerOrNull(row.priorityPromptTokens),
         priorityCachedTokens: integerOrNull(row.priorityCachedTokens),
         priorityOutputTokens: integerOrNull(row.priorityOutputTokens),
+        hubRounds: integerOrNull(row.hubRounds),
+        hubPromptTokens: integerOrNull(row.hubPromptTokens),
+        hubCachedTokens: integerOrNull(row.hubCachedTokens),
+        hubOutputTokens: integerOrNull(row.hubOutputTokens),
+        hubImageOutputTokens: integerOrNull(row.hubImageOutputTokens),
+        hubSecondaryRounds: integerOrNull(row.hubSecondaryRounds),
+        hubSecondaryPromptTokens: integerOrNull(row.hubSecondaryPromptTokens),
+        hubSecondaryCachedTokens: integerOrNull(row.hubSecondaryCachedTokens),
+        hubSecondaryOutputTokens: integerOrNull(row.hubSecondaryOutputTokens),
+        hubSecondaryImageOutputTokens: integerOrNull(row.hubSecondaryImageOutputTokens),
         resumedRounds: integerOrNull(row.resumedRounds),
         checkpointRounds: integerOrNull(row.checkpointRounds),
         thinkingEffortRequested: stringOrNull(row.thinkingEffortRequested),

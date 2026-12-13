@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 /**
- * Watch how many bytes leave the private media bucket and SMS the operator when
- * it looks abnormal. The bucket is shared read-only with the hub's upstream
- * Vertex projects so gs:// large media keeps working.
+ * Watch how many bytes this project's own clients read from the private media
+ * bucket and SMS the operator when it looks abnormal.
  *
- * KNOWN LIMIT (measured 2026-10-10): the Cloud Monitoring network/* metrics only
- * report traffic from clients in THIS project. Reads performed by the hub's
- * upstream projects (the reason the bucket is shared at all) do NOT show up --
- * a day of hub reads stayed invisible while a single read of ours showed as
- * 62MB. So this guard covers our own usage only; catching abuse by the shared
- * projects needs Cloud Storage data-access audit logs (see the design doc).
+ * BLIND SPOT (measured 2026-10-10): the Cloud Monitoring network/* metrics only
+ * report traffic from clients in THIS project. Reads by any other project are
+ * invisible here, including the Hub's upstream Vertex projects that read
+ * gs:// large media sent through GEMINI_LARGE_MEDIA_API_KEY (a day of Hub
+ * reads stayed invisible while one read of ours showed as 62MB). This guard
+ * says nothing about the Hub large-media lane. gcs-share-watch.mjs is the
+ * probe for that lane: it alerts when a Hub upstream service agent lacks
+ * bucket access. Neither script measures how much the Hub side reads; that
+ * would need Cloud Storage data-access audit logs.
  *
  *   node scripts/guard/gcs-egress-guard.mjs             # normal run (timer)
  *   node scripts/guard/gcs-egress-guard.mjs --dry-run   # print numbers, never send
@@ -55,6 +57,11 @@ const WINDOWS = [
 ];
 const ERROR_COOLDOWN_MS = 12 * 3600 * 1000;
 const MONITORING_API_BASE = 'https://monitoring.googleapis.com';
+const MONITORING_MAX_ATTEMPTS = 3;
+const DEFAULT_MONITORING_RETRY_DELAY_MS = 3000;
+
+/** @param {number} ms */
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * @param {number} windowSeconds
@@ -84,28 +91,63 @@ const metricUrl = (windowSeconds, monitoringBase) => {
  * @returns {Promise<number>}
  */
 const fetchEgressBytes = async (token, windowSeconds, monitoringBase) => {
-    const response = await fetch(metricUrl(windowSeconds, monitoringBase), {
-        headers: { Authorization: `Bearer ${token}` },
-    });
+    const retryDelayMs = envNumber('GUARD_MONITORING_RETRY_DELAY_MS', DEFAULT_MONITORING_RETRY_DELAY_MS);
     /** @type {unknown} */
-    const payload = await response.json();
-    if (!response.ok) throw new Error(`monitoring API HTTP ${response.status}: ${JSON.stringify(payload).slice(0, 200)}`);
-    if (isRecord(payload) && isRecord(payload.error)) {
-        const errorText = typeof payload.error.message === 'string' ? payload.error.message : JSON.stringify(payload.error);
-        throw new Error(`monitoring API: ${errorText}`);
-    }
+    let lastError;
+    for (let attempt = 1; attempt <= MONITORING_MAX_ATTEMPTS; attempt += 1) {
+        try {
+            const response = await fetch(metricUrl(windowSeconds, monitoringBase), {
+                headers: { Authorization: `Bearer ${token}` },
+            });
+            const rawText = await response.text();
+            /** @type {unknown} */
+            let payload;
+            try {
+                payload = JSON.parse(rawText);
+            } catch {
+                payload = rawText;
+            }
+            if (!response.ok) {
+                const detail = typeof payload === 'string' ? payload.slice(0, 200) : JSON.stringify(payload).slice(0, 200);
+                const err = new Error(`monitoring API HTTP ${response.status}: ${detail}`);
+                const retryable = response.status === 429 || (response.status >= 500 && response.status <= 599);
+                if (retryable && attempt < MONITORING_MAX_ATTEMPTS) {
+                    lastError = err;
+                    console.warn(`monitoring API transient error (attempt ${attempt}/${MONITORING_MAX_ATTEMPTS}), retrying in ${retryDelayMs}ms: ${err.message}`);
+                    await sleep(retryDelayMs);
+                    continue;
+                }
+                throw err;
+            }
+            if (isRecord(payload) && isRecord(payload.error)) {
+                const errorText = typeof payload.error.message === 'string' ? payload.error.message : JSON.stringify(payload.error);
+                throw new Error(`monitoring API: ${errorText}`);
+            }
 
-    const timeSeries = isRecord(payload) && Array.isArray(payload.timeSeries) ? payload.timeSeries : [];
-    let total = 0;
-    for (const series of timeSeries) {
-        if (!isRecord(series) || !Array.isArray(series.points)) continue;
-        const latest = series.points[0];
-        if (!isRecord(latest) || !isRecord(latest.value)) continue;
-        const rawValue = latest.value.int64Value ?? latest.value.doubleValue ?? 0;
-        const parsed = Number(rawValue);
-        if (Number.isFinite(parsed)) total += parsed;
+            const timeSeries = isRecord(payload) && Array.isArray(payload.timeSeries) ? payload.timeSeries : [];
+            let total = 0;
+            for (const series of timeSeries) {
+                if (!isRecord(series) || !Array.isArray(series.points)) continue;
+                const latest = series.points[0];
+                if (!isRecord(latest) || !isRecord(latest.value)) continue;
+                const rawValue = latest.value.int64Value ?? latest.value.doubleValue ?? 0;
+                const parsed = Number(rawValue);
+                if (Number.isFinite(parsed)) total += parsed;
+            }
+            return total;
+        } catch (error) {
+            lastError = error;
+            // Non-retryable HTTP/API errors thrown above already carry the "monitoring API" prefix
+            const isMonitoringApiError = error instanceof Error && error.message.startsWith('monitoring API');
+            if (!isMonitoringApiError && attempt < MONITORING_MAX_ATTEMPTS) {
+                console.warn(`monitoring API network error (attempt ${attempt}/${MONITORING_MAX_ATTEMPTS}), retrying in ${retryDelayMs}ms: ${errorMessage(error)}`);
+                await sleep(retryDelayMs);
+                continue;
+            }
+            throw error;
+        }
     }
-    return total;
+    throw lastError;
 };
 
 /**

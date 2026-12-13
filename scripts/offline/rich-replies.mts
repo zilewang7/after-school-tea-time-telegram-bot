@@ -13,7 +13,9 @@
  * the log the code made before rich delivery existed
  * (fixtures/rich-guard-calls.json, recorded on a4beb40, the commit before the
  * delivery code; recorded again when the rotating idle status word was sealed
- * out of the log, which only normalizes that wall-clock-dependent text). Only
+ * out of the log, which only normalizes that wall-clock-dependent text, and
+ * when every send after the placeholder gained `allow_sending_without_reply`,
+ * which only adds that flag to those calls). Only
  * when the default path changes on purpose is the fixture recorded again, on
  * the code of that change:
  * RICH_GUARD_RECORD=1 npx tsx scripts/offline/rich-replies.mts
@@ -1070,13 +1072,15 @@ results.push(
 
 results.push(
     await runCase('case 9: a refused search link message leaves the delivered rich body as it is', async () => {
-        // The question was deleted while the answer streamed: every send that replies to it fails
-        let questionGone = false;
+        // The chat stopped taking the bot's messages while the answer streamed:
+        // every send after the body fails (a deleted question no longer does,
+        // follow-up sends go out standalone then)
+        let chatClosed = false;
         const started = await startReply({
             richReplies: true,
             refuse: (call) =>
-                questionGone && call.method === 'sendMessage'
-                    ? { error_code: 400, description: 'Bad Request: message to be replied not found' }
+                chatClosed && call.method === 'sendMessage'
+                    ? { error_code: 400, description: 'Bad Request: not enough rights to send text messages to the chat' }
                     : null,
         });
         // Past one entities message: a re-layout would need a second body message
@@ -1091,7 +1095,7 @@ results.push(
             },
             {
                 beforeFinal: () => {
-                    questionGone = true;
+                    chatClosed = true;
                 },
             }
         );

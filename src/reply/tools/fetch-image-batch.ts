@@ -13,6 +13,7 @@ import type { GroundingCitation, GroundingData } from '../../ai/types.js';
 import type { ToolModelImage } from '../../ai/tools/tool-types.js';
 import { excerptOf, type LaneOutcome } from './fetch-image-lane-types.js';
 import { readFetchSource, type FetchReadContext } from './fetch-image-lanes.js';
+import { MODEL_VIEW_HINT } from './fetch-model-view.js';
 import { formatFetchBatchResult } from './image-tool-text.js';
 import type { FetchSource } from './media-tool-args.js';
 import { nextFetchedImageId, nextFetchedStickerId } from './reply-media-state.js';
@@ -119,6 +120,8 @@ interface BatchTally {
     readonly searchQueries: string[];
     /** Lines that carried new bytes; the rest are pictures already in context */
     freshCount: number;
+    /** Some picture is shown smaller than its original */
+    scaled: boolean;
 }
 
 const emptyTally = (): BatchTally => ({
@@ -129,6 +132,7 @@ const emptyTally = (): BatchTally => ({
     citations: [],
     searchQueries: [],
     freshCount: 0,
+    scaled: false,
 });
 
 /** One outcome into the answer: an id, a reuse note, or a named failure */
@@ -156,7 +160,13 @@ const absorb = (
     const materialized = read.materialize(id);
     tally.lines.push({ id, summary: read.summary });
     tally.freshCount += 1;
-    tally.modelImages.push({ data: read.data, mimeType: read.mimeType, caption: materialized.caption });
+    tally.modelImages.push({
+        data: read.data,
+        mimeType: read.mimeType,
+        caption: materialized.caption,
+        ...(read.modelReady === true ? { modelReady: true } : {}),
+    });
+    if (read.scaledForModel === true) tally.scaled = true;
     if (read.sourcePage !== null) tally.sourcePages.push({ id, page: read.sourcePage });
     if (read.citation !== undefined) tally.citations.push(read.citation);
     if (read.searchQuery !== undefined) tally.searchQueries.push(read.searchQuery);
@@ -192,7 +202,7 @@ export const runFetchImageBatch = async (
         }
     }
 
-    const content = formatFetchBatchResult({
+    const listed = formatFetchBatchResult({
         kind,
         lines: tally.lines,
         freshCount: tally.freshCount,
@@ -200,6 +210,8 @@ export const runFetchImageBatch = async (
         skippedDuplicates,
         sourcePages: tally.sourcePages,
     });
+    // Sizes in the lines are the originals; crop coordinates must use them
+    const content = tally.scaled ? `${listed}\n${MODEL_VIEW_HINT}` : listed;
     const citationList = uniqueCitations(tally.citations);
     const queries = [...new Set(tally.searchQueries)];
     const record: GroundingData | null =

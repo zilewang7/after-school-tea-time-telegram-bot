@@ -11,6 +11,8 @@ export const PRODUCTION_IMAGE = 'k-on-bot';
 export const PRODUCTION_IMAGE_LATEST = `${PRODUCTION_IMAGE}:latest`;
 export const PRODUCTION_IMAGE_ROLLBACK = `${PRODUCTION_IMAGE}:rollback`;
 export const IMAGE_REVISION_LABEL = 'org.opencontainers.image.revision';
+/** Set by `deploy:build`: the git tree of the archived commit, as recorded by `pnpm verify` */
+export const VERIFIED_TREE_LABEL = 'k-on-bot.verified-tree';
 export const VERIFIED_TREES_FILE = 'k-on-bot-verified-trees';
 
 export interface CommandOutcome {
@@ -33,16 +35,33 @@ export const shortCommit = (commit: string): string => commit.slice(0, 7);
 export const isCommitKnownLocally = (repositoryRoot: string, commit: string): boolean =>
     runCommand('git', ['cat-file', '-e', `${commit}^{commit}`], repositoryRoot).ok;
 
+/** `k-on-bot:<short>`: the tag `deploy:build` gives every image it builds */
+export const versionImageTag = (commitShort: string): string => `${PRODUCTION_IMAGE}:${commitShort}`;
+
+const TREE_HASH_PATTERN = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+
+export const treeOfCommit = (repositoryRoot: string, commit: string): string | null => {
+    const tree = runCommand('git', ['rev-parse', '--verify', '--quiet', `${commit}^{tree}`], repositoryRoot);
+    return tree.ok && TREE_HASH_PATTERN.test(tree.output) ? tree.output : null;
+};
+
+/** Trees in the record written by `scripts/verify.mts` (`<tree> <commit> <time>` per line) */
+export const readVerifiedTrees = (repositoryRoot: string): Set<string> => {
+    const commonDir = runCommand('git', ['rev-parse', '--git-common-dir'], repositoryRoot);
+    if (!commonDir.ok) return new Set();
+    const record = resolve(repositoryRoot, commonDir.output, VERIFIED_TREES_FILE);
+    if (!existsSync(record)) return new Set();
+    const trees = readFileSync(record, 'utf8')
+        .split('\n')
+        .map((line) => line.split(' ')[0] ?? '')
+        .filter((tree) => TREE_HASH_PATTERN.test(tree));
+    return new Set(trees);
+};
+
 /** Checks the verified-tree record written by `scripts/verify.mts` */
 export const hasPassedVerify = (repositoryRoot: string, commit: string): boolean => {
-    const tree = runCommand('git', ['rev-parse', `${commit}^{tree}`], repositoryRoot);
-    const commonDir = runCommand('git', ['rev-parse', '--git-common-dir'], repositoryRoot);
-    if (!tree.ok || !commonDir.ok) return false;
-    const record = resolve(repositoryRoot, commonDir.output, VERIFIED_TREES_FILE);
-    if (!existsSync(record)) return false;
-    return readFileSync(record, 'utf8')
-        .split('\n')
-        .some((line) => line.startsWith(`${tree.output} `));
+    const tree = treeOfCommit(repositoryRoot, commit);
+    return tree !== null && readVerifiedTrees(repositoryRoot).has(tree);
 };
 
 export interface ImageRevisionInfo {
@@ -61,8 +80,22 @@ export const readImageRevision = (imageRef: string): ImageRevisionInfo => {
     return { exists: true, revision: value };
 };
 
+/** The verified-tree label of an image; null when the image or the label is missing */
+export const readImageVerifiedTree = (imageRef: string): string | null => {
+    const format = `{{index .Config.Labels "${VERIFIED_TREE_LABEL}"}}`;
+    const outcome = runCommand('docker', ['image', 'inspect', '-f', format, imageRef]);
+    const value = outcome.output.trim();
+    return outcome.ok && TREE_HASH_PATTERN.test(value) ? value : null;
+};
+
 export const readImageId = (imageRef: string): string | null => {
     const outcome = runCommand('docker', ['image', 'inspect', '-f', '{{.Id}}', imageRef]);
+    return outcome.ok && outcome.output !== '' ? outcome.output : null;
+};
+
+/** ID of the image a container was created from, running or not; null when there is no such container */
+export const readContainerImageId = (container: string): string | null => {
+    const outcome = runCommand('docker', ['inspect', '-f', '{{.Image}}', container]);
     return outcome.ok && outcome.output !== '' ? outcome.output : null;
 };
 

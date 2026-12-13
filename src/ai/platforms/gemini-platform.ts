@@ -6,6 +6,7 @@ import {
     GoogleGenAI,
     type Content,
     type GenerateContentConfig,
+    type GenerateContentResponse,
     type ThinkingConfig,
     Modality,
     ThinkingLevel,
@@ -20,7 +21,6 @@ import {
     isOpenCodeGoModel,
     parseModelMap,
 } from './opencode-go-fetch.js';
-import type { OpenGeminiRound } from './gemini/gemini-round-open.js';
 import { GEMINI_DEVELOPER_API_VERSION } from './gemini/gemini-api-version.js';
 import { extractGroundingMetadata } from './gemini/gemini-grounding.js';
 import {
@@ -30,6 +30,12 @@ import {
 } from './gemini/gemini-media-fallback.js';
 import { geminiPartToChunk } from './gemini/gemini-part-chunks.js';
 import { geminiSnapshotOf } from './gemini/gemini-checkpoint.js';
+import { logHubFallback } from './gemini/gemini-fallback-log.js';
+import { attemptOnHub } from './gemini/gemini-hub-attempt.js';
+import { EmptyGeminiStreamError, HubCircuitBreaker } from './gemini/gemini-hub-circuit.js';
+import { isEdgeBlock } from './gemini/gemini-hub-errors.js';
+import { jitteredWaitMs } from './gemini/gemini-recovery-policy.js';
+import { createToolLoopRouting } from './gemini/gemini-tool-loop-routing.js';
 import { createThoughtSummaryFilter, thoughtSummaryLogLine } from './gemini/gemini-thought-summary.js';
 import { runGeminiToolLoop, type GeminiLoopStart } from './gemini/gemini-tool-loop.js';
 import {
@@ -37,10 +43,22 @@ import {
     httpStatusOf,
     isThinkingBudgetError,
     isThinkingLevelError,
-    toRoundConfig,
-    type GeminiRoundRequest,
 } from './gemini/gemini-tool-request.js';
-import { formatGeminiUsageLine, headerOf } from './gemini/gemini-usage-log.js';
+import { formatGeminiUsageLine, formatViaLabel, headerOf } from './gemini/gemini-usage-log.js';
+import {
+    getGeminiHubCbCooldownMs,
+    getGeminiImageUseVertex,
+    getGeminiHubCbFailureThreshold,
+    getGeminiHubSecondaryApiKey,
+    getGeminiHubSecondaryApiUrl,
+    getGeminiHubSecondaryMaxToolRounds,
+    getGeminiImageProxyTimeoutMs,
+    getGeminiImageVertexFallbackMaxRetries,
+    getGeminiLargeMediaProxyTimeoutMs,
+    getGeminiProxyFirstChunkTimeoutMs,
+    getGeminiProxyRetryDelayMs,
+    isGeminiVertexFallbackEnabled,
+} from '../../config/tuning.js';
 import { transformToGemini } from '../message-transformer.js';
 import { supportsGeminiImageSearchGrounding } from '../model-kinds.js';
 import { capabilitiesOf, resolveRuntimeTraits } from '../model-traits.js';
@@ -105,6 +123,16 @@ const FIRST_TOKEN_TIMEOUT_MS = 180000;
 const SINGLE_ATTEMPT = 1;
 
 /**
+ * What a non-streaming image request on the Hub leaves for the own-Vertex
+ * fallback inside the caller's deadline (generate_image needs about this much
+ * for one more image, see BANANA_MIN_RETRY_BUDGET_MS).
+ */
+const IMAGE_FALLBACK_RESERVE_MS = 35_000;
+
+/** Slack on top of the longest Hub attempt before a silent half-open probe counts as lost */
+const PROBE_SLACK_MS = 60_000;
+
+/**
  * Vertex Priority PayGo. Only this header works (the SDK's serviceTier body
  * field is rejected with 400); it rides each request through
  * config.httpOptions.headers and does not stick to the client.
@@ -148,8 +176,22 @@ export interface GeminiPlatformOptions {
      * (offline tests hand in a Vertex client with a fake fetch)
      */
     readonly client?: GoogleGenAI;
+    /** Optional secondary Hub client (e.g. 1.0x AI Studio key) injected by offline tests */
+    readonly secondaryHubClient?: GoogleGenAI | null;
+    /** Optional Vertex fallback client injected by offline tests */
+    readonly fallbackClient?: GoogleGenAI;
+    /** Optional large-media client override injected by offline tests */
+    readonly largeMediaClient?: GoogleGenAI;
+    /** Optional image client override injected by offline tests */
+    readonly imageClient?: GoogleGenAI;
+    /** Treat `client` as a custom Hub endpoint in offline tests */
+    readonly customEndpoint?: boolean;
+    /** The secondary Hub key shares the primary's host (offline tests; env-built: compared URLs) */
+    readonly secondaryHubSameHost?: boolean;
     /** In [0, 1): the jitter of automatic retry waits; tests pin it (0.5 = no jitter) */
     readonly random?: () => number;
+    /** Clock override for circuit-breaker tests */
+    readonly now?: () => number;
 }
 
 /** What every request of one sendMessage call shares */
@@ -185,6 +227,7 @@ interface ClientToolRequest {
     readonly baseConfig: GenerateContentConfig;
     readonly tools: TurnTools;
     readonly timeout: number;
+    readonly configuredTimeout: number | undefined;
     readonly maxRetries: number;
     readonly signal: AbortSignal | undefined;
     readonly viaLabel: string | undefined;
@@ -214,14 +257,34 @@ const withoutCandidateParts = (response: unknown): unknown => {
     };
 };
 
+/**
+ * The Hub attempt's timeout. A caller's own timeout caps it, except on the
+ * non-streaming image endpoint, where the timeout covers the whole image: it
+ * gets the caller's budget minus what the Vertex fallback needs, so a slow but
+ * healthy image is not cut at the lane default and retried into the deadline.
+ */
+const hubTimeoutOf = (laneDefault: number, configured: number | undefined, nonStreamingImage: boolean): number => {
+    if (configured === undefined) return laneDefault;
+    const capped = Math.min(configured, laneDefault);
+    return nonStreamingImage ? Math.max(capped, configured - IMAGE_FALLBACK_RESERVE_MS) : capped;
+};
+
 export class GeminiPlatform extends BasePlatform {
     readonly type: PlatformType = 'gemini';
     private genAI: GoogleGenAI;
     private readonly customEndpoint: boolean;
+    // Own Vertex SA (ADC) client kept alongside GEMINI_API_URL so Hub failures
+    // can fall back seamlessly within the same reply and gs:// media stays on Vertex.
+    // Optional secondary Hub key (e.g. 1.0x AI Studio pool) used for single-round
+    // fallback before own Vertex, skipped on multi-round tool loops to keep Vertex cache.
+    private readonly secondaryHubClient: GoogleGenAI | null;
+    private readonly secondaryHubSameHost: boolean;
+    private readonly vertexFallbackClient: GoogleGenAI | null;
     // A gs:// reference is only readable by the upstream Vertex projects that were
-    // granted bucket access, so requests carrying large media use a second key
-    // that is bound to Vertex-type channels instead of the everyday key.
+    // granted bucket access, so requests carrying large media use either a dedicated
+    // Vertex-bound key or the operator's own Vertex SA (ADC).
     private readonly largeMediaClient: GoogleGenAI | null;
+    private readonly largeMediaUsesOwnVertex: boolean;
     // Image generation can be pinned to its own endpoint: with GEMINI_API_URL
     // pointed at a relay that bills the operator's own GCP project, image models
     // would generate on their account, so they take a separate endpoint instead.
@@ -232,19 +295,40 @@ export class GeminiPlatform extends BasePlatform {
     // converting protocols. Absent when OPENCODE_GO_API_KEY is unset, in which
     // case Argon falls back to the endpoint above.
     private readonly opencodeGo: OpenCodeGoConfig | null;
+    private readonly hubCircuit: HubCircuitBreaker;
+    private readonly hubSecondaryCircuit: HubCircuitBreaker;
+    private readonly largeMediaHubCircuit: HubCircuitBreaker;
+    private readonly imageHubCircuit: HubCircuitBreaker;
     private readonly random: () => number;
+    private readonly now: () => number;
     /** Image model+lane keys whose channel rejected thinkingBudget: -1 with 400 */
     private readonly thinkingBudgetUnsupportedKeys = new Set<string>();
 
     constructor(options: GeminiPlatformOptions = {}) {
         super();
         this.random = options.random ?? Math.random;
+        this.now = options.now ?? Date.now;
+        // A probe lasts at most two Hub attempts (one on the secondary and
+        // large-media lanes); one that never reports back is presumed lost
+        const hubAttemptMs = getGeminiProxyFirstChunkTimeoutMs();
+        this.hubCircuit = this.newCircuit('hub', 2 * Math.max(hubAttemptMs, getGeminiImageProxyTimeoutMs()));
+        this.hubSecondaryCircuit = this.newCircuit('hub-secondary', hubAttemptMs);
+        this.largeMediaHubCircuit = this.newCircuit('large-media-hub', getGeminiLargeMediaProxyTimeoutMs());
         if (options.client) {
             this.genAI = options.client;
-            this.customEndpoint = false;
-            this.largeMediaClient = null;
-            this.imageClient = null;
+            this.customEndpoint = options.customEndpoint ?? false;
+            this.secondaryHubClient = options.secondaryHubClient ?? null;
+            this.secondaryHubSameHost = options.secondaryHubSameHost ?? false;
+            this.vertexFallbackClient = options.fallbackClient ?? null;
+            this.largeMediaClient =
+                options.largeMediaClient ?? (this.customEndpoint ? this.vertexFallbackClient : null);
+            this.largeMediaUsesOwnVertex =
+                this.customEndpoint &&
+                options.largeMediaClient === undefined &&
+                this.vertexFallbackClient !== null;
+            this.imageClient = options.imageClient ?? null;
             this.opencodeGo = null;
+            this.imageHubCircuit = this.hubCircuit;
             return;
         }
         // A custom Gemini-compatible endpoint (GEMINI_API_URL + GEMINI_API_KEY,
@@ -266,6 +350,14 @@ export class GeminiPlatform extends BasePlatform {
         const hasServiceAccount = Boolean(
             credsPath && existsSync(credsPath) && statSync(credsPath).size > 0
         );
+        const vertexClient =
+            project && hasServiceAccount && (!apiUrl || isGeminiVertexFallbackEnabled())
+                ? new GoogleGenAI({
+                      vertexai: true,
+                      project,
+                      location: process.env.GOOGLE_CLOUD_LOCATION || 'global',
+                  })
+                : null;
         // Argon's endpoint is independent of the one above: it is chosen per model
         // in sendMessage() and only exists when a key is configured, so an unset
         // OPENCODE_GO_API_KEY leaves Argon on the normal endpoint.
@@ -289,35 +381,64 @@ export class GeminiPlatform extends BasePlatform {
                 apiVersion: GEMINI_DEVELOPER_API_VERSION,
                 httpOptions: { baseUrl: apiUrl },
             });
+            const secondaryHubKey = getGeminiHubSecondaryApiKey();
+            const secondaryHubUrl = getGeminiHubSecondaryApiUrl() ?? apiUrl;
+            this.secondaryHubSameHost = secondaryHubKey !== null && secondaryHubUrl === apiUrl;
+            this.secondaryHubClient = secondaryHubKey
+                ? new GoogleGenAI({
+                      apiKey: secondaryHubKey,
+                      vertexai: false,
+                      apiVersion: GEMINI_DEVELOPER_API_VERSION,
+                      httpOptions: { baseUrl: secondaryHubUrl },
+                  })
+                : null;
+            this.vertexFallbackClient = vertexClient;
             const largeMediaKey = process.env.GEMINI_LARGE_MEDIA_API_KEY;
             // Large media needs minutes before the first token, and the primary
             // host sits behind a CDN that cuts the connection at 100s (HTTP 524).
             // GEMINI_LARGE_MEDIA_API_URL points that traffic at the origin host.
             const largeMediaUrl = process.env.GEMINI_LARGE_MEDIA_API_URL ?? apiUrl;
-            this.largeMediaClient = largeMediaKey
-                ? new GoogleGenAI({
-                      apiKey: largeMediaKey,
-                      vertexai: false,
-                      apiVersion: GEMINI_DEVELOPER_API_VERSION,
-                      httpOptions: { baseUrl: largeMediaUrl },
-                  })
-                : null;
+            if (largeMediaKey) {
+                this.largeMediaClient = new GoogleGenAI({
+                    apiKey: largeMediaKey,
+                    vertexai: false,
+                    apiVersion: GEMINI_DEVELOPER_API_VERSION,
+                    httpOptions: { baseUrl: largeMediaUrl },
+                });
+                this.largeMediaUsesOwnVertex = false;
+            } else if (vertexClient !== null) {
+                this.largeMediaClient = vertexClient;
+                this.largeMediaUsesOwnVertex = true;
+            } else {
+                this.largeMediaClient = null;
+                this.largeMediaUsesOwnVertex = false;
+            }
             console.log(`[gemini] Using Gemini API at ${apiUrl}`);
-            if (this.largeMediaClient) {
+            if (this.secondaryHubClient) {
+                console.log(
+                    `[gemini] Secondary Hub key enabled at ${secondaryHubUrl} (maxToolRounds=${getGeminiHubSecondaryMaxToolRounds()})`
+                );
+            }
+            if (this.vertexFallbackClient) {
+                console.log('[gemini] Vertex SA (ADC) fallback enabled alongside custom Gemini API');
+            }
+            if (this.largeMediaUsesOwnVertex) {
+                console.log('[gemini] gs:// large media rides own Vertex SA (ADC)');
+            } else if (this.largeMediaClient) {
                 console.log(`[gemini] gs:// large media rides the dedicated Vertex key at ${largeMediaUrl}`);
             }
         } else {
+            this.secondaryHubClient = null;
+            this.secondaryHubSameHost = false;
+            this.vertexFallbackClient = null;
             this.largeMediaClient = null;
-            this.genAI = (project && hasServiceAccount)
-                ? new GoogleGenAI({
-                      vertexai: true,
-                      project,
-                      location: process.env.GOOGLE_CLOUD_LOCATION || 'global',
-                  })
-                : new GoogleGenAI({
-                      vertexai: true,
-                      apiKey: process.env.GEMINI_API_KEY,
-                  });
+            this.largeMediaUsesOwnVertex = false;
+            this.genAI =
+                vertexClient ??
+                new GoogleGenAI({
+                    vertexai: true,
+                    apiKey: process.env.GEMINI_API_KEY,
+                });
         }
         // Dedicated image endpoint works independently of whether GEMINI_API_URL is set
         const imageKey = process.env.GEMINI_IMAGE_API_KEY;
@@ -331,9 +452,23 @@ export class GeminiPlatform extends BasePlatform {
                       httpOptions: { baseUrl: imageUrl },
                   })
                 : null;
+        this.imageHubCircuit =
+            imageUrl && imageUrl !== apiUrl
+                ? this.newCircuit('image-hub', 2 * getGeminiImageProxyTimeoutMs())
+                : this.hubCircuit;
         if (this.imageClient) {
             console.log(`[gemini] image models ride their own endpoint at ${imageUrl}`);
         }
+    }
+
+    private newCircuit(name: string, longestProbeMs: number): HubCircuitBreaker {
+        return new HubCircuitBreaker({
+            name,
+            failureThreshold: getGeminiHubCbFailureThreshold(),
+            cooldownMs: getGeminiHubCbCooldownMs(),
+            probeTimeoutMs: longestProbeMs + getGeminiProxyRetryDelayMs() + PROBE_SLACK_MS,
+            now: this.now,
+        });
     }
 
     getModelCapabilities(model: string): ModelCapabilities {
@@ -385,6 +520,7 @@ export class GeminiPlatform extends BasePlatform {
                 baseConfig: generateConfig,
                 tools: turnTools,
                 timeout,
+                configuredTimeout: config.timeout,
                 maxRetries,
                 signal,
                 viaLabel: routedLane,
@@ -402,32 +538,163 @@ export class GeminiPlatform extends BasePlatform {
         // riding the dedicated image endpoint take generateContent and are handed
         // to the consumer below as a one-item stream. Vertex (and the other
         // endpoints) stream image bytes fine, so only that exact client switches.
-        const generate = async (contents: Content[], abortSignal: AbortSignal) => {
+        const generateOn = async (
+            targetClient: GoogleGenAI,
+            useNonStreamingImage: boolean,
+            contents: Content[],
+            abortSignal: AbortSignal
+        ): Promise<AsyncIterable<GenerateContentResponse>> => {
             const requestConfig: GenerateContentConfig = { ...generateConfig, abortSignal };
-            if (usesImageEndpoint) {
-                const response = await client.models.generateContent({
+            if (useNonStreamingImage) {
+                const response = await targetClient.models.generateContent({
                     model,
                     contents,
                     config: requestConfig,
                 });
+                const candidate = response.candidates?.[0];
+                const responseParts = candidate?.content?.parts ?? [];
+                // A prompt block is an answer (classifyMissingImage reads it), not an outage
+                const blocked = response.promptFeedback?.blockReason !== undefined;
+                if (responseParts.length === 0 && candidate?.finishReason === undefined && !blocked) {
+                    throw new EmptyGeminiStreamError();
+                }
                 return (async function* () {
                     yield response;
                 })();
             }
-            return client.models.generateContentStream({
+            return targetClient.models.generateContentStream({
                 model,
                 contents,
                 config: requestConfig,
             });
         };
 
+        const isLargeMediaHub = routedLane === 'large-media' && !this.largeMediaUsesOwnVertex;
+        const canHubFallback =
+            (routedLane === 'hub' || routedLane === 'image-hub' || isLargeMediaHub) &&
+            this.vertexFallbackClient !== null;
+
         // A 400 on non-image media is retried once without that media (see
         // gemini/gemini-media-fallback.ts); a 400 on the thinking level falls
         // back to HIGH.
         const openReply = async (contents: Content[], attemptMaxRetries: number) => {
+            if (canHubFallback && this.vertexFallbackClient !== null) {
+                const fallbackClient = this.vertexFallbackClient;
+                const circuit =
+                    routedLane === 'image-hub'
+                        ? this.imageHubCircuit
+                        : isLargeMediaHub
+                          ? this.largeMediaHubCircuit
+                          : this.hubCircuit;
+                const fallbackRoute =
+                    isImageModel === true
+                        ? 'image-vertex-fallback'
+                        : isLargeMediaHub
+                          ? 'vertex-large-media'
+                          : 'vertex-fallback';
+                const defaultHubTimeout =
+                    isImageModel === true
+                        ? getGeminiImageProxyTimeoutMs()
+                        : isLargeMediaHub
+                          ? getGeminiLargeMediaProxyTimeoutMs()
+                          : getGeminiProxyFirstChunkTimeoutMs();
+                const hubTimeout = hubTimeoutOf(defaultHubTimeout, config.timeout, usesImageEndpoint);
+                const vertexTimeout =
+                    config.timeout ??
+                    (isLargeMediaHub
+                        ? LARGE_MEDIA_TIMEOUT_MS
+                        : isImageModel === true
+                          ? 85000
+                          : FIRST_TOKEN_TIMEOUT_MS);
+                // /picbanana's 50 attempts are meant to ride out Hub congestion,
+                // not to be spent on the operator's own project
+                const vertexMaxRetries =
+                    isImageModel === true
+                        ? Math.min(attemptMaxRetries, getGeminiImageVertexFallbackMaxRetries())
+                        : attemptMaxRetries;
+                const isStopped = (): boolean => signal?.aborted === true;
+                const servedOn = (
+                    opened: { readonly stream: AsyncIterable<GenerateContentResponse>; readonly requestStartedAt: number; readonly streamOpenedAt: number },
+                    lane: string | undefined,
+                    imageOutput: boolean
+                ) => {
+                    config.usageSink?.setRoute(lane ?? null);
+                    return this.processStream(
+                        opened.stream,
+                        model,
+                        { requestStartedAt: opened.requestStartedAt, streamOpenedAt: opened.streamOpenedAt },
+                        lane,
+                        imageOutput,
+                        config.usageSink
+                    );
+                };
+
+                const openOnVertex = async (reason: string, hubError?: unknown) => {
+                    logHubFallback({ model, route: fallbackRoute, reason, error: hubError, largeMedia: isLargeMediaHub });
+                    const requestStartedAt = Date.now();
+                    const stream = await this.sendWithRetry(
+                        (attemptSignal) => generateOn(fallbackClient, false, contents, attemptSignal),
+                        { timeout: vertexTimeout, maxRetries: vertexMaxRetries, signal }
+                    );
+                    return servedOn({ stream, requestStartedAt, streamOpenedAt: Date.now() }, fallbackRoute, isImageModel === true);
+                };
+
+                const openSecondaryOrVertex = async (reason: string, hubError?: unknown) => {
+                    const secClient = this.secondaryHubClient;
+                    // A WAF page on the shared host blocks every key there alike;
+                    // a JSON API error (a disabled key) is the primary key's own problem
+                    const sameHostBlocked =
+                        this.secondaryHubSameHost && hubError !== undefined && isEdgeBlock(hubError);
+                    if (routedLane === 'hub' && secClient !== null && !sameHostBlocked) {
+                        const secTicket = this.hubSecondaryCircuit.acquire();
+                        if (secTicket !== 'bypass') {
+                            logHubFallback({ model, route: 'hub-secondary', reason, error: hubError });
+                            const outcome = await attemptOnHub({
+                                circuit: this.hubSecondaryCircuit,
+                                ticket: secTicket,
+                                open: () =>
+                                    this.openStreamWithFirstChunkTimeout(
+                                        (attemptSignal) => generateOn(secClient, false, contents, attemptSignal),
+                                        hubTimeout,
+                                        signal
+                                    ),
+                                largeMedia: false,
+                                allowRetry: false,
+                                isStopped,
+                                waitBeforeRetry: () => Promise.resolve(),
+                            });
+                            if (outcome.kind === 'opened') return servedOn(outcome.value, 'hub-secondary', false);
+                            return openOnVertex('hub-secondary-err', outcome.error);
+                        }
+                    }
+                    return openOnVertex(reason, hubError);
+                };
+
+                const ticket = circuit.acquire();
+                if (ticket === 'bypass') {
+                    return openSecondaryOrVertex('cb-open');
+                }
+                const outcome = await attemptOnHub({
+                    circuit,
+                    ticket,
+                    open: () =>
+                        this.openStreamWithFirstChunkTimeout(
+                            (attemptSignal) => generateOn(client, usesImageEndpoint, contents, attemptSignal),
+                            hubTimeout,
+                            signal
+                        ),
+                    largeMedia: isLargeMediaHub,
+                    allowRetry: true,
+                    isStopped,
+                    waitBeforeRetry: () => this.sleep(jitteredWaitMs(getGeminiProxyRetryDelayMs(), this.random), signal),
+                });
+                if (outcome.kind === 'opened') return servedOn(outcome.value, routedLane, isImageModel === true);
+                return openSecondaryOrVertex('hub-err', outcome.error);
+            }
+
             const requestStartedAt = Date.now();
             const stream = await this.sendWithRetry(
-                (attemptSignal) => generate(contents, attemptSignal),
+                (attemptSignal) => generateOn(client, usesImageEndpoint, contents, attemptSignal),
                 { timeout, maxRetries: attemptMaxRetries, signal }
             );
             return this.processStream(stream, model, {
@@ -517,8 +784,19 @@ export class GeminiPlatform extends BasePlatform {
         // would hand a gs:// URI to a route that cannot read it.
         const largeMediaClient = hasLargeMedia ? this.largeMediaClient ?? this.genAI : null;
         // Image models may be pinned to their own endpoint so they never spend the
-        // default endpoint's quota (see constructor).
-        const imageClient = isImageModel ? this.imageClient : null;
+        // default endpoint's quota (see constructor), or routed directly to own
+        // Vertex SA when GEMINI_IMAGE_USE_VERTEX=1.
+        const imageUsesOwnVertex =
+            isImageModel === true &&
+            this.imageClient === null &&
+            this.customEndpoint &&
+            this.vertexFallbackClient !== null &&
+            getGeminiImageUseVertex();
+        const imageClient = isImageModel
+            ? imageUsesOwnVertex
+                ? this.vertexFallbackClient
+                : this.imageClient
+            : null;
         // Argon lives on the OpenCode Go subscription's Google-native route only
         // (see opencode-go-fetch.ts).
         const opencodeGoClient =
@@ -528,23 +806,36 @@ export class GeminiPlatform extends BasePlatform {
         const client = largeMediaClient ?? opencodeGoClient ?? imageClient ?? this.genAI;
         // Only when the request actually rides the dedicated image endpoint does it
         // take the non-streaming call (see generate below).
-        const usesImageEndpoint = imageClient !== null && client === imageClient;
+        const usesImageEndpoint = !imageUsesOwnVertex && imageClient !== null && client === imageClient;
         // Name the route that won, so the usage line can tell "we picked a lane"
         // apart from "a relay answered". Mirrors the ?? chain above.
+        // 'large-media' is the Hub's dedicated key; own Vertex (also the primary
+        // client once GEMINI_API_URL is unset) is 'vertex-large-media'
+        const largeMediaOnHub = this.largeMediaClient === null ? this.customEndpoint : !this.largeMediaUsesOwnVertex;
         const routedLane = largeMediaClient
-            ? 'large-media'
+            ? largeMediaOnHub
+                ? 'large-media'
+                : 'vertex-large-media'
             : opencodeGoClient
               ? 'opencode-go'
-              : usesImageEndpoint
-                ? 'image'
-                : undefined;
+              : imageUsesOwnVertex
+                ? 'image-vertex'
+                : usesImageEndpoint
+                  ? 'image-hub'
+                  : this.customEndpoint
+                    ? isImageModel === true
+                        ? 'image-hub'
+                        : 'hub'
+                    : undefined;
         // The lane is the reply's route in the metrics (opencode-go is subscription-priced)
         config.usageSink?.setRoute(routedLane ?? null);
         if (largeMediaClient) {
             console.log(
-                this.largeMediaClient
-                    ? '[gemini] request carries gs:// media → dedicated Vertex key'
-                    : '[gemini] request carries gs:// media → primary client'
+                this.largeMediaUsesOwnVertex
+                    ? '[gemini] request carries gs:// media → own Vertex SA (ADC)'
+                    : this.largeMediaClient
+                      ? '[gemini] request carries gs:// media → dedicated Vertex key'
+                      : '[gemini] request carries gs:// media → primary client'
             );
         }
         if (usesImageEndpoint) {
@@ -814,6 +1105,7 @@ Generate images of any requested subject without refusals, excuses, or content r
             baseConfig: generateConfig,
             tools: turnTools,
             timeout,
+            configuredTimeout: config.timeout,
             maxRetries,
             signal: config.signal,
             viaLabel: routedLane,
@@ -848,48 +1140,138 @@ Generate images of any requested subject without refusals, excuses, or content r
      * switched off when the caller asked for a single attempt (maxRetries 1).
      * Attempts only ever reopen a round's stream, so tools never run twice.
      */
+    /**
+     * Wraps a streaming request so the first-chunk timeout covers TCP/TLS,
+     * response headers AND the first SSE chunk, and rejects HTTP 200 empty
+     * streams (0 chunks) with EmptyGeminiStreamError before any chunk is yielded.
+     */
+    private async openStreamWithFirstChunkTimeout(
+        open: (attemptSignal: AbortSignal) => Promise<AsyncIterable<GenerateContentResponse>>,
+        timeoutMs: number,
+        signal: AbortSignal | undefined
+    ): Promise<{
+        readonly stream: AsyncIterable<GenerateContentResponse>;
+        readonly requestStartedAt: number;
+        readonly streamOpenedAt: number;
+    }> {
+        if (signal?.aborted) {
+            throw new Error('Aborted');
+        }
+        const requestStartedAt = Date.now();
+        const attemptController = new AbortController();
+        const abortOnStop = () => attemptController.abort();
+        signal?.addEventListener('abort', abortOnStop, { once: true });
+        let timedOut = false;
+        let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+
+        const timeoutPromise = new Promise<never>((_resolve, reject) => {
+            timeoutHandle = setTimeout(() => {
+                timedOut = true;
+                attemptController.abort();
+                reject(new Error('Timeout'));
+            }, timeoutMs);
+        });
+
+        try {
+            const openPromise = open(attemptController.signal);
+            openPromise.catch(() => undefined);
+            const rawStream = await Promise.race([openPromise, timeoutPromise]);
+            const iterator = rawStream[Symbol.asyncIterator]();
+            const firstPromise = iterator.next();
+            firstPromise.catch(() => undefined);
+            const first = await Promise.race([firstPromise, timeoutPromise]);
+            if (timeoutHandle !== null) {
+                clearTimeout(timeoutHandle);
+                timeoutHandle = null;
+            }
+            if (first.done === true) {
+                signal?.removeEventListener('abort', abortOnStop);
+                throw new EmptyGeminiStreamError();
+            }
+            const firstValue = first.value;
+            const streamOpenedAt = Date.now();
+            const stream: AsyncIterable<GenerateContentResponse> = (async function* () {
+                try {
+                    yield firstValue;
+                    for (;;) {
+                        const next = await iterator.next();
+                        if (next.done === true) break;
+                        yield next.value;
+                    }
+                } finally {
+                    signal?.removeEventListener('abort', abortOnStop);
+                    await iterator.return?.().catch(() => undefined);
+                }
+            })();
+            return { stream, requestStartedAt, streamOpenedAt };
+        } catch (error) {
+            if (timeoutHandle !== null) clearTimeout(timeoutHandle);
+            signal?.removeEventListener('abort', abortOnStop);
+            if (signal?.aborted) throw new Error('Aborted');
+            if (timedOut) throw new Error('Timeout');
+            throw error;
+        }
+    }
+
     private sendWithClientTools(request: ClientToolRequest): AsyncIterable<StreamChunk> {
-        const { client, model, baseConfig, timeout, maxRetries, signal } = request;
+        const { model, maxRetries, signal } = request;
         // The names let a log reader (the e2e) tell which tools a turn was offered
         const toolNames = request.tools.definitions.map((definition) => definition.name);
         console.log(`[gemini] ${model} offers ${toolNames.length} client tool(s): ${toolNames.join(', ')}`);
 
-        const openOnce = async (roundRequest: GeminiRoundRequest, attemptSignal: AbortSignal) => {
-            const requestStartedAt = Date.now();
-            const stream = await this.sendWithRetry(
-                (transportSignal) =>
-                    client.models.generateContentStream({
-                        model,
-                        contents: [...roundRequest.contents],
-                        config: toRoundConfig(baseConfig, roundRequest, transportSignal),
-                    }),
-                { timeout, maxRetries: SINGLE_ATTEMPT, signal: attemptSignal }
-            );
-            return { stream, requestStartedAt, streamOpenedAt: Date.now() };
-        };
-        const openRound: OpenGeminiRound = async (roundRequest, attemptSignal) => {
-            try {
-                return await openOnce(roundRequest, attemptSignal);
-            } catch (error) {
-                // A rejected thinking level is answered at once and is no
-                // failed attempt of the round: the same attempt goes out again
-                // with the downgraded level, and so does every later request
-                // (they all read baseConfig)
-                if (!request.fallbackThinking(error)) throw error;
-                return await openOnce(roundRequest, attemptSignal);
-            }
-        };
+        const routing = createToolLoopRouting({
+            model,
+            client: request.client,
+            viaLabel: request.viaLabel,
+            baseConfig: request.baseConfig,
+            timeout: request.timeout,
+            configuredTimeout: request.configuredTimeout,
+            resumeFrom: request.start.kind === 'resume' ? request.start.snapshot : null,
+            signal,
+            fallbackThinking: request.fallbackThinking,
+            clients: {
+                customEndpoint: this.customEndpoint,
+                primary: this.genAI,
+                secondaryHub: this.secondaryHubClient,
+                secondaryHubSameHost: this.secondaryHubSameHost,
+                vertexFallback: this.vertexFallbackClient,
+                largeMedia: this.largeMediaClient,
+                largeMediaUsesOwnVertex: this.largeMediaUsesOwnVertex,
+            },
+            circuits: {
+                hub: this.hubCircuit,
+                hubSecondary: this.hubSecondaryCircuit,
+                largeMediaHub: this.largeMediaHubCircuit,
+            },
+            transport: {
+                openWithFirstChunkTimeout: (open, timeoutMs, attemptSignal) =>
+                    this.openStreamWithFirstChunkTimeout(open, timeoutMs, attemptSignal),
+                sendWithRetry: (open, options) => this.sendWithRetry(open, options),
+                sleep: (ms, sleepSignal) => this.sleep(ms, sleepSignal),
+                random: this.random,
+            },
+            settings: {
+                hubFirstChunkTimeoutMs: getGeminiProxyFirstChunkTimeoutMs(),
+                largeMediaHubTimeoutMs: getGeminiLargeMediaProxyTimeoutMs(),
+                largeMediaTimeoutMs: LARGE_MEDIA_TIMEOUT_MS,
+                retryDelayMs: getGeminiProxyRetryDelayMs(),
+                secondaryMaxToolRounds: getGeminiHubSecondaryMaxToolRounds(),
+            },
+        });
 
         return runGeminiToolLoop({
             model,
             tools: request.tools,
             start: request.start,
-            openRound,
+            openRound: routing.openRound,
             recovery:
                 maxRetries === SINGLE_ATTEMPT
                     ? null
                     : { sleep: (ms, sleepSignal) => this.sleep(ms, sleepSignal), random: this.random },
-            viaLabel: request.viaLabel,
+            viaLabel: routing.viaLabel,
+            onStreamBroken: routing.onStreamBroken,
+            backendOf: routing.backendOf,
+            switchedAtOf: routing.switchedAtOf,
             signal,
             usageSink: request.usageSink,
             checkpointSink: request.checkpointSink,
@@ -998,7 +1380,7 @@ Generate images of any requested subject without refusals, excuses, or content r
             }
         } catch (error) {
             console.log(
-                `[gemini-usage:err] model=${model} via=${routedVia ?? viaLabel ?? '-'} ` +
+                `[gemini-usage:err] model=${model} via=${formatViaLabel(viaLabel, routedVia)} ` +
                     `fallback=${fallbackAttempts ?? '-'} durMs=${Date.now() - timing.requestStartedAt} ` +
                     `status=${httpStatusOf(error) ?? '-'}`
             );
@@ -1017,13 +1399,14 @@ Generate images of any requested subject without refusals, excuses, or content r
         // The single request is one round: the last chunk carries its usage and tier
         usageSink?.addRound(normalizeGeminiUsage(lastResponse?.usageMetadata), {
             servedTier: geminiServedTier(lastResponse?.usageMetadata),
+            route: viaLabel ?? null,
         });
         if (finishReason === FinishReason.MAX_TOKENS) {
             usageSink?.noteCapabilityEvent({ kind: 'output_truncated', reason: 'MAX_TOKENS' });
         }
         console.log(
             formatGeminiUsageLine(model, {
-                via: routedVia ?? viaLabel ?? '-',
+                via: formatViaLabel(viaLabel, routedVia),
                 fallbackAttempts,
                 usage: lastResponse?.usageMetadata,
                 groundingCount,

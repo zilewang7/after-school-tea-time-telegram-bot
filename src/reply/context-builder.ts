@@ -67,6 +67,7 @@ import { collectContextUsers, type ContextUser } from './context-users.js';
 import { buildRuntimeReactionView, reactionParticipantsOf } from './reaction-context-view.js';
 import { getModelCapabilities } from '../ai/platform-factory.js';
 import { buildCustomEmojiContextPlan } from '../services/custom-emoji-context-service.js';
+import { deriveMessageImages } from '../services/model-image/message-images.js';
 import { contextImagesOf, type ContextImage } from './context-images.js';
 import { dedupeContextMedia, type MediaDedupeInput } from './media-dedupe.js';
 import type { ContextIndex, ContextIndexEntry } from './context-index.js';
@@ -1089,7 +1090,23 @@ export interface BuildContextOptions {
      * model, only the prompt that followed it.
      */
     triggerText?: string;
+    /** The reply's stop signal: abandons the model-image derivatives of this build */
+    signal?: AbortSignal;
 }
+
+/**
+ * The turns as the model receives them: every picture gets its bounded
+ * model-facing derivative beside the original (design 2026-1213-0215). A dry
+ * run (the panel) never asks the sidecar.
+ */
+const withModelImages = async (
+    messages: UnifiedMessage[],
+    dryRun: boolean,
+    signal: AbortSignal | undefined
+): Promise<UnifiedMessage[]> =>
+    dryRun
+        ? messages
+        : deriveMessageImages(messages, { label: 'context', ...(signal === undefined ? {} : { signal }) });
 
 /** Distinguish the options object from a bare ModelCapabilities argument. */
 const isBuildContextOptions = (
@@ -1387,7 +1404,11 @@ export const buildContext = async (
     // trigger index is located on the FINAL array: a merging platform may have
     // concatenated adjacent user turns, and the runtime block part survives
     // that concatenation unchanged.
-    const finalMessages = applyModelCapabilities(withRuntime, modelCapabilities);
+    const finalMessages = await withModelImages(
+        applyModelCapabilities(withRuntime, modelCapabilities),
+        dryRun,
+        opts.signal
+    );
     const mutableContextIndex = buildToolContextIndex(index, imagesByMessageId);
     return {
         messages: finalMessages,
@@ -1814,7 +1835,11 @@ export const buildScheduledContext = async (
         content: [{ type: 'text', text: promptText }, runtimeBlock],
     };
 
-    const finalMessages = applyModelCapabilities([...chatContents, scheduledTriggerTurn], capabilities);
+    const finalMessages = await withModelImages(
+        applyModelCapabilities([...chatContents, scheduledTriggerTurn], capabilities),
+        dryRun,
+        undefined
+    );
     const mutableContextIndex = buildToolContextIndex(index, imagesByMessageId);
 
     return {

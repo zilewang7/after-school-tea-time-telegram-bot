@@ -24,7 +24,11 @@ export interface ReplyTransport {
     readonly triggerUserId: number | null;
     /** Telegram message id to attach `reply_parameters` to; null sends standalone */
     readonly replyToMessageId: number | null;
-    /** When true, Telegram degrades gracefully if `replyToMessageId` was deleted */
+    /**
+     * When true, the reply's first message degrades gracefully if
+     * `replyToMessageId` was deleted. Later sends always do
+     * (`followUpReplyParametersOf`).
+     */
     readonly allowSendingWithoutReply?: boolean;
     /** Optional Forum Supergroup topic thread id */
     readonly threadId: number | null;
@@ -66,6 +70,19 @@ export const replyParametersOf = (
             : {}),
     };
 };
+
+/**
+ * `reply_parameters` for a send after the reply's first message is out
+ * (continuations, overflow chunks, attachments, version-switch layouts). A
+ * trigger deleted meanwhile must not cut off the rest of a reply already
+ * under way, so these always fall back to a standalone message. Only the
+ * first message follows the transport's own setting: a question withdrawn
+ * before it went out gets no reply at all.
+ */
+export const followUpReplyParametersOf = (
+    transport: Pick<ReplyTransport, 'replyToMessageId'>
+): ReplyParameters | undefined =>
+    replyParametersOf({ replyToMessageId: transport.replyToMessageId, allowSendingWithoutReply: true });
 
 /** Optional `message_thread_id` spread for Telegram send calls */
 export const threadOptionOf = (

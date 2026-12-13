@@ -29,8 +29,13 @@ export interface LaneMaterialized {
 export interface LaneRead {
     /** `img` for pictures, `st` for sticker previews: the id namespace it takes */
     readonly kind: 'image' | 'sticker';
+    /** What the model is shown: the derivative, a stand-in, or the original */
     readonly data: Buffer;
     readonly mimeType: SniffedMediaMime | 'video/mp4';
+    /** `data` already went through the derivative step: the reply-level pass skips it */
+    readonly modelReady?: boolean;
+    /** `data` is smaller than the original: the result says how to give pixel coordinates */
+    readonly scaledForModel?: boolean;
     /** Writes the bytes into the reply's media state under the given id */
     readonly register: (id: string) => void;
     readonly materialize: (id: string) => LaneMaterialized;

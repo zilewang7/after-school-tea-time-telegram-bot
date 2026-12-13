@@ -9,10 +9,13 @@
  * 1. Resolve the target commit locally and verify its tree passed `pnpm verify`.
  * 2. Inspect the running `k-on-bot` container to capture its current image ID.
  * 3. Export a clean build context via `git archive` into a temporary directory.
- * 4. Build with BuildKit (`BUILD_COMMIT=<short>`, `NO_PROXY=registry.npmjs.org`)
- *    and tag `k-on-bot:latest` and `k-on-bot:<short>`.
- * 5. Verify the built image's OCI revision label and `/app/k-on-bot/dist/BUILD_COMMIT`.
- * 6. If the live container is running a different image ID, tag it `k-on-bot:rollback`.
+ * 4. Build with BuildKit (`BUILD_COMMIT=<short>`, `NO_PROXY=registry.npmjs.org`,
+ *    label `k-on-bot.verified-tree=<tree of the commit>`) and tag
+ *    `k-on-bot:latest` and `k-on-bot:<short>`.
+ * 5. Verify the built image's OCI revision label, verified-tree label and
+ *    `/app/k-on-bot/dist/BUILD_COMMIT`.
+ * 6. If the live container is running a different image ID that deploy:build tagged for the
+ *    commit it claims, tag it `k-on-bot:rollback`; a hand-built image never becomes the target.
  */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, unlinkSync } from 'node:fs';
@@ -20,17 +23,21 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PRODUCTION_CONTAINER } from '../lib/production.mts';
+import { decideRollbackTag, shortImageId } from './provenance.mts';
 import {
     hasPassedVerify,
     IMAGE_REVISION_LABEL,
     mergeNoProxy,
-    PRODUCTION_IMAGE,
     PRODUCTION_IMAGE_LATEST,
     PRODUCTION_IMAGE_ROLLBACK,
     readImageId,
     readImageRevision,
+    readImageVerifiedTree,
     runCommand,
     shortCommit,
+    treeOfCommit,
+    VERIFIED_TREE_LABEL,
+    versionImageTag,
 } from './image.mts';
 
 const REPOSITORY_ROOT = fileURLToPath(new URL('../../', import.meta.url));
@@ -111,9 +118,10 @@ const main = (): number => {
     }
     const commit = resolved.output;
     const short = shortCommit(commit);
-    const versionTag = `${PRODUCTION_IMAGE}:${short}`;
+    const versionTag = versionImageTag(short);
+    const tree = treeOfCommit(REPOSITORY_ROOT, commit);
 
-    if (!hasPassedVerify(REPOSITORY_ROOT, commit)) {
+    if (tree === null || !hasPassedVerify(REPOSITORY_ROOT, commit)) {
         console.error(`${short} (${targetRef}) has not passed \`pnpm verify\`; run \`pnpm verify\` on this commit first`);
         return 1;
     }
@@ -129,6 +137,9 @@ const main = (): number => {
             'build',
             '--build-arg',
             `BUILD_COMMIT=${short}`,
+            // deploy:check matches this against the verified-trees record
+            '--label',
+            `${VERIFIED_TREE_LABEL}=${tree}`,
             ...buildProxyArgs(),
             '-t',
             PRODUCTION_IMAGE_LATEST,
@@ -157,6 +168,12 @@ const main = (): number => {
         return 1;
     }
 
+    const builtTree = readImageVerifiedTree(versionTag);
+    if (builtTree !== tree) {
+        console.error(`built image label ${VERIFIED_TREE_LABEL} is ${builtTree ?? 'missing'}, expected ${tree}`);
+        return 1;
+    }
+
     const commitFileOutcome = runCommand('docker', [
         'run',
         '--rm',
@@ -173,14 +190,26 @@ const main = (): number => {
     }
 
     const builtImageId = readImageId(versionTag);
-    if (running !== null && builtImageId !== null && running.imageId !== builtImageId) {
-        const tagged = runCommand('docker', ['tag', running.imageId, PRODUCTION_IMAGE_ROLLBACK]);
+    const runningRevision = running?.revision ?? null;
+    const rollback = decideRollbackTag({
+        runningImageId: running?.imageId ?? null,
+        runningRevision,
+        runningVersionTagImageId: runningRevision === null ? null : readImageId(versionImageTag(runningRevision)),
+        builtImageId,
+    });
+    if (rollback.kind === 'tag') {
+        const tagged = runCommand('docker', ['tag', rollback.imageId, PRODUCTION_IMAGE_ROLLBACK]);
         if (!tagged.ok) {
             console.error(`warning: failed to tag ${PRODUCTION_IMAGE_ROLLBACK}: ${tagged.stderr}`);
         } else {
-            const labelNote = running.revision ? ` (${running.revision})` : '';
-            console.log(`rollback ${PRODUCTION_IMAGE_ROLLBACK} -> ${running.imageId.slice(0, 19)}${labelNote}`);
+            const labelNote = runningRevision === null ? '' : ` (${runningRevision})`;
+            console.log(`rollback ${PRODUCTION_IMAGE_ROLLBACK} -> ${rollback.imageId.slice(0, 19)}${labelNote}`);
         }
+    } else {
+        const current = readImageId(PRODUCTION_IMAGE_ROLLBACK);
+        console.log(
+            `rollback ${PRODUCTION_IMAGE_ROLLBACK} stays at ${current === null ? 'nothing' : shortImageId(current)}: ${rollback.reason}`
+        );
     }
 
     console.log(`verified ${versionTag} (${formatSizeMb(versionTag)}, revision=${short})`);

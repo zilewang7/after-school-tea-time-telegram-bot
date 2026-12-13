@@ -33,7 +33,8 @@ export class ReplyMetric extends Model<
   // The model actually passed to sendMessage
   declare model: string;
   declare platform: string;
-  // Gemini lane (large-media | opencode-go | image); NULL elsewhere
+  // Gemini lane of the last served round (hub | vertex-fallback | large-media | image-hub | ...); NULL elsewhere.
+  // One label per reply: per-lane cost comes from the hub* / hubSecondary* columns
   declare route: string | null;
   // chat | picbanana | picgpt | picgrok
   declare commandType: string;
@@ -81,6 +82,18 @@ export class ReplyMetric extends Model<
   declare priorityPromptTokens: number | null;
   declare priorityCachedTokens: number | null;
   declare priorityOutputTokens: number | null;
+  // The token part the primary Hub lanes (hub, image-hub, large-media) and the
+  // secondary Hub key served; 0 when none was, NULL on rows from before the split
+  declare hubRounds: number | null;
+  declare hubPromptTokens: number | null;
+  declare hubCachedTokens: number | null;
+  declare hubOutputTokens: number | null;
+  declare hubImageOutputTokens: number | null;
+  declare hubSecondaryRounds: number | null;
+  declare hubSecondaryPromptTokens: number | null;
+  declare hubSecondaryCachedTokens: number | null;
+  declare hubSecondaryOutputTokens: number | null;
+  declare hubSecondaryImageOutputTokens: number | null;
   // Rounds carried over from a checkpoint; NULL = not a resumed attempt
   declare resumedRounds: number | null;
   // Rounds a checkpoint saved when this attempt failed or stopped; NULL = none saved
@@ -156,6 +169,17 @@ ReplyMetric.init({
   priorityPromptTokens: nullableInteger(),
   priorityCachedTokens: nullableInteger(),
   priorityOutputTokens: nullableInteger(),
+  // Added with the per-lane cost split (audit P1-7)
+  hubRounds: nullableInteger(),
+  hubPromptTokens: nullableInteger(),
+  hubCachedTokens: nullableInteger(),
+  hubOutputTokens: nullableInteger(),
+  hubImageOutputTokens: nullableInteger(),
+  hubSecondaryRounds: nullableInteger(),
+  hubSecondaryPromptTokens: nullableInteger(),
+  hubSecondaryCachedTokens: nullableInteger(),
+  hubSecondaryOutputTokens: nullableInteger(),
+  hubSecondaryImageOutputTokens: nullableInteger(),
   resumedRounds: nullableInteger(),
   checkpointRounds: nullableInteger(),
   // Added with the thinking-effort feature; all NULL on rows from before it

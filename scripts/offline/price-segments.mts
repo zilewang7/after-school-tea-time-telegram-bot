@@ -33,6 +33,7 @@ const { insertReplyMetric } = await import('../../src/db/queries/reply-metrics.j
 const { listReplyMetricsByReply } = await import('../../src/panel/views/reply-metrics-view.js');
 const { mergeUsageGroupRows, priceUsageGroup } = await import('../../src/services/usage-cost.js');
 const { priceSegmentsOf } = await import('../../src/services/usage-price-segments.js');
+const { EMPTY_LANE_USAGE } = await import('../../src/config/lane-cost-class.js');
 
 type ReplyMetricInput = import('../../src/db/queries/reply-metrics.js').ReplyMetricInput;
 type UsageGroupRow = import('../../src/db/queries/reply-metrics.js').UsageGroupRow;
@@ -270,8 +271,17 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 priorityPromptTokens: 6,
                 priorityCachedTokens: 2,
                 priorityOutputTokens: 3,
+                hubLane: { rounds: 1, promptTokens: 4, cachedTokens: 1, outputTokens: 2, imageOutputTokens: 1 },
+                hubSecondaryLane: EMPTY_LANE_USAGE,
             };
-            const second: UsageGroupRow = { ...first, route: 'r', replies: 3, promptTokens: 20, priorityRounds: 2 };
+            const second: UsageGroupRow = {
+                ...first,
+                route: 'r',
+                replies: 3,
+                promptTokens: 20,
+                priorityRounds: 2,
+                hubSecondaryLane: { rounds: 2, promptTokens: 7, cachedTokens: 0, outputTokens: 3, imageOutputTokens: 0 },
+            };
             const otherRoute: UsageGroupRow = { ...first, route: 'other' };
             const merged = mergeUsageGroupRows([first, otherRoute, second]);
             expect(merged.length === 2, `two (model, route) keys (got ${json(merged.map((group) => group.route))})`);
@@ -293,6 +303,14 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                     r.priorityOutputTokens === 6 &&
                     r.imagesWithoutUsage === 4,
                 `the priority and image fields add up too (got ${json(r)})`
+            );
+            expect(
+                r !== undefined &&
+                    json(r.hubLane) ===
+                        json({ rounds: 2, promptTokens: 8, cachedTokens: 2, outputTokens: 4, imageOutputTokens: 2 }) &&
+                    json(r.hubSecondaryLane) ===
+                        json({ rounds: 2, promptTokens: 7, cachedTokens: 0, outputTokens: 3, imageOutputTokens: 0 }),
+                `the Hub lane parts add up too (got ${json(r)})`
             );
             expect(other?.replies === 2, 'a different route is not merged in');
             expect(merged.length === 2 && json(mergeUsageGroupRows([])) === '[]', 'nothing in, nothing out');
@@ -319,6 +337,8 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 priorityPromptTokens: 0,
                 priorityCachedTokens: 0,
                 priorityOutputTokens: 0,
+                hubLane: EMPTY_LANE_USAGE,
+                hubSecondaryLane: EMPTY_LANE_USAGE,
             };
             const old = priceUsageGroup(group, findPriceAt('gemini-4-argon', new Date('2026-11-30T23:00:00Z')));
             expect(old.costUsd === 2 && old.pricing === 'priced', `the old price: 2.00 (got ${json(old.costUsd)})`);

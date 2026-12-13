@@ -62,7 +62,9 @@ export interface RecoverableRoundOptions {
     readonly separator: RoundTextSeparator;
     /** The reply's thought-summary filter; a failed attempt leaves nothing held in it */
     readonly thoughtSummary: ThoughtSummaryFilter;
-    readonly viaLabel: string | undefined;
+    readonly viaLabel: string | undefined | (() => string | undefined);
+    /** Optional hook invoked when a round stream breaks; returning true retries immediately without recovery wait */
+    readonly onStreamBroken?: (error: unknown, showedAnswer: boolean) => boolean;
     /** The reply's stop signal */
     readonly signal: AbortSignal | undefined;
     /** Null: one attempt, a failure ends the reply (maxRetries === 1) */
@@ -115,7 +117,7 @@ interface AttemptOptions {
     readonly signal: AbortSignal | undefined;
     readonly separator: RoundTextSeparator;
     readonly thoughtSummary: ThoughtSummaryFilter;
-    readonly viaLabel: string | undefined;
+    readonly viaLabel: string | undefined | (() => string | undefined);
     /** Yielded as soon as the stream is open */
     readonly onOpen: readonly StreamChunk[];
     /** Yielded right before the attempt's first visible chunk */
@@ -157,10 +159,11 @@ async function* runAttempt(options: AttemptOptions): AsyncGenerator<StreamChunk,
             return { kind: 'failed', failure: failureOf('open', error, false), broken: null };
         }
         yield* options.onOpen;
+        const resolvedViaLabel = typeof options.viaLabel === 'function' ? options.viaLabel() : options.viaLabel;
         const consumed = yield* consumeGeminiRound(
             opened,
             options.separator,
-            options.viaLabel,
+            resolvedViaLabel,
             options.thoughtSummary,
             options.leadingChunk
         );
@@ -239,6 +242,9 @@ export async function* runRecoverableRound(
                 request = fallbackRequest;
                 continue;
             }
+        }
+        if (failure.phase === 'stream' && options.onStreamBroken?.(failure.error, failure.showedAnswer) === true) {
+            continue;
         }
         if (recovery === null) {
             // Only a resume's status line can be on screen here

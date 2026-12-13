@@ -52,6 +52,7 @@ import { resolveToolAvailability, type ToolAvailability } from './tool-availabil
 import { RESERVED_TOOL_NAMES } from './tool-names.js';
 import { createWorkspaceTool } from './workspace-tool.js';
 import { createExtractFramesTool } from './video-frames-tool.js';
+import { withModelImageDerivatives } from './tool-result-model-images.js';
 
 export interface ReplyTools {
     readonly tools: TurnTools;
@@ -319,7 +320,8 @@ export const createReplyTools = (
     ];
 
     return {
-        tools: createTurnTools(handlers),
+        // Pictures a tool hands the model become bounded derivatives once, at the call
+        tools: createTurnTools(handlers.map(withModelImageDerivatives)),
         availability,
         workspaceState,
         toolState,

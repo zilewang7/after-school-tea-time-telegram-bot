@@ -331,3 +331,55 @@ export const withoutFunctionCallParts = (response: { readonly candidates?: reado
         ],
     };
 };
+
+/** Sentinel accepted by Vertex/Gemini to bypass foreign thought-signature validation */
+export const SKIP_THOUGHT_SIGNATURE_SENTINEL = 'skip_thought_signature_validator';
+
+/** Count trailing (model, user-with-functionResponse) tool-round pairs in contents */
+export const countToolRoundsInContents = (contents: readonly Content[]): number => {
+    let rounds = 0;
+    let index = contents.length - 1;
+    while (index >= 1) {
+        const userTurn = contents[index];
+        const modelTurn = contents[index - 1];
+        const hasFunctionResponse =
+            userTurn?.role === 'user' &&
+            (userTurn.parts ?? []).some((part) => part.functionResponse !== undefined);
+        if (!hasFunctionResponse || modelTurn?.role !== 'model') break;
+        rounds += 1;
+        index -= 2;
+    }
+    return rounds;
+};
+
+const rewriteContentSignatures = (content: Content): Content => {
+    const parts = content.parts;
+    if (parts === undefined || parts.length === 0) return content;
+    let changed = false;
+    const rewrittenParts = parts.map((part): Part => {
+        if (part.thoughtSignature === undefined || part.thoughtSignature === SKIP_THOUGHT_SIGNATURE_SENTINEL) {
+            return part;
+        }
+        changed = true;
+        return { ...part, thoughtSignature: SKIP_THOUGHT_SIGNATURE_SENTINEL };
+    });
+    return changed ? { ...content, parts: rewrittenParts } : content;
+};
+
+/**
+ * Rewrite `thoughtSignature` to `SKIP_THOUGHT_SIGNATURE_SENTINEL` on
+ * `firstRoundContents` and the first `foreignRoundCount` completed tool rounds
+ * (produced by another backend before a fallback switch), while keeping intact
+ * the signatures produced by the current backend in later rounds.
+ */
+export const rewriteForeignThoughtSignatures = (
+    contents: readonly Content[],
+    foreignRoundCount: number,
+    totalToolRoundCount?: number
+): Content[] => {
+    const totalRounds = totalToolRoundCount ?? countToolRoundsInContents(contents);
+    const boundedForeign = Math.max(0, Math.min(foreignRoundCount, totalRounds));
+    const ownRounds = Math.max(0, totalRounds - boundedForeign);
+    const cutoff = Math.max(0, contents.length - ownRounds * 2);
+    return contents.map((content, index) => (index < cutoff ? rewriteContentSignatures(content) : content));
+};

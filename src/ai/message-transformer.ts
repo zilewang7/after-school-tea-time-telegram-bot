@@ -4,6 +4,7 @@
 import { match } from 'ts-pattern';
 import type { ChatCompletionMessageParam, ChatCompletionContentPart } from 'openai/resources';
 import type { UnifiedMessage, UnifiedContentPart, ModelCapabilities } from './types.js';
+import { modelImageOf } from './model-image-part.js';
 import {
     isGeminiSupportedMimeType,
     normalizeMimeType,
@@ -98,12 +99,16 @@ const transformToGeminiParts = (parts: UnifiedContentPart[]): GeminiPart[] => {
     return feedableParts.map((part) =>
         match(part)
             .with({ type: 'text' }, (p): GeminiPart => ({ text: p.text ?? '' }))
-            .with({ type: 'image' }, (p): GeminiPart => ({
-                inlineData: {
-                    mimeType: normalizeMimeType(p.mimeType ?? 'image/png'),
-                    data: p.imageData ?? '',
-                },
-            }))
+            .with({ type: 'image' }, (p): GeminiPart => {
+                // The model-facing derivative when one was made, else the original
+                const image = modelImageOf(p);
+                return {
+                    inlineData: {
+                        mimeType: normalizeMimeType(image.mimeType ?? 'image/png'),
+                        data: image.data,
+                    },
+                };
+            })
             .with({ type: 'media' }, (p) => {
                 const mimeType = normalizeMimeType(p.mimeType ?? 'application/octet-stream');
                 // Large media is referenced by gs:// URI (fileData); small media
@@ -200,12 +205,13 @@ const transformToOpenAIParts = (parts: UnifiedContentPart[]): ChatCompletionCont
                 text: p.text ?? '',
             }))
             .with({ type: 'image' }, (p): ChatCompletionContentPart => {
-                const mimeType = toVisionImageMimeType(p.mimeType);
+                const image = modelImageOf(p);
+                const mimeType = toVisionImageMimeType(image.mimeType);
                 return mimeType
                     ? {
                         type: 'image_url',
                         image_url: {
-                            url: `data:${mimeType};base64,${p.imageData ?? ''}`,
+                            url: `data:${mimeType};base64,${image.data}`,
                         },
                     }
                     : {

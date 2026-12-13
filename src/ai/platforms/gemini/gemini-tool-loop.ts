@@ -59,7 +59,7 @@ import { createToolUsageTally, type ToolUsageTally } from '../../tools/tool-roun
 import { filterTurnTools } from '../../tools/turn-tools.js';
 import { isTimeFreeToolName, LEAVE_HANDOFF_TOOL_NAME } from '../../tools/tool-names.js';
 import type { TurnTools } from '../../tools/tool-types.js';
-import { toGeminiCheckpoint, type GeminiSnapshot } from './gemini-checkpoint.js';
+import { toGeminiCheckpoint, type GeminiCheckpointBackend, type GeminiSnapshot } from './gemini-checkpoint.js';
 import { mergeGroundingData } from './gemini-grounding.js';
 import { journaled, replayJournal } from './gemini-loop-journal.js';
 import {
@@ -101,6 +101,10 @@ import { geminiServedTier, normalizeGeminiUsage } from '../../usage/normalize-ge
 import type { UsageSink } from '../../usage/usage-types.js';
 
 /** A function call Gemini could not produce: retried once as the final round */
+/** The checkpoint field for a lane switch; absent while the reply never switched */
+const switchedAtField = (switchedAt: number | null): { readonly switchedAtToolRound?: number } =>
+    switchedAt === null ? {} : { switchedAtToolRound: switchedAt };
+
 const FAILED_CALL_FINISH_REASONS: ReadonlySet<FinishReason> = new Set([
     FinishReason.MALFORMED_FUNCTION_CALL,
     FinishReason.UNEXPECTED_TOOL_CALL,
@@ -128,7 +132,13 @@ export interface GeminiToolLoopOptions {
     /** Defaults to TOOL_LOOP_WALL_MS */
     readonly wallMs?: number;
     /** The lane the platform picked, for the usage lines */
-    readonly viaLabel: string | undefined;
+    readonly viaLabel: string | undefined | (() => string | undefined);
+    /** Optional hook invoked when a round stream breaks (e.g. Hub -> Vertex fallback) */
+    readonly onStreamBroken?: (error: unknown, showedAnswer: boolean) => boolean;
+    /** Optional accessor for the currently active backend, persisted into checkpoints */
+    readonly backendOf?: () => GeminiCheckpointBackend;
+    /** Tool rounds produced before the reply switched lanes; null while it never did */
+    readonly switchedAtOf?: () => number | null;
     readonly signal?: AbortSignal;
     /** Gets every round's usage as soon as the round has streamed */
     readonly usageSink?: UsageSink;
@@ -279,6 +289,9 @@ async function* runRounds(
         openRound,
         recovery,
         viaLabel,
+        onStreamBroken,
+        backendOf,
+        switchedAtOf,
         signal,
         usageSink,
         checkpointSink,
@@ -330,6 +343,8 @@ async function* runRounds(
                 journal: [...journal, ...pendingProducts],
                 separator: separator.state(),
                 thoughtSummary: thoughtSummary.state(),
+                ...(backendOf === undefined ? {} : { backend: backendOf() }),
+                ...switchedAtField(switchedAtOf?.() ?? null),
             })
         );
     };
@@ -360,6 +375,7 @@ async function* runRounds(
                     separator,
                     thoughtSummary,
                     viaLabel,
+                    ...(onStreamBroken === undefined ? {} : { onStreamBroken }),
                     signal,
                     recovery,
                     recoveryState,
@@ -407,8 +423,13 @@ async function* runRounds(
 
             lastChunk = round.lastChunk;
             roundUsages.push(round.usage);
+            // The lane that served this round: pricing applies its multiplier
+            // to this round alone, and the reply's route is its last lane
+            const servedLane = typeof viaLabel === 'function' ? viaLabel() : viaLabel;
+            usageSink?.setRoute(servedLane ?? null);
             usageSink?.addRound(normalizeGeminiUsage(round.usage.usage), {
                 servedTier: geminiServedTier(round.usage.usage),
+                route: servedLane ?? null,
             });
             if (round.finishReason === FinishReason.MAX_TOKENS) {
                 usageSink?.noteCapabilityEvent({ kind: 'output_truncated', reason: 'MAX_TOKENS' });

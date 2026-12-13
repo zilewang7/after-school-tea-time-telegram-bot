@@ -27,7 +27,7 @@ import {
 import { isErr, to } from '../../shared/result.js';
 import { showsResumableVersion } from '../../state.js';
 import { toApiEntities } from '../../telegram/api-entities.js';
-import { replyParametersOf, threadOptionOf } from '../../telegram/reply-transport.js';
+import { followUpReplyParametersOf, threadOptionOf } from '../../telegram/reply-transport.js';
 import { runApiCall } from '../../telegram/edit-coordinator.js';
 import { chunkPartsOf, layOutChunks } from '../../telegram/final-message-layout.js';
 import type { ContextLinkResolver } from '../../telegram/formatters/context-links.js';
@@ -574,7 +574,9 @@ export const sendFinalResponse = async (
             const layoutMessageIds = skipFirstMessage
                 ? session.messageIds.slice(1)
                 : session.messageIds;
-            const replyParameters = replyParametersOf(transport);
+            // The overflow chunks follow the reply's first message: a question
+            // deleted meanwhile must not cut them off
+            const replyParameters = followUpReplyParametersOf(transport);
             const laidOut = await layOutChunks({
                 api: transport.api,
                 chatId,
@@ -619,7 +621,8 @@ export const sendFinalResponse = async (
                 await recordChunkPart(chatContext, editor.getIds().messageId, firstChunkPart);
             }
 
-            const replyParameters = replyParametersOf(transport);
+            // Like every send after the first message: a deleted question must not cut them off
+            const replyParameters = followUpReplyParametersOf(transport);
             const threadOption = threadOptionOf(transport);
             for (let index = 1; index < finalChunks.length; index += 1) {
                 const chunk = finalChunks[index];

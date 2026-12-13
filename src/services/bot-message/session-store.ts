@@ -375,7 +375,10 @@ export const createSessionFromTransport = async (
                 firstMessageId = reusedId;
             }
         } else {
-            // Send new processing message with stop button
+            // Send new processing message with stop button. The first message
+            // follows the transport: an interactive reply stays strict, so a
+            // question withdrawn before it went out gets no model call. Later
+            // sends use followUpReplyParametersOf.
             const replyParameters = replyParametersOf(transport);
             const sendResult = await to(
                 runApiCall(chatId, () =>

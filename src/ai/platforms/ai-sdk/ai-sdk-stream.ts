@@ -19,6 +19,7 @@ import {
     type UserContent,
 } from 'ai';
 import { match } from 'ts-pattern';
+import { modelImageOf } from '../../model-image-part.js';
 import { toVisionImageMimeType } from '../../supported-mime.js';
 import { stripSchemaMeta, type ToolDefinition } from '../../tools/index.js';
 import type { UnifiedContentPart, UnifiedMessage } from '../../types.js';
@@ -63,11 +64,13 @@ const toUserContentParts = (parts: readonly UnifiedContentPart[]): Exclude<UserC
                 text: p.text ?? '',
             }))
             .with({ type: 'image' }, (p) => {
-                const mediaType = toVisionImageMimeType(p.mimeType);
+                // The model-facing derivative when one was made, else the original
+                const image = modelImageOf(p);
+                const mediaType = toVisionImageMimeType(image.mimeType);
                 return mediaType
                     ? {
                           type: 'image' as const,
-                          image: p.imageData ?? '',
+                          image: image.data,
                           mediaType,
                       }
                     : {

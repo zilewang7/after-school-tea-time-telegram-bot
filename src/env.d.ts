@@ -28,6 +28,42 @@ declare global {
             GEMINI_LARGE_MEDIA_API_KEY?: string
             /** Origin-side base URL for gs:// media (no CDN 100s cut-off) */
             GEMINI_LARGE_MEDIA_API_URL?: string
+            /** Hub routing (config/tuning.ts): own-Vertex fallback switch (0/false/no/off disables) */
+            GEMINI_VERTEX_FALLBACK?: string
+            /** Secondary Hub key tried before own Vertex on Round 1 (and its base URL) */
+            GEMINI_HUB_SECONDARY_API_KEY?: string
+            GEMINI_HUB_SECONDARY_API_URL?: string
+            GEMINI_HUB_SECONDARY_MAX_TOOL_ROUNDS?: string
+            /** Hub attempt timeouts (ms): chat first chunk, image request, gs:// first chunk */
+            GEMINI_PROXY_FIRST_CHUNK_TIMEOUT_MS?: string
+            GEMINI_IMAGE_PROXY_TIMEOUT_MS?: string
+            GEMINI_LARGE_MEDIA_PROXY_TIMEOUT_MS?: string
+            /** Wait (ms) before the one Hub retry */
+            GEMINI_PROXY_RETRY_DELAY_MS?: string
+            /** Hub circuit breaker: consecutive failures to open, cooldown (ms) before a probe */
+            GEMINI_HUB_CB_FAILURE_THRESHOLD?: string
+            GEMINI_HUB_CB_COOLDOWN_MS?: string
+            /** Price multipliers of the Hub lanes against list prices */
+            GEMINI_HUB_COST_MULTIPLIER?: string
+            GEMINI_HUB_SECONDARY_COST_MULTIPLIER?: string
+            /** Image models straight to own Vertex (1/true) when no image endpoint is set */
+            GEMINI_IMAGE_USE_VERTEX?: string
+            /** Retry budget of the own-Vertex fallback for image models */
+            GEMINI_IMAGE_VERTEX_FALLBACK_MAX_RETRIES?: string
+            /** Default Gemini thinking effort when the chat has no setting */
+            GEMINI_DEFAULT_THINKING_EFFORT?: string
+            /** Legacy Hub image compression knobs (read by the model-image derivative as fallbacks) */
+            GEMINI_HUB_COMPRESS_IMAGES?: string
+            GEMINI_HUB_IMAGE_MAX_SIDE?: string
+            GEMINI_HUB_IMAGE_QUALITY?: string
+            GEMINI_HUB_IMAGE_COMPRESS_MIN_BYTES?: string
+            /** Model-facing image derivatives (design 2026-1213-0215); the GEMINI_HUB_* names above are fallbacks */
+            MODEL_IMAGE_DERIVATIVES?: string
+            MODEL_IMAGE_MAX_SIDE?: string
+            MODEL_IMAGE_QUALITY?: string
+            MODEL_IMAGE_MIN_BYTES?: string
+            MODEL_IMAGE_CACHE_MB?: string
+            MODEL_IMAGE_TIMEOUT_MS?: string
             /** OpenCode Go relay credentials and model mapping */
             OPENCODE_GO_API_KEY?: string
             OPENCODE_GO_API_URL?: string

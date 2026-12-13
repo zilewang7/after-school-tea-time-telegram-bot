@@ -376,7 +376,14 @@ export const createFetchImageTool = (options: FetchImageToolOptions): ToolHandle
                 content: materialized.content,
                 isError: false,
                 images: [],
-                modelImages: [{ data: read.data, mimeType: read.mimeType, caption: materialized.caption }],
+                modelImages: [
+                    {
+                        data: read.data,
+                        mimeType: read.mimeType,
+                        caption: materialized.caption,
+                        ...(read.modelReady === true ? { modelReady: true } : {}),
+                    },
+                ],
                 record:
                     read.citation === undefined
                         ? null

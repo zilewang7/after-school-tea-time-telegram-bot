@@ -23,7 +23,25 @@
  * In-reply image generations (`imageGenerationUsage`) are priced per row at the
  * price in force when the row started: a generation with usage by its tokens,
  * one without usage by the model's per-image price (design D4/D5).
+ *
+ * Hub lanes (audit P1-7): the token part each Hub cost class served
+ * (`hubLane`, `hubSecondaryLane`) is priced at its env multiplier, the rest at
+ * list price, so a reply that moved from the Hub to own Vertex mid-reply is
+ * priced per lane. The route label plays no part: it names one lane per
+ * reply. Rows from before the lane columns have no lane part and stay at list
+ * price, so changing a multiplier no longer rewrites them (audit P2-4); rows
+ * written since are still priced at the multiplier in force when queried.
  */
+import { match } from 'ts-pattern';
+import {
+    DISCOUNTED_LANE_CLASSES,
+    EMPTY_LANE_USAGE,
+    addLaneUsage,
+    laneCostClassOf,
+    laneCostMultiplierOf,
+    type DiscountedLaneClass,
+    type LaneUsageTotals,
+} from '../config/lane-cost-class.js';
 import { findModelPrice, findPriceAt, SUBSCRIPTION_ROUTES, type ModelPrice, type TierPrice } from '../config/model-pricing.js';
 import type { ReplyMetricRecord, UsageGroupRow } from '../db/queries/reply-metrics.js';
 import type { ImageGenerationUsage } from '../db/queries/reply-metric-rows.js';
@@ -91,6 +109,41 @@ export const estimateCostUsd = (price: ModelPrice, usage: UsageTotals): number =
     return tokenCost / TOKENS_PER_PRICE_UNIT + imageFallback;
 };
 
+/**
+ * One lane's token part at the standard list price. Hub lanes are never
+ * served at the priority tier and Gemini has no cache writes, so the part is
+ * input, cache hits, text output and image output.
+ */
+const laneListCostUsd = (price: ModelPrice, lane: LaneUsageTotals): number => {
+    const uncachedInput = lane.promptTokens - lane.cachedTokens;
+    const textOutput = lane.outputTokens - lane.imageOutputTokens; // includes reasoning tokens
+    const tokenCost =
+        uncachedInput * price.inputPerM +
+        lane.cachedTokens * price.cachedInputPerM +
+        textOutput * price.outputPerM +
+        lane.imageOutputTokens * (price.imageOutputPerM ?? price.outputPerM);
+    return tokenCost / TOKENS_PER_PRICE_UNIT;
+};
+
+const laneOfClass = (group: UsageGroupRow, costClass: DiscountedLaneClass): LaneUsageTotals =>
+    match(costClass)
+        .returnType<LaneUsageTotals>()
+        .with('hub', () => group.hubLane)
+        .with('hub-secondary', () => group.hubSecondaryLane)
+        .exhaustive();
+
+/**
+ * What the Hub multipliers change on top of the list-price estimate: each
+ * class's part costs multiplier x its list cost, i.e. (multiplier - 1) x its
+ * list cost more. Per-image fallback prices (rows without usage) stay at list.
+ */
+const laneAdjustmentUsd = (price: ModelPrice, group: UsageGroupRow): number =>
+    DISCOUNTED_LANE_CLASSES.reduce((sum, costClass) => {
+        const lane = laneOfClass(group, costClass);
+        if (lane.promptTokens === 0 && lane.outputTokens === 0) return sum;
+        return sum + (laneCostMultiplierOf(costClass) - 1) * laneListCostUsd(price, lane);
+    }, 0);
+
 export interface PricedUsageGroup {
     readonly group: UsageGroupRow;
     readonly costUsd: number | null;
@@ -126,7 +179,7 @@ export const priceUsageGroup = (group: UsageGroupRow, price?: ModelPrice | null)
     }
     return {
         group,
-        costUsd: estimateCostUsd(effectivePrice, group),
+        costUsd: estimateCostUsd(effectivePrice, group) + laneAdjustmentUsd(effectivePrice, group),
         pricing: 'priced',
         pricedReplies,
         priorityAtStandardPrice: group.priorityRounds > 0 && effectivePrice.priority === undefined,
@@ -135,6 +188,26 @@ export const priceUsageGroup = (group: UsageGroupRow, price?: ModelPrice | null)
 
 /** A row has usage when both prompt and output were reported (design §6.5) */
 const hasUsage = (row: ReplyMetricRecord): boolean => row.promptTokens !== null && row.outputTokens !== null;
+
+interface RowLaneColumns {
+    readonly rounds: number | null;
+    readonly promptTokens: number | null;
+    readonly cachedTokens: number | null;
+    readonly outputTokens: number | null;
+    readonly imageOutputTokens: number | null;
+}
+
+/** Same rules as the SQL aggregate: rounds always, tokens only with usage; NULL (an older row) adds nothing */
+const rowLaneUsageOf = (columns: RowLaneColumns, withUsage: boolean): LaneUsageTotals => {
+    const tokens = (value: number | null): number => (withUsage ? value ?? 0 : 0);
+    return {
+        rounds: columns.rounds ?? 0,
+        promptTokens: tokens(columns.promptTokens),
+        cachedTokens: tokens(columns.cachedTokens),
+        outputTokens: tokens(columns.outputTokens),
+        imageOutputTokens: tokens(columns.imageOutputTokens),
+    };
+};
 
 /**
  * One reply_metrics row as a cost group of its own, so the same pricing rules
@@ -164,6 +237,26 @@ export const replyRowUsageGroup = (row: ReplyMetricRecord): UsageGroupRow => {
         priorityPromptTokens: tokens(row.priorityPromptTokens),
         priorityCachedTokens: tokens(row.priorityCachedTokens),
         priorityOutputTokens: tokens(row.priorityOutputTokens),
+        hubLane: rowLaneUsageOf(
+            {
+                rounds: row.hubRounds,
+                promptTokens: row.hubPromptTokens,
+                cachedTokens: row.hubCachedTokens,
+                outputTokens: row.hubOutputTokens,
+                imageOutputTokens: row.hubImageOutputTokens,
+            },
+            withUsage
+        ),
+        hubSecondaryLane: rowLaneUsageOf(
+            {
+                rounds: row.hubSecondaryRounds,
+                promptTokens: row.hubSecondaryPromptTokens,
+                cachedTokens: row.hubSecondaryCachedTokens,
+                outputTokens: row.hubSecondaryOutputTokens,
+                imageOutputTokens: row.hubSecondaryImageOutputTokens,
+            },
+            withUsage
+        ),
     };
 };
 
@@ -185,6 +278,21 @@ export const replyRowCostUsd = (row: ReplyMetricRecord): ReplyRowCost => {
     };
 };
 
+/**
+ * The lane groups of an image entry: the whole entry is the part of its
+ * route's cost class, nothing when the route is list-priced or unknown
+ */
+const imageLaneGroupsOf = (
+    route: string | undefined,
+    lane: LaneUsageTotals
+): Pick<UsageGroupRow, 'hubLane' | 'hubSecondaryLane'> =>
+    match(laneCostClassOf(route))
+        .returnType<Pick<UsageGroupRow, 'hubLane' | 'hubSecondaryLane'>>()
+        .with('hub', () => ({ hubLane: lane, hubSecondaryLane: EMPTY_LANE_USAGE }))
+        .with('hub-secondary', () => ({ hubLane: EMPTY_LANE_USAGE, hubSecondaryLane: lane }))
+        .with('list', () => ({ hubLane: EMPTY_LANE_USAGE, hubSecondaryLane: EMPTY_LANE_USAGE }))
+        .exhaustive();
+
 /** One image model's generations within a row, as the group the pricing rules price */
 const imageGenerationGroupOf = (usage: ImageGenerationUsage): UsageGroupRow => {
     const withoutUsage = Math.max(0, usage.generations - usage.generationsWithUsage);
@@ -192,9 +300,17 @@ const imageGenerationGroupOf = (usage: ImageGenerationUsage): UsageGroupRow => {
     // split was billed as image output: the same rule the row aggregate uses
     const unsplitImageOutput =
         usage.generationsWithUsage > 0 && usage.imageOutputTokens === null ? usage.outputTokens ?? 0 : 0;
+    const lane: LaneUsageTotals = {
+        rounds: usage.generationsWithUsage,
+        promptTokens: usage.promptTokens ?? 0,
+        cachedTokens: usage.cachedTokens ?? 0,
+        outputTokens: usage.outputTokens ?? 0,
+        imageOutputTokens: (usage.imageOutputTokens ?? 0) + unsplitImageOutput,
+    };
     return {
         model: usage.model,
-        route: 'image',
+        // Entries from before the route was recorded keep the old label
+        route: usage.route ?? 'image',
         replies: 0,
         repliesWithUsage: usage.generationsWithUsage,
         promptTokens: usage.promptTokens ?? 0,
@@ -210,6 +326,7 @@ const imageGenerationGroupOf = (usage: ImageGenerationUsage): UsageGroupRow => {
         priorityPromptTokens: 0,
         priorityCachedTokens: 0,
         priorityOutputTokens: 0,
+        ...imageLaneGroupsOf(usage.route, lane),
     };
 };
 
@@ -286,6 +403,8 @@ const addUsageGroups = (first: UsageGroupRow, second: UsageGroupRow): UsageGroup
     priorityPromptTokens: first.priorityPromptTokens + second.priorityPromptTokens,
     priorityCachedTokens: first.priorityCachedTokens + second.priorityCachedTokens,
     priorityOutputTokens: first.priorityOutputTokens + second.priorityOutputTokens,
+    hubLane: addLaneUsage(first.hubLane, second.hubLane),
+    hubSecondaryLane: addLaneUsage(first.hubSecondaryLane, second.hubSecondaryLane),
 });
 
 /**
