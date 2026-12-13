@@ -1,7 +1,9 @@
 /**
  * Offline unit cases for module C/D: dynamic statusText, the 4 merged tool
  * families (`workspace`, `harness_issue`, `history`, `find_image`), T1 schema
- * slimming, 6-platform schema compatibility, and the 16-tool char/tokB budget.
+ * slimming, and 6-platform schema compatibility of all 18 built-in tools. The
+ * declaration size cap lives in tools.mts, which measures production
+ * createReplyTools (skill pointers included); this file only logs per-tool sizes.
  *
  * Run: pnpm test:offline merged-tools-unit
  */
@@ -62,6 +64,13 @@ const { createSendWidgetTool } = await import('../../src/reply/tools/send-widget
 const { createLeaveHandoffTool } = await import('../../src/reply/tools/leave-handoff-tool.js');
 const { createReactToMessageTool } = await import('../../src/reply/tools/react-to-message-tool.js');
 const { createSendSmsTool } = await import('../../src/reply/tools/send-sms-tool.js');
+const { createNotepadTool } = await import('../../src/reply/tools/notepad-tool.js');
+const { createNotepadToolState } = await import('../../src/reply/tools/notepad-state.js');
+const { createScheduleTaskTool } = await import('../../src/reply/tools/schedule-task-tool.js');
+const { createScheduleTaskToolState } = await import('../../src/reply/tools/schedule-task-state.js');
+const { createLoadSkillTool, createSkillToolState } = await import('../../src/reply/tools/load-skill-tool.js');
+const { applySkillHints, skillHintNamesOf } = await import('../../src/reply/tools/skill-hints.js');
+const { getSkillRegistry } = await import('../../src/reply/skills/skill-registry.js');
 const { REACTION_EMOJIS } = await import('../../src/shared/reaction-emoji.js');
 
 const PNG_1X1 = Buffer.from(
@@ -528,7 +537,7 @@ results.push(
 );
 
 results.push(
-    await runCase('all 16 tools pass 6-platform schema checks and stay within 14276 chars / 5073 tokB', async () => {
+    await runCase('all 18 built-in tools pass 6-platform schema checks', async () => {
         const ctx = makeContext();
         const media = createReplyMediaState();
         const ws = createWorkspaceState({
@@ -540,9 +549,10 @@ results.push(
         const his = createHarnessIssueState();
         const limits = { allowHtml: true, maxHtmlBytes: 65_536, maxGzipBytes: 24_576 };
 
-        const definitions: ToolDefinition[] = [
-            createSendSmsTool(ctx).definition,
-            createGenerateImageTool(ctx, media, { sticker: { setName: 'p', api: ctx.api } }).definition,
+        const skills = getSkillRegistry();
+        const handlers: ToolHandler[] = [
+            createSendSmsTool(ctx),
+            createGenerateImageTool(ctx, media, { sticker: { setName: 'p', api: ctx.api } }),
             createFindImageTool({
                 state: media,
                 webEnabled: true,
@@ -556,7 +566,7 @@ results.push(
                     canSeeImages: true,
                 },
                 context: ctx,
-            }).definition,
+            }),
             createFetchImageTool({
                 state: media,
                 dependencies: PRODUCTION_FETCH_DEPENDENCIES,
@@ -574,20 +584,21 @@ results.push(
                     contextIndex: ctx.contextIndex,
                     dependencies: { api: ctx.api, lookupUsername: async () => null },
                 },
-            }).definition,
-            createCropImageTool({ state: media, context: ctx }).definition,
-            createExtractFramesTool({ state: media, context: ctx }).definition,
-            createSendImageTool({ state: media, context: ctx }).definition,
-            createSendStickerTool({ state: media, context: { api: ctx.api, signal }, setName: 'p', canPreview: true }).definition,
-            createSendFileTool({ state: media, workspace: ws }).definition,
-            createSendWidgetTool({ state: media, limits, workspace: ws }).definition,
+            }),
+            createCropImageTool({ state: media, context: ctx }),
+            createExtractFramesTool({ state: media, context: ctx }),
+            createSendImageTool({ state: media, context: ctx }),
+            createSendStickerTool({ state: media, context: { api: ctx.api, signal }, setName: 'p', canPreview: true }),
+            createSendFileTool({ state: media, workspace: ws }),
+            createSendWidgetTool({ state: media, limits, workspace: ws }),
+            createLoadSkillTool({ state: createSkillToolState(), availableSkills: skills }),
             createWorkspaceTool({
                 state: ws,
                 widgetLimits: limits,
                 workspacePreview: true,
                 previewLimits: limits,
-            }).definition,
-            createLeaveHandoffTool({ state: ws, finalRoundTool: true }).definition,
+            }),
+            createLeaveHandoffTool({ state: ws, finalRoundTool: true }),
             createHistoryTool({
                 state: hs,
                 context: ctx,
@@ -595,38 +606,34 @@ results.push(
                 channelId: 123,
                 ownerUserId: 1,
                 botUserId: 9,
-            }).definition,
-            createHarnessIssueTool({ state: his, chatId: ctx.chatId }).definition,
-            createReactToMessageTool(ctx).definition,
-            {
-                name: 'load_skill',
-                description: '批量加载指定技能的完整参考规范（仅本次回复有效）。',
-                inputSchema: {
-                    type: 'object',
-                    properties: {
-                        names: {
-                            type: 'array',
-                            items: { type: 'string' },
-                            minItems: 1,
-                            maxItems: 4,
-                            description: '要加载的技能名列表',
-                        },
-                    },
-                    required: ['names'],
-                },
-            },
+            }),
+            createHarnessIssueTool({ state: his, chatId: ctx.chatId }),
+            createReactToMessageTool(ctx),
+            createNotepadTool({
+                chatId: ctx.chatId,
+                triggerMessageId: 1,
+                requesterUserId: 2,
+                readOnly: false,
+                state: createNotepadToolState(),
+            }),
+            createScheduleTaskTool({ context: ctx, state: createScheduleTaskToolState() }),
         ];
+        // The descriptions as production declares them: skill pointers included
+        const definitions: ToolDefinition[] = applySkillHints(handlers, skillHintNamesOf(skills), {
+            notepadReadOnly: false,
+        }).map((handler) => handler.definition);
+        expect(definitions.length === 18, `18 built-in tools (got ${definitions.length})`);
 
         for (const def of definitions) {
             expect(def.inputSchema.type === 'object', `${def.name} top-level type is object`);
             expect(!('oneOf' in def.inputSchema) && !('anyOf' in def.inputSchema) && !('allOf' in def.inputSchema), `${def.name} has no top-level oneOf/anyOf/allOf`);
         }
 
-        // Verify all 6 platform wire converters accept the 16 definitions
-        expect(toChatCompletionTools(definitions).length === 16, 'Chat Completions (DeepSeek) accepts 16 tools');
-        expect(toResponsesFunctionTools(definitions).length === 16, 'Responses API (OpenAI/Grok) accepts 16 tools');
-        expect(toAnthropicTools(definitions).length === 16, 'Anthropic accepts 16 tools');
-        expect(toGeminiFunctionDeclarations(definitions).length === 16, 'Gemini accepts 16 tools');
+        // Verify all 6 platform wire converters accept the 18 definitions
+        expect(toChatCompletionTools(definitions).length === 18, 'Chat Completions (DeepSeek) accepts 18 tools');
+        expect(toResponsesFunctionTools(definitions).length === 18, 'Responses API (OpenAI/Grok) accepts 18 tools');
+        expect(toAnthropicTools(definitions).length === 18, 'Anthropic accepts 18 tools');
+        expect(toGeminiFunctionDeclarations(definitions).length === 18, 'Gemini accepts 18 tools');
 
         let totalChars = 0;
         let totalTokB = 0;
@@ -638,9 +645,8 @@ results.push(
             totalTokB += t;
             console.log(`  [budget] ${def.name}: ${c} chars / ${t} tokB`);
         }
-        console.log(`  [budget] TOTAL(16): ${totalChars} chars / ${totalTokB} tokB`);
-        expect(totalChars <= 14_276, `total net chars ${totalChars} <= 14276`);
-        expect(totalTokB <= 5_073, `total net tokB ${totalTokB} <= 5073`);
+        // Diagnostics only: the cap is enforced in tools.mts on production createReplyTools
+        console.log(`  [budget] TOTAL(18): ${totalChars} chars / ${totalTokB} tokB`);
     })
 );
 

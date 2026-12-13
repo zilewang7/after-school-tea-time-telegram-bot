@@ -169,6 +169,9 @@ const HARD_REASONS: Record<ToolGroupKey, readonly ReasonCheck[]> = {
                 : '群聊暂不支持聊天卡片（Telegram 服务端限制）',
         disabledByName(SEND_WIDGET_TOOL_NAME),
         disabledByName(LOAD_SKILL_TOOL_NAME),
+        // The card formats are specified only in skills: the skills group's own
+        // switch (or DISABLED_TOOLS, named above) turns the widget off too
+        ({ availability }) => (availability.skills ? null : '依赖技能规范，后者未启用'),
     ],
     workspace: [disabledByName(WORKSPACE_TOOL_NAME)],
     // No chat whitelist: free, one-emoji and visible only in this chat, so it

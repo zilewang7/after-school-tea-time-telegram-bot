@@ -10,6 +10,8 @@ import { GoogleGenAI } from '@google/genai';
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
 import type { InterjectionHook, StreamChunk, UnifiedMessage } from '../../src/ai/types.js';
 import type { ToolHandler, TurnTools } from '../../src/ai/tools/index.js';
+import type { ToolLoopCheckpoint } from '../../src/ai/tools/tool-loop-checkpoint.js';
+import type { GeminiLoopState } from '../../src/ai/platforms/gemini/gemini-loop-state.js';
 
 interface ScriptedResponse {
     readonly pathPrefix: string;
@@ -73,6 +75,11 @@ const { geminiSnapshotOf, toGeminiCheckpoint } = await import(
     '../../src/ai/platforms/gemini/gemini-checkpoint.js'
 );
 const { createTurnTools } = await import('../../src/ai/tools/index.js');
+const { splitInterjectionMediaParts, withoutInterjectionMediaInResponse } = await import(
+    '../../src/ai/platforms/gemini/gemini-round-contents.js'
+);
+const { afterInterjectionMediaRejected, afterInterjectionPartsRejected, hasInterjectionMediaInResponses } =
+    await import('../../src/ai/platforms/gemini/gemini-loop-state.js');
 
 const sse = (events: readonly Record<string, unknown>[]): string =>
     events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join('');
@@ -154,6 +161,113 @@ const makeOneShotInterjectionHook = (): {
         },
     };
     return { hook, state };
+};
+
+// --- P2-28 helpers: the user turn after a tool round, as the stub received it ---
+
+const asRecordOf = (value: unknown): Record<string, unknown> =>
+    typeof value === 'object' && value !== null && !Array.isArray(value)
+        ? Object.fromEntries(Object.entries(value))
+        : {};
+
+const asArrayOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+
+/** The parts of contents[index] of a recorded request */
+const turnPartsOf = (requestIndex: number, contentIndex: number): Record<string, unknown>[] =>
+    asArrayOf(asRecordOf(asArrayOf(recorded[requestIndex]?.body.contents)[contentIndex]).parts).map(asRecordOf);
+
+/** The functionResponse of the first part of contents[index] */
+const functionResponseOf = (requestIndex: number, contentIndex: number): Record<string, unknown> =>
+    asRecordOf(turnPartsOf(requestIndex, contentIndex)[0]?.functionResponse);
+
+const interjectionTextOf = (functionResponse: Record<string, unknown>): string => {
+    const text = asRecordOf(functionResponse.response).interjection;
+    return typeof text === 'string' ? text : '';
+};
+
+const mimeTypesOf = (functionResponse: Record<string, unknown>): string[] =>
+    asArrayOf(functionResponse.parts).map((part) => {
+        const mime = asRecordOf(asRecordOf(part).inlineData).mimeType ?? asRecordOf(asRecordOf(part).fileData).mimeType;
+        return typeof mime === 'string' ? mime : '?';
+    });
+
+const callRoundSse = (item: string): string =>
+    sse([
+        {
+            candidates: [
+                {
+                    content: { role: 'model', parts: [{ functionCall: { name: 'lookup_price', args: { item } } }] },
+                    finishReason: 'STOP',
+                },
+            ],
+        },
+    ]);
+
+const answerSse = (text: string): string =>
+    sse([{ candidates: [{ content: { role: 'model', parts: [{ text }] }, finishReason: 'STOP' }] }]);
+
+const rejection = (message: string): ScriptedResponse => ({
+    pathPrefix: '/v1beta/models/',
+    status: 400,
+    contentType: 'application/json',
+    body: JSON.stringify({ error: { code: 400, message } }),
+});
+
+const TOOL_PNG_BASE64 = Buffer.from('fake-png-bytes').toString('base64');
+const INTERJECTED_PNG_BASE64 = Buffer.from('interjected-png').toString('base64');
+const VOICE_BASE64 = Buffer.from('fake-ogg-voice').toString('base64');
+
+/** A voice note, a picture and a gs:// video, interjected after round 1 */
+const MIXED_MEDIA_INTERJECTION: UnifiedMessage[] = [
+    {
+        role: 'user',
+        content: [
+            { type: 'text', text: '[system] 新增插话：\n#2 Carol: (voice, picture, long video)\n<<EOF\n' },
+            { type: 'image', imageData: INTERJECTED_PNG_BASE64, mimeType: 'image/png' },
+            { type: 'media', mediaData: VOICE_BASE64, mimeType: 'audio/ogg' },
+            { type: 'media', fileUri: 'gs://offline-bucket/long.mp4', mimeType: 'video/mp4' },
+        ],
+    },
+];
+
+const SECOND_PICTURE_INTERJECTION: UnifiedMessage[] = [
+    {
+        role: 'user',
+        content: [
+            { type: 'text', text: '[system] 新增插话：\n#3 Carol: (another picture)\n<<EOF\n' },
+            { type: 'image', imageData: INTERJECTED_PNG_BASE64, mimeType: 'image/png' },
+        ],
+    },
+];
+
+const scriptedInterjections = (
+    batches: readonly (readonly UnifiedMessage[])[]
+): { readonly hook: InterjectionHook; readonly state: { drained: number; injected: number } } => {
+    const state = { drained: 0, injected: 0 };
+    const hook: InterjectionHook = {
+        drainForNextRound: async () => {
+            const batch = batches[state.drained] ?? [];
+            state.drained += 1;
+            return [...batch];
+        },
+        markInjected: () => {
+            state.injected += 1;
+        },
+    };
+    return { hook, state };
+};
+
+const loopOf = (checkpoint: unknown): GeminiLoopState | null => {
+    if (typeof checkpoint !== 'object' || checkpoint === null) return null;
+    const candidate: Partial<ToolLoopCheckpoint> = checkpoint;
+    if (candidate.platform !== 'gemini' || candidate.state === undefined) return null;
+    return geminiSnapshotOf({
+        platform: candidate.platform,
+        completedRounds: candidate.completedRounds ?? 0,
+        toolUsage: candidate.toolUsage ?? [],
+        journal: candidate.journal ?? [],
+        state: candidate.state,
+    }).loop;
 };
 
 const resetStub = (): void => {
@@ -455,6 +569,282 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 m3Serialized.includes('"interjection":"[system] 新增插话：\\n#2 Bob: (a sticker image)\\n<<EOF"'),
                 'interjection text preserved in functionResponse.response.interjection'
             );
+        },
+    },
+    {
+        name: 'P2-28: the 400 downgrade keeps png/jpeg/webp/pdf/text media and turns the rest into placeholders',
+        body: async () => {
+            const { media, omittedNote } = splitInterjectionMediaParts([
+                { text: 'header text is not media' },
+                { inlineData: { mimeType: 'image/png', data: 'cG5n' } },
+                { inlineData: { mimeType: 'IMAGE/JPEG; quality=90', data: 'anBn' } },
+                { inlineData: { mimeType: 'image/webp', data: 'd2VicA==' } },
+                { inlineData: { mimeType: 'application/pdf', data: 'cGRm' } },
+                { inlineData: { mimeType: 'text/plain', data: 'dHh0' } },
+                { inlineData: { mimeType: 'audio/ogg', data: 'b2dn' } },
+                { inlineData: { mimeType: 'video/mp4', data: 'bXA0' }, videoMetadata: { fps: 5 } },
+                { inlineData: { mimeType: 'image/gif', data: 'Z2lm' } },
+                { inlineData: { data: 'bm9uZQ==' } },
+                { fileData: { mimeType: 'video/mp4', fileUri: 'gs://offline-bucket/long.mp4' } },
+                { fileData: { mimeType: 'image/png', fileUri: 'gs://offline-bucket/big.png' } },
+            ]);
+            expect(
+                JSON.stringify(media.map((part) => part.inlineData?.mimeType)) ===
+                    JSON.stringify(['image/png', 'IMAGE/JPEG; quality=90', 'image/webp', 'application/pdf', 'text/plain']),
+                `the documented MIME types ride along, in order (got ${JSON.stringify(media)})`
+            );
+            expect(media.every((part) => part.fileData === undefined), 'no gs:// reference ever rides in functionResponse.parts');
+            const lines = omittedNote.split('\n');
+            expect(lines.length === 6, `one placeholder per media part left out (got ${JSON.stringify(lines)})`);
+            expect(
+                lines[0]?.includes('(audio/ogg)') === true &&
+                    lines[1]?.includes('(video/mp4)') === true &&
+                    lines[2]?.includes('(image/gif)') === true &&
+                    lines[3]?.includes('(unknown type)') === true &&
+                    lines[4]?.includes('(video/mp4, file reference)') === true &&
+                    lines[5]?.includes('(image/png, file reference)') === true,
+                `each placeholder names the media (got ${omittedNote})`
+            );
+            expect(!omittedNote.includes('header text'), 'text parts are not media');
+            const none = splitInterjectionMediaParts(undefined);
+            expect(none.media.length === 0 && none.omittedNote === '', 'no parts, nothing to split');
+        },
+    },
+    {
+        name: 'P2-28: stripping keeps the tool results\' own media and every round\'s request facts',
+        body: async () => {
+            const toolPng = { inlineData: { mimeType: 'image/png', data: TOOL_PNG_BASE64 } };
+            const interjectedPng = { inlineData: { mimeType: 'image/png', data: INTERJECTED_PNG_BASE64 } };
+            const roundWith = (label: string, siblings: boolean) => ({
+                modelParts: [{ functionCall: { name: 'lookup_price', args: { item: label } } }],
+                responseParts: [
+                    { functionResponse: { name: 'lookup_price', response: { output: `ok ${label}` }, parts: [toolPng] } },
+                ],
+                ...(siblings
+                    ? {
+                          interjectionParts: [
+                              { text: `[system] 新增插话 ${label}` },
+                              interjectedPng,
+                              { inlineData: { mimeType: 'audio/ogg', data: VOICE_BASE64 } },
+                          ],
+                          interjectionFallbackText: `[system] 新增插话 ${label}`,
+                      }
+                    : {}),
+            });
+            const handoffTools = [{ functionDeclarations: [{ name: 'leave_handoff' }] }];
+            const base: GeminiLoopState = {
+                roundNumber: 3,
+                request: { contents: [], tools: handoffTools, final: false },
+                baseRequest: { contents: [{ role: 'user', parts: [{ text: 'hi' }] }], tools: [], final: false },
+                toolRounds: [roundWith('a', true)],
+                groundings: [],
+                executedCallCount: 1,
+                toolTimeMs: 0,
+                freeMode: false,
+                freeRounds: 0,
+                handoffRound: true,
+                mayAskAgain: true,
+            };
+            const downgraded = afterInterjectionPartsRejected(base);
+            const downgradedRound = downgraded.toolRounds[0];
+            expect(
+                downgradedRound?.interjectionParts === undefined && downgradedRound?.interjectionMediaInResponse === 1,
+                `the downgrade drops the siblings and counts the attached picture (got ${JSON.stringify(downgradedRound)})`
+            );
+            const downgradedResponse = downgradedRound?.responseParts[0]?.functionResponse;
+            expect(
+                downgradedResponse?.parts?.length === 2 &&
+                    String(downgradedResponse.response?.interjection).includes('(audio/ogg)'),
+                'tool picture + interjected picture ride along, the voice note is a placeholder'
+            );
+
+            // A second round downgraded inline too, then the strip
+            const secondDowngraded = afterInterjectionPartsRejected({ ...base, toolRounds: [roundWith('b', true)] });
+            const twoRounds: GeminiLoopState = {
+                ...downgraded,
+                toolRounds: [...downgraded.toolRounds, ...secondDowngraded.toolRounds],
+            };
+            expect(hasInterjectionMediaInResponses(twoRounds), 'both rounds carry interjected media');
+            const stripped = afterInterjectionMediaRejected(twoRounds);
+            expect(!hasInterjectionMediaInResponses(stripped), 'no round carries interjected media afterwards');
+            for (const [index, round] of stripped.toolRounds.entries()) {
+                const response = round.responseParts[0]?.functionResponse;
+                expect(
+                    response?.parts?.length === 1 && response.parts[0]?.inlineData?.data === TOOL_PNG_BASE64,
+                    `round ${index + 1} keeps only the tool's own picture (got ${JSON.stringify(response?.parts)})`
+                );
+                const text = String(response?.response?.interjection);
+                expect(
+                    text.includes('新增插话') && text.includes('(audio/ogg)') && text.includes('interjected media removed (image/png)'),
+                    `round ${index + 1} names what was removed (got ${text})`
+                );
+            }
+            expect(
+                stripped.request.final === false &&
+                    JSON.stringify(stripped.request.tools) === JSON.stringify(handoffTools) &&
+                    stripped.roundNumber === 3 &&
+                    stripped.handoffRound,
+                'the request keeps its final flag and its (hand-off) tools'
+            );
+            expect(
+                !JSON.stringify(stripped.request.contents).includes(INTERJECTED_PNG_BASE64),
+                'the rebuilt request no longer carries the interjected picture'
+            );
+            expect(afterInterjectionMediaRejected(base) === base, 'a state without such media is returned as it is');
+            const plainRound = roundWith('c', false);
+            expect(withoutInterjectionMediaInResponse(plainRound) === plainRound, 'a round without such media is returned as it is');
+        },
+    },
+    {
+        name: 'P2-28: 400 on siblings, 400 on the downgrade, then the media is stripped once and the reply goes on',
+        body: async () => {
+            resetStub();
+            const gemini = new GeminiPlatform({
+                client: new GoogleGenAI({ apiKey: 'offline-stub', vertexai: false, apiVersion: 'v1beta', httpOptions: { baseUrl } }),
+                random: () => 0.5,
+            });
+            scripted.push(
+                { pathPrefix: '/v1beta/models/', body: callRoundSse('cake') },
+                rejection('sibling parts rejected'),
+                rejection('function response parts rejected'),
+                // The stripped round calls again; a second picture is interjected after it
+                { pathPrefix: '/v1beta/models/', body: callRoundSse('tea') },
+                { pathPrefix: '/v1beta/models/', body: answerSse('都看到了') }
+            );
+            const { hook, state } = scriptedInterjections([MIXED_MEDIA_INTERJECTION, SECOND_PICTURE_INTERJECTION]);
+            const checkpoints: unknown[] = [];
+            const originalWarn = console.warn;
+            const warnings: string[] = [];
+            console.warn = (...args: unknown[]) => {
+                warnings.push(args.map(String).join(' '));
+            };
+            let answer = '';
+            try {
+                const stream = await gemini.sendMessage(INITIAL_MESSAGES, {
+                    model: 'gemini-3-flash-preview',
+                    systemPrompt: 'static-system-prompt',
+                    tools: makeLookupTool(true),
+                    maxRetries: 1,
+                    interjection: hook,
+                    checkpointSink: (checkpoint) => checkpoints.push(checkpoint),
+                });
+                answer = await collectText(stream);
+            } finally {
+                console.warn = originalWarn;
+            }
+            expect(answer.includes('都看到了'), `the reply answers (got ${answer})`);
+            expect(recorded.length === 5, `r1, r2 siblings, r2 downgraded, r2 stripped, r3 (got ${recorded.length})`);
+            expect(state.injected === 2, `both interjections were injected (got ${state.injected})`);
+            expect(
+                warnings.some((line) => line.includes('sibling interjection parts rejected')) &&
+                    warnings.some((line) => line.includes('interjected media inside functionResponse rejected')),
+                `both downgrades are logged (got ${JSON.stringify(warnings)})`
+            );
+
+            // Request 3 (index 2): the first downgrade
+            const downgraded = functionResponseOf(2, 2);
+            expect(turnPartsOf(2, 2).length === 1, 'the downgrade drops the sibling parts');
+            expect(
+                JSON.stringify(mimeTypesOf(downgraded)) === JSON.stringify(['image/png', 'image/png']),
+                `the tool picture and the interjected picture ride along, no voice, no gs:// (got ${JSON.stringify(mimeTypesOf(downgraded))})`
+            );
+            const downgradedText = interjectionTextOf(downgraded);
+            expect(
+                downgradedText.includes('#2 Carol') &&
+                    downgradedText.includes('interjected media not attached (audio/ogg)') &&
+                    downgradedText.includes('(video/mp4, file reference)'),
+                `the text names the media left out (got ${downgradedText})`
+            );
+
+            // Request 4 (index 3): the strip keeps only the tool's own picture
+            const stripped = functionResponseOf(3, 2);
+            expect(
+                JSON.stringify(mimeTypesOf(stripped)) === JSON.stringify(['image/png']) &&
+                    JSON.stringify(stripped).includes(TOOL_PNG_BASE64) &&
+                    !JSON.stringify(stripped).includes(INTERJECTED_PNG_BASE64),
+                `only the tool picture is left (got ${JSON.stringify(stripped)})`
+            );
+            expect(
+                interjectionTextOf(stripped).includes('interjected media removed (image/png)') &&
+                    interjectionTextOf(stripped).includes('#2 Carol'),
+                `the strip is named in the text (got ${interjectionTextOf(stripped)})`
+            );
+
+            // Request 5 (index 4): the later round's interjected picture rides as text only
+            const laterRound = functionResponseOf(4, 4);
+            expect(
+                JSON.stringify(mimeTypesOf(laterRound)) === JSON.stringify(['image/png']) &&
+                    !JSON.stringify(recorded[4]?.body.contents).includes(INTERJECTED_PNG_BASE64),
+                `after the strip no interjected media is sent again (got ${JSON.stringify(laterRound)})`
+            );
+            expect(
+                interjectionTextOf(laterRound).includes('#3 Carol') &&
+                    interjectionTextOf(laterRound).includes('interjected media removed (image/png)'),
+                `the later round names its removed picture (got ${interjectionTextOf(laterRound)})`
+            );
+
+            // Checkpoints: one per downgrade, and the last one holds nothing that was rejected
+            const loops = checkpoints.map(loopOf);
+            const afterDowngrade = loops.find(
+                (loop) => loop !== null && loop.roundNumber === 2 && loop.toolRounds[0]?.interjectionMediaInResponse === 1
+            );
+            expect(afterDowngrade !== undefined, 'the downgraded state was handed over as a checkpoint');
+            const afterStrip = loops.find(
+                (loop) =>
+                    loop !== null &&
+                    loop.roundNumber === 2 &&
+                    loop.toolRounds[0]?.interjectionParts === undefined &&
+                    loop.toolRounds[0]?.interjectionMediaInResponse === undefined &&
+                    String(loop.toolRounds[0]?.responseParts[0]?.functionResponse?.response?.interjection).includes('removed')
+            );
+            expect(afterStrip !== undefined, 'the stripped state was handed over as a checkpoint');
+            const last = loops.at(-1);
+            const lastJson = JSON.stringify(last);
+            expect(
+                last !== null &&
+                    last !== undefined &&
+                    last.toolRounds.every((round) => round.interjectionParts === undefined && round.interjectionMediaInResponse === undefined) &&
+                    !lastJson.includes('audio/ogg"') &&
+                    !lastJson.includes(VOICE_BASE64) &&
+                    !lastJson.includes(INTERJECTED_PNG_BASE64),
+                `the last checkpoint carries no sibling parts, no voice and no interjected picture (got ${lastJson.slice(0, 400)})`
+            );
+        },
+    },
+    {
+        name: 'P2-28: a third 400 after the strip fails the reply instead of looping',
+        body: async () => {
+            resetStub();
+            const gemini = new GeminiPlatform({
+                client: new GoogleGenAI({ apiKey: 'offline-stub', vertexai: false, apiVersion: 'v1beta', httpOptions: { baseUrl } }),
+                random: () => 0.5,
+            });
+            scripted.push(
+                { pathPrefix: '/v1beta/models/', body: callRoundSse('cake') },
+                rejection('sibling parts rejected'),
+                rejection('function response parts rejected'),
+                rejection('still rejected')
+            );
+            const { hook } = scriptedInterjections([MIXED_MEDIA_INTERJECTION]);
+            const originalWarn = console.warn;
+            console.warn = () => undefined;
+            let failure: unknown = null;
+            try {
+                const stream = await gemini.sendMessage(INITIAL_MESSAGES, {
+                    model: 'gemini-3-flash-preview',
+                    systemPrompt: 'static-system-prompt',
+                    tools: makeLookupTool(true),
+                    maxRetries: 1,
+                    interjection: hook,
+                });
+                await collectText(stream);
+            } catch (error) {
+                failure = error;
+            } finally {
+                console.warn = originalWarn;
+            }
+            expect(failure !== null, 'the reply fails');
+            expect(recorded.length === 4, `r1 and three attempts of r2, no fourth (got ${recorded.length})`);
         },
     },
     {

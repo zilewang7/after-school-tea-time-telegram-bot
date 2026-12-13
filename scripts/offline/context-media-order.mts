@@ -447,9 +447,13 @@ cases.push(
             mime: 'image/png',
             kind: 'photo',
         });
-        // Past the GCS reference TTL: the part becomes a system note, not media
+        // Past the GCS retention (first upload and last reuse both long ago):
+        // the part becomes a system note, not media
         await MediaCache.update(
-            { createdAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000) },
+            {
+                createdAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000),
+                gcsRetainUntil: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000),
+            },
             { where: { fileUniqueId: uniqueId } }
         );
         const first = await seedMessage({ text: 'root' });

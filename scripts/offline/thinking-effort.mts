@@ -16,7 +16,9 @@ type ThinkingEffortValue = import('../../src/services/thinking-effort-values.js'
 const { capabilitySeedOf } = await import('../../src/config/model-capability-seed.js');
 const { MODEL_EFFORTS } = await import('../../src/config/model-capabilities.js');
 const { seedModelCatalogEntries, setModelCatalog } = await import('../../src/config/model-catalog.js');
-const { codePolicyDefaultEffortOf, resolveThinkingEffort } = await import('../../src/ai/thinking-effort.js');
+const { codePolicyDefaultEffortOf, defaultEffortShownOf, geminiDefaultEffortOverrideOf, resolveThinkingEffort } = await import(
+    '../../src/ai/thinking-effort.js'
+);
 const { nextLowerEffort } = await import('../../src/ai/platforms/thinking-effort-wire.js');
 const { thinkingRequestOf } = await import('../../src/reply/thinking-request.js');
 const { resolveRuntimeTraits } = await import('../../src/ai/model-traits.js');
@@ -381,6 +383,106 @@ results.push(
                 MODEL_CAPABILITIES_CHANGED_NOTICE,
             'changed mediaInput refuses resume with capabilities notice'
         );
+    })
+);
+
+/** Runs `body` with GEMINI_DEFAULT_THINKING_EFFORT set (undefined = unset), then restores it */
+const withDefaultEffortEnv = async (value: string | undefined, body: () => void | Promise<void>): Promise<void> => {
+    const saved = process.env.GEMINI_DEFAULT_THINKING_EFFORT;
+    if (value === undefined) delete process.env.GEMINI_DEFAULT_THINKING_EFFORT;
+    else process.env.GEMINI_DEFAULT_THINKING_EFFORT = value;
+    try {
+        await body();
+    } finally {
+        if (saved === undefined) delete process.env.GEMINI_DEFAULT_THINKING_EFFORT;
+        else process.env.GEMINI_DEFAULT_THINKING_EFFORT = saved;
+    }
+};
+
+results.push(
+    await runCase('GEMINI_DEFAULT_THINKING_EFFORT: only Gemini text models that offer the value (P2-7)', async () => {
+        // A Gemini id with no catalog row and no seed: no efforts to check against
+        const NO_DATA_GEMINI = 'gemini-4-mystery';
+        expect(resolveRuntimeTraits('gemini-nano-banana-3').imageOutput.value, 'nano-banana-3 is an image-output model');
+        expect(resolveRuntimeTraits(NO_DATA_GEMINI).reasoning.value === null, `${NO_DATA_GEMINI} has no reasoning data`);
+
+        await withDefaultEffortEnv('medium', () => {
+            // Text models that offer medium: both paths take the override
+            expect(codePolicyDefaultEffortOf('gemini-4-hydrogen') === 'medium', 'code policy: hydrogen medium');
+            expect(codePolicyDefaultEffortOf('gemini-4-carbon') === 'medium', 'code policy: carbon medium');
+            expectResolution('gemini-4-hydrogen', null, { mode: 'explicit', value: 'medium', clamped: false, source: 'model-default' });
+            // An image model offers medium too, but keeps its own automatic budget
+            expect(codePolicyDefaultEffortOf('gemini-nano-banana-3') === null, 'code policy: nano-banana-3 sends no level');
+            expect(codePolicyDefaultEffortOf('gemini-nano-banana-2.1') === null, 'code policy: nano-banana-2.1 sends no level');
+            expectResolution('gemini-nano-banana-2.1', null, { mode: 'default', value: null, clamped: false, source: 'model-default' });
+            // No data: nothing proves the model takes a level; the legacy rule stands
+            expect(codePolicyDefaultEffortOf(NO_DATA_GEMINI) === 'high', `code policy: ${NO_DATA_GEMINI} keeps the Gemini 4 HIGH rule`);
+            expect(codePolicyDefaultEffortOf('gemini-2.5-pro') === null, 'code policy: an old model keeps the automatic budget');
+            // Another platform never reads it
+            expect(codePolicyDefaultEffortOf('gpt-6-luna') === 'xhigh', 'code policy: OpenAI unchanged');
+            expectResolution('gpt-6-luna', null, { mode: 'default', value: null, clamped: false, source: 'model-default' });
+            // An explicit chat setting still wins
+            expectResolution('gemini-4-hydrogen', 'low', { mode: 'explicit', value: 'low', clamped: false, source: 'chat' });
+        });
+
+        await withDefaultEffortEnv('minimal', () => {
+            // Hydrogen does not offer minimal: the legacy policy and the vendor default stand
+            expect(codePolicyDefaultEffortOf('gemini-4-hydrogen') === 'xhigh', 'code policy: hydrogen keeps XHIGH');
+            expectResolution('gemini-4-hydrogen', null, { mode: 'default', value: null, clamped: false, source: 'model-default' });
+            // nano-banana offers minimal, but an image model never takes the override
+            expect(codePolicyDefaultEffortOf('gemini-nano-banana-3') === null, 'code policy: nano-banana-3 still sends no level');
+            expect(geminiDefaultEffortOverrideOf('gemini-nano-banana-3') === null, 'the gate refuses the image model');
+        });
+
+        await withDefaultEffortEnv('xhigh', () => {
+            expect(codePolicyDefaultEffortOf('gemini-4-hydrogen') === 'xhigh', 'hydrogen offers xhigh');
+            // Carbon tops out at high: no XHIGH that would cost a 400 first
+            expect(codePolicyDefaultEffortOf('gemini-4-carbon') === 'high', 'code policy: carbon keeps HIGH');
+            expectResolution('gemini-4-carbon', null, { mode: 'default', value: null, clamped: false, source: 'model-default' });
+        });
+
+        await withDefaultEffortEnv('turbo', () => {
+            expect(geminiDefaultEffortOverrideOf('gemini-4-hydrogen') === null, 'an unknown env value is ignored');
+            expect(codePolicyDefaultEffortOf('gemini-4-hydrogen') === 'xhigh', 'and the legacy policy stands');
+        });
+
+        // Traits handed in by a caller are the ones the gate reads
+        await withDefaultEffortEnv('medium', () => {
+            const hydrogenTraits = resolveRuntimeTraits('gemini-4-hydrogen');
+            const asImageModel = { ...hydrogenTraits, imageOutput: { ...hydrogenTraits.imageOutput, value: true } };
+            expect(geminiDefaultEffortOverrideOf('gemini-4-hydrogen', asImageModel) === null, 'injected image traits refuse');
+            expect(codePolicyDefaultEffortOf('gemini-4-hydrogen', asImageModel) === 'xhigh', 'and fall back to the legacy rule');
+            expect(codePolicyDefaultEffortOf('gemini-4-hydrogen', hydrogenTraits) === 'medium', 'real traits take it');
+        });
+    })
+);
+
+results.push(
+    await runCase('defaultEffortShownOf names what a null setting sends (menu and panel share it)', async () => {
+        await withDefaultEffortEnv(undefined, () => {
+            expect(defaultEffortShownOf('gemini-4-hydrogen') === 'high', 'unset: the vendor default');
+            expect(defaultEffortShownOf('gemini-4-mystery') === 'high', 'no data: the code policy');
+            expect(defaultEffortShownOf('gpt-6-mystery') === 'xhigh', 'no data on OpenAI: the code policy');
+            expect(defaultEffortShownOf('gpt-9-mystery') === null, 'no data and no policy: the model decides');
+            expect(defaultEffortShownOf(TOGGLE_ONLY_MODEL) === null, 'a toggle-only model has no graded default');
+        });
+        await withDefaultEffortEnv('low', () => {
+            expect(defaultEffortShownOf('gemini-4-hydrogen') === 'low', 'hydrogen shows the override');
+            expect(defaultEffortShownOf('gemini-4-carbon') === 'low', 'carbon shows the override');
+            expect(defaultEffortShownOf('gemini-nano-banana-3') === 'medium', 'nano-banana shows its vendor default');
+            expect(defaultEffortShownOf('gemini-4-mystery') === 'high', 'no data: the legacy code policy');
+            expect(defaultEffortShownOf('gpt-6-luna') === 'medium', 'OpenAI shows its own vendor default');
+            // The display and the request agree for every model with data
+            for (const model of ['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-nano-banana-3', 'gpt-6-luna']) {
+                const resolved = resolveThinkingEffort(model, null);
+                const shown = defaultEffortShownOf(model);
+                const consistent =
+                    resolved.mode === 'explicit'
+                        ? resolved.value === shown
+                        : shown === (resolveRuntimeTraits(model).reasoning.value?.defaultEffort ?? null);
+                expect(consistent, `${model}: shown ${String(shown)} matches ${resolved.mode}/${String(resolved.value)}`);
+            }
+        });
     })
 );
 

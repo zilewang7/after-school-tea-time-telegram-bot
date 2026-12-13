@@ -85,7 +85,7 @@ const sameToolsAndPrompt = (
     plan: ResumePlan,
     capabilities: ModelCapabilities
 ): boolean => {
-    const { tools, availability } = createReplyTools(
+    const { tools, availability, availableSkills } = createReplyTools(
         plan.model,
         buildReplyToolContext({
             chat,
@@ -102,7 +102,7 @@ const sameToolsAndPrompt = (
     );
     const systemPrompt = buildStaticSystemPrompt(
         plan.model,
-        buildStaticPromptOptions(availability),
+        buildStaticPromptOptions(availability, availableSkills),
         capabilities
     );
     return (

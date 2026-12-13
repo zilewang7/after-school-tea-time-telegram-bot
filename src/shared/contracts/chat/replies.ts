@@ -12,6 +12,25 @@ export interface ToolUsageView {
     failed: number;
 }
 
+/**
+ * Joins a tool name and a usage detail in toolUsage, e.g.
+ * `load_skill:history-sql` (audit P2-23). Provider-safe tool names never
+ * contain it, so an entry carrying it is always a detail.
+ */
+export const TOOL_USAGE_DETAIL_SEPARATOR = ':';
+
+/** The toolUsage entry name of one detail of a successful call */
+export const toolUsageDetailName = (toolName: string, detail: string): string =>
+    `${toolName}${TOOL_USAGE_DETAIL_SEPARATOR}${detail}`;
+
+/** A detail entry labels a call already counted under its tool; it is not a call itself */
+export const isToolUsageDetailName = (name: string): boolean => name.includes(TOOL_USAGE_DETAIL_SEPARATOR);
+
+/** Executed calls in a toolUsage list: detail entries are left out of the total */
+export const countToolUsageCalls = (
+    usage: readonly { readonly name: string; readonly count: number }[]
+): number => usage.reduce((total, entry) => (isToolUsageDetailName(entry.name) ? total : total + entry.count), 0);
+
 export interface SourceView {
     uri: string;
     title: string | null;

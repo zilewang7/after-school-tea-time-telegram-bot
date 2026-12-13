@@ -40,19 +40,18 @@
     "src/ai/platforms/grok-platform.ts": 3,
     "src/ai/platforms/openai-platform.ts": 2,
     "src/ai/system-prompt/preference.ts": 3,
-    "src/ingest/auto-save.ts": 2,
+    "src/ingest/auto-save.ts": 1,
     "src/reply/commands/picgrok-handler.ts": 2,
     "src/reply/tools/owner-sms-sender.ts": 1,
     "src/services/chat-settings-cache.ts": 1,
     "src/services/comfy-forward-service.ts": 5,
-    "src/services/custom-emoji-context-service.ts": 2,
-    "src/services/custom-emoji-service.ts": 2,
+    "src/services/custom-emoji-context-service.ts": 1,
+    "src/services/custom-emoji-service.ts": 1,
     "src/services/gcs-service.ts": 1,
     "src/services/h3-prompt-service.ts": 5,
     "src/services/jailbreak-session-service.ts": 1,
     "src/services/luoxu-ocr-service.ts": 1,
     "src/services/luoxu-preview-service.ts": 3,
-    "src/services/luoxu-response-cache.ts": 1,
     "src/services/tgs-client.ts": 1
   }
 }

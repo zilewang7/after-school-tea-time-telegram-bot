@@ -125,7 +125,8 @@ export const createLoadSkillTool = (options: LoadSkillToolOptions): ToolHandler 
             const blocks: string[] = [];
             const missingNames: string[] = [];
             const capRejectedNames: string[] = [];
-            let newlyLoadedCount = 0;
+            // Only the bodies this call pasted: toolUsage counts them as load_skill:<name> (audit P2-23)
+            const newlyLoadedNames: string[] = [];
             let alreadyLoadedCount = 0;
             let loadedBodyChars = 0;
 
@@ -154,12 +155,12 @@ export const createLoadSkillTool = (options: LoadSkillToolOptions): ToolHandler 
                 }
 
                 options.state.markLoaded(skill.name);
-                newlyLoadedCount += 1;
+                newlyLoadedNames.push(skill.name);
                 loadedBodyChars += Array.from(skill.body).length;
                 blocks.push(`[skill] ${skill.name} v${skill.version}（来源：仓库技能）\n---\n${skill.body}`);
             }
 
-            const anySucceeded = newlyLoadedCount > 0 || alreadyLoadedCount > 0;
+            const anySucceeded = newlyLoadedNames.length > 0 || alreadyLoadedCount > 0;
             if (!anySucceeded) {
                 if (capRejectedNames.length > 0 && missingNames.length === 0) {
                     return skillError(
@@ -181,10 +182,11 @@ export const createLoadSkillTool = (options: LoadSkillToolOptions): ToolHandler 
                 isError: false,
                 images: [],
                 record: null,
+                ...(newlyLoadedNames.length > 0 ? { usageDetails: newlyLoadedNames } : {}),
                 trace: {
                     argument: traceArgument,
                     result: traceParts(
-                        newlyLoadedCount > 0 ? `加载 ${newlyLoadedCount} 个` : null,
+                        newlyLoadedNames.length > 0 ? `加载 ${newlyLoadedNames.length} 个` : null,
                         alreadyLoadedCount > 0 ? `${alreadyLoadedCount} 个已加载` : null,
                         missingNames.length > 0 ? `${missingNames.length} 个不可用` : null,
                         capRejectedNames.length > 0 ? `${capRejectedNames.length} 个超上限` : null,

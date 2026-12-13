@@ -7,6 +7,9 @@
  *   `[gemini-usage]` log line, output here includes the thoughts
  * - imageOutput = the IMAGE entries of candidatesTokensDetails; null without
  *   that list, so an image row without a split is priced as image output
+ * - promptModalityTokens / cachedModalityTokens = promptTokensDetails and
+ *   cacheTokensDetails per modality, observed only (audit P2-13); left out
+ *   of the result when the response has no such list
  *
  * The REST API omits zero counts (proto3 JSON), so a missing count next to a
  * present prompt count is a zero. Whether toolUsePromptTokenCount is inside
@@ -15,6 +18,7 @@
  * of totalTokenCount).
  */
 import { isJsonObject } from '../../shared/json-object.js';
+import { modalityTokenCountsOf } from '../../shared/modality-tokens.js';
 import { tokenCountAt } from './usage-fields.js';
 import type { RoundUsage, ServedTier } from './usage-types.js';
 
@@ -61,6 +65,9 @@ export const normalizeGeminiUsage = (usageMetadata: unknown): RoundUsage | null 
     const toolUseInsidePrompt =
         toolUseTokens === 0 || (prompt !== null && total === prompt + candidateTokens + thoughtTokens);
 
+    const promptModalityTokens = modalityTokenCountsOf(usageMetadata.promptTokensDetails);
+    const cachedModalityTokens = modalityTokenCountsOf(usageMetadata.cacheTokensDetails);
+
     return {
         promptTokens: prompt === null ? null : toolUseInsidePrompt ? prompt : prompt + toolUseTokens,
         cachedTokens: tokenCountAt(usageMetadata, ['cachedContentTokenCount']) ?? 0,
@@ -68,5 +75,8 @@ export const normalizeGeminiUsage = (usageMetadata: unknown): RoundUsage | null 
         outputTokens: candidateTokens + thoughtTokens,
         thoughtsTokens: thoughtTokens,
         imageOutputTokens: imageModalityTokens(usageMetadata.candidatesTokensDetails),
+        // Only when reported, so a usage without the lists keeps its exact shape
+        ...(promptModalityTokens === null ? {} : { promptModalityTokens }),
+        ...(cachedModalityTokens === null ? {} : { cachedModalityTokens }),
     };
 };

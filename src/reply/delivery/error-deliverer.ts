@@ -2,9 +2,11 @@
  * Error and user-abort delivery handler.
  * Aborts route to normal final delivery; real errors persist via session.handleError
  * and render the visible error message (rich or entities) with retry/version buttons.
+ * The error edit goes out even when the version could not be stored, with 重试.
  */
 import { ButtonState, getBotResponse } from '../../db/index.js';
 import { formatErrorForUser } from '../../shared/errors.js';
+import { to } from '../../shared/result.js';
 import { buildErrorDisplay } from '../../telegram/formatters/error-display.js';
 import { stripInlineMarkersForDisplay } from '../../telegram/formatters/rich-inline-media/scan.js';
 import {
@@ -23,8 +25,31 @@ import {
     isContinuationMessage,
     type ChatContext,
 } from './chat-context.js';
-import { sendFinalResponse, showsResumable } from './final-deliverer.js';
+import { persistFailedButtonsOf, sendFinalResponse, showsResumable } from './final-deliverer.js';
 import { emptyResponseState, responseFromState } from './response-from-state.js';
+
+/**
+ * The error message's buttons from the stored response (may be HAS_VERSIONS
+ * for retry errors). Scheduled replies never leave broken retry buttons on screen.
+ */
+const storedErrorButtonsOf = async (chatContext: ChatContext) => {
+    const { chatId, session } = chatContext;
+    const botResponse = await getBotResponse(chatId, session.firstMessageId);
+    const finalButtonState =
+        chatContext.commandType === 'scheduled'
+            ? ButtonState.NONE
+            : botResponse?.buttonState === ButtonState.NONE
+              ? ButtonState.RETRY_ONLY
+              : (botResponse?.buttonState ?? ButtonState.RETRY_ONLY);
+    return finalButtonState === ButtonState.NONE
+        ? undefined
+        : buildResponseButtons(
+              finalButtonState,
+              botResponse?.currentVersionIndex ?? 0,
+              botResponse?.getVersions().length ?? 1,
+              { resumable: showsResumable(chatId, botResponse) }
+          );
+};
 
 /**
  * Handle error during response processing.
@@ -59,7 +84,7 @@ export const handleResponseError = async (
     // Immediately mark as finalized to prevent race conditions with idle updates
     chatContext.isFinalized = true;
 
-    const { chatId, editor, typing, session } = chatContext;
+    const { editor, typing, session } = chatContext;
 
     typing.stop();
     editor.stop();
@@ -84,10 +109,16 @@ export const handleResponseError = async (
         chatContext.commandType === 'scheduled' ? null : prepareErrorKeep(chatContext);
 
     // Finalize session with error first: persists partial text as the version
-    // content and the error string in the separate errorMessage field
-    await session.handleError(error);
-    // After the finalization, which clears the reply's earlier mark
-    const keptCheckpoint = keepPreparedCheckpoint(preparedCheckpoint);
+    // content and the error string in the separate errorMessage field. A
+    // failed write still ends in the visible error edit below.
+    const [persistError] = await to(session.handleError(error));
+    const persisted = persistError === null;
+    if (!persisted) {
+        console.error('[response-handler] The failed reply was not stored, it shows 重试:', persistError);
+    }
+    // After the finalization, which clears the reply's earlier mark. Nothing
+    // is kept for a version that was never written.
+    const keptCheckpoint = persisted ? keepPreparedCheckpoint(preparedCheckpoint) : null;
 
     // Partial content shown to the user: the display buffers of the message
     // this editor owns (continuations reset them), falling back to session
@@ -125,24 +156,9 @@ export const handleResponseError = async (
             ? errorDisplay
             : withKeptRoundsLine(errorDisplay, keptCheckpoint.checkpoint.loop.completedRounds);
 
-    // Get the correct button state after finalization (may be HAS_VERSIONS for retry errors).
-    // Scheduled replies never leave broken retry buttons on screen.
-    const botResponse = await getBotResponse(chatId, session.firstMessageId);
-    const finalButtonState =
-        chatContext.commandType === 'scheduled'
-            ? ButtonState.NONE
-            : botResponse?.buttonState === ButtonState.NONE
-              ? ButtonState.RETRY_ONLY
-              : (botResponse?.buttonState ?? ButtonState.RETRY_ONLY);
-    const errorButtons =
-        finalButtonState === ButtonState.NONE
-            ? undefined
-            : buildResponseButtons(
-                  finalButtonState,
-                  botResponse?.currentVersionIndex ?? 0,
-                  botResponse?.getVersions().length ?? 1,
-                  { resumable: showsResumable(chatId, botResponse) }
-              );
+    const errorButtons = persisted
+        ? await storedErrorButtonsOf(chatContext)
+        : persistFailedButtonsOf(chatContext);
 
     // A rich reply shows the error in rich form too, unless its link message
     // is still pending (that one stays entities). Not delivered: demoted, and

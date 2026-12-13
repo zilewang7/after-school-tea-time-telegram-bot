@@ -407,10 +407,21 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 workspacePreview: true,
                 fileTools: true,
                 widget: true,
+                skills: ['workspace-usage'],
             });
             expect(withWorkspace.includes('`workspace`'), 'the workspace tool is named');
             expect(withWorkspace.includes('预览'), 'the preview action is named');
             expect(withWorkspace.includes('workspace-usage'), 'the workspace skill is referenced');
+            const withoutSkill = buildStaticSystemPrompt('gemini-3.8-flash', {
+                workspace: true,
+                workspacePreview: true,
+                fileTools: true,
+                widget: true,
+            });
+            expect(
+                withoutSkill.includes('`workspace`') && !withoutSkill.includes('workspace-usage'),
+                'without the skill available the workspace line names no skill'
+            );
             expect(withWorkspace.includes('workspace_path'), 'send_file names the workspace source');
 
             const withoutWorkspace = buildStaticSystemPrompt('gemini-3.8-flash', { fileTools: true, widget: true });

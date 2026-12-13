@@ -1,5 +1,7 @@
-/** Share commands switch: on unless SHARE_COMMAND=0 / SHARE_ENABLED=0 / no public URL */
+import { envFlag } from './env-flag.js';
+
+/** Share commands switch: on unless SHARE_COMMAND / SHARE_ENABLED is off or there is no public URL */
 export const shareCommandEnabled = (): boolean =>
-    process.env.SHARE_COMMAND !== '0'
-    && process.env.SHARE_ENABLED !== '0'
+    envFlag('SHARE_COMMAND', true)
+    && envFlag('SHARE_ENABLED', true)
     && (process.env.WEBAPP_PUBLIC_URL ?? '').trim() !== '';

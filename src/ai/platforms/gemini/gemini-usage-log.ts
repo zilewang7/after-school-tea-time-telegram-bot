@@ -30,10 +30,13 @@ export const headerOf = (
     chunk: GenerateContentResponse | null | undefined,
     name: string
 ): string | null => chunk?.sdkHttpResponse?.headers?.[name] ?? null;
+/** The lanes that ride a relay, whose channel header is worth keeping next to the lane label */
+const RELAY_LANE_LABELS: ReadonlySet<string> = new Set(['hub', 'hub-secondary', 'image-hub', 'image-endpoint']);
+
 /** Combine the platform lane label with the upstream relay header (`via=hub:<id>`). */
 export const formatViaLabel = (viaLabel: string | undefined, routedVia: string | null): string => {
     if (routedVia !== null) {
-        return viaLabel === 'hub' || viaLabel === 'hub-secondary' || viaLabel === 'image-hub' ? `${viaLabel}:${routedVia}` : routedVia;
+        return viaLabel !== undefined && RELAY_LANE_LABELS.has(viaLabel) ? `${viaLabel}:${routedVia}` : routedVia;
     }
     return viaLabel ?? '-';
 };

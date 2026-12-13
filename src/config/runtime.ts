@@ -2,8 +2,11 @@
  * Core runtime infrastructure and shared feature switches (Layers 1 & 2).
  *
  * Every reader reads `process.env` lazily so offline tests can change values
- * across cases without stale import-time snapshots.
+ * across cases without stale import-time snapshots. Switches go through
+ * env-flag.ts (1/true/yes/on, 0/false/no/off).
  */
+
+import { envFlag } from './env-flag.js';
 
 export const DEFAULT_TIME_ZONE = 'Asia/Shanghai';
 
@@ -32,16 +35,16 @@ export const getWebappPortRaw = (): string | undefined => process.env.WEBAPP_POR
 
 export const getWebappShareSecret = (): string | undefined => process.env.WEBAPP_SHARE_SECRET;
 
-export const isShareEnabled = (): boolean => process.env.SHARE_ENABLED !== '0';
+export const isShareEnabled = (): boolean => envFlag('SHARE_ENABLED', true);
 
 export const isShareContextExpandEnabled = (): boolean =>
-    process.env.SHARE_CONTEXT_EXPAND !== '0' && isShareEnabled();
+    envFlag('SHARE_CONTEXT_EXPAND', true) && isShareEnabled();
 
-export const isThinkingLinkFlagEnabled = (): boolean => (process.env.THINKING_LINK ?? '').trim() !== '0';
+export const isThinkingLinkFlagEnabled = (): boolean => envFlag('THINKING_LINK', true);
 
-export const isSearchLinkFlagEnabled = (): boolean => (process.env.SEARCH_LINK ?? '').trim() !== '0';
+export const isSearchLinkFlagEnabled = (): boolean => envFlag('SEARCH_LINK', true);
 
-export const isToolLogLinkFlagEnabled = (): boolean => (process.env.TOOL_LOG_LINK ?? '').trim() !== '0';
+export const isToolLogLinkFlagEnabled = (): boolean => envFlag('TOOL_LOG_LINK', true);
 
 export const getSkillsDir = (): string | undefined => {
     const trimmed = process.env.SKILLS_DIR?.trim();
@@ -51,4 +54,4 @@ export const getSkillsDir = (): string | undefined => {
 export const getDefaultModelEnv = (): string | undefined => process.env.DEFAULT_MODEL;
 
 /** Circuit breaker for panel SSE streams (`PANEL_SSE_ENABLED=0` disables SSE cleanly). */
-export const isPanelSseEnabled = (): boolean => (process.env.PANEL_SSE_ENABLED ?? '').trim() !== '0';
+export const isPanelSseEnabled = (): boolean => envFlag('PANEL_SSE_ENABLED', true);

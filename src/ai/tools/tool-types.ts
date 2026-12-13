@@ -102,6 +102,12 @@ export interface ToolResult {
     readonly record: GroundingData | null;
     /** Display trace for the per-call log; absent = derived generically */
     readonly trace?: ToolCallTrace;
+    /**
+     * Sub-labels of a successful call, each also counted in toolUsage as
+     * `<tool>:<label>` (e.g. `load_skill:history-sql`), so metrics can tell
+     * what the call did. They are not extra calls: totals skip them.
+     */
+    readonly usageDetails?: readonly string[];
 }
 
 export interface ToolHandler {

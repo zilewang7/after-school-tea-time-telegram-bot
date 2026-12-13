@@ -31,6 +31,7 @@ const { createReplyMediaState, ONE_ATTACHMENT_PER_REPLY } = await import(
 const { readToolConfig } = await import('../../src/config/tool-config.js');
 const { resolveToolAvailability } = await import('../../src/reply/tools/tool-availability.js');
 const { normalizeToolOverrides } = await import('../../src/services/tool-overrides.js');
+const { applySkillHints } = await import('../../src/reply/tools/skill-hints.js');
 
 const LIMITS = { allowHtml: false, maxHtmlBytes: 32768, maxGzipBytes: 4096 };
 
@@ -194,7 +195,7 @@ results.push(
 );
 
 results.push(
-    await runCase('the panel switch turns widget on and off, load_skill disable turns widget off, and groups stay gated', async () => {
+    await runCase('the panel switch turns widget on and off, skills off (either switch) turns widget off, and groups stay gated', async () => {
         const config = readToolConfig({
             TOOL_CHAT_IDS: '603421700',
             OWNER_USER_ID: '603421700',
@@ -220,6 +221,24 @@ results.push(
         const loadSkillOff = resolveToolAvailability('gemini-4-argon', 603421700, loadSkillOffConfig);
         expect(!loadSkillOff.widget && !loadSkillOff.skills, 'DISABLED_TOOLS=load_skill disables widget too');
 
+        // The card formats are specified only in skills: the panel skills switch turns widget off too
+        const skillsOff = normalizeToolOverrides({ skills: false });
+        const skillsOffAvailability = resolveToolAvailability(
+            'gemini-4-argon',
+            603421700,
+            config,
+            skillsOff.ok ? skillsOff.value : null
+        );
+        expect(
+            !skillsOffAvailability.widget && !skillsOffAvailability.skills,
+            'panel skills=false disables widget too'
+        );
+        const bothOn = normalizeToolOverrides({ skills: false, widget: true });
+        expect(
+            !resolveToolAvailability('gemini-4-argon', 603421700, config, bothOn.ok ? bothOn.value : null).widget,
+            'the widget switch cannot turn widget back on while skills is off'
+        );
+
         const groupOverride = normalizeToolOverrides({ widget: true });
         const group = resolveToolAvailability(
             'gemini-4-argon',
@@ -232,13 +251,27 @@ results.push(
 );
 
 results.push(
-    await runCase('send_widget description points to load_skill instead of get_ui_guide', async () => {
+    await runCase('send_widget points to load_skill only for the widget skills available this turn', async () => {
         const tool = createSendWidgetTool({ state: createReplyMediaState(), limits: LIMITS });
+        const bare = tool.definition.description;
         expect(
-            tool.definition.description.includes("load_skill(['widget-a2ui'])") &&
-                !tool.definition.description.includes('get_ui_guide'),
-            `send_widget directs to load_skill (got ${tool.definition.description})`
+            !bare.includes('load_skill') && !bare.includes('get_ui_guide'),
+            `the factory description carries no skill pointer of its own (got ${bare})`
         );
+
+        const describe = (skillNames: readonly string[]): string =>
+            applySkillHints([tool], new Set(skillNames), { notepadReadOnly: false })[0]?.definition.description ?? '';
+        const both = describe(['widget-a2ui', 'widget-html']);
+        expect(
+            both.includes("load_skill(['widget-a2ui'])") && both.includes("load_skill(['widget-html'])"),
+            `both specs are pointed to when both load (got ${both})`
+        );
+        const a2uiOnly = describe(['widget-a2ui']);
+        expect(
+            a2uiOnly.includes("load_skill(['widget-a2ui'])") && !a2uiOnly.includes('widget-html'),
+            `without WIDGET_ALLOW_HTML only widget-a2ui is pointed to (got ${a2uiOnly})`
+        );
+        expect(describe([]) === bare, 'no widget skill available: the description is unchanged');
     })
 );
 

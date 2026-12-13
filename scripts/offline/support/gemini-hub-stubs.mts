@@ -12,6 +12,8 @@ export interface StubRequest {
     readonly path: string;
     readonly query: string;
     readonly body: string;
+    /** Request headers, names lower-cased as node delivers them */
+    readonly headers: Readonly<Record<string, string>>;
 }
 
 export type StubResponder = (request: StubRequest, response: ServerResponse) => void;
@@ -46,6 +48,22 @@ export const sseParts = (parts: readonly unknown[], finishReason = 'STOP'): Stub
         res.end(`data: ${jsonEvent(parts, finishReason)}
 
 `);
+    };
+
+/**
+ * Sends one SSE event per part list, then cuts the connection: a stream that
+ * breaks mid-reply. The socket is destroyed, so nothing is left open.
+ */
+export const sseBreakAfter = (events: ReadonlyArray<readonly unknown[]>): StubResponder =>
+    (_req, res) => {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        for (const parts of events) {
+            res.write(`data: ${JSON.stringify({ candidates: [{ content: { role: 'model', parts } }] })}
+
+`);
+        }
+        // Let the events reach the client before the cut
+        setTimeout(() => res.destroy(), 20);
     };
 
 export const sseEmpty = (): StubResponder =>
@@ -84,10 +102,15 @@ export const startScriptedStub = async (defaultResponder: StubResponder): Promis
         request.on('data', (chunk: Buffer) => chunks.push(chunk));
         request.on('end', () => {
             const url = new URL(request.url ?? '/', server.url);
+            const headers: Record<string, string> = {};
+            for (const [name, value] of Object.entries(request.headers)) {
+                if (value !== undefined) headers[name] = Array.isArray(value) ? value.join(', ') : value;
+            }
             const entry: StubRequest = {
                 path: url.pathname,
                 query: url.search,
                 body: Buffer.concat(chunks).toString('utf8'),
+                headers,
             };
             received.push(entry);
             const responder = queue.shift() ?? fallbackResponder;

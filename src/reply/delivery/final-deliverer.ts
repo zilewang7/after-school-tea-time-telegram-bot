@@ -10,7 +10,10 @@ import { ButtonState, getBotResponse, type BotResponse } from '../../db/index.js
 import { beginSearchLink } from '../../panel/search/search-link-service.js';
 import { beginThinkingLink } from '../../panel/thinking/thinking-link-service.js';
 import { beginToolLogLink } from '../../panel/tool-log/tool-log-link-service.js';
-import type { FinalizeOptions } from '../../services/bot-message-service.js';
+import {
+    persistFailedButtonStateOf,
+    type FinalizeOptions,
+} from '../../services/bot-message-service.js';
 import { liveThinkingKeyOf } from '../../services/index.js';
 import { forgetReplyPart } from '../../services/reply-part-registry.js';
 import {
@@ -162,26 +165,49 @@ const copyInlineToSession = (chatContext: ChatContext, richResult: RichFinalResu
     session.inlineDelivery = chatContext.inlineDelivery ?? 'dropped';
 };
 
+/** How the finalization went: whether the version was stored */
+export interface FinalizeOutcome {
+    readonly persisted: boolean;
+}
+
 /**
  * Finalize the reply. A stopped reply with a checkpoint at hand keeps it (D10):
  * whether it is kept is decided before the finalization writes the metrics
  * row, and it is stored after it, because the finalization clears the
  * reply's earlier mark. A stop that landed after the stream had ended keeps
  * nothing: the answer is whole, and continuing would write its last round again.
+ *
+ * A finalization whose version could not be stored does not end the delivery:
+ * the reply still gets its last edit, with 重试 for buttons, and keeps no
+ * checkpoint (the version it would continue was never written).
  */
 export const finalizeKeepingCheckpoint = async (
     chatContext: ChatContext,
     finalizeOptions: FinalizeOptions,
     streamEnded: boolean
-): Promise<void> => {
+): Promise<FinalizeOutcome> => {
     const kept =
         chatContext.commandType !== 'scheduled' &&
         finalizeOptions.wasStoppedByUser === true &&
         !streamEnded
             ? prepareCheckpointKeep(chatContext)
             : null;
-    await chatContext.session.finalize(finalizeOptions);
+    const [finalizeError] = await to(chatContext.session.finalize(finalizeOptions));
+    if (finalizeError !== null) {
+        console.error('[response-handler] The reply was not stored, it shows 重试:', finalizeError);
+        return { persisted: false };
+    }
     keepPreparedCheckpoint(kept);
+    return { persisted: true };
+};
+
+/**
+ * The buttons of a reply whose version was not stored. Built without reading
+ * the database: it is what just failed, and the stored state is stale anyway.
+ */
+export const persistFailedButtonsOf = (chatContext: ChatContext) => {
+    const buttonState = persistFailedButtonStateOf(chatContext.commandType);
+    return buttonState === ButtonState.NONE ? undefined : buildResponseButtons(buttonState);
 };
 
 /** "继续" goes with the buttons only while the stored reply shows its resumable latest version */
@@ -398,8 +424,37 @@ export const buildReplyFinalLayout = async (
     };
 };
 
+/**
+ * The stored buttons of a single-message reply. An image request that brought
+ * no image gets at least 重试, but keeps HAS_VERSIONS when already set.
+ */
+const storedFinalButtonsOf = async (chatContext: ChatContext, noImageInResponse: boolean) => {
+    const { chatId, session } = chatContext;
+    const botResponse = await getBotResponse(chatId, session.firstMessageId);
+    const dbButtonState = botResponse?.buttonState ?? ButtonState.NONE;
+    const finalButtonState =
+        noImageInResponse && dbButtonState === ButtonState.NONE ? ButtonState.RETRY_ONLY : dbButtonState;
+    const finalButtons =
+        finalButtonState !== ButtonState.NONE
+            ? buildResponseButtons(
+                  finalButtonState,
+                  botResponse?.currentVersionIndex ?? 0,
+                  botResponse?.getVersions().length ?? 1,
+                  { resumable: showsResumable(chatId, botResponse) }
+              )
+            : undefined;
+    return { finalButtonState, finalButtons };
+};
+
 /** Apply terminal reply buttons to the current last message, or heal edit-detected markup */
-const applyFinalButtonsToCurrentMessage = async (chatContext: ChatContext): Promise<void> => {
+const applyFinalButtonsToCurrentMessage = async (
+    chatContext: ChatContext,
+    outcome: FinalizeOutcome
+): Promise<void> => {
+    if (!outcome.persisted) {
+        await editCurrentMessageButtons(chatContext, persistFailedButtonsOf(chatContext));
+        return;
+    }
     const { chatId, session } = chatContext;
     const botResponse = await getBotResponse(chatId, session.firstMessageId);
     const finalButtonState = botResponse?.buttonState ?? ButtonState.NONE;
@@ -434,8 +489,8 @@ export const finishAfterTextLayout = async (
         await deliverReplyMedia(chatContext, response, captions, hasTextMessage);
     }
 
-    await finalizeKeepingCheckpoint(chatContext, finalizeOptions, response.streamEnded === true);
-    await applyFinalButtonsToCurrentMessage(chatContext);
+    const outcome = await finalizeKeepingCheckpoint(chatContext, finalizeOptions, response.streamEnded === true);
+    await applyFinalButtonsToCurrentMessage(chatContext, outcome);
 };
 
 /**
@@ -752,41 +807,32 @@ export const sendFinalResponse = async (
                     }
 
                     // Finalize session AFTER sending all messages (so image message ID is included)
-                    await finalizeKeepingCheckpoint(
+                    const outcome = await finalizeKeepingCheckpoint(
                         chatContext,
                         finalizeOptions,
                         settledResponse.streamEnded === true
                     );
 
                     // Edit the last message (the attachment, unless it did not go out) to add buttons
-                    await applyFinalButtonsToCurrentMessage(chatContext);
+                    await applyFinalButtonsToCurrentMessage(chatContext, outcome);
                     return;
                 }
 
                 // Finalize session first to determine button state (no media case)
-                await finalizeKeepingCheckpoint(
+                const outcome = await finalizeKeepingCheckpoint(
                     chatContext,
                     finalizeOptions,
                     settledResponse.streamEnded === true
                 );
 
-                // Get the correct button state after finalization
-                const botResponse = await getBotResponse(chatId, session.firstMessageId);
-                // For image generation without images: ensure at least RETRY_ONLY, but keep HAS_VERSIONS if already set
-                const dbButtonState = botResponse?.buttonState ?? ButtonState.NONE;
-                const finalButtonState =
-                    noImageInResponse && dbButtonState === ButtonState.NONE
-                        ? ButtonState.RETRY_ONLY
-                        : dbButtonState;
-                const finalButtons =
-                    finalButtonState !== ButtonState.NONE
-                        ? buildResponseButtons(
-                              finalButtonState,
-                              botResponse?.currentVersionIndex ?? 0,
-                              botResponse?.getVersions().length ?? 1,
-                              { resumable: showsResumable(chatId, botResponse) }
-                          )
-                        : undefined;
+                // The buttons after finalization: 重试 when nothing was stored,
+                // else the stored state
+                const { finalButtonState, finalButtons } = outcome.persisted
+                    ? await storedFinalButtonsOf(chatContext, noImageInResponse)
+                    : {
+                          finalButtonState: persistFailedButtonStateOf(chatContext.commandType),
+                          finalButtons: persistFailedButtonsOf(chatContext),
+                      };
 
                 if (hasText || wasStoppedByUser || noImageInResponse) {
                     // Text response, stopped, or no image in image generation context
@@ -815,7 +861,7 @@ export const sendFinalResponse = async (
                     });
                 }
 
-                if (finalButtonState === ButtonState.NONE) {
+                if (finalButtonState === ButtonState.NONE && outcome.persisted) {
                     await healEditDetectedButtons(chatContext);
                 }
             }

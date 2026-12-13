@@ -27,9 +27,15 @@
  */
 import { createHash } from 'node:crypto';
 import { match } from 'ts-pattern';
+import { isGcsMediaExpired, MEDIA_INLINE_MAX_BYTES } from '../config/media-store-config.js';
 import { getLuoxuPreviewUrl } from '../config/runtime.js';
 import { LinkPreviewCache } from '../db/linkPreviewCacheDTO.js';
-import { getCachedMedia, putCachedMedia } from './media-cache-service.js';
+import {
+    extendGcsRetention,
+    getCachedMedia,
+    getReusableCachedMedia,
+    putCachedMedia,
+} from './media-cache-service.js';
 import { uploadBytesToGcs, isGcsEnabled } from './gcs-service.js';
 import { buildOcrFallbackPart } from './luoxu-ocr-service.js';
 import { toLuoxuChannelId } from './luoxu-channel-id.js';
@@ -63,6 +69,10 @@ const MESSAGE_PENDING_TIMEOUT_MS = 30 * 1000;
 const URL_PENDING_TIMEOUT_MS = 15 * 1000;
 const URL_PREVIEW_REQUEST_TIMEOUT_MS = 20 * 1000;
 const MEDIA_DOWNLOAD_TIMEOUT_MS = 120 * 1000;
+// How long a context build waits for an Instant-View upgrade recheck. The
+// recheck may download page media for minutes; past this the cached card is
+// used and the recheck fills the cache for the next build.
+const IV_RECHECK_BUDGET_MS = 5 * 1000;
 
 const parsePositiveIntEnv = (raw: string | undefined, fallback: number): number => {
     if (raw === undefined || raw.trim() === '') return fallback;
@@ -102,16 +112,9 @@ const INSTANT_VIEW_SITE_HINTS: readonly string[] = [
     'vxtwitter',
 ];
 
-// Same boundary as autoSave: above this, bytes go to GCS instead of inline.
-const INLINE_MAX_BYTES = 20 * 1024 * 1024;
-
 // Memory-safety cap (preview media is buffered in RAM on both sides; webpage
 // documents can theoretically reach 2GB). Mirrors the bigfile MAX_MEDIA_BYTES.
 const PREVIEW_MEDIA_MAX_BYTES = 200 * 1024 * 1024;
-
-// gs:// references older than this are deleted by autoClear, so we stop
-// offering them to the model. Mirrors context-queries.
-const MEDIA_URI_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const URL_PATTERN = /https?:\/\/[^\s<>"'()[\]]+/;
 
@@ -290,6 +293,8 @@ export interface LinkPreviewQueryOptions {
      * only: panel and share views stay pure cache reads.
      */
     refreshIncompleteIv?: boolean;
+    /** How long the build waits for that check (default IV_RECHECK_BUDGET_MS; tests shorten it) */
+    ivRecheckBudgetMs?: number;
 }
 
 const parseMediaItems = (serialized: string | null): PreviewMediaDescriptor[] => {
@@ -463,7 +468,8 @@ const fetchUrlPreviewMediaBytes = async (url: string, which: string): Promise<Bu
 /**
  * Store one preview media item into MediaCache (inline or GCS), returning its
  * descriptor, or null when the item can't be stored (download failed / too
- * large without GCS). Re-uses an existing cache row when present.
+ * large without GCS). Re-uses an existing cache row when present (a GCS one
+ * is renewed for the new message; an expired one is fetched again).
  */
 const storePreviewMedia = async (
     url: string,
@@ -477,7 +483,7 @@ const storePreviewMedia = async (
 
     const mediaKey = buildPreviewMediaKey(url, info.which);
 
-    const existing = await getCachedMedia(mediaKey);
+    const existing = await getReusableCachedMedia(mediaKey);
     if (existing) {
         return {
             which: info.which,
@@ -491,7 +497,7 @@ const storePreviewMedia = async (
     const bytes = await fetchBytes(info.which);
     if (!bytes || !bytes.length) return null;
 
-    if (bytes.length > INLINE_MAX_BYTES) {
+    if (bytes.length > MEDIA_INLINE_MAX_BYTES) {
         if (!isGcsEnabled()) return null;
         const fileUri = await uploadBytesToGcs(bytes, mediaKey, info.mime);
         await putCachedMedia({
@@ -642,7 +648,7 @@ const persistReadyPreview = async (
         const previous = parseMediaItems(existing.mediaItems);
         const stillCached: PreviewMediaDescriptor[] = [];
         for (const descriptor of previous) {
-            if (await getCachedMedia(descriptor.mediaKey)) stillCached.push(descriptor);
+            if (await getReusableCachedMedia(descriptor.mediaKey)) stillCached.push(descriptor);
         }
         mediaItems = sortedPreviewMedia([...stillCached, ...mediaItems]);
         expected = Math.max(expected, existing.mediaExpected ?? previous.length, mediaItems.length);
@@ -1069,6 +1075,36 @@ const recheckIncompleteIvPreview = async (url: string): Promise<CachedLinkPrevie
     return trackInflightAcquisition(url, 0, doRecheckIncompleteIv(url));
 };
 
+const OVER_BUDGET = Symbol('over-budget');
+
+/**
+ * The upgrade recheck, waited for at most `budgetMs`. Past the budget the
+ * cached card is used; the recheck keeps running in the background (tracked
+ * as an in-flight acquisition, which also handles a late rejection) and the
+ * next build reads what it stored.
+ */
+const recheckWithinBudget = async (
+    url: string,
+    preview: CachedLinkPreview,
+    budgetMs: number
+): Promise<CachedLinkPreview> => {
+    let timer: NodeJS.Timeout | undefined;
+    const overBudget = new Promise<typeof OVER_BUDGET>((resolve) => {
+        timer = setTimeout(() => resolve(OVER_BUDGET), budgetMs);
+        timer.unref();
+    });
+    try {
+        const settled = await Promise.race([recheckIncompleteIvPreview(url), overBudget]);
+        if (settled === OVER_BUDGET) {
+            console.log(`[luoxu-preview] IV recheck over budget host=${urlHostOf(url)}, using cached row`);
+            return preview;
+        }
+        return settled ?? preview;
+    } finally {
+        clearTimeout(timer);
+    }
+};
+
 /**
  * Acquire the link preview for a message containing `url` and store it in the
  * URL-addressed cache; returns the cached preview when it is usable.
@@ -1089,7 +1125,13 @@ export const acquireLinkPreview = async (
 
     const cached = await getLinkPreviewFromCache(url);
     const ivUpgradeDue = cached !== null && isIvUpgradeDue(cached);
-    if (cached?.status === 'ready' && !isPartialRetryDue(cached) && !ivUpgradeDue) return cached;
+    if (cached?.status === 'ready' && !isPartialRetryDue(cached) && !ivUpgradeDue) {
+        // A new message references this preview again: its GCS media stay 7 more days
+        await extendGcsRetention(cached.mediaItems.map((item) => item.mediaKey)).catch((error: unknown) => {
+            console.error('[luoxu-preview] failed to renew preview media:', error);
+        });
+        return cached;
+    }
     if (cached !== null && isRetryCoolingDown(cached)) return null;
 
     const inflight = inflightAcquisitions.get(url);
@@ -1173,8 +1215,8 @@ const buildPreviewContent = async (
             if (!cached) continue; // media expired (autoClear) → text-only degrade
 
             if (cached.fileUri) {
-                const ageMs = Date.now() - new Date(cached.createdAt).getTime();
-                if (ageMs > MEDIA_URI_TTL_MS) continue;
+                // Past the retention autoClear deletes the object: no dead reference
+                if (isGcsMediaExpired(cached)) continue;
                 mediaIdentities.push(mediaIdentityOf(cached));
                 parts.push({
                     type: 'media',
@@ -1237,7 +1279,7 @@ export const getLinkPreviewOutcome = async (
     if (preview.status === 'ready') {
         const resolved =
             options.refreshIncompleteIv === true && isIvUpgradeDue(preview)
-                ? ((await recheckIncompleteIvPreview(url)) ?? preview)
+                ? await recheckWithinBudget(url, preview, options.ivRecheckBudgetMs ?? IV_RECHECK_BUDGET_MS)
                 : preview;
         return { kind: 'ready', content: await buildPreviewContent(resolved, options) };
     }

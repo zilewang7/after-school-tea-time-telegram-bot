@@ -11,7 +11,7 @@
  * Run: npx tsx scripts/offline/model-image-derivatives.mts
  */
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
-import { createFakeResizer, type FakeResizer } from './support/fake-resizer.mts';
+import { FAKE_GIF_STILL_SIZE, createFakeGifStill, createFakeResizer, type FakeResizer } from './support/fake-resizer.mts';
 import { startStubServer } from './support/stub-server.mts';
 import {
     alphaWebp,
@@ -34,16 +34,18 @@ for (const key of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'DEEPSEEK_API_KEY', 'GROK
 
 const { MODEL_IMAGE_DEFAULTS, readModelImageConfig } = await import('../../src/config/model-media.js');
 const { maxSideForBudget, planModelImage } = await import('../../src/services/model-image/model-image-plan.js');
-const { createModelImageDeriver } = await import('../../src/services/model-image/model-image-deriver.js');
+const { GIF_STILL_MAX_INPUT_BYTES, GIF_STILL_RETRY_AFTER_MS, createModelImageDeriver } = await import(
+    '../../src/services/model-image/model-image-deriver.js'
+);
 const { deriveModelImages, setModelImageDeriverForTests } = await import(
     '../../src/services/model-image/model-image-service.js'
 );
 const { deriveMessageImages } = await import('../../src/services/model-image/message-images.js');
 const { requestImageResize } = await import('../../src/services/tgs-client.js');
 const { readImageSizeOfBytes } = await import('../../src/shared/image-size.js');
-const { transformToGemini } = await import('../../src/ai/message-transformer.js');
+const { geminiDroppedPartNote, transformToGemini } = await import('../../src/ai/message-transformer.js');
 const { toAiSdkMessages, toAiSdkUserParts } = await import('../../src/ai/platforms/ai-sdk/ai-sdk-stream.js');
-const { toGeminiInterjectionParts, extractInterjectionMediaParts } = await import(
+const { toGeminiInterjectionParts, extractInterjectionMediaParts, splitInterjectionMediaParts } = await import(
     '../../src/ai/platforms/gemini/gemini-round-contents.js'
 );
 const { contextImagesOf, inlineImageBytes } = await import('../../src/reply/context-images.js');
@@ -77,6 +79,16 @@ const usingDeriver = async <Result,>(
         return await body();
     } finally {
         setModelImageDeriverForTests(null);
+    }
+};
+
+const quietlySync = <Result,>(body: () => Result): Result => {
+    const { warn } = console;
+    console.warn = () => undefined;
+    try {
+        return body();
+    } finally {
+        console.warn = warn;
     }
 };
 
@@ -523,6 +535,190 @@ cases.push(
             anthropicImage !== undefined && anthropicImage.type === 'image' && anthropicImage.image === derivative,
             'OpenAI/Anthropic interjection messages'
         );
+    })
+);
+
+// ---------------------------------------------------------------------------
+// GIF stills and the Gemini placeholders (audit P2-17)
+// ---------------------------------------------------------------------------
+
+const GIF = paddedGif(480, 270, 300_000);
+
+const gifTurn = (gif: Buffer): UnifiedMessage => ({
+    role: 'user',
+    content: [
+        { type: 'text', text: '[system] 以下是你在 #3 那条回复里发出的附件' },
+        { type: 'image', imageData: gif.toString('base64'), mimeType: 'image/gif', sizeBytes: gif.length },
+    ],
+});
+
+cases.push(
+    await runCase('a GIF becomes its first frame only when the caller allows it and a still maker is wired', async () => {
+        const resizer = createFakeResizer();
+        const still = createFakeGifStill({ delayMs: 10 });
+        const deriver = createModelImageDeriver({ config: MODEL_IMAGE_DEFAULTS, resize: resizer.resize, gifStill: still.make });
+
+        const notAllowed = await deriver.derive(GIF);
+        expect(notAllowed.kind === 'original' && notAllowed.reason === 'animated', 'not allowed: the GIF stays (tool results, fetch_image)');
+        const unwired = await deriverWith(resizer).derive(GIF, { allowGifStill: true });
+        expect(unwired.kind === 'original' && unwired.reason === 'animated', 'no still maker: the GIF stays');
+        expect(still.calls.length === 0, 'neither asked for a still');
+
+        const [first, second] = await Promise.all([
+            deriver.derive(GIF, { allowGifStill: true }),
+            deriver.derive(Buffer.from(GIF), { allowGifStill: true }),
+        ]);
+        expect(first.kind === 'derived' && first.mimeType === 'image/jpeg', 'the still is a JPEG derivative');
+        if (first.kind === 'derived') {
+            expect(first.originalSize?.width === 480 && first.originalSize.height === 270, 'original size from the GIF header');
+            expect(
+                first.outputSize?.width === FAKE_GIF_STILL_SIZE.width && first.outputSize.height === FAKE_GIF_STILL_SIZE.height,
+                'output size from the still'
+            );
+        }
+        expect(still.calls.length === 1, `concurrent requests share one still (got ${still.calls.length})`);
+        expect(
+            second.kind === 'derived' && first.kind === 'derived' && second.data.equals(first.data),
+            'the concurrent caller gets the same still'
+        );
+        const third = await deriver.derive(GIF, { allowGifStill: true });
+        expect(
+            third.kind === 'derived' && third.cached && first.kind === 'derived' && third.data.equals(first.data),
+            'a later request is the cached still, byte for byte'
+        );
+        expect(still.calls.length === 1 && resizer.calls.length === 0, 'no further call, and /resize-image is never asked for a GIF');
+
+        const oversized = Buffer.concat([paddedGif(480, 270, 64), Buffer.alloc(GIF_STILL_MAX_INPUT_BYTES)]);
+        const tooLarge = await deriver.derive(oversized, { allowGifStill: true });
+        expect(tooLarge.kind === 'original' && tooLarge.reason === 'animated', 'a GIF over the sidecar input cap is not sent');
+        expect(still.calls.length === 1, 'no call for it');
+    })
+);
+
+cases.push(
+    await runCase('a failed GIF still keeps the GIF and backs off for that GIF only; only a JPEG may stand in', async () => {
+        let clock = 5_000_000;
+        const resizer = createFakeResizer();
+        const still = createFakeGifStill({
+            answerWith: (call) => (call === 1 ? null : call === 2 ? paddedPng(480, 270, 4000) : undefined),
+        });
+        const deriver = createModelImageDeriver({
+            config: MODEL_IMAGE_DEFAULTS,
+            resize: resizer.resize,
+            gifStill: still.make,
+            now: () => clock,
+        });
+
+        const failed = await quietly(() => deriver.derive(GIF, { allowGifStill: true }));
+        expect(failed.kind === 'original' && failed.reason === 'failed', 'a failed still keeps the GIF');
+        const resized = await deriver.derive(BIG_PNG);
+        expect(resized.kind === 'derived', 'a failed still does not cool the shared sidecar down');
+        expect(resizer.calls.length === 1, 'the next picture still reaches /resize-image');
+
+        const replayed = await deriver.derive(GIF, { allowGifStill: true });
+        expect(replayed.kind === 'original' && replayed.reason === 'failed', 'the same GIF replayed soon after keeps its bytes');
+        expect(still.calls.length === 1, `no retry inside the back-off (got ${still.calls.length})`);
+
+        clock += GIF_STILL_RETRY_AFTER_MS + 1;
+        const png = await quietly(() => deriver.derive(GIF, { allowGifStill: true }));
+        expect(png.kind === 'original' && png.reason === 'failed', 'a PNG answer is refused: the outcome promises a JPEG');
+
+        clock += GIF_STILL_RETRY_AFTER_MS + 1;
+        const recovered = await deriver.derive(GIF, { allowGifStill: true });
+        expect(recovered.kind === 'derived', 'after the back-off the next try makes the still');
+        expect(still.calls.length === 3, `three attempts (got ${still.calls.length})`);
+
+        const stopped = new AbortController();
+        stopped.abort();
+        const aborted = await deriver.derive(paddedGif(320, 240, 5000), { allowGifStill: true, signal: stopped.signal });
+        expect(aborted.kind === 'original' && aborted.reason === 'aborted', 'a stopped reply asks for nothing');
+        expect(still.calls.length === 3, 'no call after the stop');
+    })
+);
+
+cases.push(
+    await runCase('a GIF in the context reaches Gemini as its still; the part keeps the GIF for #N:k', async () => {
+        const still = createFakeGifStill();
+        const deriver = createModelImageDeriver({
+            config: MODEL_IMAGE_DEFAULTS,
+            resize: createFakeResizer().resize,
+            gifStill: still.make,
+        });
+        const messages = [gifTurn(GIF)];
+        const derived = await quietly(() => usingDeriver(deriver, () => deriveMessageImages(messages, { label: 'context' })));
+        const part = derived[0]?.content[1];
+        expect(part?.modelImageData !== undefined && part.modelMimeType === 'image/jpeg', 'the part carries the still');
+        expect(part?.imageData === GIF.toString('base64') && part.mimeType === 'image/gif', 'and keeps the GIF itself');
+        expect(messages[0]?.content[1]?.modelImageData === undefined, 'the input part is not mutated');
+        const images = contextImagesOf(derived[0]?.content ?? [], 'attachment');
+        expect(
+            inlineImageBytes(images[0] ?? { origin: 'attachment', part: { type: 'text' } })?.equals(GIF) === true,
+            'send_image / #N:k read the GIF'
+        );
+
+        const gemini = transformToGemini(derived);
+        const inline = gemini[0]?.parts[1]?.inlineData;
+        expect(
+            inline?.mimeType === 'image/jpeg' && inline.data === part?.modelImageData,
+            `Gemini gets the still as inline JPEG (got ${JSON.stringify(gemini[0]?.parts.map((p) => p.inlineData?.mimeType ?? p.text))})`
+        );
+        const sdkContent = toAiSdkMessages(derived)[0]?.content;
+        const sdkImage = Array.isArray(sdkContent) ? sdkContent.find((item) => item.type === 'image') : undefined;
+        expect(
+            sdkImage !== undefined && sdkImage.type === 'image' && sdkImage.mediaType === 'image/jpeg',
+            'the AI SDK platforms get the still too (OpenAI refuses an animated GIF)'
+        );
+
+        const toolPass = await quietly(() => deriveModelImages([GIF], { label: 'tool', deriver }));
+        expect(toolPass[0]?.kind === 'original', 'a pass that does not allow stills keeps the GIF');
+        expect(still.calls.length === 1, 'one still for the context pass only');
+    })
+);
+
+cases.push(
+    await runCase('Gemini wire: a part it cannot ingest leaves a placeholder line, never a silent gap', () => {
+        const zip = Buffer.from('PK\u0003\u0004 archive');
+        const messages: UnifiedMessage[] = [
+            gifTurn(GIF),
+            {
+                role: 'user',
+                content: [
+                    { type: 'text', text: '这个压缩包' },
+                    { type: 'media', mediaData: zip.toString('base64'), mimeType: 'application/zip' },
+                    { type: 'image', imageData: SMALL_PNG.toString('base64'), mimeType: 'image/png' },
+                ],
+            },
+            {
+                role: 'assistant',
+                content: [
+                    { type: 'text', text: '收到' },
+                    { type: 'image', imageData: GIF.toString('base64'), mimeType: 'image/gif' },
+                ],
+            },
+        ];
+        const gemini = quietlySync(() => transformToGemini(messages));
+        const [carrier, archive, reply] = gemini;
+        expect(carrier?.parts.length === 2, 'the carrier keeps one part per unified part');
+        expect(carrier?.parts[1]?.text === geminiDroppedPartNote('image/gif'), `the GIF without a still becomes its note (got ${JSON.stringify(carrier?.parts[1])})`);
+        expect(carrier?.parts[1]?.text?.includes('animated GIF') === true, 'the note says what was there');
+        expect(
+            archive?.parts[1]?.text === geminiDroppedPartNote('application/zip') &&
+                archive.parts[1].text.includes('application/zip'),
+            'an unsupported file names its type'
+        );
+        expect(archive?.parts[2]?.inlineData?.mimeType === 'image/png', 'a supported picture next to it is sent');
+        expect(reply?.role === 'model' && reply.parts[1]?.text === geminiDroppedPartNote('image/gif'), 'a model turn too');
+        expect(
+            gemini.flatMap((content) => content.parts).every((part) => part.inlineData?.mimeType !== 'image/gif'),
+            'no image/gif ever reaches the wire'
+        );
+
+        // The interjection downgrade folds sibling parts into a function response: the note survives
+        const split = splitInterjectionMediaParts(carrier?.parts ?? []);
+        expect(split.media.length === 0, 'nothing to attach');
+        expect(split.omittedNote === geminiDroppedPartNote('image/gif'), `the note rides in response.interjection (got ${split.omittedNote})`);
+        const plainText = splitInterjectionMediaParts([{ text: '普通插话文本' }]);
+        expect(plainText.omittedNote === '', 'ordinary interjection text is not duplicated');
     })
 );
 

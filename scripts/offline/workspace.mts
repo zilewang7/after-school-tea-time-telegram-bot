@@ -44,6 +44,7 @@ const { createReplyMediaState } = await import('../../src/reply/tools/reply-medi
 const { measureWidgetHtml } = await import('../../src/ai/widget/widget-size.js');
 const { clearExpiredData } = await import('../../src/ingest/auto-save.js');
 const { WORKSPACE_TOOL_NAME } = await import('../../src/reply/tools/tool-names.js');
+const { applySkillHints } = await import('../../src/reply/tools/skill-hints.js');
 
 const CHAT = -1009999999999;
 const OTHER_CHAT = -1008888888888;
@@ -1498,7 +1499,12 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 previewLimits: { allowHtml: true, maxHtmlBytes: 32768, maxGzipBytes: 4096 },
             });
             expect(withPreview.definition.name === WORKSPACE_TOOL_NAME, 'tool name is workspace');
-            expect(withPreview.definition.description.includes('workspace-usage'), 'description references workspace-usage skill');
+            const [hinted] = applySkillHints([withPreview], new Set(['workspace-usage']), { notepadReadOnly: false });
+            expect(
+                !withPreview.definition.description.includes('workspace-usage') &&
+                    hinted?.definition.description.includes("load_skill(['workspace-usage'])") === true,
+                'the workspace-usage pointer is added only when that skill is available'
+            );
             const withProps = propertiesOf(withPreview);
             const withActionEnum = recordOf(withProps['action'])['enum'];
             expect(

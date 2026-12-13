@@ -35,6 +35,12 @@ import { loadModelPrices } from './services/model-price-service.js';
 import { loadModelCatalog } from './services/model-catalog-service.js';
 import { startDeletedMessageWatch } from './services/luoxu-deleted-service.js';
 import {
+    markPollingFailed,
+    markPollingRunning,
+    markPollingStarting,
+    markPollingStopped,
+} from './services/polling-status.js';
+import {
     SCHEDULER_STOP_TIMEOUT_MS,
     startScheduler,
     stopScheduler,
@@ -249,11 +255,28 @@ async function main() {
     // wrapper) waited forever.
     // The reaction updates are only delivered when listed explicitly (see
     // config/polling-updates.ts); the bot must also be a chat administrator.
+    // /api/health reports each edge (deploy:check --wait waits for `running`).
+    // A rejection is grammY giving up (401 revoked token, 409 another poller):
+    // the process stays up for the panel, and health says `error`.
+    markPollingStarting();
     bot.start({
         allowed_updates: POLLING_ALLOWED_UPDATES,
         drop_pending_updates: isTestInstance(),
-        onStart: (me) => console.log(`Bot started as @${me.username}`),
-    }).catch(console.error);
+        onStart: (me) => {
+            markPollingRunning();
+            console.log(`Bot started as @${me.username}`);
+        },
+    }).then(
+        () => markPollingStopped(),
+        (error: unknown) => {
+            markPollingFailed(error);
+            console.error('[polling] long polling ended with an error:', error);
+        }
+    );
 }
 
-main().catch(console.error);
+main().catch((error: unknown) => {
+    // Polling never began: say so instead of `starting` forever, if the panel is up
+    markPollingFailed(error);
+    console.error(error);
+});

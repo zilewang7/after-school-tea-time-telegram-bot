@@ -205,6 +205,19 @@ const thinkingConfigOf = (request: RecordedRequest | undefined): Record<string, 
 const thinkingLevelsOf = (): unknown[] =>
     recordedRequests.map((request) => thinkingConfigOf(request).thinkingLevel);
 
+/** Runs `body` with GEMINI_DEFAULT_THINKING_EFFORT set (undefined = unset), then restores it */
+const withDefaultEffortEnv = async (value: string | undefined, body: () => Promise<void>): Promise<void> => {
+    const saved = process.env.GEMINI_DEFAULT_THINKING_EFFORT;
+    if (value === undefined) delete process.env.GEMINI_DEFAULT_THINKING_EFFORT;
+    else process.env.GEMINI_DEFAULT_THINKING_EFFORT = value;
+    try {
+        await body();
+    } finally {
+        if (saved === undefined) delete process.env.GEMINI_DEFAULT_THINKING_EFFORT;
+        else process.env.GEMINI_DEFAULT_THINKING_EFFORT = saved;
+    }
+};
+
 // ---- fake tool for the tool-loop cases ----
 
 const lookupTool: ToolHandler = {
@@ -621,6 +634,60 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             // A 400 is no retryable failure: had the runner seen it, the reply would have ended
             expect(!lines.some((line) => line.includes('[gemini-recover]')), 'the recovery policy never saw the 400');
             expect(!chunks.some((chunk) => chunk.type === 'status' && (chunk.content ?? '').includes('重试')), 'no retry status line');
+        },
+    },
+    {
+        name: 'GEMINI_DEFAULT_THINKING_EFFORT on requests without a thinking field: text models that offer it only (P2-7)',
+        body: async () => {
+            await withDefaultEffortEnv('low', async () => {
+                // generate_image / /picbanana / studio pass no thinking field: the
+                // image model keeps its automatic budget instead of a refused LOW
+                reset([sse(answerRound('image answer'))]);
+                await runTurn({ model: 'gemini-nano-banana-2.1' });
+                const image = thinkingConfigOf(recordedRequests[0]);
+                expect(recordedRequests.length === 1, `one request, no 400 detour (got ${recordedRequests.length})`);
+                expect(
+                    image.thinkingLevel === undefined && image.thinkingBudget === -1,
+                    `nano-banana sends no level (got ${json(image)})`
+                );
+            });
+
+            await withDefaultEffortEnv('medium', async () => {
+                reset([sse(answerRound('hydrogen answer'))]);
+                await runTurn({ model: 'gemini-4-hydrogen' });
+                expect(
+                    thinkingConfigOf(recordedRequests[0]).thinkingLevel === 'MEDIUM',
+                    `hydrogen sends the operator default (got ${json(thinkingLevelsOf())})`
+                );
+
+                // The tool loop opens with the same level
+                reset([sse(answerRound('tool answer'))]);
+                await runTurn({ model: 'gemini-4-hydrogen', tools: turnTools });
+                expect(
+                    thinkingConfigOf(recordedRequests[0]).thinkingLevel === 'MEDIUM',
+                    `the tool loop's round 1 sends MEDIUM (got ${json(thinkingLevelsOf())})`
+                );
+            });
+
+            await withDefaultEffortEnv('xhigh', async () => {
+                // Carbon tops out at HIGH: the legacy level goes out, no 400 first
+                reset([sse(answerRound('carbon answer'))]);
+                await runTurn({ model: 'gemini-4-carbon' });
+                expect(
+                    recordedRequests.length === 1 && thinkingConfigOf(recordedRequests[0]).thinkingLevel === 'HIGH',
+                    `carbon keeps HIGH (got ${json(thinkingLevelsOf())})`
+                );
+            });
+
+            await withDefaultEffortEnv('minimal', async () => {
+                // Hydrogen does not offer minimal: the legacy XHIGH stands
+                reset([sse(answerRound('hydrogen answer'))]);
+                await runTurn({ model: 'gemini-4-hydrogen' });
+                expect(
+                    thinkingConfigOf(recordedRequests[0]).thinkingLevel === 'XHIGH',
+                    `hydrogen keeps XHIGH (got ${json(thinkingLevelsOf())})`
+                );
+            });
         },
     },
 ];

@@ -11,6 +11,7 @@
  * and `setContextNumbering`, and builds UnifiedMessage[] with wire neutralization.
  */
 import type { UnifiedMessage } from '../../ai/types.js';
+import { renderFormatLegend } from '../../ai/system-prompt/format-legend.js';
 import {
     getInterjectionMaxPassivePerRound,
     getInterjectionMediaWaitMs,
@@ -24,6 +25,7 @@ import {
 } from '../../db/queries/context-queries.js';
 import { getRepliesHistory } from '../../services/context-history-service.js';
 import { isRecentSummonCommand } from '../../shared/chat-command-parser.js';
+import type { LegendKey } from '../../shared/context-markers.js';
 import { isVideoMediaHint } from '../../shared/media-hint.js';
 import {
     getRepliesInFlight,
@@ -65,6 +67,27 @@ const INTERJECTION_INTRO_HEADER =
 
 const ACTIVE_INTERJECTION_NOTE =
     '[system] 这条插话直接针对你正在生成的回复，请在后续工具调用或最终回答中回应它或使用其中的信息。';
+
+/**
+ * The drain's turns with the legend entries its markers call for that this
+ * reply has not announced yet (in the initial runtime block or an earlier
+ * drain), appended to the last turn and remembered on the channel.
+ */
+const withNewLegendEntries = (
+    channel: InterjectionChannel,
+    messages: readonly UnifiedMessage[],
+    legendKeys: readonly LegendKey[]
+): UnifiedMessage[] => {
+    const freshKeys = legendKeys.filter((key) => !channel.announcedLegendKeys.has(key));
+    const legend = renderFormatLegend(freshKeys);
+    const last = messages.at(-1);
+    if (legend === null || last === undefined) return [...messages];
+    for (const key of freshKeys) channel.announcedLegendKeys.add(key);
+    return [
+        ...messages.slice(0, -1),
+        { ...last, content: [...last.content, { type: 'text', text: legend }] },
+    ];
+};
 
 /** Wait up to `timeoutMs` for pending media/preview/OCR on newly arrived messages */
 const awaitBoundedInterjectionMedia = async (
@@ -555,7 +578,7 @@ export const drainInterjectionsForNextRound = async (
                 new Map(channel.displayNumbering)
             );
             indexChanged = true;
-            combinedMessages.push(...built.messages);
+            combinedMessages.push(...withNewLegendEntries(channel, built.messages, built.legendKeys));
         }
     }
 

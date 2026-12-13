@@ -12,6 +12,7 @@
  * trace.moe needs no key; its guest quota is a constant of its client and the
  * engine only runs when a tool call names it.
  */
+import { envFlagOf } from './env-flag.js';
 import type { EnvSource } from './env-source.js';
 
 export interface ReverseSearchPacing {
@@ -36,7 +37,7 @@ const positiveInt = (raw: string | undefined, fallback: number): number => {
 
 /** The settings in `env`; exported for tests, the app goes through getReverseSearchConfig */
 export const readReverseSearchConfig = (env: EnvSource = process.env): ReverseSearchConfig => ({
-    sauceNaoEnabled: env.IMAGE_REVERSE_SEARCH_SAUCENAO !== '0',
+    sauceNaoEnabled: envFlagOf(env, 'IMAGE_REVERSE_SEARCH_SAUCENAO', true),
     sauceNaoApiKey: (env.SAUCENAO_API_KEY ?? '').trim(),
     sauceNaoPacing: {
         minIntervalMs: positiveInt(env.SAUCENAO_MIN_INTERVAL_MS, 10_000),

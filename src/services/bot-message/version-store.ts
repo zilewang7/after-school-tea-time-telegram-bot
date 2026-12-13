@@ -13,7 +13,9 @@ import {
     findProcessingResponses,
     getBotResponse,
     replaceMessageMedia,
+    runInTransaction,
     writeBotMessageRow,
+    type BotMessageRow,
     type BotResponse,
     type ResponseVersion,
     type StoredFile,
@@ -522,6 +524,11 @@ export const buildResponseVersion = (
 /**
  * Persist a finalized reply session into media_cache, BotResponse,
  * message_media, and the canonical Message row.
+ *
+ * The picture bytes go to media_cache first, outside the transaction (content
+ * addressed, harmless when nothing refers to them). The three rows that
+ * describe the version commit together: a failure halfway used to leave a
+ * version whose message row or picture list belonged to the one before.
  */
 export const persistFinalizedVersion = async (
     session: BotMessageSession,
@@ -624,21 +631,8 @@ export const persistFinalizedVersion = async (
             ...(file !== undefined ? { hasFile: true } : {}),
             ...(widget !== undefined ? { hasWidget: true } : {}),
         });
-
-        await response.save();
     }
 
-    // The context/panel read source: the same delivered list the version keeps
-    // (a switch or an error replaces it whole, so stale rows cannot survive)
-    await replaceMessageMedia(
-        session.chatId,
-        session.firstMessageId,
-        messageMediaRowsOf(storedMessageMedia)
-    );
-
-    // Also save to Message table for context building: the bot's reply is
-    // ONE row with text + its first image, overwritten whole so nothing of an
-    // earlier version survives in it.
     const storedReplyToId =
         session.replyToMessageId !== undefined
             ? session.replyToMessageId
@@ -646,7 +640,10 @@ export const persistFinalizedVersion = async (
               ? session.userMessageId
               : null;
 
-    await writeBotMessageRow({
+    // The Message table row for context building: the bot's reply is ONE row
+    // with text + its first image, overwritten whole so nothing of an earlier
+    // version survives in it.
+    const botRow: BotMessageRow = {
         chatId: session.chatId,
         messageId: session.firstMessageId,
         replyToId: storedReplyToId,
@@ -682,6 +679,21 @@ export const persistFinalizedVersion = async (
                 : rowPicture !== undefined || rowFileUniqueId !== null
                   ? { mediaHint: 'a picture' }
                   : {}),
+    };
+
+    // The edit-while-processing flag consumed above is not given back when
+    // this rolls back: the reply then shows 重试, which covers an edit too.
+    await runInTransaction(async (transaction) => {
+        if (response !== null) await response.save({ transaction });
+        // The context/panel read source: the same delivered list the version keeps
+        // (a switch or an error replaces it whole, so stale rows cannot survive)
+        await replaceMessageMedia(
+            session.chatId,
+            session.firstMessageId,
+            messageMediaRowsOf(storedMessageMedia),
+            transaction
+        );
+        await writeBotMessageRow(botRow, transaction);
     });
 
     return version;

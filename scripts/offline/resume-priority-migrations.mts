@@ -62,6 +62,13 @@ const REPLY_METRICS_COLUMNS = [
     'hubSecondaryCachedTokens',
     'hubSecondaryOutputTokens',
     'hubSecondaryImageOutputTokens',
+    // Added with the write-time multiplier snapshot and the observability columns (audit P2-4/13/15, v55)
+    'laneExcessPromptTokens',
+    'laneExcessCachedTokens',
+    'laneExcessOutputTokens',
+    'laneExcessImageOutputTokens',
+    'inputModalityTokens',
+    'maxRequestInlineBytes',
 ];
 
 // In name order, as appliedMigrations reads them
@@ -72,6 +79,7 @@ const MIGRATION_NAMES = [
     '20261116_trial_quota_metrics',
     '20261119_prompt_templates',
     '20261120_reply_metrics_capability_columns',
+    '20261213_p2_observability_columns',
     '20261213_reply_metrics_lane_usage',
 ];
 
@@ -284,6 +292,18 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                     written.capabilityEvents.length === 1 &&
                     written.capabilityEvents[0]?.kind === 'effort_rejected',
                 `a metric row written after the migration keeps every value (got ${json(written)})`
+            );
+            expect(
+                old !== undefined &&
+                    old.laneExcessPromptTokens === null &&
+                    old.inputModalityTokens === null &&
+                    old.maxRequestInlineBytes === null &&
+                    written !== undefined &&
+                    written.laneExcessPromptTokens === null &&
+                    written.laneExcessImageOutputTokens === null &&
+                    written.inputModalityTokens === null &&
+                    written.maxRequestInlineBytes === null,
+                'the v55 columns read back NULL on the old row and on a row written without them'
             );
 
             // A second start finds the columns and changes nothing

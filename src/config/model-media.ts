@@ -9,6 +9,8 @@
  * accepts instead of being sent as-is and answered with a 400.
  */
 
+import { parseEnvFlag } from './env-flag.js';
+
 export interface ModelImageConfig {
     /** Off = every channel hands the model the original bytes */
     readonly enabled: boolean;
@@ -82,11 +84,9 @@ const integerOf = (
     return Number.isInteger(parsed) ? clamp(parsed, minimum, maximum) : fallback;
 };
 
-const enabledOf = (env: Env): boolean => {
-    const raw = rawOf(env, ['MODEL_IMAGE_DERIVATIVES', 'GEMINI_HUB_COMPRESS_IMAGES'])?.toLowerCase();
-    if (raw === undefined) return MODEL_IMAGE_DEFAULTS.enabled;
-    return raw !== '0' && raw !== 'false' && raw !== 'no' && raw !== 'off';
-};
+/** The new switch wins over the legacy Hub one; the first non-blank value decides */
+const enabledOf = (env: Env): boolean =>
+    parseEnvFlag(rawOf(env, ['MODEL_IMAGE_DERIVATIVES', 'GEMINI_HUB_COMPRESS_IMAGES']), MODEL_IMAGE_DEFAULTS.enabled);
 
 export const readModelImageConfig = (env: Env = process.env): ModelImageConfig => ({
     ...MODEL_IMAGE_DEFAULTS,

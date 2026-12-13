@@ -2,14 +2,17 @@
  * Lane routing of one Gemini tool loop reply: which client serves each round.
  *
  * A reply starts on the lane prepareRequest picked. On a configured Hub it
- * can move, one way only, to the secondary Hub key (Round 1), to own Vertex
- * (a Hub failure, or a later round of a secondary reply), or to a
- * bucket-capable lane (gs:// media arriving mid-reply). Every move after
- * which earlier rounds came from another backend records `switchedAt`: from
- * then on those rounds' thought signatures are rewritten to the sentinel on
- * every request, whatever the target. A resume restores the lane the
- * checkpoint was taken on, so a reply latched to Vertex never sends Vertex
- * signatures back to the Hub.
+ * can move, one way only, to the secondary Hub key (while the reply has had
+ * fewer than GEMINI_HUB_SECONDARY_MAX_TOOL_ROUNDS tool rounds), to own Vertex
+ * (a Hub or secondary failure, or the round count reaching that limit), or
+ * to a bucket-capable lane (gs:// media arriving mid-reply). A round on the
+ * secondary always rides its breaker and first-chunk timeout and falls back
+ * to Vertex, whichever round it is. Every move after which earlier rounds
+ * came from another backend records `switchedAt`: from then on those rounds'
+ * thought signatures are rewritten to the sentinel on every request,
+ * whatever the target. A resume restores the lane the checkpoint was taken
+ * on, so a reply latched to Vertex never sends Vertex signatures back to the
+ * Hub.
  */
 import type { Content, GenerateContentConfig, GenerateContentResponse, GoogleGenAI } from '@google/genai';
 import type { GeminiCheckpointBackend, GeminiSnapshot } from './gemini-checkpoint.js';
@@ -32,6 +35,7 @@ export interface GeminiClientSet {
     /** GEMINI_API_URL is set: `primary` is the Hub */
     readonly customEndpoint: boolean;
     readonly primary: GoogleGenAI;
+    /** Null whenever `vertexFallback` is: every secondary path ends on own Vertex */
     readonly secondaryHub: GoogleGenAI | null;
     readonly secondaryHubSameHost: boolean;
     readonly vertexFallback: GoogleGenAI | null;
@@ -100,6 +104,7 @@ export interface ToolLoopRouting {
 /** Where the reply's rounds go now */
 interface LaneState {
     readonly backend: GeminiCheckpointBackend;
+    /** The client of this lane (the secondary key's on hub-secondary); vertex-fallback sends to own Vertex instead */
     readonly client: GoogleGenAI;
     readonly viaLabel: string | undefined;
     /** The dedicated large-media Hub key (not own Vertex) */
@@ -154,6 +159,7 @@ const resumedLaneOf = (lane: LaneState, snapshot: GeminiSnapshot, clients: Gemin
         return {
             ...lane,
             backend: 'hub-secondary',
+            client: clients.secondaryHub,
             viaLabel: 'hub-secondary',
             switchedAt: snapshot.switchedAtToolRound ?? null,
         };
@@ -320,7 +326,15 @@ export const createToolLoopRouting = (options: ToolLoopRoutingOptions): ToolLoop
             const ticket = circuits.hubSecondary.acquire();
             if (ticket !== 'bypass') {
                 const previousLane = lane;
-                lane = { ...lane, backend: 'hub-secondary', viaLabel: 'hub-secondary' };
+                // Entering after tool rounds (GEMINI_HUB_SECONDARY_MAX_TOOL_ROUNDS >= 2):
+                // every earlier round came from another key, so its signature is foreign here
+                lane = {
+                    ...lane,
+                    backend: 'hub-secondary',
+                    client: secondary,
+                    viaLabel: 'hub-secondary',
+                    switchedAt: totalToolRounds > 0 ? totalToolRounds : lane.switchedAt,
+                };
                 logHubFallback({ model, route: 'hub-secondary', reason, error: hubError });
                 let outcome: HubAttemptOutcome<OpenedGeminiRound>;
                 try {
@@ -375,6 +389,39 @@ export const createToolLoopRouting = (options: ToolLoopRoutingOptions): ToolLoop
         return openSecondaryOrVertex(roundRequest, attemptSignal, totalToolRounds, vertex, 'hub-err', outcome.error);
     };
 
+    /**
+     * A later round of a reply already on the secondary key (allowed while
+     * GEMINI_HUB_SECONDARY_MAX_TOOL_ROUNDS >= 2): the same breaker, single
+     * attempt and first-chunk timeout as Round 1 there, and own Vertex when
+     * it fails. A failure that must reach the caller leaves the lane as it is.
+     */
+    const openOnSecondaryLane = async (
+        roundRequest: GeminiRoundRequest,
+        attemptSignal: AbortSignal,
+        totalToolRounds: number,
+        vertex: GoogleGenAI
+    ): Promise<OpenedGeminiRound> => {
+        const ticket = circuits.hubSecondary.acquire();
+        if (ticket === 'bypass') {
+            latchToVertexFallback('hub-secondary-cb-open', totalToolRounds);
+            return openOnClient(vertex, roundRequest, totalToolRounds, attemptSignal);
+        }
+        const secondaryClient = lane.client;
+        const outcome = await attemptOnHub({
+            circuit: circuits.hubSecondary,
+            ticket,
+            open: () =>
+                openWithFirstChunk(secondaryClient, roundRequest, totalToolRounds, attemptSignal, hubTimeoutFor(false)),
+            largeMedia: false,
+            allowRetry: false,
+            isStopped: () => attemptSignal.aborted,
+            waitBeforeRetry: () => Promise.resolve(),
+        });
+        if (outcome.kind === 'opened') return outcome.value;
+        latchToVertexFallback('hub-secondary-err', totalToolRounds, outcome.error);
+        return openOnClient(vertex, roundRequest, totalToolRounds, attemptSignal);
+    };
+
     const openRound: OpenGeminiRound = async (roundRequest, attemptSignal) => {
         const totalToolRounds = countToolRoundsInContents(roundRequest.contents);
         lastOpenedToolRounds = totalToolRounds;
@@ -389,18 +436,17 @@ export const createToolLoopRouting = (options: ToolLoopRoutingOptions): ToolLoop
             latchToVertexFallback('secondary-multiround', totalToolRounds);
             return openOnClient(vertex, roundRequest, totalToolRounds, attemptSignal);
         }
+        if (lane.backend === 'hub-secondary' && vertex !== null) {
+            return openOnSecondaryLane(roundRequest, attemptSignal, totalToolRounds, vertex);
+        }
 
         const onHubLane = lane.backend === 'hub' || (lane.backend === 'large-media' && lane.largeMediaHub);
         if (onHubLane && vertex !== null) {
             return openOnHubLane(roundRequest, attemptSignal, totalToolRounds, vertex);
         }
 
-        const target =
-            lane.backend === 'vertex-fallback' && vertex !== null
-                ? vertex
-                : lane.backend === 'hub-secondary' && clients.secondaryHub !== null
-                  ? clients.secondaryHub
-                  : lane.client;
+        // lane.client is the lane's own client (the secondary key's included)
+        const target = lane.backend === 'vertex-fallback' && vertex !== null ? vertex : lane.client;
         return openOnClient(target, roundRequest, totalToolRounds, attemptSignal);
     };
 

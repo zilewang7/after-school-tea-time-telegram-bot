@@ -19,6 +19,13 @@
  * `clamped`/`source` are display and metrics facts: the request layer uses
  * `source === 'code'` to omit the platform field, and the reply metrics record
  * what was asked for, what went out and the degradation chain.
+ *
+ * GEMINI_DEFAULT_THINKING_EFFORT (audit P2-7) replaces the default of a chat
+ * without its own setting, but only on a Gemini text model that offers the
+ * value: geminiDefaultEffortOverrideOf is the one gate, read by the code
+ * policy (requests without a thinking field: generate_image, /picbanana,
+ * studio), by the resolver, and through defaultEffortShownOf by the /model
+ * menu and the panel, so all of them name the level that actually goes out.
  */
 import { match } from 'ts-pattern';
 import type { ModelCatalogReasoning, ModelEffort } from '../config/model-capabilities.js';
@@ -32,16 +39,35 @@ import { platformTypeOf } from './platform-routing.js';
 const OPENAI_REASONING_PREFIXES: readonly string[] = ['gpt-5', 'gpt-6', 'o1', 'o3', 'o4'];
 
 /**
- * Default thinking effort hardcoded per platform for models without catalog
- * reasoning data (used by `/model` display and the no-data request fallback).
+ * The operator's GEMINI_DEFAULT_THINKING_EFFORT for one model, or null when it
+ * does not apply: not a Gemini model, an image-output model (it keeps its own
+ * automatic budget; a level it refuses would cost a 400 first), or a model
+ * whose data does not offer the value (no data at all included). Traits are
+ * resolved only when the env value is set.
  */
-export const codePolicyDefaultEffortOf = (model: string): ModelEffort | null => {
+export const geminiDefaultEffortOverrideOf = (model: string, traits?: RuntimeTraits): ModelEffort | null => {
+    if (platformTypeOf(model) !== 'gemini') return null;
+    const configured = getGeminiDefaultThinkingEffort();
+    if (configured === null) return null;
+    const resolvedTraits = traits ?? resolveRuntimeTraits(model);
+    if (resolvedTraits.imageOutput.value) return null;
+    const efforts = resolvedTraits.reasoning.value?.efforts ?? [];
+    return efforts.includes(configured) ? configured : null;
+};
+
+/**
+ * Default thinking effort hardcoded per platform, for requests without a
+ * thinking field (a model without catalog reasoning data, or a caller such as
+ * generate_image that does not pass one) and the display of such a model. On
+ * Gemini the operator override wins where geminiDefaultEffortOverrideOf allows.
+ */
+export const codePolicyDefaultEffortOf = (model: string, traits?: RuntimeTraits): ModelEffort | null => {
     const id = model.toLowerCase();
     return match(platformTypeOf(id))
         .returnType<ModelEffort | null>()
         .with('gemini', () => {
-            const configured = getGeminiDefaultThinkingEffort();
-            if (configured !== null) return configured;
+            const override = geminiDefaultEffortOverrideOf(model, traits);
+            if (override !== null) return override;
             if (id.startsWith('gemini-4-hydrogen') || id.startsWith('gemini-4-neon')) return 'xhigh';
             if (id.startsWith('gemini-4')) return 'high';
             return null;
@@ -125,14 +151,9 @@ export const resolveThinkingEffort = (
     return match(requested)
         .returnType<ResolvedThinkingEffort>()
         .with(null, () => {
-            if (platformTypeOf(model) === 'gemini') {
-                const configured = getGeminiDefaultThinkingEffort();
-                const efforts = reasoning.efforts ?? [];
-                if (configured !== null && efforts.includes(configured)) {
-                    return { mode: 'explicit', value: configured, clamped: false, source: 'model-default' };
-                }
-            }
-            return modelDefault();
+            const override = geminiDefaultEffortOverrideOf(model, resolvedTraits);
+            if (override === null) return modelDefault();
+            return { mode: 'explicit', value: override, clamped: false, source: 'model-default' };
         })
         .with(THINKING_EFFORT_OFF, () =>
             reasoning.toggle === true
@@ -140,6 +161,22 @@ export const resolveThinkingEffort = (
                 : modelDefault()
         )
         .otherwise((value) => gradedResultOf(reasoning, value));
+};
+
+/**
+ * The level a chat without its own setting gets on this model, as the /model
+ * menu and the panel name it: the resolver's answer for a null setting. No
+ * data = the code policy the platform applies; an explicit default = the
+ * operator override; otherwise the vendor default the model falls back to.
+ */
+export const defaultEffortShownOf = (model: string, traits?: RuntimeTraits): ModelEffort | null => {
+    const resolvedTraits = traits ?? resolveRuntimeTraits(model);
+    const resolved = resolveThinkingEffort(model, null, resolvedTraits);
+    if (resolved.source === 'code') return codePolicyDefaultEffortOf(model, resolvedTraits);
+    if (resolved.mode === 'explicit' && resolved.value !== null && isModelEffort(resolved.value)) {
+        return resolved.value;
+    }
+    return resolvedTraits.reasoning.value?.defaultEffort ?? null;
 };
 
 /** The value a reply would record as sent for a resolved result; null = nothing explicit */

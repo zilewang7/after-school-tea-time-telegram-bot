@@ -2,7 +2,8 @@ import type { Bot } from "grammy";
 import type { Api } from "grammy";
 import { match } from "ts-pattern";
 import { getBotUserIdNumber, getBotUserName, getBotUserNameRaw } from "../config/bot-identity.js";
-import { mediaBlobMaxBytes } from "../config/media-store-config.js";
+import { MEDIA_INLINE_MAX_BYTES, mediaBlobMaxBytes } from "../config/media-store-config.js";
+import { isCustomEmojiEnabled } from "../config/tuning.js";
 import { getLocalApiRoot } from "../config/runtime.js";
 import { saveMessage, findBotResponseByMessageId, BotResponse, ButtonState } from "../db/index.js";
 import { deleteOrphanReactions } from '../db/queries/reaction-queries.js';
@@ -33,7 +34,6 @@ import {
     listProtectedShareMediaKeys,
     listStaleBotResponseKeys,
     listStaleCustomEmojiAssetIds,
-    listStaleGcsMediaCacheRows,
     listStaleLinkPreviewUrls,
     listStaleMediaCacheRows,
     listStaleMessageKeys,
@@ -66,17 +66,30 @@ import {
     buildResponseButtons,
     isNativeWidgetVersion,
 } from '../telegram/response-buttons.js';
-import { getCachedMedia, putCachedMedia } from '../services/media-cache-service.js';
+import { getReusableCachedMedia, putCachedMedia, sweepExpiredGcsMedia } from '../services/media-cache-service.js';
 import { isGeminiSupportedMimeType } from '../ai/supported-mime.js';
 import { sniffMediaMime } from '../ai/image-generation/image-mime.js';
-import { uploadFileToGcs, uploadBytesToGcs, deleteGcsObject, isGcsEnabled } from '../services/gcs-service.js';
+import { uploadFileToGcs, uploadBytesToGcs, isGcsEnabled } from '../services/gcs-service.js';
 import { acquireLinkPreview, extractFirstUrl, isLuoxuPreviewEnabled } from '../services/luoxu-preview-service.js';
 import { acquireTgMessageLinkPreviews, type TgChatLookup } from '../services/tg-message-link-service.js';
 import { extractTelegramMessageLinks } from '../shared/telegram-message-link.js';
 import { chatTitleOf } from '../telegram/chat-title.js';
 import { primeDanmakuSnapshot } from '../services/bilibili-danmaku-service.js';
 import { acquireOcr, isLuoxuOcrEnabled } from '../services/luoxu-ocr-service.js';
-import { convertTgsToWebm, normalizeShortVideo, renderTgsStill } from '../services/tgs-client.js';
+import {
+    convertTgsToWebmOutcome,
+    normalizeShortVideo,
+    renderTgsStill,
+    type TgsRenderFailure,
+} from '../services/tgs-client.js';
+import {
+    ANIMATED_STICKER_STILL_KIND,
+    cacheHitStatusOf,
+    noteTgsRenderFailure,
+    noteTgsRenderSuccess,
+    scheduleStillUpgrade,
+    type StillUpgradeOutcome,
+} from './animated-sticker-upgrade.js';
 import { to } from 'await-to-js';
 import { readFile, unlink } from 'node:fs/promises';
 import type { Document, Message as TgMessage, MessageEntity, MessageOrigin, RichBlock, RichMessage, TextQuote, User } from 'grammy/types';
@@ -143,11 +156,6 @@ const normalizeSmallVideo = async (
 const MAX_MEDIA_BYTES = parseByteSize(process.env.MAX_MEDIA_BYTES)
     ?? (getLocalApiRoot() ? 200 * 1024 * 1024 : 20 * 1024 * 1024);
 
-// Above this, bytes go to GCS and Gemini gets a gs:// reference instead of inline
-// base64 (keeps large files out of SQLite and the request body); at or below,
-// media is inlined as a BLOB as before. Matches the cloud getFile boundary.
-const INLINE_MAX_BYTES = 20 * 1024 * 1024;
-
 type MediaKind =
     | 'photo' | 'sticker' | 'video_sticker' | 'animated_sticker'
     | 'voice' | 'audio' | 'animation' | 'video' | 'video_note' | 'document';
@@ -198,7 +206,7 @@ const imageMimeFromDocument = (
     sizeBytes: number | undefined
 ): string | undefined => {
     // The bytes are verified after download, so only inline-sized files qualify
-    if (sizeBytes === undefined || sizeBytes > INLINE_MAX_BYTES) return undefined;
+    if (sizeBytes === undefined || sizeBytes > MEDIA_INLINE_MAX_BYTES) return undefined;
     const extension = fileName?.toLowerCase().match(/\.([a-z0-9]+)$/)?.[1];
     return extension ? IMAGE_EXTENSION_MIME.get(extension) : undefined;
 };
@@ -571,7 +579,6 @@ export interface AutoSaveOptions {
     renderRichBlocks?: RichBlocksRenderer;
 }
 
-const CUSTOM_EMOJI_ENABLED = process.env.CUSTOM_EMOJI_ENABLED !== '0';
 let asyncTaskNonce = 0;
 
 const createRevisionTaskId = (
@@ -650,35 +657,18 @@ export const mediaHintForAcquireResult = (
         .with({ status: 'convert_failed' }, () => `${media.hint} — failed to render, you cannot see it`)
         .exhaustive();
 
+/** Outcome of rendering the full clip of a .tgs */
+type TgsClipResult =
+    | { readonly ok: true; readonly mime: string }
+    | { readonly ok: false; readonly failure: TgsRenderFailure };
+
 /**
- * Turn raw .tgs bytes from the Telegram download into a cached media row: the
- * rendered clip when the converter accepts the document, otherwise one still
- * frame. Never throws — the caller maps the status to a hint.
- *
- * Exported for the offline animated-sticker cases.
+ * Render the full clip and cache it under the sticker's key, replacing a
+ * still frame if one was cached. Leaves the row untouched on failure.
  */
-export const materializeTgsMedia = async (
-    media: CapturedMedia,
-    rawBytes: Buffer
-): Promise<AcquireResult> => {
-    const converted = await convertTgsToWebm(rawBytes);
-    if (!converted) {
-        // The clip render is the expensive path; a single frame still shows the
-        // artwork where "you cannot see it" shows nothing (tgs-converter /still).
-        const still = await renderTgsStill(rawBytes);
-        if (!still) {
-            return { status: 'convert_failed' };
-        }
-        await putCachedMedia({
-            fileUniqueId: media.fileUniqueId,
-            data: still.data,
-            sizeBytes: still.data.length,
-            durationSeconds: media.durationSeconds,
-            mime: still.mime,
-            kind: 'animated_sticker_still',
-        });
-        return { status: 'cached_still', fileUniqueId: media.fileUniqueId, mime: still.mime };
-    }
+const materializeTgsClip = async (media: CapturedMedia, rawBytes: Buffer): Promise<TgsClipResult> => {
+    const converted = await convertTgsToWebmOutcome(rawBytes);
+    if (!converted.ok) return { ok: false, failure: converted.failure };
     const normalizedVideo = await normalizeSmallVideo(converted.data, converted.mime);
     await putCachedMedia({
         fileUniqueId: media.fileUniqueId,
@@ -688,7 +678,57 @@ export const materializeTgsMedia = async (
         mime: normalizedVideo.mime,
         kind: media.kind,
     });
-    return { status: 'cached', fileUniqueId: media.fileUniqueId, mime: normalizedVideo.mime };
+    return { ok: true, mime: normalizedVideo.mime };
+};
+
+/**
+ * Turn raw .tgs bytes from the Telegram download into a cached media row: the
+ * rendered clip when the converter accepts the document, otherwise one still
+ * frame. Never throws — the caller maps the status to a hint. A failed clip
+ * render seeds the background upgrade's retry limits.
+ *
+ * Exported for the offline animated-sticker cases.
+ */
+export const materializeTgsMedia = async (
+    media: CapturedMedia,
+    rawBytes: Buffer
+): Promise<AcquireResult> => {
+    const clip = await materializeTgsClip(media, rawBytes);
+    if (clip.ok) {
+        noteTgsRenderSuccess(media.fileUniqueId);
+        return { status: 'cached', fileUniqueId: media.fileUniqueId, mime: clip.mime };
+    }
+    noteTgsRenderFailure(media.fileUniqueId, clip.failure);
+    // The clip render is the expensive path; a single frame still shows the
+    // artwork where "you cannot see it" shows nothing (tgs-converter /still).
+    const still = await renderTgsStill(rawBytes);
+    if (!still) {
+        return { status: 'convert_failed' };
+    }
+    await putCachedMedia({
+        fileUniqueId: media.fileUniqueId,
+        data: still.data,
+        sizeBytes: still.data.length,
+        durationSeconds: media.durationSeconds,
+        mime: still.mime,
+        kind: ANIMATED_STICKER_STILL_KIND,
+    });
+    return { status: 'cached_still', fileUniqueId: media.fileUniqueId, mime: still.mime };
+};
+
+/**
+ * Retry the full clip of a sticker cached as a still, in the background and
+ * within the upgrade module's limits. Errors end up in its log.
+ */
+const scheduleTgsStillUpgrade = (bot: Bot, media: CapturedMedia): void => {
+    scheduleStillUpgrade({
+        fileUniqueId: media.fileUniqueId,
+        attempt: async (): Promise<StillUpgradeOutcome> => {
+            const rawBytes = await downloadTelegramFileBytes(bot, media.fileId);
+            const clip = await materializeTgsClip(media, rawBytes);
+            return clip.ok ? { status: 'upgraded' } : { status: 'failed', failure: clip.failure };
+        },
+    });
 };
 
 /**
@@ -708,10 +748,15 @@ const acquireMediaBytes = async (
         return { status: 'unsupported' };
     }
 
-    // Cache hit: nothing to download/convert
-    const cached = await getCachedMedia(media.fileUniqueId);
+    // Cache hit: nothing to download/convert. A GCS entry is renewed for
+    // this message; an expired one reads as a miss and is uploaded again.
+    const cached = await getReusableCachedMedia(media.fileUniqueId);
     if (cached) {
-        return { status: 'cached', fileUniqueId: media.fileUniqueId, mime: cached.mime };
+        const status = cacheHitStatusOf(cached.kind);
+        if (status === 'cached_still' && media.needsTgsConversion) {
+            scheduleTgsStillUpgrade(bot, media);
+        }
+        return { status, fileUniqueId: media.fileUniqueId, mime: cached.mime };
     }
 
     // Oversized: beyond what we'll even fetch
@@ -742,7 +787,7 @@ const acquireMediaBytes = async (
 
     // Large file → GCS (gs:// reference), kept out of SQLite. Without GCS
     // configured we don't take it (inlining would bloat SQLite / blow limits).
-    if (size > INLINE_MAX_BYTES) {
+    if (size > MEDIA_INLINE_MAX_BYTES) {
         if (!isGcsEnabled()) {
             return { status: 'too_large' };
         }
@@ -835,7 +880,7 @@ export const autoUpdate = (bot: Bot, options: AutoSaveOptions = {}) => {
                 updateId: ctx.update.update_id,
                 telegramTimestamp: editedMsg.edit_date ?? editedMsg.date,
             };
-            const customEmojiOccurrences = CUSTOM_EMOJI_ENABLED
+            const customEmojiOccurrences = isCustomEmojiEnabled()
                 ? extractCustomEmojiOccurrences(editedMsg)
                 : [];
             const previewUrl = linkPreviewUrlOf(editedMsg, newText);
@@ -1251,7 +1296,7 @@ export const autoSave = (bot: Bot, options: AutoSaveOptions = {}) => {
                     updateId: ctx.update.update_id,
                     telegramTimestamp: ctx.message.date,
                 };
-                const customEmojiOccurrences = CUSTOM_EMOJI_ENABLED && !isSubImage
+                const customEmojiOccurrences = isCustomEmojiEnabled() && !isSubImage
                     ? extractCustomEmojiOccurrences(ctx.message)
                     : [];
                 const previewUrl = linkPreviewUrlOf(ctx.message, baseText);
@@ -1734,24 +1779,8 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
             return;
         }
 
-        // GCS 大文件引用保留 7 天：删 GCS 对象 + 删缓存行 + 同步回收本地磁盘文件（如有）
-        const staleGcsRows = await listStaleGcsMediaCacheRows(oneWeekAgo);
-        for (const row of staleGcsRows) {
-            if (signal?.aborted) {
-                logCleanupAborted(startedAt);
-                return;
-            }
-            if (row.fileUri) await deleteGcsObject(row.fileUri);
-        }
-        await mutateInChunks(
-            staleGcsRows,
-            async (chunk) => {
-                const deleted = await deleteMediaCacheByIds(chunk.map((row) => row.fileUniqueId));
-                await unlinkBlobPaths(chunk.map((row) => row.blobPath));
-                return deleted;
-            },
-            signal
-        );
+        // GCS 大文件保留到最后一次被消息引用后 7 天：先按条件删行（复查续期），再删被删行的对象
+        const gcsRemovedCount = await sweepExpiredGcsMedia({ now, signal });
         if (signal?.aborted) {
             logCleanupAborted(startedAt);
             return;
@@ -1888,7 +1917,7 @@ export const clearExpiredData = async (signal?: AbortSignal): Promise<void> => {
         }
 
         const elapsedMs = Date.now() - startedAt;
-        const summary = `Cleared ${messageResult} messages, ${attachmentResult} attachments, ${revisionResult} revisions, ${reactionResult} message reactions, ${orphanReactionResult} orphaned message reactions, ${replyPartResult} reply part rows, ${orphanReplyPartResult} orphaned reply part rows, ${mediaResult} reply media rows, ${messageLinkResult} message links, ${botResponseResult} bot responses before ${oneWeekAgo.toISOString()}; dropped ${exclusionResult} orphaned context exclusions; cleared media bytes of ${mediaClearedCount} messages before ${oneWeekAgo.toISOString()}; deleted ${staleGcsRows.length} GCS refs; evicted ${mediaCacheResult} media cache entries (${budgetEvictedCount} over byte budget, ${orphanSweptCount} orphan blobs swept), ${emojiAssetResult} emoji assets, ${linkPreviewResult} link previews, ${tgLinkResult} tg message link snapshots, ${workspaceResult} workspace files, ${notepadResult} expired notepad entries; cleared ${settingsAuditResult} settings audit rows before ${oneYearAgo.toISOString()}, ${scheduledTaskResult} terminal scheduled tasks before ${thirtyDaysAgo.toISOString()} (${elapsedMs}ms)`;
+        const summary = `Cleared ${messageResult} messages, ${attachmentResult} attachments, ${revisionResult} revisions, ${reactionResult} message reactions, ${orphanReactionResult} orphaned message reactions, ${replyPartResult} reply part rows, ${orphanReplyPartResult} orphaned reply part rows, ${mediaResult} reply media rows, ${messageLinkResult} message links, ${botResponseResult} bot responses before ${oneWeekAgo.toISOString()}; dropped ${exclusionResult} orphaned context exclusions; cleared media bytes of ${mediaClearedCount} messages before ${oneWeekAgo.toISOString()}; deleted ${gcsRemovedCount} GCS refs; evicted ${mediaCacheResult} media cache entries (${budgetEvictedCount} over byte budget, ${orphanSweptCount} orphan blobs swept), ${emojiAssetResult} emoji assets, ${linkPreviewResult} link previews, ${tgLinkResult} tg message link snapshots, ${workspaceResult} workspace files, ${notepadResult} expired notepad entries; cleared ${settingsAuditResult} settings audit rows before ${oneYearAgo.toISOString()}, ${scheduledTaskResult} terminal scheduled tasks before ${thirtyDaysAgo.toISOString()} (${elapsedMs}ms)`;
         recordCleanupRun(summary, elapsedMs);
         if (elapsedMs > CLEANUP_SLOW_MS) {
             console.warn(`[autoClear] slow cleanup — ${summary}`);

@@ -63,7 +63,7 @@ runs from the same directory. Most rules below exist because of that.
 | Production data | `npx tsx scripts/prod-query.mts --tables` / `--schema T` / `"SELECT …"` | |
 | Prebuild release image | `pnpm deploy:build` (builds immutable `k-on-bot:latest` from clean `git archive`, tags `k-on-bot:rollback`) | ~15–60 s |
 | Before a release | `pnpm deploy:check` (image revision, verified?, replies in progress, does a stop reach the bot) | ~3 s |
-| After a release | `pnpm deploy:check --wait` (waits for the container to answer `/api/health` on the target commit) | ~5 s |
+| After a release | `pnpm deploy:check --wait` (waits for the container to answer `/api/health` on the target commit with long polling `running`) | ~5 s |
 
 Offline test output: a first line that says how the files are run (`N files,
 3 at a time, in shared processes`), then one line per file. The per-assertion
@@ -207,8 +207,10 @@ reaches the bot.
    does not block the release.
 4. Recreate: `docker compose up -d --no-build k-on-bot` (the owner's release
    decision already covers it; this also picks up `.env` and compose changes).
-5. `pnpm deploy:check --wait`. Confirms the container is `running` and
-   `/api/health` reports `version` matching the target commit.
+5. `pnpm deploy:check --wait`. Confirms the container is `running`,
+   `/api/health` reports `version` matching the target commit, and its
+   `polling` field reaches `running` (`error` or `stopped` fails; a build that
+   does not report `polling` gets a note instead).
 6. After a live test in a chat, read what the model filed about its tools:
    `npx tsx scripts/prod-query.mts "SELECT id, kind, toolName, title FROM harness_issues WHERE status = 'open' ORDER BY id DESC LIMIT 10"`.
 

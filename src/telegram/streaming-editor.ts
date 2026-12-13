@@ -9,6 +9,11 @@
  *
  * The content is either text with entities or a rich message's markdown
  * (updateRich); the status line follows whichever form the content has.
+ *
+ * A message Telegram reports gone (deleted mid-stream) stops the editor: the
+ * spinner and the status refreshes end, later streaming updates are not even
+ * submitted. Generation goes on; whether a gone message should abort it is
+ * left to the owner of the reply.
  */
 import type { Api, GrammyError, RawApi } from 'grammy';
 import type { InlineKeyboardMarkup } from 'grammy/types';
@@ -158,6 +163,8 @@ interface EditorState {
     spinnerTimer: ReturnType<typeof setInterval> | null;
     /** Pending lazy clear of a finished tool's status line */
     statusClearTimer: ReturnType<typeof setTimeout> | null;
+    /** Telegram said the message is gone; logged once */
+    messageGone: boolean;
 }
 
 /**
@@ -178,6 +185,7 @@ export const createStreamingEditor = (options: StreamingEditorOptions): Streamin
         richPaused: false,
         spinnerTimer: null,
         statusClearTimer: null,
+        messageGone: false,
     };
 
     /** A refused streaming rich frame: stop re-sending it, tell the owner */
@@ -220,6 +228,20 @@ export const createStreamingEditor = (options: StreamingEditorOptions): Streamin
     };
 
     /**
+     * The message is gone (deleted, or the bot lost the chat): every further
+     * spinner tick or status refresh would be refused again, so stop them all.
+     * Final updates still go to the coordinator, which answers false at once.
+     */
+    const handleMessageGone = (): void => {
+        state.stopped = true;
+        cancelStatusClear();
+        stopSpinner();
+        if (state.messageGone) return;
+        state.messageGone = true;
+        console.warn(`[streaming-editor] message gone chat=${chatId} msg=${messageId}: status refreshes stopped`);
+    };
+
+    /**
      * Re-submit the latest content with a fresh status line.
      * Submitting is free (desired-state overwrite); under load the
      * coordinator starves spinner refreshes in favor of content/final edits.
@@ -245,6 +267,7 @@ export const createStreamingEditor = (options: StreamingEditorOptions): Streamin
                 replyMarkup: buttons,
                 priority,
                 rich: { onRejected: rejectRichFrame },
+                onMessageGone: handleMessageGone,
             });
             return;
         }
@@ -259,6 +282,7 @@ export const createStreamingEditor = (options: StreamingEditorOptions): Streamin
             replyMarkup: buttons,
             linkPreviewOptions: state.currentLinkPreview,
             priority,
+            onMessageGone: handleMessageGone,
         });
     };
 
@@ -280,6 +304,7 @@ export const createStreamingEditor = (options: StreamingEditorOptions): Streamin
                     replyMarkup: opts.replyMarkup,
                     linkPreviewOptions: opts.linkPreviewOptions,
                     isFinal: true,
+                    onMessageGone: handleMessageGone,
                 });
             }
 
@@ -295,6 +320,7 @@ export const createStreamingEditor = (options: StreamingEditorOptions): Streamin
                 replyMarkup: opts?.replyMarkup,
                 linkPreviewOptions: opts?.linkPreviewOptions,
                 priority: 'content',
+                onMessageGone: handleMessageGone,
             });
             return true;
         },
@@ -310,6 +336,7 @@ export const createStreamingEditor = (options: StreamingEditorOptions): Streamin
                     replyMarkup: opts.replyMarkup,
                     isFinal: true,
                     rich: { onRejected: opts.onRejected },
+                    onMessageGone: handleMessageGone,
                 });
             }
 
@@ -324,6 +351,7 @@ export const createStreamingEditor = (options: StreamingEditorOptions): Streamin
                 replyMarkup: opts?.replyMarkup,
                 priority: 'content',
                 rich: { onRejected: rejectRichFrame },
+                onMessageGone: handleMessageGone,
             });
             return true;
         },
@@ -334,6 +362,7 @@ export const createStreamingEditor = (options: StreamingEditorOptions): Streamin
             void submitEdit(api, chatId, messageId, getStatusText(), {
                 replyMarkup: opts?.replyMarkup,
                 priority: 'spinner',
+                onMessageGone: handleMessageGone,
             });
             return true;
         },

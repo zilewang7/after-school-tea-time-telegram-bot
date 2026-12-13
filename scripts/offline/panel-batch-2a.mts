@@ -167,7 +167,7 @@ await run('group-level timezone persists, rejects invalid IANA names, and preser
     const caps = capabilitiesOf(resolveRuntimeTraits(model));
     const beforePrompt = buildStaticSystemPrompt(
         model,
-        buildStaticPromptOptions(resolveToolAvailability(model, GROUP_MAIN)),
+        buildStaticPromptOptions(resolveToolAvailability(model, GROUP_MAIN), []),
         caps
     );
 
@@ -193,7 +193,7 @@ await run('group-level timezone persists, rejects invalid IANA names, and preser
 
     const afterPrompt = buildStaticSystemPrompt(
         model,
-        buildStaticPromptOptions(resolveToolAvailability(model, GROUP_MAIN)),
+        buildStaticPromptOptions(resolveToolAvailability(model, GROUP_MAIN), []),
         caps
     );
     expect(afterPrompt === beforePrompt, 'buildStaticSystemPrompt() is byte-for-byte identical after timezone change');

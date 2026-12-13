@@ -2,10 +2,20 @@
  * Finalization coordinator for bot message sessions: prevents double
  * finalization, closes live thinking streams, delegates persistence to
  * VersionStore, cleans up in-flight state, and records reply metrics.
+ *
+ * The cleanup runs whether or not the version could be stored: a session left
+ * in activeSessions after a failed write would keep the reply "in progress"
+ * (stop button dead, deploy:check blocked) until the next restart.
  */
+import {
+    ButtonState,
+    updateBotResponseButtonState,
+    type ResponseVersion,
+} from '../../db/index.js';
 import { stripPerQueryResultCitations } from '../../shared/citation-markers.js';
 import { stripContextLabel } from '../../shared/context-label.js';
 import { classifyErrorKind, summarizeErrorMessage } from '../../shared/error-kind.js';
+import { to } from '../../shared/result.js';
 import { thinkingAttemptKeyOf, thinkingLinkEnabled } from '../../shared/thinking-page.js';
 import {
     clearReplyResumable,
@@ -38,37 +48,46 @@ const finishLiveThinkingOf = (session: BotMessageSession): void => {
 };
 
 /**
- * Finalize session - persist version, clean up active state, and record metrics.
+ * What the buttons of a reply whose version could not be stored show: 重试,
+ * the one action that does not need the lost version. Scheduled replies have
+ * no interactive retry and show none.
  */
-export const finalizeSession = async (
-    session: BotMessageSession,
-    options?: FinalizeOptions,
-    onFinalized?: () => void
-): Promise<void> => {
-    // Prevent double finalization
-    if (session.isFinalized) {
-        console.log('[bot-message-service] Session already finalized, skipping');
-        return;
+export const persistFailedButtonStateOf = (commandType: BotMessageSession['commandType']): ButtonState =>
+    commandType === 'scheduled' ? ButtonState.NONE : ButtonState.RETRY_ONLY;
+
+/**
+ * The stored response would otherwise stay PROCESSING: the startup repair and
+ * deploy:check read it as a reply still being written. Best effort, the
+ * database is what just failed.
+ */
+const markPersistFailed = async (session: BotMessageSession): Promise<void> => {
+    const [markError] = await to(
+        updateBotResponseButtonState(
+            session.chatId,
+            session.firstMessageId,
+            persistFailedButtonStateOf(session.commandType)
+        )
+    );
+    if (markError !== null) {
+        console.error('[bot-message-service] marking the unsaved reply failed:', markError);
     }
-    session.isFinalized = true;
-    const finishedAt = new Date();
+};
 
-    // The page of a link opened during generation must stop showing "generating"
-    // even when the reply ends in an error or a stop
-    finishLiveThinkingOf(session);
-
-    // Last line of defense before the reply is versioned and stored: text that
-    // never went through the stream processor loses its imitated `[#N]` labels
-    // and raw PerQueryResult markers here too
-    session.textBuffer = stripPerQueryResultCitations(stripContextLabel(session.textBuffer));
-
-    const version = await persistFinalizedVersion(session, options);
-
-    // Remove from active sessions; the reply now has stored content, so it is no
-    // longer "still being written" for contexts assembled later
+/**
+ * Everything a finished reply releases, stored or not: the active session,
+ * the lifecycle and ops events, the in-flight marks and the resumable mark.
+ */
+const releaseFinishedSession = (
+    session: BotMessageSession,
+    options: FinalizeOptions | undefined,
+    persisted: boolean,
+    onFinalized: (() => void) | undefined
+): void => {
+    // Remove from active sessions; stored or not, the reply is no longer
+    // "still being written" for contexts assembled later
     onFinalized?.();
     const outcome =
-        options?.errorMessage !== undefined && options.errorMessage !== ''
+        !persisted || (options?.errorMessage !== undefined && options.errorMessage !== '')
             ? 'error'
             : options?.wasStoppedByUser === true
               ? 'stopped'
@@ -105,9 +124,52 @@ export const finalizeSession = async (
     // version on screen changes, a retry starts over. A failed or stopped
     // finalization that keeps a new checkpoint marks the reply again after this.
     clearReplyResumable(session.chatId, session.firstMessageId);
+};
+
+/**
+ * Finalize session - persist version, clean up active state, and record metrics.
+ * Rejects when the version could not be stored, after the cleanup: the caller
+ * then shows 重试 instead of the stored buttons.
+ */
+export const finalizeSession = async (
+    session: BotMessageSession,
+    options?: FinalizeOptions,
+    onFinalized?: () => void
+): Promise<void> => {
+    // Prevent double finalization
+    if (session.isFinalized) {
+        console.log('[bot-message-service] Session already finalized, skipping');
+        return;
+    }
+    session.isFinalized = true;
+    const finishedAt = new Date();
+
+    // The page of a link opened during generation must stop showing "generating"
+    // even when the reply ends in an error or a stop
+    finishLiveThinkingOf(session);
+
+    // Last line of defense before the reply is versioned and stored: text that
+    // never went through the stream processor loses its imitated `[#N]` labels
+    // and raw PerQueryResult markers here too
+    session.textBuffer = stripPerQueryResultCitations(stripContextLabel(session.textBuffer));
+
+    let version: ResponseVersion | null = null;
+    try {
+        version = await persistFinalizedVersion(session, options);
+    } catch (error) {
+        console.error(
+            `[bot-message-service] persist failed chat=${session.chatId} msg=${session.firstMessageId}:`,
+            error
+        );
+        await markPersistFailed(session);
+        throw error;
+    } finally {
+        releaseFinishedSession(session, options, version !== null, onFinalized);
+    }
 
     // After the cleanup, and never throwing: a failed metrics write costs the
-    // panel one row, not the reply its finalize
+    // panel one row, not the reply its finalize. An unsaved reply has no
+    // version id to record.
     await recordReplyMetric(session, {
         versionId: version.versionId,
         errorMessage: options?.errorMessage,

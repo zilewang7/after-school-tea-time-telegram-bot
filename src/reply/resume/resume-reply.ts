@@ -57,6 +57,7 @@ import { buildReplyToolContext, createReplyTools } from '../tools/index.js';
 import type { CheckpointRegistry } from './checkpoint-registry.js';
 import type { ResumePlan } from './continue-checks.js';
 import { checkpointSinkFor } from './keep-checkpoint.js';
+import { withDrainedContext } from './resume-facts.js';
 import type { ReplyCheckpoint, ReplyResumeFacts } from './reply-checkpoint.js';
 
 const factsOf = (entry: ReplyCheckpoint): ReplyResumeFacts => ({
@@ -189,20 +190,11 @@ const continueFromCheckpoint = async (
               },
               onResumeFactsSync: () => {
                   if (chatContext.resumeFacts === undefined) return;
-                  chatContext.resumeFacts = {
-                      ...chatContext.resumeFacts,
-                      context: {
-                          ...chatContext.resumeFacts.context,
-                          numbering: new Map(displayNumbering),
-                          contextIndex: mutableContextIndex,
-                          contextMessageIds: [...mutableContextIndex.values()].map(
-                              (item) => item.messageId
-                          ),
-                          ...(session.interjectionMessageIds?.length
-                              ? { interjectionMessageIds: [...session.interjectionMessageIds] }
-                              : {}),
-                      },
-                  };
+                  chatContext.resumeFacts = withDrainedContext(
+                      chatContext.resumeFacts,
+                      displayNumbering,
+                      mutableContextIndex
+                  );
               },
           })
         : null;

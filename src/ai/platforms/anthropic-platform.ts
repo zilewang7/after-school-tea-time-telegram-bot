@@ -12,12 +12,19 @@ import { BasePlatform } from './base-platform.js';
 import { capabilitiesOf, resolveRuntimeTraits } from '../model-traits.js';
 import { runToolBudgetLoop, type RoundTextSeparator, type TurnTools } from '../tools/index.js';
 import {
+    capRequestImages,
     createAnthropicRelayFetch,
+    createImageCapState,
+    lowerImageSideAfter,
     openAiSdkStream,
     toAiSdkMessages,
     toAiSdkTools,
+    type CappedRequest,
+    type ImageCapState,
+    type ImageShrinker,
     type OpenedAiSdkStream,
 } from './ai-sdk/index.js';
+import { shrinkImageForPlatform } from '../../services/model-image/model-image-service.js';
 import {
     buildAnthropicToolResultMessage,
     streamAnthropicRound,
@@ -28,6 +35,7 @@ import type { UsageSink } from '../usage/usage-types.js';
 import {
     anthropicEffortOf,
     effortWireOf,
+    errorTextOf,
     isParamRejection,
     logEffortFallback,
     type EffortWire,
@@ -91,6 +99,8 @@ interface RequestOptions {
     thinking: EffortWire | null;
     /** The reply's max_tokens; every round of the reply shares it and its downgrade */
     output: MaxTokensWire;
+    /** The reply's image limits and the replacements made under them (audit P2-18) */
+    imageCap: ImageCapState;
     /** Optional mid-turn interjection hook */
     interjection?: InterjectionHook;
     /** Optional tool-loop deadline override in ms */
@@ -99,13 +109,20 @@ interface RequestOptions {
     toolLoopWallMs?: number;
 }
 
+export interface AnthropicPlatformOptions {
+    /** Shrinks an image over the request limits; the sidecar by default */
+    readonly shrinkImage?: ImageShrinker;
+}
+
 export class AnthropicPlatform extends BasePlatform {
     readonly type: PlatformType = 'anthropic';
     private readonly provider: AnthropicProvider;
     private readonly brokenToolJsonById = new Map<string, string>();
+    private readonly shrinkImage: ImageShrinker;
 
-    constructor() {
+    constructor(options: AnthropicPlatformOptions = {}) {
         super();
+        this.shrinkImage = options.shrinkImage ?? shrinkImageForPlatform;
         const rawBase =
             process.env.ANTHROPIC_API_URL ||
             process.env.OPENAI_API_URL?.replace(/\/v1\/?$/, '') ||
@@ -159,6 +176,7 @@ export class AnthropicPlatform extends BasePlatform {
             usageSink,
             thinking: effortWireOf(config),
             output: maxTokensWireOf(model, traits),
+            imageCap: createImageCapState(),
             interjection: config.interjection,
             toolLoopDeadlineMs: config.toolLoopDeadlineMs,
             toolLoopWallMs: config.toolLoopWallMs,
@@ -210,9 +228,40 @@ export class AnthropicPlatform extends BasePlatform {
         return openAiSdkStream(result);
     }
 
+    /** The round's messages with every image inside the request limits */
+    private capImages(messages: readonly ModelMessage[], options: RequestOptions): Promise<CappedRequest> {
+        return capRequestImages(messages, options.imageCap, {
+            shrink: this.shrinkImage,
+            logPrefix: '[anthropic]',
+            ...(options.signal === undefined ? {} : { signal: options.signal }),
+        });
+    }
+
     /**
-     * One Messages request with reply-wide one-shot downgrades for `max_tokens`
-     * and `output_config.effort`, in either order.
+     * After an image-size 400, lower the reply's image side once; true only
+     * when that replaces an image the failed request still carried, so a
+     * retry can differ from it.
+     */
+    private async lowerImageSideAfter(
+        messages: readonly ModelMessage[],
+        sentReplacedCount: number,
+        options: RequestOptions,
+        error: unknown
+    ): Promise<boolean> {
+        if (!lowerImageSideAfter(options.imageCap, error)) return false;
+        const recapped = await this.capImages(messages, options);
+        if (recapped.replacedCount <= sentReplacedCount) return false;
+        console.warn(
+            `[anthropic] ${options.model} rejected an image size; retrying with images capped at ` +
+                `${recapped.limits.maxSide}px: ${errorTextOf(error).slice(0, 200)}`
+        );
+        return true;
+    }
+
+    /**
+     * One Messages request with reply-wide one-shot downgrades for `max_tokens`,
+     * `output_config.effort` and the image side, in any order. Images over the
+     * request limits are replaced before every attempt.
      */
     private async openRoundStream(
         messages: readonly ModelMessage[],
@@ -220,9 +269,10 @@ export class AnthropicPlatform extends BasePlatform {
         options: RequestOptions,
         roundOptions: { forceNoTools?: boolean }
     ): Promise<OpenedAiSdkStream> {
+        const capped = await this.capImages(messages, options);
         const open = () =>
             this.sendWithRetry(
-                (attemptSignal) => this.openOneAttempt(messages, tools, options, roundOptions, attemptSignal),
+                (attemptSignal) => this.openOneAttempt(capped.messages, tools, options, roundOptions, attemptSignal),
                 { timeout: options.timeout, maxRetries: options.maxRetries, signal: options.signal }
             );
         try {
@@ -230,7 +280,8 @@ export class AnthropicPlatform extends BasePlatform {
         } catch (error) {
             const lowered =
                 lowerMaxTokensAfter(options.output, options.model, error, options.usageSink) ||
-                dropEffortAfter(options.thinking, options.model, error, options.usageSink);
+                dropEffortAfter(options.thinking, options.model, error, options.usageSink) ||
+                (await this.lowerImageSideAfter(messages, capped.replacedCount, options, error));
             if (!lowered) throw error;
             return await this.openRoundStream(messages, tools, options, roundOptions);
         }

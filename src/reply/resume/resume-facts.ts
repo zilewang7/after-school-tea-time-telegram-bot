@@ -128,3 +128,24 @@ export const captureResumeFacts = (input: ResumeFactsInput): ReplyResumeFacts =>
               }),
     },
 });
+
+/**
+ * The facts after an interjection drain appended `#N` entries: the numbering,
+ * the index and the context's message ids follow the grown context. Absorbed
+ * interjection ids are deliberately not copied: the drain runs before its
+ * round commits, so a copy taken here trails by one batch. keep-checkpoint
+ * reads them from the session, their single source.
+ */
+export const withDrainedContext = (
+    facts: ReplyResumeFacts,
+    numbering: ReadonlyMap<number, number>,
+    contextIndex: ContextIndex
+): ReplyResumeFacts => ({
+    ...facts,
+    context: {
+        ...facts.context,
+        numbering: new Map(numbering),
+        contextIndex,
+        contextMessageIds: [...contextIndex.values()].map((entry) => entry.messageId),
+    },
+});

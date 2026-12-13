@@ -1586,9 +1586,10 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 `non-vision static head <= 3500 chars with OCR note (got ${chars(nonVision)})`
             );
 
-            // Measure full 16-tool createReplyTools + all-tools vision static head (with a
+            // Measure full 18-tool createReplyTools + all-tools vision static head (with a
             // realistic 231-char preference layer) in a fresh process so cachedToolConfig
-            // and cachedPreferencePrompt reflect the full production configuration.
+            // and cachedPreferencePrompt reflect the full production configuration. The
+            // head is built the way the reply builds it, skill pointers included.
             const probeScript =
                 'const { setupOfflineDb } = await import("./scripts/offline/harness.mts");' +
                 'await setupOfflineDb();' +
@@ -1596,22 +1597,20 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 'const { buildReplyToolContext } = await import("./src/reply/tools/reply-tool-context.js");' +
                 'const { createReplyTools } = await import("./src/reply/tools/create-reply-tools.js");' +
                 'const { buildStaticSystemPrompt } = await import("./src/ai/system-prompt/index.js");' +
+                'const { buildStaticPromptOptions } = await import("./src/reply/static-prompt-options.js");' +
                 'const chars = (s) => Array.from(s).length;' +
-                'const head = buildStaticSystemPrompt("gemini-4-neon", {' +
-                '  sms: true, imageTools: true, imageFetch: true, imageCrop: true, imageFrames: true,' +
-                '  imageReverseSearch: true, imageGenerate: true, stickerTools: true, fileTools: true,' +
-                '  workspace: true, workspacePreview: true, handoff: true, historyTools: true,' +
-                '  harnessIssues: true, widget: true, reaction: true, notepad: true, scheduler: true' +
-                '});' +
                 'const ctx = buildReplyToolContext({' +
                 '  chat: { id: -1001234567890, type: "supergroup", title: "测试群" },' +
                 '  triggerMessage: { messageId: 1, userId: 2, userName: "张三", text: null },' +
                 '  contextIndex: new Map(), signal: new AbortController().signal,' +
                 '  api: createUnusedApi(), conversationRootIds: [1]' +
                 '});' +
-                'const { tools, availableSkills } = createReplyTools("gemini-4-neon", ctx);' +
+                'const { tools, availability, availableSkills } = createReplyTools("gemini-4-neon", ctx);' +
+                'const options = buildStaticPromptOptions(availability, availableSkills);' +
+                'const offLines = Object.entries(options).filter(([key, value]) => value === false && key !== "notepadReadOnly").map(([key]) => key);' +
+                'const head = buildStaticSystemPrompt("gemini-4-neon", options);' +
                 'const netChars = tools.definitions.reduce((sum, d) => sum + chars(d.name) + chars(d.description) + chars(JSON.stringify(d.inputSchema)), 0);' +
-                'console.log(JSON.stringify({ headChars: chars(head), names: tools.definitions.map((d) => d.name), netChars, skills: availableSkills.length }));';
+                'console.log(JSON.stringify({ headChars: chars(head), offLines, names: tools.definitions.map((d) => d.name), netChars, skills: availableSkills.length }));';
 
             const probe = spawnSync(
                 process.execPath,
@@ -1649,7 +1648,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 }
             );
             if (probe.status !== 0) {
-                throw new Error(`16-tool snapshot probe failed (status ${probe.status}): ${probe.stderr}`);
+                throw new Error(`18-tool snapshot probe failed (status ${probe.status}): ${probe.stderr}`);
             }
             const lastLine = probe.stdout.trim().split('\n').at(-1) ?? '{}';
             const snapshot = asRecord(JSON.parse(lastLine));
@@ -1657,7 +1656,12 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const netChars = typeof snapshot.netChars === 'number' ? snapshot.netChars : -1;
             const skills = typeof snapshot.skills === 'number' ? snapshot.skills : -1;
             const names = asArray(snapshot.names).map(String);
+            const offLines = asArray(snapshot.offLines).map(String);
 
+            expect(offLines.length === 0, `the probe head carries every capability line (off: ${offLines.join(',')})`);
+            // Both caps = measured + about 50/100, rounded up to 50 (2026-12-13, after the
+            // skill pointers became conditional and schedule_task was slimmed: head 3,635,
+            // declarations 17,258). Raise them only together with the text that grew.
             expect(
                 headChars > 0 && headChars <= 3_700,
                 `full all-tools vision static head <= 3700 chars (got ${headChars})`
@@ -1669,8 +1673,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             );
             expect(skills === 7, `all 7 repository skills active (got ${skills})`);
             expect(
-                netChars > 0 && netChars <= 17_500,
-                `18-tool net declaration length <= 17500 chars (got ${netChars})`
+                netChars > 0 && netChars <= 17_350,
+                `18-tool net declaration length <= 17350 chars (got ${netChars})`
             );
         },
     },

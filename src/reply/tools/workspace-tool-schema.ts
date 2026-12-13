@@ -29,9 +29,9 @@ export type WorkspaceAction = (typeof WORKSPACE_ALL_ACTIONS)[number];
 export const isWorkspaceAction = (value: unknown): value is WorkspaceAction =>
     typeof value === 'string' && WORKSPACE_ALL_ACTIONS.some((action) => action === value);
 
+/** skill-hints.ts appends the workspace-usage pointer when that skill is available */
 export const workspaceDescriptionOf = (previewEnabled: boolean): string =>
-    `操作会话工作区草稿（7天清理；list/read/write/edit/copy/delete/find${previewEnabled ? '/preview' : ''}）。` +
-    "批量/交接与协作规范见 load_skill(['workspace-usage'])。";
+    `操作会话工作区草稿（7天清理；list/read/write/edit/copy/delete/find${previewEnabled ? '/preview' : ''}）。`;
 
 export const workspaceInputSchemaOf = (previewEnabled: boolean): Readonly<Record<string, unknown>> => ({
     type: 'object',

@@ -10,12 +10,22 @@
  */
 import { Readable } from 'node:stream';
 import {
+    GCS_MEDIA_RETENTION_MS,
+    gcsMediaExpiresAtMs,
+    isGcsMediaExpired,
     isMediaExternalWriteEnabled,
     MEDIA_INLINE_MAX_BYTES,
 } from '../config/media-store-config.js';
 import { MediaCache } from '../db/mediaCacheDTO.js';
-import { openGcsReadStream } from './gcs-service.js';
 import {
+    deleteExpiredGcsMediaCacheRows,
+    isGcsUriReferenced,
+    listStaleGcsMediaCacheRows,
+    renewGcsMediaRetention,
+} from '../db/queries/retention-cleanup-queries.js';
+import { deleteGcsObject, openGcsReadStream } from './gcs-service.js';
+import {
+    deleteBlob,
     openBlobReadStream,
     readBlobBytes,
     statBlobSize,
@@ -32,6 +42,8 @@ export interface CachedMedia {
     durationSeconds: number | null;
     kind: string;
     createdAt: Date;
+    /** Retention of a GCS object (see isGcsMediaExpired); NULL on legacy rows */
+    gcsRetainUntil: Date | null;
 }
 
 export interface CachedMediaMetadata {
@@ -45,6 +57,7 @@ export interface CachedMediaMetadata {
     durationSeconds: number | null;
     kind: string;
     createdAt: Date;
+    gcsRetainUntil: Date | null;
 }
 
 export interface CachedMediaStream {
@@ -62,12 +75,22 @@ const METADATA_ATTRIBUTES = [
     'durationSeconds',
     'kind',
     'createdAt',
+    'gcsRetainUntil',
 ] as const;
 
 const refreshLastUsedAt = (fileUniqueId: string): void => {
     MediaCache.update({ lastUsedAt: new Date() }, { where: { fileUniqueId } }).catch((error) => {
         console.error('[media-cache] Failed to refresh lastUsedAt:', error);
     });
+};
+
+/**
+ * Mark an entry used without reading it. A context that only describes a
+ * medium (the model cannot take audio or video) still relies on the entry, so
+ * the retention LRU must keep it as if its bytes had been read.
+ */
+export const touchCachedMedia = (fileUniqueId: string): void => {
+    refreshLastUsedAt(fileUniqueId);
 };
 
 const readInlineBlobColumn = async (fileUniqueId: string): Promise<Buffer | null> => {
@@ -118,6 +141,7 @@ export const getCachedMediaMetadata = async (
         durationSeconds: row.durationSeconds ?? null,
         kind: row.kind,
         createdAt: row.createdAt,
+        gcsRetainUntil: row.gcsRetainUntil ?? null,
     };
 };
 
@@ -230,6 +254,7 @@ export const getCachedMedia = async (fileUniqueId: string): Promise<CachedMedia 
                 durationSeconds: row.durationSeconds ?? null,
                 kind: row.kind,
                 createdAt: row.createdAt,
+                gcsRetainUntil: row.gcsRetainUntil ?? null,
             };
         }
         const legacyBytes = await readInlineBlobColumn(fileUniqueId);
@@ -245,6 +270,7 @@ export const getCachedMedia = async (fileUniqueId: string): Promise<CachedMedia 
                 durationSeconds: row.durationSeconds ?? null,
                 kind: row.kind,
                 createdAt: row.createdAt,
+                gcsRetainUntil: row.gcsRetainUntil ?? null,
             };
         }
         if (row.fileUri !== null) {
@@ -259,6 +285,7 @@ export const getCachedMedia = async (fileUniqueId: string): Promise<CachedMedia 
                 durationSeconds: row.durationSeconds ?? null,
                 kind: row.kind,
                 createdAt: row.createdAt,
+                gcsRetainUntil: row.gcsRetainUntil ?? null,
             };
         }
         logMissingBlob(fileUniqueId, blobPath, 'none');
@@ -277,6 +304,7 @@ export const getCachedMedia = async (fileUniqueId: string): Promise<CachedMedia 
             durationSeconds: row.durationSeconds ?? null,
             kind: row.kind,
             createdAt: row.createdAt,
+            gcsRetainUntil: row.gcsRetainUntil ?? null,
         };
     }
 
@@ -291,6 +319,7 @@ export const getCachedMedia = async (fileUniqueId: string): Promise<CachedMedia 
             durationSeconds: row.durationSeconds ?? null,
             kind: row.kind,
             createdAt: row.createdAt,
+            gcsRetainUntil: row.gcsRetainUntil ?? null,
         };
     }
 
@@ -337,6 +366,7 @@ export const putCachedMedia = async (input: PutMediaInput): Promise<void> => {
             durationSeconds: input.durationSeconds ?? null,
             mime: input.mime,
             kind: input.kind,
+            gcsRetainUntil: null,
             lastUsedAt: now,
         });
         return;
@@ -351,6 +381,106 @@ export const putCachedMedia = async (input: PutMediaInput): Promise<void> => {
         durationSeconds: input.durationSeconds ?? null,
         mime: input.mime,
         kind: input.kind,
+        // A fresh upload starts a full retention window (audit P2-14)
+        gcsRetainUntil: fileUri === null ? null : new Date(now.getTime() + GCS_MEDIA_RETENTION_MS),
         lastUsedAt: now,
     });
+};
+
+/** The retention a reuse at `nowMs` gives a GCS row: max(current, now + window) */
+const renewedRetainUntil = (facts: Pick<CachedMedia, 'createdAt' | 'gcsRetainUntil'>, nowMs: number): Date =>
+    new Date(Math.max(gcsMediaExpiresAtMs(facts), nowMs + GCS_MEDIA_RETENTION_MS));
+
+/**
+ * A cache hit for media a new message references again (audit P2-14). A
+ * local entry is returned as getCachedMedia reads it. A GCS entry is renewed
+ * to max(current, now + 7 days); one already past its expiry (or swept while
+ * this ran) returns null, so the caller fetches and uploads the media again
+ * instead of handing the model a reference the sweep is deleting.
+ */
+export const getReusableCachedMedia = async (
+    fileUniqueId: string,
+    nowMs: number = Date.now()
+): Promise<CachedMedia | null> => {
+    const cached = await getCachedMedia(fileUniqueId);
+    if (cached === null || cached.fileUri === null) return cached;
+    if (isGcsMediaExpired(cached, nowMs)) return null;
+    const until = renewedRetainUntil(cached, nowMs);
+    const renewed = await renewGcsMediaRetention(fileUniqueId, until, new Date(nowMs));
+    return renewed ? { ...cached, gcsRetainUntil: until } : null;
+};
+
+/**
+ * Renew the GCS rows among `fileUniqueIds` that are still live, for a
+ * URL-level hit (a cached preview or message-link snapshot a new message
+ * references again). Local and missing entries are skipped; an expired one is
+ * left to the sweep. Returns how many rows were renewed.
+ */
+export const extendGcsRetention = async (
+    fileUniqueIds: readonly string[],
+    nowMs: number = Date.now()
+): Promise<number> => {
+    let renewedCount = 0;
+    for (const fileUniqueId of new Set(fileUniqueIds)) {
+        const row = await MediaCache.findByPk(fileUniqueId, {
+            attributes: ['fileUniqueId', 'fileUri', 'createdAt', 'gcsRetainUntil'],
+        });
+        if (row === null || row.fileUri === null) continue;
+        const facts = { createdAt: row.createdAt, gcsRetainUntil: row.gcsRetainUntil ?? null };
+        if (isGcsMediaExpired(facts, nowMs)) continue;
+        if (await renewGcsMediaRetention(fileUniqueId, renewedRetainUntil(facts, nowMs), new Date(nowMs))) {
+            renewedCount += 1;
+        }
+    }
+    return renewedCount;
+};
+
+/** Rows re-checked and deleted per write transaction by the GCS sweep */
+const GCS_SWEEP_BATCH_SIZE = 10;
+
+export interface GcsMediaSweepOptions {
+    readonly now: Date;
+    readonly signal?: AbortSignal;
+    /** Deletes one object and never throws; gcs-service's deleteGcsObject by default (tests pass a recorder) */
+    readonly deleteObject?: (fileUri: string) => Promise<void>;
+}
+
+/** Best-effort unlink of a removed row's local blob */
+const unlinkRemovedBlob = async (blobPath: string | null): Promise<void> => {
+    if (blobPath === null || blobPath === '') return;
+    try {
+        await deleteBlob(blobPath);
+    } catch (error) {
+        console.warn(`[media-cache] failed to unlink media blob ${blobPath}:`, error);
+    }
+};
+
+/**
+ * The hourly GCS retention sweep. Rows are deleted first, each batch re-checked
+ * inside its delete, and only then are the objects of the rows actually
+ * removed deleted: a reuse that renewed a row after it was listed keeps both.
+ * An object whose URI a row references again (an upload that re-created it
+ * after the delete) is kept too. A failed object delete is logged and leaves
+ * an orphan object, preferred over a row pointing at a deleted one.
+ * Returns how many rows were removed.
+ */
+export const sweepExpiredGcsMedia = async (options: GcsMediaSweepOptions): Promise<number> => {
+    const deleteObject = options.deleteObject ?? deleteGcsObject;
+    const candidates = await listStaleGcsMediaCacheRows(options.now);
+    let removedCount = 0;
+    for (let start = 0; start < candidates.length; start += GCS_SWEEP_BATCH_SIZE) {
+        if (options.signal?.aborted) break;
+        const batchIds = candidates.slice(start, start + GCS_SWEEP_BATCH_SIZE).map((row) => row.fileUniqueId);
+        const removed = await deleteExpiredGcsMediaCacheRows(batchIds, options.now);
+        // A removed batch always finishes its objects, even when aborting: stopping here would orphan them
+        for (const row of removed) {
+            if (row.fileUri !== null && !(await isGcsUriReferenced(row.fileUri))) {
+                await deleteObject(row.fileUri);
+            }
+            await unlinkRemovedBlob(row.blobPath);
+        }
+        removedCount += removed.length;
+        await new Promise((resolve) => setImmediate(resolve));
+    }
+    return removedCount;
 };

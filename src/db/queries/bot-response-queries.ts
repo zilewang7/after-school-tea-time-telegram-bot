@@ -1,6 +1,9 @@
 import { Op, sql } from '@sequelize/core';
+import { getBotUserId } from '../../config/bot-identity.js';
 import { BotResponse, ButtonState, type ResponseMetadata } from '../botResponseDTO.js';
+import { Message } from '../messageDTO.js';
 import { findFirstMessageIdByContinuation } from '../../state.js';
+import { lookupReplyPart } from './reply-part-queries.js';
 
 /**
  * Get a bot response by its first message ID
@@ -18,7 +21,27 @@ export const findProcessingResponses = async (): Promise<BotResponse[]> => {
 };
 
 /**
- * Find a bot response by any of its message IDs (searches through all versions)
+ * Whether the stored message row says another user wrote it: such a message is
+ * never part of a bot reply. Undecidable without BOT_USER_ID (every stored
+ * row then reads fromBotSelf = false), and for rows without a sender.
+ */
+const isStoredUserMessage = async (chatId: number, messageId: number): Promise<boolean> => {
+    const botUserId = getBotUserId();
+    if (botUserId === null) return false;
+    // Limited columns: the whole row can carry a multi-MB `file` BLOB
+    const row = await Message.findOne({
+        where: { chatId, messageId },
+        attributes: ['fromBotSelf', 'userId'],
+    });
+    return row !== null && !row.fromBotSelf && row.userId !== null && row.userId !== botUserId;
+};
+
+/**
+ * Find a bot response by any of its message IDs. Every reply to any message
+ * asks this on ingest, so the cheap answers come first: the reply's own id,
+ * a streaming continuation, the delivery ledger, a stored user message. Only
+ * what none of them knows (replies delivered before the ledger existed, or
+ * whose ledger write failed) reaches the scan of the chat's versions.
  */
 export const findBotResponseByMessageId = async (chatId: number, messageId: number): Promise<BotResponse | null> => {
     // First try direct lookup
@@ -33,7 +56,18 @@ export const findBotResponseByMessageId = async (chatId: number, messageId: numb
         if (fromRegistry) return fromRegistry;
     }
 
-    // Otherwise scan the chat, but only the responses whose stored versions
+    // The delivery ledger books every message a reply puts in the chat. A row
+    // whose reply is gone falls through to the scan.
+    const ledger = await lookupReplyPart(chatId, messageId);
+    if (ledger !== null) {
+        const fromLedger = await getBotResponse(chatId, ledger.canonicalMessageId);
+        if (fromLedger) return fromLedger;
+    }
+
+    // The common case on ingest: a reply to somebody's message
+    if (await isStoredUserMessage(chatId, messageId)) return null;
+
+    // Last resort, scan the chat, but only the responses whose stored versions
     // mention the id at all: SQLite filters the text, so the rest are never
     // loaded or parsed. The digits can also sit inside a longer id, a timestamp
     // or the reply text, so the parsed versions have the final say. The cast

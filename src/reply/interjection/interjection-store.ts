@@ -14,6 +14,7 @@ import type { ModelCapabilities } from '../../ai/types.js';
 import { getInterjectionMaxPerSession } from '../../config/tuning.js';
 import type { ContextNumbering } from '../context-assembly.js';
 import { consumePendingEditWhileProcessing } from '../../state.js';
+import type { LegendKey } from '../../shared/context-markers.js';
 import type { ContextIndexEntry } from '../context-index.js';
 import {
     snapshotOfContextMessage,
@@ -84,6 +85,12 @@ export interface InterjectionChannel {
     readonly delegatedMessageIds: Set<number>;
     /** Context numbering mutated in place as `#N+1` entries are appended */
     readonly contextNumbering: ContextNumbering;
+    /**
+     * Format legend entries the model has been given in this reply (the
+     * initial runtime block, then every drain): a drain announces only what
+     * its markers add beyond these.
+     */
+    readonly announcedLegendKeys: Set<LegendKey>;
     /** Mutable backing map shared with ReplyToolContext.contextIndex */
     readonly mutableContextIndex: Map<number, ContextIndexEntry>;
     /** `#N -> messageId` published via setContextNumbering for display links */
@@ -115,6 +122,8 @@ export interface OpenInterjectionChannelInput {
     readonly includedMessageIds: Set<number>;
     /** Previously committed interjection IDs carried across a resumed checkpoint */
     readonly initialInjectedMessageIds?: readonly number[];
+    /** Legend entries the initial context's runtime block already carries */
+    readonly initialLegendKeys?: readonly LegendKey[];
     readonly contextNumbering: ContextNumbering;
     readonly mutableContextIndex: Map<number, ContextIndexEntry>;
     readonly displayNumbering: Map<number, number>;
@@ -279,6 +288,7 @@ export const openInterjectionChannel = (input: OpenInterjectionChannelInput): In
         pendingEditDrainSnapshots: new Map(),
         delegatedMessageIds: new Set(),
         contextNumbering: input.contextNumbering,
+        announcedLegendKeys: new Set(input.initialLegendKeys ?? []),
         mutableContextIndex: input.mutableContextIndex,
         displayNumbering: input.displayNumbering,
         onInjectedStatus: input.onInjectedStatus,

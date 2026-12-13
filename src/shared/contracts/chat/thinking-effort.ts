@@ -73,7 +73,12 @@ export interface ThinkingEffortView {
     /** The chat's own value: null = model default, 'off' = thinking off, else a graded effort */
     value: ThinkingEffort | null;
     source: 'chat' | 'model-default';
-    /** Vendor default effort when the chat has no choice; null = not known */
+    /**
+     * The level a chat without its own choice gets on this model, as the
+     * request resolves it: the operator's Gemini default (GEMINI_DEFAULT_THINKING_EFFORT,
+     * where the model offers it), else the vendor default, else the code policy
+     * of a model without data; null = not known
+     */
     effectiveDefault: string | null;
     /** Toggle models only: vendor default on/off; null = not known */
     enabledDefault: boolean | null;

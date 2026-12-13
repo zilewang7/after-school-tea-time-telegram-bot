@@ -11,8 +11,14 @@
  * `config.concurrency` calls run at once, a cache hit never queues, and after a
  * failure calls are skipped for a while instead of every picture waiting for
  * its own timeout.
+ *
+ * A GIF is not resized: when the caller allows it (context pictures, audit
+ * P2-17) and a still maker is wired, its first frame becomes the derivative,
+ * because Gemini refuses image/gif outright and the other platforms read only
+ * one frame anyway. The original GIF stays for send_image and `#N:k`.
  */
 import { createHash } from 'node:crypto';
+import { sniffImageMime } from '../../ai/image-generation/image-mime.js';
 import type { ModelImageConfig } from '../../config/model-media.js';
 import { readImageSizeOfBytes, type ImageSize } from '../../shared/image-size.js';
 import type { ImageResizeOutcome } from '../tgs-client.js';
@@ -65,6 +71,24 @@ export type ImageResizer = (
     }
 ) => Promise<ImageResizeOutcome>;
 
+/** First frame of a GIF as JPEG bytes, or null when it cannot be made */
+export type GifStillMaker = (
+    data: Buffer,
+    options: { readonly signal?: AbortSignal }
+) => Promise<Buffer | null>;
+
+/** The sidecar's `/normalize-video` input cap: a larger GIF is not sent at all */
+export const GIF_STILL_MAX_INPUT_BYTES = 20 * 1024 * 1024;
+
+/**
+ * A GIF whose still failed is not retried for this long. The failure is held
+ * per GIF rather than as a shared cooldown: one GIF the sidecar cannot convert
+ * would otherwise cool down every picture on each reply that replays it. A
+ * sidecar that is really down still trips the cooldown through `/resize-image`.
+ */
+export const GIF_STILL_RETRY_AFTER_MS = 10 * 60_000;
+const GIF_STILL_FAILURES_KEPT = 256;
+
 export interface DeriveOptions {
     /** The reply's stop signal: cancels queued and running work */
     readonly signal?: AbortSignal;
@@ -73,6 +97,8 @@ export interface DeriveOptions {
      * still finishes and is cached for the next reply.
      */
     readonly waitSignal?: AbortSignal;
+    /** A GIF may become its first frame; off = GIFs keep their bytes (`animated`) */
+    readonly allowGifStill?: boolean;
 }
 
 export interface ModelImageDeriver {
@@ -83,6 +109,8 @@ export interface ModelImageDeriver {
 export interface ModelImageDeriverOptions {
     readonly config: ModelImageConfig;
     readonly resize: ImageResizer;
+    /** GIF first frames; absent = GIFs always keep their bytes */
+    readonly gifStill?: GifStillMaker;
     /** Clock of the failure cooldown */
     readonly now?: () => number;
 }
@@ -123,8 +151,17 @@ const outcomeOfCached = (cached: CachedResult, fromCache: boolean): ModelImageOu
           }
         : keep(cached.reason, cached.originalSize);
 
+const digestOf = (data: Buffer): string => createHash('sha256').update(data).digest('hex');
+
 const sizeOf = (width: number | null, height: number | null): ImageSize | null =>
     width !== null && height !== null ? { width, height } : null;
+
+/** The queue gives up on either the stop or the batch deadline */
+const queueSignalOf = (deriveOptions: DeriveOptions): AbortSignal | undefined => {
+    const { signal, waitSignal } = deriveOptions;
+    if (waitSignal === undefined) return signal;
+    return signal === undefined ? waitSignal : AbortSignal.any([signal, waitSignal]);
+};
 
 /** Resolve with the work, or with `deadline` once the caller stops waiting */
 const waitWithin = (
@@ -157,13 +194,34 @@ export const createModelImageDeriver = (options: ModelImageDeriverOptions): Mode
 
     const inCooldown = (): boolean => now() < cooldownUntil;
 
-    const startCooldown = (reason: string): void => {
+    /** `what` names the failed call, e.g. `resize timeout` or `GIF still failed` */
+    const startCooldown = (what: string): void => {
         if (!inCooldown()) {
             console.warn(
-                `[model-image] resize ${reason}; models get original images for ${Math.round(config.cooldownMs / 1000)}s`
+                `[model-image] ${what}; models get original images for ${Math.round(config.cooldownMs / 1000)}s`
             );
         }
         cooldownUntil = now() + config.cooldownMs;
+    };
+
+    /** GIF still key → time before which it is not retried; insertion order = age */
+    const stillFailedUntil = new Map<string, number>();
+
+    const rememberStillFailure = (key: string): void => {
+        stillFailedUntil.delete(key);
+        stillFailedUntil.set(key, now() + GIF_STILL_RETRY_AFTER_MS);
+        if (stillFailedUntil.size > GIF_STILL_FAILURES_KEPT) {
+            const oldest = stillFailedUntil.keys().next();
+            if (oldest.done !== true) stillFailedUntil.delete(oldest.value);
+        }
+    };
+
+    const stillRecentlyFailed = (key: string): boolean => {
+        const until = stillFailedUntil.get(key);
+        if (until === undefined) return false;
+        if (now() < until) return true;
+        stillFailedUntil.delete(key);
+        return false;
     };
 
     const remember = (key: string, result: CachedResult): ModelImageOutcome => {
@@ -180,13 +238,7 @@ export const createModelImageDeriver = (options: ModelImageDeriverOptions): Mode
     ): Promise<ModelImageOutcome> => {
         const { signal } = deriveOptions;
         if (inCooldown()) return keep('cooldown', plan.size);
-        const queueSignal =
-            deriveOptions.waitSignal === undefined
-                ? signal
-                : signal === undefined
-                  ? deriveOptions.waitSignal
-                  : AbortSignal.any([signal, deriveOptions.waitSignal]);
-        const release = await permits.acquire(queueSignal);
+        const release = await permits.acquire(queueSignalOf(deriveOptions));
         if (release === null) return keep(signal?.aborted === true ? 'aborted' : 'deadline', plan.size);
         try {
             // A failure while this one queued puts it off too
@@ -205,7 +257,7 @@ export const createModelImageDeriver = (options: ModelImageDeriverOptions): Mode
                     return remember(key, { kind: 'original', reason: 'rejected', originalSize: plan.size });
                 }
                 if (resized.reason === 'aborted' || signal?.aborted === true) return keep('aborted', plan.size);
-                startCooldown(resized.reason);
+                startCooldown(`resize ${resized.reason}`);
                 return keep('failed', plan.size);
             }
             const originalSize = sizeOf(resized.sourceWidth, resized.sourceHeight) ?? plan.size;
@@ -223,24 +275,58 @@ export const createModelImageDeriver = (options: ModelImageDeriverOptions): Mode
         }
     };
 
-    const deriveUnguarded = async (data: Buffer, deriveOptions: DeriveOptions): Promise<ModelImageOutcome> => {
-        if (!config.enabled) return keep('disabled', null);
-        const plan = planModelImage(data, config);
-        if (plan.action === 'keep') return keep(plan.reason, plan.size);
-        if (deriveOptions.signal?.aborted === true) return keep('aborted', plan.size);
+    /** The GIF half: its first frame, under the same permits, cooldown and cache; failures back off per GIF */
+    const produceStill = async (
+        key: string,
+        data: Buffer,
+        gifStill: GifStillMaker,
+        size: ImageSize | null,
+        deriveOptions: DeriveOptions
+    ): Promise<ModelImageOutcome> => {
+        const { signal } = deriveOptions;
+        if (inCooldown()) return keep('cooldown', size);
+        const release = await permits.acquire(queueSignalOf(deriveOptions));
+        if (release === null) return keep(signal?.aborted === true ? 'aborted' : 'deadline', size);
+        try {
+            if (inCooldown()) return keep('cooldown', size);
+            const still = await gifStill(data, signal === undefined ? {} : { signal });
+            if (signal?.aborted === true) return keep('aborted', size);
+            // Only a JPEG may stand in: the outcome promises one
+            if (still === null || sniffImageMime(still) !== 'image/jpeg') {
+                console.warn(
+                    `[model-image] GIF still failed; that GIF stays as is for ${Math.round(GIF_STILL_RETRY_AFTER_MS / 60_000)} min`
+                );
+                rememberStillFailure(key);
+                return keep('failed', size);
+            }
+            return remember(key, {
+                kind: 'derived',
+                data: still,
+                originalSize: size,
+                outputSize: readImageSizeOfBytes(still),
+            });
+        } finally {
+            release();
+        }
+    };
 
-        const digest = createHash('sha256').update(data).digest('hex');
-        const key = `${CACHE_KEY_VERSION}:${digest}:${plan.maxSide}:${plan.quality}`;
+    /** One sidecar job per key: later callers share the running one, then wait within their deadline */
+    const sharedWork = (
+        key: string,
+        start: () => Promise<ModelImageOutcome>,
+        size: ImageSize | null,
+        waitSignal: AbortSignal | undefined
+    ): Promise<ModelImageOutcome> => {
         const cached = cache.get(key);
-        if (cached !== undefined) return outcomeOfCached(cached, true);
+        if (cached !== undefined) return Promise.resolve(outcomeOfCached(cached, true));
 
         let work = running.get(key);
         if (work === undefined) {
-            work = produce(key, data, plan, deriveOptions).catch((error: unknown) => {
+            work = start().catch((error: unknown) => {
                 console.warn(
                     `[model-image] derivative failed: ${error instanceof Error ? error.message : String(error)}`
                 );
-                return keep('failed', plan.size);
+                return keep('failed', size);
             });
             const started = work;
             running.set(key, started);
@@ -248,7 +334,35 @@ export const createModelImageDeriver = (options: ModelImageDeriverOptions): Mode
                 if (running.get(key) === started) running.delete(key);
             });
         }
-        return waitWithin(work, deriveOptions.waitSignal, plan.size);
+        return waitWithin(work, waitSignal, size);
+    };
+
+    /** A GIF: its first frame when the caller and the wiring allow one, else its own bytes */
+    const deriveGif = async (
+        data: Buffer,
+        size: ImageSize | null,
+        deriveOptions: DeriveOptions
+    ): Promise<ModelImageOutcome> => {
+        const { gifStill } = options;
+        if (deriveOptions.allowGifStill !== true || gifStill === undefined || data.length > GIF_STILL_MAX_INPUT_BYTES) {
+            return keep('animated', size);
+        }
+        if (deriveOptions.signal?.aborted === true) return keep('aborted', size);
+        const key = `${CACHE_KEY_VERSION}:still:${digestOf(data)}`;
+        if (stillRecentlyFailed(key)) return keep('failed', size);
+        return sharedWork(key, () => produceStill(key, data, gifStill, size, deriveOptions), size, deriveOptions.waitSignal);
+    };
+
+    const deriveUnguarded = async (data: Buffer, deriveOptions: DeriveOptions): Promise<ModelImageOutcome> => {
+        if (!config.enabled) return keep('disabled', null);
+        const plan = planModelImage(data, config);
+        if (plan.action === 'keep') {
+            return plan.reason === 'animated' ? deriveGif(data, plan.size, deriveOptions) : keep(plan.reason, plan.size);
+        }
+        if (deriveOptions.signal?.aborted === true) return keep('aborted', plan.size);
+
+        const key = `${CACHE_KEY_VERSION}:${digestOf(data)}:${plan.maxSide}:${plan.quality}`;
+        return sharedWork(key, () => produce(key, data, plan, deriveOptions), plan.size, deriveOptions.waitSignal);
     };
 
     // Never throws: a picture that cannot be judged simply stays as it is

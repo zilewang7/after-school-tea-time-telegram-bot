@@ -9,6 +9,7 @@
 import { existsSync, statSync } from 'node:fs';
 import type { PlatformType } from '../shared/contracts/core/common.js';
 import type { OpsConfigSummaryResponse } from '../shared/contracts/ops/status.js';
+import { envFlagOf } from './env-flag.js';
 import type { EnvSource } from './env-source.js';
 import { getAllowedChatIds, isTestInstance } from './instance.js';
 import {
@@ -59,7 +60,7 @@ export interface OpsExternalEndpoints {
 export const readOpsExternalEndpoints = (env: EnvSource = process.env): OpsExternalEndpoints => {
     const comfyBaseUrl = trimBaseUrl(env.COMFY_FORWARD_URL ?? env.PICZIT_ENDPOINT);
     const luoxuBaseUrl = trimBaseUrl(env.LUOXU_PREVIEW_URL);
-    const imageToolsDisabled = env.IMAGE_TOOLS === '0';
+    const imageToolsDisabled = !envFlagOf(env, 'IMAGE_TOOLS', true);
     const searxngBaseUrl =
         imageToolsDisabled || env.IMAGE_SEARCH_URL === ''
             ? ''
@@ -184,10 +185,12 @@ export const readOpsConfigSummary = (env: EnvSource = process.env): OpsConfigSum
               .split(',')
               .map((item) => item.trim())
               .filter((item) => item !== '' && Number.isFinite(Number(item))).length;
-    const webLogin = usingProcessEnv ? webLoginEnabled() : env.WEB_LOGIN !== '0';
-    const thinkingFlag = usingProcessEnv ? isThinkingLinkFlagEnabled() : (env.THINKING_LINK ?? '').trim() !== '0';
-    const searchFlag = usingProcessEnv ? isSearchLinkFlagEnabled() : (env.SEARCH_LINK ?? '').trim() !== '0';
-    const toolLogFlag = usingProcessEnv ? isToolLogLinkFlagEnabled() : (env.TOOL_LOG_LINK ?? '').trim() !== '0';
+    // The env-object branches parse like the process.env getters (env-flag.ts);
+    // TEST_INSTANCE above stays strict on purpose
+    const webLogin = usingProcessEnv ? webLoginEnabled() : envFlagOf(env, 'WEB_LOGIN', true);
+    const thinkingFlag = usingProcessEnv ? isThinkingLinkFlagEnabled() : envFlagOf(env, 'THINKING_LINK', true);
+    const searchFlag = usingProcessEnv ? isSearchLinkFlagEnabled() : envFlagOf(env, 'SEARCH_LINK', true);
+    const toolLogFlag = usingProcessEnv ? isToolLogLinkFlagEnabled() : envFlagOf(env, 'TOOL_LOG_LINK', true);
 
     return {
         instance: {

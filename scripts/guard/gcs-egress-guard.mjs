@@ -20,11 +20,24 @@
  * Thresholds (rolling windows, GB) and cooldowns are env-overridable:
  *   GUARD_10MIN_GB=1  GUARD_1H_GB=2  GUARD_24H_GB=5
  *   GUARD_COOLDOWN_10MIN_MIN=30  GUARD_COOLDOWN_1H_MIN=180  GUARD_COOLDOWN_24H_MIN=1440
+ * Each Monitoring API request gets up to 3 attempts:
+ *   GUARD_MONITORING_TIMEOUT_MS=20000 (per attempt, body included)
+ *   GUARD_MONITORING_RETRY_DELAY_MS=3000
+ *
+ * Failure semantics: 429/5xx, network errors, timeouts and an HTTP 200 whose
+ * body is not a JSON object are retried, then reported (never read as 0 bytes);
+ * other 4xx and API error objects are reported at once. A cooldown is written
+ * only after its alert was delivered. A failed delivery leaves every cooldown
+ * alone (the next run alerts again), is never re-alerted through the same
+ * channel, and is recorded as lastDeliveryFailureAt. A guard failure is
+ * alerted at most once per 12 h (lastErrorAt).
  */
 import { config as loadDotenv } from 'dotenv';
 import {
+    AlertDeliveryError,
     BYTES_PER_GB,
     REVOKE_HINT,
+    deliverAlert,
     envNumber,
     errorMessage,
     fetchAccessToken,
@@ -34,7 +47,7 @@ import {
     readState,
     requireCredentials,
     sendAlert,
-    writeState,
+    updateState,
 } from './lib.mjs';
 
 /**
@@ -47,6 +60,7 @@ import {
  *   defaultCooldown: number,
  * }} EgressWindow
  * @typedef {EgressWindow & { bytes: number, thresholdGb: number, exceeded: boolean }} MeasuredWindow
+ * @typedef {{ hit: MeasuredWindow, count: number }} DueAlert
  */
 
 /** @type {readonly EgressWindow[]} */
@@ -59,9 +73,54 @@ const ERROR_COOLDOWN_MS = 12 * 3600 * 1000;
 const MONITORING_API_BASE = 'https://monitoring.googleapis.com';
 const MONITORING_MAX_ATTEMPTS = 3;
 const DEFAULT_MONITORING_RETRY_DELAY_MS = 3000;
+const DEFAULT_MONITORING_TIMEOUT_MS = 20_000;
+const EGRESS_ALERT_TITLE = 'k-on-bot 桶出流量异常';
+const GUARD_FAILURE_ALERT_TITLE = 'k-on-bot 出流量护栏自身异常';
+
+/**
+ * A failed Monitoring API attempt. `retryable` says whether another attempt
+ * can help: 429/5xx, network errors, timeouts and a 200 body that is not a
+ * JSON object can; other 4xx and API error objects cannot.
+ */
+export class MonitoringApiError extends Error {
+    /**
+     * @param {string} message
+     * @param {{ retryable: boolean, cause?: unknown }} options
+     */
+    constructor(message, { retryable, cause }) {
+        super(message, cause === undefined ? undefined : { cause });
+        this.name = 'MonitoringApiError';
+        /** @readonly */
+        this.retryable = retryable;
+    }
+}
 
 /** @param {number} ms */
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+const isTimeoutError = (error) => error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError');
+
+/**
+ * @param {number} status
+ * @returns {boolean}
+ */
+const isRetryableStatus = (status) => status === 429 || (status >= 500 && status <= 599);
+
+/**
+ * @param {string} text
+ * @returns {unknown} undefined when the text is not JSON
+ */
+const parseJsonOrUndefined = (text) => {
+    try {
+        return JSON.parse(text);
+    } catch {
+        return undefined;
+    }
+};
 
 /**
  * @param {number} windowSeconds
@@ -84,6 +143,70 @@ const metricUrl = (windowSeconds, monitoringBase) => {
 };
 
 /**
+ * Sum of the latest point of every series in a timeSeries.list payload. A
+ * valid payload without `timeSeries` (`{}`) means no traffic: 0.
+ * @param {Record<string, unknown>} payload
+ * @returns {number}
+ */
+const sumSentBytes = (payload) => {
+    const timeSeries = Array.isArray(payload.timeSeries) ? payload.timeSeries : [];
+    let total = 0;
+    for (const series of timeSeries) {
+        if (!isRecord(series) || !Array.isArray(series.points)) continue;
+        const latest = series.points[0];
+        if (!isRecord(latest) || !isRecord(latest.value)) continue;
+        const rawValue = latest.value.int64Value ?? latest.value.doubleValue ?? 0;
+        const parsed = Number(rawValue);
+        if (Number.isFinite(parsed)) total += parsed;
+    }
+    return total;
+};
+
+/**
+ * One Monitoring API attempt; `timeoutMs` bounds the headers and the body read.
+ * @param {URL} url
+ * @param {string} token
+ * @param {number} timeoutMs
+ * @returns {Promise<number>}
+ */
+const fetchEgressBytesOnce = async (url, token, timeoutMs) => {
+    /** @type {Response} */
+    let response;
+    /** @type {string} */
+    let rawText;
+    try {
+        response = await fetch(url, {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(timeoutMs),
+        });
+        rawText = await response.text();
+    } catch (error) {
+        const message = isTimeoutError(error)
+            ? `monitoring API timed out after ${timeoutMs}ms`
+            : `monitoring API network error: ${errorMessage(error)}`;
+        throw new MonitoringApiError(message, { retryable: true, cause: error });
+    }
+    if (!response.ok) {
+        throw new MonitoringApiError(`monitoring API HTTP ${response.status}: ${rawText.slice(0, 200)}`, {
+            retryable: isRetryableStatus(response.status),
+        });
+    }
+    const payload = parseJsonOrUndefined(rawText);
+    // An HTML or truncated 200 must not read as "no egress"
+    if (!isRecord(payload)) {
+        throw new MonitoringApiError(
+            `monitoring API HTTP ${response.status} returned a non-JSON-object body: ${rawText.slice(0, 200)}`,
+            { retryable: true }
+        );
+    }
+    if (isRecord(payload.error)) {
+        const errorText = typeof payload.error.message === 'string' ? payload.error.message : JSON.stringify(payload.error);
+        throw new MonitoringApiError(`monitoring API: ${errorText}`, { retryable: false });
+    }
+    return sumSentBytes(payload);
+};
+
+/**
  * Bytes sent from the bucket over the last `windowSeconds`, via Cloud Monitoring.
  * @param {string} token
  * @param {number} windowSeconds
@@ -92,62 +215,27 @@ const metricUrl = (windowSeconds, monitoringBase) => {
  */
 const fetchEgressBytes = async (token, windowSeconds, monitoringBase) => {
     const retryDelayMs = envNumber('GUARD_MONITORING_RETRY_DELAY_MS', DEFAULT_MONITORING_RETRY_DELAY_MS);
-    /** @type {unknown} */
+    const timeoutMs = envNumber('GUARD_MONITORING_TIMEOUT_MS', DEFAULT_MONITORING_TIMEOUT_MS);
+    /** @type {MonitoringApiError | undefined} */
     let lastError;
     for (let attempt = 1; attempt <= MONITORING_MAX_ATTEMPTS; attempt += 1) {
         try {
-            const response = await fetch(metricUrl(windowSeconds, monitoringBase), {
-                headers: { Authorization: `Bearer ${token}` },
-            });
-            const rawText = await response.text();
-            /** @type {unknown} */
-            let payload;
-            try {
-                payload = JSON.parse(rawText);
-            } catch {
-                payload = rawText;
-            }
-            if (!response.ok) {
-                const detail = typeof payload === 'string' ? payload.slice(0, 200) : JSON.stringify(payload).slice(0, 200);
-                const err = new Error(`monitoring API HTTP ${response.status}: ${detail}`);
-                const retryable = response.status === 429 || (response.status >= 500 && response.status <= 599);
-                if (retryable && attempt < MONITORING_MAX_ATTEMPTS) {
-                    lastError = err;
-                    console.warn(`monitoring API transient error (attempt ${attempt}/${MONITORING_MAX_ATTEMPTS}), retrying in ${retryDelayMs}ms: ${err.message}`);
-                    await sleep(retryDelayMs);
-                    continue;
-                }
-                throw err;
-            }
-            if (isRecord(payload) && isRecord(payload.error)) {
-                const errorText = typeof payload.error.message === 'string' ? payload.error.message : JSON.stringify(payload.error);
-                throw new Error(`monitoring API: ${errorText}`);
-            }
-
-            const timeSeries = isRecord(payload) && Array.isArray(payload.timeSeries) ? payload.timeSeries : [];
-            let total = 0;
-            for (const series of timeSeries) {
-                if (!isRecord(series) || !Array.isArray(series.points)) continue;
-                const latest = series.points[0];
-                if (!isRecord(latest) || !isRecord(latest.value)) continue;
-                const rawValue = latest.value.int64Value ?? latest.value.doubleValue ?? 0;
-                const parsed = Number(rawValue);
-                if (Number.isFinite(parsed)) total += parsed;
-            }
-            return total;
+            return await fetchEgressBytesOnce(metricUrl(windowSeconds, monitoringBase), token, timeoutMs);
         } catch (error) {
+            if (!(error instanceof MonitoringApiError) || !error.retryable) throw error;
             lastError = error;
-            // Non-retryable HTTP/API errors thrown above already carry the "monitoring API" prefix
-            const isMonitoringApiError = error instanceof Error && error.message.startsWith('monitoring API');
-            if (!isMonitoringApiError && attempt < MONITORING_MAX_ATTEMPTS) {
-                console.warn(`monitoring API network error (attempt ${attempt}/${MONITORING_MAX_ATTEMPTS}), retrying in ${retryDelayMs}ms: ${errorMessage(error)}`);
-                await sleep(retryDelayMs);
-                continue;
-            }
-            throw error;
+        }
+        if (attempt < MONITORING_MAX_ATTEMPTS) {
+            console.warn(
+                `monitoring API attempt ${attempt}/${MONITORING_MAX_ATTEMPTS} failed, retrying in ${retryDelayMs}ms: ${lastError.message}`
+            );
+            await sleep(retryDelayMs);
         }
     }
-    throw lastError;
+    throw new MonitoringApiError(`${lastError?.message ?? 'monitoring API failed'} (all ${MONITORING_MAX_ATTEMPTS} attempts failed)`, {
+        retryable: true,
+        cause: lastError,
+    });
 };
 
 /**
@@ -167,11 +255,35 @@ const measure = async (token, monitoringBase) => {
 };
 
 /**
+ * Exceeded windows whose cooldown has passed, with the count each would carry.
+ * Pure: the state changes only after the alert was delivered.
+ * @param {MeasuredWindow[]} measured
+ * @param {import('./lib.mjs').GuardState} state
+ * @param {number} now
+ * @returns {DueAlert[]}
+ */
+const dueAlertsOf = (measured, state, now) => {
+    /** @type {DueAlert[]} */
+    const due = [];
+    for (const hit of measured.filter((entry) => entry.exceeded)) {
+        const cooldownMs = envNumber(hit.cooldown, hit.defaultCooldown) * 60 * 1000;
+        const previous = state.alerts?.[hit.key] ?? { lastSentAt: 0, count: 0 };
+        if (now - previous.lastSentAt < cooldownMs) {
+            console.log(`  ${hit.key} over threshold but inside cooldown; skip`);
+            continue;
+        }
+        due.push({ hit, count: (previous.count ?? 0) + 1 });
+    }
+    return due;
+};
+
+/**
  * @param {{
  *   dryRun: boolean,
  *   testAlert: boolean,
  *   getAccessToken?: () => Promise<string>,
  *   monitoringBase?: string,
+ *   alert?: typeof sendAlert,
  * }} options
  * @returns {Promise<void>}
  */
@@ -180,6 +292,7 @@ export const runEgressGuard = async ({
     testAlert,
     getAccessToken = fetchAccessToken,
     monitoringBase = MONITORING_API_BASE,
+    alert = sendAlert,
 }) => {
     requireCredentials();
     if (!process.env.GCS_BUCKET || !process.env.GOOGLE_CLOUD_PROJECT) {
@@ -192,38 +305,63 @@ export const runEgressGuard = async ({
 
     if (testAlert) {
         if (dryRun) console.log('[dry-run] would send the test alert');
-        else await sendAlert('k-on-bot 出流量护栏测试', `测试告警（非异常）。当前桶出流量：${summary}。`);
+        else await deliverAlert(alert, 'k-on-bot 出流量护栏测试', `测试告警（非异常）。当前桶出流量：${summary}。`);
         return;
     }
 
-    const state = readState();
     const now = Date.now();
-    /** @type {Array<{ hit: MeasuredWindow, count: number }>} */
-    const toSend = [];
-
-    for (const hit of measured.filter((entry) => entry.exceeded)) {
-        const cooldownMs = envNumber(hit.cooldown, hit.defaultCooldown) * 60 * 1000;
-        const previous = state.alerts?.[hit.key] ?? { lastSentAt: 0, count: 0 };
-        if (now - previous.lastSentAt < cooldownMs) {
-            console.log(`  ${hit.key} over threshold but inside cooldown; skip`);
-            continue;
-        }
-        const nextCount = (previous.count ?? 0) + 1;
-        state.alerts = { ...state.alerts, [hit.key]: { lastSentAt: now, count: nextCount } };
-        toSend.push({ hit, count: nextCount });
-    }
-
-    if (toSend.length === 0) return;
-    const lines = toSend.map(({ hit, count }) => `${hit.key}: ${formatGb(hit.bytes)}（阈值 ${hit.thresholdGb}GB，第 ${count} 次）`);
+    const due = dueAlertsOf(measured, readState(), now);
+    if (due.length === 0) return;
+    const lines = due.map(({ hit, count }) => `${hit.key}: ${formatGb(hit.bytes)}（阈值 ${hit.thresholdGb}GB，第 ${count} 次）`);
     if (dryRun) {
         console.log(`[dry-run] would alert:\n${lines.join('\n')}`);
         return;
     }
-    writeState(state);
-    await sendAlert(
-        'k-on-bot 桶出流量异常',
+    await deliverAlert(
+        alert,
+        EGRESS_ALERT_TITLE,
         [`桶 ${process.env.GCS_BUCKET} 出流量超阈值：`, ...lines, `全部窗口：${summary}`, `如确认异常，立即撤权：${REVOKE_HINT}`].join('\n')
     );
+    // Only now does each window's cooldown start: a failed send is retried next run
+    const sent = Object.fromEntries(due.map(({ hit, count }) => [hit.key, { lastSentAt: now, count }]));
+    updateState((state) => ({ ...state, alerts: { ...state.alerts, ...sent } }));
+};
+
+/**
+ * @param {number} now
+ * @returns {void}
+ */
+const recordDeliveryFailure = (now) => updateState((state) => ({ ...state, lastDeliveryFailureAt: now }));
+
+/**
+ * Failure handler of a run. A failed alert delivery is recorded and never
+ * re-alerted through the same broken channel; it leaves lastErrorAt alone.
+ * Any other failure (Monitoring API, config) is alerted at most once per
+ * ERROR_COOLDOWN_MS, and that cooldown starts only after the alert went out.
+ * @param {unknown} error
+ * @param {{ dryRun: boolean, alert?: typeof sendAlert, now?: number }} options
+ * @returns {Promise<void>}
+ */
+export const reportGuardFailure = async (error, { dryRun, alert = sendAlert, now = Date.now() }) => {
+    if (dryRun) return;
+    if (error instanceof AlertDeliveryError) {
+        console.error('alert delivery failed; not re-alerting through the same channel');
+        recordDeliveryFailure(now);
+        return;
+    }
+    const lastErrorAt = readState().lastErrorAt ?? 0;
+    if (now - lastErrorAt < ERROR_COOLDOWN_MS) {
+        console.error('guard failure alert is inside its cooldown; skip');
+        return;
+    }
+    try {
+        await deliverAlert(alert, GUARD_FAILURE_ALERT_TITLE, `监控脚本运行失败，请检查：${errorMessage(error)}`);
+    } catch (deliveryError) {
+        console.error(`could not raise an alert for the failure: ${errorMessage(deliveryError)}`);
+        recordDeliveryFailure(now);
+        return;
+    }
+    updateState((state) => ({ ...state, lastErrorAt: now }));
 };
 
 if (isDirectRun(import.meta.url)) {
@@ -233,19 +371,11 @@ if (isDirectRun(import.meta.url)) {
     const testAlert = flags.has('--test-alert');
 
     runEgressGuard({ dryRun, testAlert }).catch(async (error) => {
-        const message = errorMessage(error);
-        console.error(`guard failed: ${message}`);
-        if (!dryRun) {
-            try {
-                const state = readState();
-                if (Date.now() - (state.lastErrorAt ?? 0) > ERROR_COOLDOWN_MS) {
-                    state.lastErrorAt = Date.now();
-                    writeState(state);
-                    await sendAlert('k-on-bot 出流量护栏自身异常', `监控脚本运行失败，请检查：${message}`);
-                }
-            } catch (nested) {
-                console.error(`could not raise an alert for the failure: ${errorMessage(nested)}`);
-            }
+        console.error(`guard failed: ${errorMessage(error)}`);
+        try {
+            await reportGuardFailure(error, { dryRun });
+        } catch (nested) {
+            console.error(`could not record the failure: ${errorMessage(nested)}`);
         }
         process.exit(1);
     });

@@ -3,6 +3,7 @@
  *
  *   pnpm deploy:check          before a release: image provenance, verification, in-flight replies, stop signal
  *   pnpm deploy:check --wait   after a release: wait for the new container to answer /api/health
+ *                              and for its long polling to run
  *
  * A release prebuilds the immutable runtime image (`pnpm deploy:build`) while
  * the live container keeps running, then recreates the container via
@@ -34,6 +35,7 @@ import {
     treeOfCommit,
     versionImageTag,
 } from './image.mts';
+import { describePolling, isReleaseSettled, judgePolling, pollingReleaseProblem } from './polling-health.mts';
 import { assessImageProvenance, shortImageId, type ProvenanceVerdict } from './provenance.mts';
 import { ageSecondsOf } from './reply-age.mts';
 import { stopSignalProblem } from './stop-signal.mts';
@@ -124,6 +126,8 @@ const checkBefore = (target: string): string[] => {
     const targetShort = shortCommit(target);
     const live = readLiveHealth();
     console.log(`live     ${live?.version ?? 'not answering'}${live?.startedAt ? `  (started ${live.startedAt})` : ''}`);
+    // Informational: a release restarts polling either way
+    if (live !== null) console.log(`         ${describePolling(live.polling)}`);
     console.log(`target   ${targetShort}  origin/${RELEASE_BRANCH}`);
 
     if (live?.version && target.startsWith(live.version)) {
@@ -209,13 +213,17 @@ const containerStartedAt = (): string =>
 const containerStatus = (): string =>
     runCommand('docker', ['inspect', '-f', '{{.State.Status}}', PRODUCTION_CONTAINER]).output;
 
-/** Waits for the new container to answer /api/health; returns what went wrong, if anything */
+/**
+ * Waits for the new container to answer /api/health and, on the target build,
+ * for its long polling to leave `starting`; returns what went wrong, if anything
+ */
 const waitForRelease = async (target: string): Promise<string[]> => {
     const startedAt = containerStartedAt();
-    const deadline = Date.now() + WAIT_TIMEOUT_MS;
+    const waitStartedAt = Date.now();
+    const deadline = waitStartedAt + WAIT_TIMEOUT_MS;
     let live = readLiveHealth();
     let status = containerStatus();
-    while ((live === null || status !== 'running') && Date.now() < deadline) {
+    while (!isReleaseSettled({ containerStatus: status, live, target }) && Date.now() < deadline) {
         await sleep(POLL_INTERVAL_MS);
         status = containerStatus();
         live = status === 'running' ? readLiveHealth() : null;
@@ -237,9 +245,16 @@ const waitForRelease = async (target: string): Promise<string[]> => {
     console.log(
         `live     ${live.version ?? 'unknown'}  (status=${status}, answering ${secondsSinceStart}s after the container started)`
     );
+    console.log(`         ${describePolling(live.polling)}`);
 
     if (live.version === null || !target.startsWith(live.version)) {
         reasons.push(`production runs ${live.version ?? 'an unknown commit'}, not ${shortCommit(target)}`);
+    } else {
+        if (judgePolling(live.polling).kind === 'unreported') {
+            console.log('         note: this build does not report long polling; it was not checked');
+        }
+        const pollingProblem = pollingReleaseProblem(live.polling, Math.round((Date.now() - waitStartedAt) / 1000));
+        if (pollingProblem !== null) reasons.push(pollingProblem);
     }
     reasons.push(...checkRunningImage(shortCommit(target)));
     return reasons;

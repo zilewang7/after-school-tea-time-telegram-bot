@@ -54,20 +54,23 @@ import {
     type RoundTextSeparatorState,
 } from '../../tools/round-text-separator.js';
 import type { ToolLoopCheckpointSink } from '../../tools/tool-loop-checkpoint.js';
-import { TOOL_LOOP_DEADLINE_MS, TOOL_LOOP_WALL_MS } from '../../tools/tool-loop.js';
-import { createToolUsageTally, type ToolUsageTally } from '../../tools/tool-round.js';
+import { freeToolsOf, TOOL_LOOP_DEADLINE_MS, TOOL_LOOP_WALL_MS } from '../../tools/tool-loop.js';
+import { createToolUsageTally, handoffRoundRefusalOf, type ToolUsageTally } from '../../tools/tool-round.js';
 import { filterTurnTools } from '../../tools/turn-tools.js';
-import { isTimeFreeToolName, LEAVE_HANDOFF_TOOL_NAME } from '../../tools/tool-names.js';
+import { LEAVE_HANDOFF_TOOL_NAME } from '../../tools/tool-names.js';
 import type { TurnTools } from '../../tools/tool-types.js';
 import { toGeminiCheckpoint, type GeminiCheckpointBackend, type GeminiSnapshot } from './gemini-checkpoint.js';
 import { mergeGroundingData } from './gemini-grounding.js';
+import { inlineBytesOfContents } from './gemini-inline-bytes.js';
 import { journaled, replayJournal } from './gemini-loop-journal.js';
 import {
     afterFailedCall,
     afterFinalCalls,
     afterFreeModeExit,
+    afterInterjectionMediaRejected,
     afterInterjectionPartsRejected,
     afterRoundStreamed,
+    hasInterjectionMediaInResponses,
     initialLoopState,
     latestRoundHasInterjectionParts,
     requestOn,
@@ -298,7 +301,8 @@ async function* runRounds(
         interjection,
         skipStoredSignatures,
     } = options;
-    const freeTools = filterTurnTools(tools, (name) => isTimeFreeToolName(name));
+    // A declared charged tool called past the budget is refused as "time ran out"
+    const freeTools = freeToolsOf(tools);
     // The hand-off round offers the one tool the last reply may still call; the
     // turn does not offer it at all when the workspace (or the tool) is off.
     const handoffDefinition = tools.definitions.find(
@@ -306,11 +310,17 @@ async function* runRounds(
     );
     const handoffToolList =
         handoffDefinition === undefined ? null : toGeminiToolList([handoffDefinition]);
-    const handoffOnlyTools = filterTurnTools(tools, (name) => name === LEAVE_HANDOFF_TOOL_NAME);
+    const handoffOnlyTools = filterTurnTools(
+        tools,
+        (name) => name === LEAVE_HANDOFF_TOOL_NAME,
+        handoffRoundRefusalOf
+    );
+    const freeToolNames = freeTools.definitions.map((definition) => definition.name);
     const limits: GeminiLoopLimits = {
         deadlineMs: options.deadlineMs ?? TOOL_LOOP_DEADLINE_MS,
         wallMs: options.wallMs ?? TOOL_LOOP_WALL_MS,
-        hasFreeTools: freeTools.definitions.length > 0,
+        hasFreeTools: freeToolNames.length > 0,
+        freeToolNames,
         handoffToolList,
     };
     const beginning = beginningOf(options.start);
@@ -355,6 +365,9 @@ async function* runRounds(
     // Once a gateway rejects sibling parts next to functionResponse with 400,
     // downgrade this and later rounds to functionResponse.response.interjection.
     let interjectionFallbackUsed = false;
+    // A 400 on the downgraded round (media inside functionResponse) strips the
+    // interjected media once; from then on later rounds carry it as text only.
+    let interjectionMediaStripped = false;
     let loopFailed = false;
 
     try {
@@ -385,25 +398,32 @@ async function* runRounds(
             } catch (error) {
                 // Only when this round produced nothing: already shown text must
                 // not be followed by a second answer.
-                if (
-                    !interjectionFallbackUsed &&
-                    httpStatusOf(error) === 400 &&
-                    journal.length === journalBeforeRound &&
-                    latestRoundHasInterjectionParts(state)
-                ) {
+                const rejectedBeforeOutput = httpStatusOf(error) === 400 && journal.length === journalBeforeRound;
+                if (rejectedBeforeOutput && !interjectionFallbackUsed && latestRoundHasInterjectionParts(state)) {
                     interjectionFallbackUsed = true;
                     console.warn(
                         '[gemini] sibling interjection parts rejected (400); falling back to functionResponse.response.interjection'
                     );
-                    state = afterInterjectionPartsRejected(state);
+                    const downgraded = afterInterjectionPartsRejected(state);
+                    state = downgraded;
+                    // A resume must not replay the parts the gateway just rejected
+                    handOver(() => downgraded);
                     continue;
                 }
-                if (
-                    !handoffFallbackUsed &&
-                    state.handoffRound &&
-                    httpStatusOf(error) === 400 &&
-                    journal.length === journalBeforeRound
-                ) {
+                if (rejectedBeforeOutput && !interjectionMediaStripped && hasInterjectionMediaInResponses(state)) {
+                    interjectionMediaStripped = true;
+                    // Media inside a functionResponse means a downgrade already
+                    // happened (maybe before a resume): later rounds stay inline
+                    interjectionFallbackUsed = true;
+                    console.warn(
+                        '[gemini] interjected media inside functionResponse rejected (400); retrying once without it'
+                    );
+                    const stripped = afterInterjectionMediaRejected(state);
+                    state = stripped;
+                    handOver(() => stripped);
+                    continue;
+                }
+                if (!handoffFallbackUsed && state.handoffRound && rejectedBeforeOutput) {
                     handoffFallbackUsed = true;
                     console.warn('[handoff] round rejected (400); falling back to the plain final round');
                     state = {
@@ -430,6 +450,8 @@ async function* runRounds(
             usageSink?.addRound(normalizeGeminiUsage(round.usage.usage), {
                 servedTier: geminiServedTier(round.usage.usage),
                 route: servedLane ?? null,
+                // P2-15: the inline media this round's request carried (a round 1 fallback sends less)
+                inlineBytes: inlineBytesOfContents(recovered.request.contents),
             });
             if (round.finishReason === FinishReason.MAX_TOKENS) {
                 usageSink?.noteCapabilityEvent({ kind: 'output_truncated', reason: 'MAX_TOKENS' });
@@ -478,7 +500,11 @@ async function* runRounds(
                 preferInlineInterjectionFallback: interjectionFallbackUsed,
             });
             if (afterCalls === null) break;
-            state = afterCalls.state;
+            // After the strip, a later round's interjected media rides as text only
+            const nextState = interjectionMediaStripped
+                ? afterInterjectionMediaRejected(afterCalls.state)
+                : afterCalls.state;
+            state = nextState;
             if (signal?.aborted) {
                 // The checkpoint after the last call stays the last one: it says
                 // the stop landed in that call. A stopped no-cost round goes on to
@@ -493,7 +519,7 @@ async function* runRounds(
                         ` (notice on the round ${roundNumber} responses)`
                 );
             }
-            handOver(() => afterCalls.state);
+            handOver(() => nextState);
             if (afterCalls.hadInterjections) {
                 interjection?.markInjected?.();
             }

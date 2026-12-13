@@ -394,6 +394,7 @@ const cases = [
             const [decorated] = withToolBudget([{ call, result: base, durationMs: 40_000 }], {
                 toolCalls: 7,
                 finalRound: false,
+                freeToolNames: ['send_file'],
                 elapsedMs: 95_000,
                 toolTimeMs: 40_000,
                 deadlineMs: 300_000,
@@ -412,14 +413,16 @@ const cases = [
                 toolRoundNotice(7, true).includes('7') && toolRoundNotice(7, true).includes('不能再调用工具'),
                 'the last round keeps the count and says the next step must be the answer'
             );
+            const declaredFree = ['harness_issue', 'load_skill', 'workspace', 'leave_handoff', 'react_to_message'];
+            const freeNotice = toolRoundNotice(7, true, true, false, declaredFree);
             expect(
-                toolRoundNotice(7, true, true).includes('只能再调用不产生开销的工具') &&
-                    toolRoundNotice(7, true, true).includes('harness_issue') &&
-                    toolRoundNotice(7, true, true).includes('load_skill') &&
-                    toolRoundNotice(7, true, true).includes('workspace') &&
-                    toolRoundNotice(7, true, true).includes('leave_handoff') &&
-                    toolRoundNotice(7, true, true).includes('react_to_message'),
-                'the no-cost round says which tools can still run'
+                freeNotice.includes('只能再调用不产生开销的工具') &&
+                    freeNotice.includes('harness_issue / load_skill / workspace / leave_handoff / react_to_message'),
+                `the no-cost round says which declared tools can still run (got ${freeNotice})`
+            );
+            expect(
+                !freeNotice.includes('generate_image') && !freeNotice.includes('send_widget'),
+                'a no-cost tool the turn does not declare is not listed'
             );
             expect(
                 toolTimeNotice({ elapsedMs: 95_000, toolTimeMs: 40_000, deadlineMs: 300_000 }).includes(

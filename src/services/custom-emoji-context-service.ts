@@ -1,4 +1,5 @@
 import type { UnifiedContentPart } from '../ai/types.js';
+import { isCustomEmojiEnabled } from '../config/tuning.js';
 import type { MessageAttachment } from '../db/messageAttachmentDTO.js';
 import { getCustomEmojiAttachmentsForMessages } from '../db/queries/message-attachment-queries.js';
 import {
@@ -244,7 +245,7 @@ export const buildCustomEmojiContextPlan = async (
   messageIds: number[],
   supportsImageInput: boolean
 ): Promise<CustomEmojiContextPlan> => {
-  if (process.env.CUSTOM_EMOJI_ENABLED === '0') {
+  if (!isCustomEmojiEnabled()) {
     return { annotations: new Map(), atlasParts: [] };
   }
 

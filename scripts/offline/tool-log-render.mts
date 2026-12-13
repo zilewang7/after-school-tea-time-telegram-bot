@@ -195,6 +195,26 @@ results.push(await runCase('the plan measures the whole block', async () => {
     expect(parts.tools !== null && parts.document.callLines.length === 160, 'the document keeps every call');
 }));
 
+results.push(await runCase('a skill detail entry shows in the usage line but is not a call (audit P2-23)', async () => {
+    const agentStats = {
+        toolUsage: [
+            { name: 'history', count: 2 },
+            { name: 'load_skill', count: 1 },
+            { name: 'load_skill:history-sql', count: 1 },
+        ],
+        toolCalls: [
+            { name: 'load_skill', argument: 'history-sql', result: '加载 1 个' },
+            { name: 'history', argument: 'sql', result: '3 行' },
+            { name: 'history', argument: 'sql', result: '1 行' },
+        ],
+    };
+    const parts = buildToolRecordParts(agentStats, []);
+    expect(parts.document.totalCalls === 3, `three calls, the detail is not one (got ${parts.document.totalCalls})`);
+    const usageLine = (parts.tools?.text ?? '').split('\n').find((line) => line.startsWith('tool usage:')) ?? '';
+    expect(usageLine.includes('load_skill:history-sql x1'), `the usage line names the skill (got ${JSON.stringify(usageLine)})`);
+    expect(parts.document.callLines.length === 3, 'the per-call log is unchanged: one line per call');
+}));
+
 results.push(await runCase('classic: a block that does not fit the answer tail moves whole', async () => {
     const text = '正文内容。'.repeat(750); // 3,750 chars: almost no room left in the answer
     const chunks = buildFinalMessages({

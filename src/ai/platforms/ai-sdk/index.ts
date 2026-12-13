@@ -11,6 +11,24 @@ export {
     type ToAiSdkMessagesOptions,
 } from './ai-sdk-stream.js';
 export {
+    IMAGE_MAX_BASE64_LENGTH,
+    IMAGE_MAX_SIDE,
+    MANY_IMAGE_MAX_SIDE,
+    MANY_IMAGE_THRESHOLD,
+    OVERSIZED_IMAGE_PLACEHOLDER,
+    capRequestImages,
+    countRequestImages,
+    createImageCapState,
+    imageLimitsFor,
+    isImageSizeRejection,
+    lowerImageSideAfter,
+    type CapRequestImagesOptions,
+    type CappedRequest,
+    type ImageCapState,
+    type ImageLimits,
+    type ImageShrinker,
+} from './ai-sdk-image-limits.js';
+export {
     EPHONE_ASSISTANT_PREFIX,
     EPHONE_DEVELOPER_PREFIX,
     createAnthropicRelayFetch,

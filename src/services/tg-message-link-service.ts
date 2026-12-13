@@ -19,7 +19,12 @@ import type { MessageEntity } from 'grammy/types';
 import { TgMessageLinkCache } from '../db/tgMessageLinkCacheDTO.js';
 import { getContextMessage } from '../db/queries/context-queries.js';
 import { getFileContentsOfMessage } from './context-media-service.js';
-import { getCachedMedia, putCachedMedia } from './media-cache-service.js';
+import {
+    extendGcsRetention,
+    getCachedMedia,
+    getReusableCachedMedia,
+    putCachedMedia,
+} from './media-cache-service.js';
 import { isGcsEnabled, uploadBytesToGcs } from './gcs-service.js';
 import { normalizeShortVideo } from './tgs-client.js';
 import {
@@ -29,6 +34,7 @@ import {
 } from '../shared/telegram-message-link.js';
 import type { ContextMessage } from '../db/queries/context-queries.js';
 import type { UnifiedContentPart } from '../ai/types.js';
+import { isGcsMediaExpired, MEDIA_INLINE_MAX_BYTES } from '../config/media-store-config.js';
 import { getLuoxuPreviewUrl, getTimeZone } from '../config/runtime.js';
 import {
     TG_MESSAGE_LINK_PREVIEW_PREFIX,
@@ -50,14 +56,8 @@ const MAX_BLOCKS_WITH_MEDIA = 2;
 const MAX_TARGET_TEXT_CHARS = 4000;
 const MAX_CONTEXT_TEXT_CHARS = 300;
 
-/** Same boundary as autoSave: above this, bytes go to GCS instead of inline */
-const INLINE_MAX_BYTES = 20 * 1024 * 1024;
-
 /** Memory/bandwidth cap for one linked media item */
 const MEDIA_MAX_BYTES = 200 * 1024 * 1024;
-
-/** gs:// references older than this are deleted by autoClear (mirrors the preview path) */
-const MEDIA_URI_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 const MESSAGES_TIMEOUT_MS = 5000;
 const MEDIA_TIMEOUT_MS = 60000;
@@ -261,7 +261,8 @@ const storeLuoxuMedia = async (
     }
 
     const mediaKey = mediaKeyFor(url);
-    const cached = await getCachedMedia(mediaKey);
+    // A GCS entry is renewed for this message; an expired one is fetched again
+    const cached = await getReusableCachedMedia(mediaKey);
     if (cached) {
         return {
             partType,
@@ -286,7 +287,7 @@ const storeLuoxuMedia = async (
         ? null
         : Math.round(media.duration);
 
-    if (bytes.length > INLINE_MAX_BYTES) {
+    if (bytes.length > MEDIA_INLINE_MAX_BYTES) {
         if (!isGcsEnabled()) return null;
         const fileUri = await uploadBytesToGcs(bytes, mediaKey, mime);
         await putCachedMedia({
@@ -559,6 +560,22 @@ const loadCachedRow = async (url: string): Promise<TgMessageLinkCache | null> =>
     return row;
 };
 
+/**
+ * A new message links this snapshot again: its luoxu-stored GCS media stay 7
+ * more days. A 'db' snapshot renders the target message's own media, which
+ * follow that message's retention instead.
+ */
+const renewSnapshotMedia = async (row: TgMessageLinkCache): Promise<void> => {
+    if (row.status !== 'ready' || row.source === 'db') return;
+    const mediaKeys = parseJsonArray<StoredMediaItem>(row.mediaItems)
+        .map((item) => item.mediaKey)
+        .filter((mediaKey) => typeof mediaKey === 'string' && mediaKey !== '');
+    if (mediaKeys.length === 0) return;
+    await extendGcsRetention(mediaKeys).catch((error: unknown) => {
+        console.error('[tg-message-link] failed to renew snapshot media:', error);
+    });
+};
+
 const doAcquire = async (
     lookup: TgChatLookup | null,
     context: TgMessageLinkContext,
@@ -611,7 +628,10 @@ const acquireOne = async (
     parsed: ParsedTelegramMessageLink
 ): Promise<void> => {
     const existing = await loadCachedRow(parsed.url);
-    if (existing) return;
+    if (existing) {
+        await renewSnapshotMedia(existing);
+        return;
+    }
 
     const inflight = inflightAcquisitions.get(parsed.url);
     if (inflight) return inflight;
@@ -705,8 +725,8 @@ const cachedMediaPart = async (item: StoredMediaItem): Promise<UnifiedContentPar
     if (!cached) return null; // media expired (autoClear) → text-only degrade
 
     if (cached.fileUri) {
-        const ageMs = Date.now() - new Date(cached.createdAt).getTime();
-        if (ageMs > MEDIA_URI_TTL_MS) return null;
+        // Past the retention autoClear deletes the object: no dead reference
+        if (isGcsMediaExpired(cached)) return null;
         return {
             type: 'media',
             fileUri: cached.fileUri,

@@ -8,6 +8,7 @@
 import { platformTypeOf } from '../ai/platform-routing.js';
 import type { AgentToolUsage, PlatformType, StreamChunk } from '../ai/types.js';
 import { createUsageSink } from '../ai/usage/usage-sink.js';
+import { routeCostMultiplierOf } from '../config/lane-cost-class.js';
 import type { RoundUsage, UsageSink } from '../ai/usage/usage-types.js';
 import type { CommandType } from '../db/botResponseDTO.js';
 import type { ImageGenerationUsage } from '../db/queries/reply-metric-rows.js';
@@ -129,7 +130,8 @@ export interface ImageGenerationRecordOutcome {
     /**
      * The lane that served the call (its usage sink's route, e.g. `image-hub`);
      * null / absent when unknown. Entries are kept per model and route, so the
-     * cost applies the lane's multiplier.
+     * cost applies the lane's multiplier, frozen on the entry by its first
+     * successful generation (audit P2-4).
      */
     readonly route?: string | null;
 }
@@ -155,6 +157,9 @@ export const recordImageGeneration = (
     const existing = index === -1 ? undefined : draft.imageGenerations[index];
     // Absent rather than undefined, so an entry without a route serializes as before
     const routeField = route === undefined ? {} : { route };
+    // Kept from the entry's first generation; absent on list-priced lanes
+    const existingMultiplier = existing?.costMultiplier;
+    const existingMultiplierField = existingMultiplier === undefined ? {} : { costMultiplier: existingMultiplier };
     const failureKind = outcome?.failureKind;
     if (failureKind !== undefined) {
         const nextFailureKinds: Record<string, number> = {
@@ -164,6 +169,7 @@ export const recordImageGeneration = (
         const next: ImageGenerationUsage = {
             model,
             ...routeField,
+            ...existingMultiplierField,
             generations: existing?.generations ?? 0,
             generationsWithUsage: existing?.generationsWithUsage ?? 0,
             promptTokens: existing?.promptTokens ?? null,
@@ -180,9 +186,11 @@ export const recordImageGeneration = (
         return;
     }
 
+    const costMultiplier = existingMultiplier ?? routeCostMultiplierOf(route);
     const next: ImageGenerationUsage = {
         model,
         ...routeField,
+        ...(costMultiplier === undefined ? {} : { costMultiplier }),
         generations: (existing?.generations ?? 0) + 1,
         generationsWithUsage: (existing?.generationsWithUsage ?? 0) + (usage === null ? 0 : 1),
         promptTokens: addReported(existing?.promptTokens ?? null, usage?.promptTokens ?? null),

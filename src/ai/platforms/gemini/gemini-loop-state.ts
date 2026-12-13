@@ -27,9 +27,9 @@ import {
     buildFunctionCallingOffParts,
     buildFunctionResponseParts,
     buildRoundContents,
-    extractInterjectionMediaParts,
     interruptedCallResult,
-    withInterjectionInLastFunctionResponse,
+    toolRoundWithInlineInterjection,
+    withoutInterjectionMediaInResponse,
     type GeminiToolRound,
 } from './gemini-round-contents.js';
 import { hasFunctionDeclarations, type GeminiRoundRequest } from './gemini-tool-request.js';
@@ -68,6 +68,8 @@ export interface GeminiLoopLimits {
     readonly wallMs: number;
     /** The turn offers no-cost tools: a used-up budget leads to no-cost rounds, not the final one */
     readonly hasFreeTools: boolean;
+    /** The no-cost tools the turn declares, in declaration order: what a no-cost round notice lists */
+    readonly freeToolNames: readonly string[];
     /** The hand-off round's declarations, or null when the turn does not offer leave_handoff */
     readonly handoffToolList: readonly Tool[] | null;
 }
@@ -184,14 +186,10 @@ const buildExecutedToolRound = (
     step: ExecutedRoundStep
 ): GeminiToolRound => {
     const fallbackText = step.interjectionFallbackText ?? '';
-    const mediaParts = extractInterjectionMediaParts(step.interjectionParts);
-    if (step.inlineInterjectionFallback === true && (fallbackText.length > 0 || mediaParts.length > 0)) {
-        return {
-            modelParts,
-            responseParts: withInterjectionInLastFunctionResponse(rawResponseParts, fallbackText, mediaParts),
-        };
-    }
     const siblingParts = step.interjectionParts ?? [];
+    if (step.inlineInterjectionFallback === true && (fallbackText.length > 0 || siblingParts.length > 0)) {
+        return toolRoundWithInlineInterjection(modelParts, rawResponseParts, siblingParts, fallbackText);
+    }
     return {
         modelParts,
         responseParts: rawResponseParts,
@@ -209,22 +207,41 @@ export const latestRoundHasInterjectionParts = (state: GeminiLoopState): boolean
 /**
  * Downgrade the latest tool round after a 400 rejection of sibling parts next
  * to functionResponse: drop sibling parts and carry plain text inside the last
- * functionResponse.response.interjection instead.
+ * functionResponse.response.interjection instead, with the media
+ * `functionResponse.parts` accepts in its parts and a placeholder line for
+ * the rest (audit P2-28).
  */
 export const afterInterjectionPartsRejected = (state: GeminiLoopState): GeminiLoopState => {
     const latest = state.toolRounds.at(-1);
     if (latest === undefined || (latest.interjectionParts?.length ?? 0) === 0) return state;
 
-    const fallbackText = latest.interjectionFallbackText ?? '';
-    const mediaParts = extractInterjectionMediaParts(latest.interjectionParts);
-    const rewrittenLatest: GeminiToolRound = {
-        modelParts: latest.modelParts,
-        responseParts:
-            fallbackText.length > 0 || mediaParts.length > 0
-                ? withInterjectionInLastFunctionResponse(latest.responseParts, fallbackText, mediaParts)
-                : latest.responseParts,
-    };
+    const rewrittenLatest = toolRoundWithInlineInterjection(
+        latest.modelParts,
+        latest.responseParts,
+        latest.interjectionParts,
+        latest.interjectionFallbackText ?? ''
+    );
     const toolRounds = [...state.toolRounds.slice(0, -1), rewrittenLatest];
+    return {
+        ...state,
+        toolRounds,
+        request: requestOn(state, toolRounds, state.request.final, state.request.tools),
+    };
+};
+
+/** Whether some tool round carries interjected media inside its last functionResponse */
+export const hasInterjectionMediaInResponses = (state: GeminiLoopState): boolean =>
+    state.toolRounds.some((round) => (round.interjectionMediaInResponse ?? 0) > 0);
+
+/**
+ * The gateway answered 400 even after the downgrade: every round's interjected
+ * media inside a functionResponse is taken out and named in text instead, the
+ * tool results' own media kept. The request keeps its final flag and tools.
+ * A state without such media is returned as it is.
+ */
+export const afterInterjectionMediaRejected = (state: GeminiLoopState): GeminiLoopState => {
+    if (!hasInterjectionMediaInResponses(state)) return state;
+    const toolRounds = state.toolRounds.map(withoutInterjectionMediaInResponse);
     return {
         ...state,
         toolRounds,
@@ -268,6 +285,7 @@ const followToolRound = (
         toolCalls: executedCallCount,
         finalRound: final,
         freeRound: freeMode,
+        freeToolNames: limits.freeToolNames,
         elapsedMs: step.elapsedMs,
         toolTimeMs,
         deadlineMs: limits.deadlineMs,
@@ -318,6 +336,7 @@ const followFreeRound = (
         finalRound: capReached && !handoffNext,
         freeRound: true,
         handoffRoundNext: handoffNext,
+        freeToolNames: limits.freeToolNames,
         elapsedMs: step.elapsedMs,
         toolTimeMs: state.toolTimeMs,
         deadlineMs: limits.deadlineMs,
@@ -369,6 +388,7 @@ const followHandoffRound = (
         finalRound: step.complete,
         freeRound: false,
         handoffRoundNext: false,
+        freeToolNames: limits.freeToolNames,
         elapsedMs: step.elapsedMs,
         toolTimeMs,
         deadlineMs: limits.deadlineMs,

@@ -249,16 +249,18 @@ export interface SubImageMessage {
     mediaHint: string | null;
 }
 
-/**
- * The extra items of each message's Telegram media group, ascending by message
- * id: rows whose `replyToId` is the parent and whose text is
- * `sub image of [<parent>]`. Parents without extra items are absent.
- *
- * They are left out of the reply tree on purpose (getRepliesHistory), because
- * the model side folds them into the parent's media; display surfaces read
- * them here instead.
- */
-/** Load legacy inline `file` BLOBs only for rows without a `fileUniqueId` cache reference. */
+/** Which legacy `file` BLOBs a batch read of message rows loads */
+export interface FileBlobReadOptions {
+    /**
+     * 'uncached' (default): only rows without a `fileUniqueId`; display
+     * surfaces resolve the others through the media cache. 'all': every row
+     * that has one, as a full row read does, so a model context keeps the
+     * legacy fallback of a row whose cache entry is gone.
+     */
+    readonly blobs?: 'uncached' | 'all';
+}
+
+/** Load the legacy inline `file` BLOBs of these rows (rows without one are absent). */
 const loadLegacyFileBlobs = async (
     chatId: number,
     messageIds: readonly number[]
@@ -279,9 +281,19 @@ const loadLegacyFileBlobs = async (
     return byId;
 };
 
+/**
+ * The extra items of each message's Telegram media group, ascending by message
+ * id: rows whose `replyToId` is the parent and whose text is
+ * `sub image of [<parent>]`. Parents without extra items are absent.
+ *
+ * They are left out of the reply tree on purpose (getRepliesHistory), because
+ * the model side folds them into the parent's media; display surfaces read
+ * them here instead.
+ */
 export const listSubImageMessages = async (
     chatId: number,
-    parentMessageIds: readonly number[]
+    parentMessageIds: readonly number[],
+    options: FileBlobReadOptions = {}
 ): Promise<Map<number, SubImageMessage[]>> => {
     const byParentId = new Map<number, SubImageMessage[]>();
     if (parentMessageIds.length === 0) return byParentId;
@@ -315,7 +327,7 @@ export const listSubImageMessages = async (
             fileUniqueId: row.fileUniqueId,
             mediaHint: row.mediaHint,
         });
-        if (row.fileUniqueId === null) legacyFileIds.push(row.messageId);
+        if (options.blobs === 'all' || row.fileUniqueId === null) legacyFileIds.push(row.messageId);
     }
 
     const legacyFiles = await loadLegacyFileBlobs(chatId, legacyFileIds);
@@ -415,15 +427,23 @@ export const getContextMessage = async (
 };
 
 /**
- * Stored message rows by id, in one query: reply targets that fall outside the
- * panel's tree (a message answering something older than the conversation).
- * Ids with no row are simply absent from the result, never an error.
+ * Stored message rows by id: reply targets that fall outside the panel's tree
+ * (a message answering something older than the conversation), or one level
+ * of a reply tree. Ids with no row are simply absent from the result, never an
+ * error. With `blobs: 'all'` the rows are read whole, in one query.
  */
 export const listContextMessagesByIds = async (
     chatId: number,
-    messageIds: readonly number[]
+    messageIds: readonly number[],
+    options: FileBlobReadOptions = {}
 ): Promise<ContextMessage[]> => {
     if (messageIds.length === 0) return [];
+    if (options.blobs === 'all') {
+        const fullRows = await Message.findAll({
+            where: { chatId, messageId: { [Op.in]: [...messageIds] } },
+        });
+        return fullRows.map(toContextMessage);
+    }
     const rows = await Message.findAll({
         where: { chatId, messageId: { [Op.in]: [...messageIds] } },
         attributes: { exclude: ['file'] },

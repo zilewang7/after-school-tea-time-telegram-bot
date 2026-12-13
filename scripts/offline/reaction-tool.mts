@@ -662,8 +662,12 @@ results.push(
 results.push(
     await runCase('D5: the tool is time-free and the free-round notice lists it', async () => {
         expect(isTimeFreeToolName(REACT_TO_MESSAGE_TOOL_NAME), 'the free set names the tool');
-        const notice = toolRoundNotice(3, false, true);
-        expect(notice.includes('react_to_message'), `the free-round notice names it (got ${notice})`);
+        const notice = toolRoundNotice(3, false, true, false, [REACT_TO_MESSAGE_TOOL_NAME]);
+        expect(notice.includes('react_to_message'), `the free-round notice names it when declared (got ${notice})`);
+        expect(
+            !toolRoundNotice(3, false, true, false, ['send_file']).includes('react_to_message'),
+            'a turn that does not declare it does not see it listed'
+        );
         expect(
             !toolRoundNotice(3, false).includes('react_to_message'),
             'a normal round does not list tools at all'

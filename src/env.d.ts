@@ -43,9 +43,11 @@ declare global {
             /** Hub circuit breaker: consecutive failures to open, cooldown (ms) before a probe */
             GEMINI_HUB_CB_FAILURE_THRESHOLD?: string
             GEMINI_HUB_CB_COOLDOWN_MS?: string
-            /** Price multipliers of the Hub lanes against list prices */
+            /** Price multipliers of the Hub lanes against list prices, frozen per row when it is written */
             GEMINI_HUB_COST_MULTIPLIER?: string
             GEMINI_HUB_SECONDARY_COST_MULTIPLIER?: string
+            /** Price multiplier of the dedicated image endpoint (GEMINI_IMAGE_API_URL); default 1 (config/lane-cost-class.ts) */
+            GEMINI_IMAGE_COST_MULTIPLIER?: string
             /** Image models straight to own Vertex (1/true) when no image endpoint is set */
             GEMINI_IMAGE_USE_VERTEX?: string
             /** Retry budget of the own-Vertex fallback for image models */

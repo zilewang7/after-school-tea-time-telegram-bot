@@ -616,8 +616,9 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 expect(!isModeNone(resumed.requests[0]), 'the resumed no-cost round may still call');
                 const answers = answersIn(resumed.requests[1]).slice(-2);
                 expect(
-                    answers[0]?.output?.includes('只能再调用不产生开销的工具') === true && answers[1]?.error?.startsWith('Unknown tool lookup_b') === true,
-                    `send_file ran as a no-cost call, lookup_b was refused (got ${json(answers)})`
+                    answers[0]?.output?.includes('只能再调用不产生开销的工具（send_file）') === true &&
+                        answers[1]?.error?.startsWith('工具 lookup_b 未执行：本次回复的工具时间已用完') === true,
+                    `send_file ran as a no-cost call, lookup_b was refused as out of time (got ${json(answers)})`
                 );
                 expect(
                     isModeNone(resumed.requests[1]) && answers.every((item) => item.notice === LAST_TOOL_ROUND_NOTICE),

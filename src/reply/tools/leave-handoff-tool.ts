@@ -19,9 +19,8 @@ import { parseLeaveHandoffArgs } from './workspace-tool-args.js';
 import { workspaceToolError, workspaceToolSuccess } from './workspace-tool-result.js';
 import { LEAVE_HANDOFF_TOOL_NAME } from './tool-names.js';
 
-const DESCRIPTION_HEAD =
-    `写交接文档到 handoff.md（覆盖，≤${HANDOFF_TOOL_MAX_CHARS}字，下轮见前2000字；` +
-    "结构见 load_skill(['workspace-usage'])）。";
+// skill-hints.ts appends the workspace-usage pointer when that skill is available
+const DESCRIPTION_HEAD = `写交接文档到 handoff.md（覆盖，≤${HANDOFF_TOOL_MAX_CHARS}字，下轮见前2000字）。`;
 
 /** Gemini runs a hand-off round after the budgets are gone; the other platforms do not */
 const DESCRIPTION_FINAL_ROUND = `${DESCRIPTION_HEAD}Gemini 收尾轮唯一可用工具。`;

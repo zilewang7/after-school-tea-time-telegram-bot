@@ -269,6 +269,12 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                     body.settingsLoaded === true,
                 `shape (got ${JSON.stringify(body)})`
             );
+            // Nothing started polling or used Gemini in this file (details in polling-health)
+            expect(
+                body.polling === 'starting' && typeof body.pollingSince === 'string' && body.pollingErrorClass === null,
+                `polling is reported (got ${JSON.stringify(body)})`
+            );
+            expect('hubCircuits' in body, 'the Hub breakers field is present');
             expect(response.headers.get('X-Content-Type-Options') === 'nosniff', 'nosniff');
             expect(response.headers.get('Referrer-Policy') === 'no-referrer', 'no-referrer');
             expect(response.headers.get('Cache-Control') === 'no-store', '/api is never cached');

@@ -5,7 +5,9 @@
  * (`src/ingest/auto-save.ts`) can chunk writes, yield to the event loop, and
  * honor shutdown AbortSignals between batches.
  */
-import { Op, QueryTypes } from '@sequelize/core';
+import { Op, QueryTypes, TransactionType } from '@sequelize/core';
+import { GCS_MEDIA_RETENTION_MS } from '../../config/media-store-config.js';
+import { withBusyRetry } from '../busy-retry.js';
 import { sequelize } from '../config.js';
 import { runInTransaction } from '../transaction.js';
 import { BotResponse } from '../botResponseDTO.js';
@@ -156,11 +158,32 @@ export interface LruBlobEvictionCandidate {
     readonly sizeBytes: number;
 }
 
+/**
+ * SQL form of isGcsMediaExpired (config/media-store-config.ts): a GCS row whose
+ * effective expiry max(createdAt + retention, gcsRetainUntil) is before `now`.
+ * A legacy NULL gcsRetainUntil leaves only the createdAt window.
+ */
+const expiredGcsMediaWhere = (now: Date) => ({
+    fileUri: { [Op.ne]: null },
+    createdAt: { [Op.lt]: new Date(now.getTime() - GCS_MEDIA_RETENTION_MS) },
+    [Op.or]: [{ gcsRetainUntil: null }, { gcsRetainUntil: { [Op.lt]: now } }],
+});
+
+/** The complement among GCS rows: what the sweep at `now` would keep */
+const liveGcsMediaWhere = (now: Date) => ({
+    fileUri: { [Op.ne]: null },
+    [Op.or]: [
+        { createdAt: { [Op.gte]: new Date(now.getTime() - GCS_MEDIA_RETENTION_MS) } },
+        { gcsRetainUntil: { [Op.gte]: now } },
+    ],
+});
+
+/** GCS-backed rows past their effective expiry at `now` (read-only candidate list) */
 export const listStaleGcsMediaCacheRows = async (
-    cutoff: Date
+    now: Date
 ): Promise<StaleGcsMediaCacheRow[]> => {
     const rows = await MediaCache.findAll({
-        where: { fileUri: { [Op.ne]: null }, createdAt: { [Op.lt]: cutoff } },
+        where: expiredGcsMediaWhere(now),
         attributes: ['fileUniqueId', 'fileUri', 'blobPath'],
     });
     return rows.map((row) => ({
@@ -170,9 +193,70 @@ export const listStaleGcsMediaCacheRows = async (
     }));
 };
 
+/**
+ * Delete the listed rows that are still expired at `now`, and return exactly
+ * those. The re-check and the delete share one write transaction, so a reuse
+ * that renewed a row after it was listed keeps both the row and its object:
+ * the caller deletes GCS objects only for the rows returned here.
+ */
+export const deleteExpiredGcsMediaCacheRows = async (
+    ids: readonly string[],
+    now: Date
+): Promise<StaleGcsMediaCacheRow[]> => {
+    if (ids.length === 0) return [];
+    return withBusyRetry(
+        () =>
+            sequelize.transaction({ type: TransactionType.IMMEDIATE }, async (transaction) => {
+                const rows = await MediaCache.findAll({
+                    where: { ...expiredGcsMediaWhere(now), fileUniqueId: { [Op.in]: [...ids] } },
+                    attributes: ['fileUniqueId', 'fileUri', 'blobPath'],
+                    transaction,
+                });
+                if (rows.length === 0) return [];
+                await MediaCache.destroy({
+                    where: { fileUniqueId: { [Op.in]: rows.map((row) => row.fileUniqueId) } },
+                    transaction,
+                });
+                return rows.map((row) => ({
+                    fileUniqueId: row.fileUniqueId,
+                    fileUri: row.fileUri,
+                    blobPath: row.blobPath ?? null,
+                }));
+            }),
+        `expired GCS media rows (${ids.length})`
+    );
+};
+
+/**
+ * Move one GCS row's retention to `until`, only while the row is still live at
+ * `now`. Returns false when the row is gone or already expired: the sweep may
+ * be deleting its object, so the caller must fetch and upload the media again
+ * instead of reusing the reference.
+ */
+export const renewGcsMediaRetention = async (
+    fileUniqueId: string,
+    until: Date,
+    now: Date
+): Promise<boolean> => {
+    const [updated] = await MediaCache.update(
+        { gcsRetainUntil: until },
+        { where: { ...liveGcsMediaWhere(now), fileUniqueId } }
+    );
+    return updated > 0;
+};
+
+/** Whether any row still references a gs:// URI (an upload that re-created it after a sweep) */
+export const isGcsUriReferenced = async (fileUri: string): Promise<boolean> =>
+    (await MediaCache.count({ where: { fileUri } })) > 0;
+
+/**
+ * Local entries (blob or inline) unused since `cutoff`. GCS rows are never
+ * listed: deleting one here would orphan its object, so only the GCS sweep,
+ * which deletes the object too, removes them.
+ */
 export const listStaleMediaCacheRows = async (cutoff: Date): Promise<StaleMediaCacheRow[]> => {
     const rows = await MediaCache.findAll({
-        where: { lastUsedAt: { [Op.lt]: cutoff } },
+        where: { lastUsedAt: { [Op.lt]: cutoff }, fileUri: null },
         attributes: ['fileUniqueId', 'blobPath'],
     });
     return rows.map((row) => ({

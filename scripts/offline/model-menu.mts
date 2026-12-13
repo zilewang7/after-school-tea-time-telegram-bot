@@ -44,6 +44,9 @@ const { registerModelCommand } = await import('../../src/cmd/commands/model.js')
 const { menuLoad } = await import('../../src/cmd/menu.js');
 const { createPanelApp } = await import('../../src/panel/app.js');
 const { listSettingsAudit } = await import('../../src/db/queries/settings-audit.js');
+const { thinkingEffortViewOf } = await import('../../src/panel/views/chat-view.js');
+const { resolveRuntimeTraits } = await import('../../src/ai/model-traits.js');
+const { THINKING_EFFORT_LABELS } = await import('../../src/shared/contracts/thinking-effort.js');
 
 type ModelCatalogEntry = import('../../src/config/model-catalog.js').ModelCatalogEntry;
 
@@ -640,6 +643,67 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             await press(chatId, MEMBER.id, 'thk:unknown');
             expect(resolveChatModel(chatId) === 'gemini-4-hydrogen', 'an unknown thk: action changes no model');
             expect(thinkingOf(chatId) === 'low', 'and stores nothing');
+        },
+    },
+    {
+        name: 'GEMINI_DEFAULT_THINKING_EFFORT: /model and the panel name the default the request sends (P2-7)',
+        body: async () => {
+            setModelCatalog([]);
+            const saved = process.env.GEMINI_DEFAULT_THINKING_EFFORT;
+            const panelDefaultOf = (chatId: number): string | null =>
+                thinkingEffortViewOf(chatId, resolveChatModel(chatId)).effectiveDefault;
+            try {
+                const hydrogenChat = -7020;
+                await setModelFor(hydrogenChat, 'gemini-4-hydrogen');
+
+                delete process.env.GEMINI_DEFAULT_THINKING_EFFORT;
+                await sendText(hydrogenChat, MEMBER.id, '/model');
+                expect(sentText().includes('思考等级：模型默认（高）'), `unset: the vendor default (got ${json(sentText())})`);
+                expect(panelDefaultOf(hydrogenChat) === 'high', `unset: the panel says high (got ${String(panelDefaultOf(hydrogenChat))})`);
+
+                process.env.GEMINI_DEFAULT_THINKING_EFFORT = 'medium';
+                await sendText(hydrogenChat, MEMBER.id, '/model');
+                expect(
+                    sentText().includes('思考等级：模型默认（中）'),
+                    `medium: the overview names the operator default (got ${json(sentText())})`
+                );
+                expect(
+                    panelDefaultOf(hydrogenChat) === 'medium',
+                    `medium: the panel agrees (got ${String(panelDefaultOf(hydrogenChat))})`
+                );
+                // A chat's own value still wins and is shown as its own
+                await setThinkingFor(hydrogenChat, 'low');
+                await sendText(hydrogenChat, MEMBER.id, '/model');
+                expect(sentText().includes('思考等级：低（本聊天设置）'), `the chat value wins (got ${json(sentText())})`);
+                await setThinkingFor(hydrogenChat, null);
+
+                // Carbon does not offer xhigh: both show the vendor default, not the env value
+                process.env.GEMINI_DEFAULT_THINKING_EFFORT = 'xhigh';
+                const carbonChat = -7021;
+                await setModelFor(carbonChat, 'gemini-4-carbon');
+                const carbonVendorDefault = resolveRuntimeTraits('gemini-4-carbon').reasoning.value?.defaultEffort ?? null;
+                if (carbonVendorDefault === null) throw new Error('the carbon data lost its default effort');
+                await sendText(carbonChat, MEMBER.id, '/model');
+                expect(
+                    sentText().includes(`思考等级：模型默认（${THINKING_EFFORT_LABELS[carbonVendorDefault]}）`),
+                    `carbon shows its vendor default ${carbonVendorDefault} (got ${json(sentText())})`
+                );
+                expect(
+                    panelDefaultOf(carbonChat) === carbonVendorDefault,
+                    `the panel agrees for carbon (got ${String(panelDefaultOf(carbonChat))})`
+                );
+
+                // A model without data: the panel now names the code policy the menu shows
+                delete process.env.GEMINI_DEFAULT_THINKING_EFFORT;
+                const unknownChat = -7022;
+                await setModelFor(unknownChat, 'gpt-6-mystery');
+                await sendText(unknownChat, MEMBER.id, '/model');
+                expect(sentText().includes('思考等级：模型默认（极高）'), `the code policy is shown (got ${json(sentText())})`);
+                expect(panelDefaultOf(unknownChat) === 'xhigh', `the panel shows it too (got ${String(panelDefaultOf(unknownChat))})`);
+            } finally {
+                if (saved === undefined) delete process.env.GEMINI_DEFAULT_THINKING_EFFORT;
+                else process.env.GEMINI_DEFAULT_THINKING_EFFORT = saved;
+            }
         },
     },
 ];

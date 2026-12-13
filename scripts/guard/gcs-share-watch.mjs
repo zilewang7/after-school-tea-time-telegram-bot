@@ -31,10 +31,12 @@
  */
 import { config as loadDotenv } from 'dotenv';
 import {
+    AlertDeliveryError,
     DEFAULT_PREFIX,
     DEFAULT_ROLE,
     REVOKE_HINT,
     SA_PATTERN,
+    deliverAlert,
     envNumber,
     errorMessage,
     grantServiceAgent,
@@ -42,7 +44,7 @@ import {
     readState,
     requireCredentials,
     sendAlert,
-    writeState,
+    updateState,
 } from './lib.mjs';
 
 /**
@@ -177,6 +179,19 @@ const probe = async (target, probeModel) => {
 };
 
 /**
+ * Merge share-watch fields into the state file as it is now, and into the
+ * run's copy. A probe and an alert take a while: writing the whole copy read
+ * at the start would drop cooldowns the egress guard wrote meanwhile.
+ * @param {GuardState} state
+ * @param {import('./lib.mjs').ShareWatchState} changes
+ * @returns {void}
+ */
+const recordShareWatch = (state, changes) => {
+    state.shareWatch = { ...state.shareWatch, ...changes };
+    updateState((current) => ({ ...current, shareWatch: { ...current.shareWatch, ...changes } }));
+};
+
+/**
  * Alert only when the probe enters a degraded state, not on every run.
  * @param {GuardState} state
  * @param {Exclude<ProbeResult, { kind: 'needs-grant' }>} result
@@ -184,25 +199,25 @@ const probe = async (target, probeModel) => {
  * @returns {Promise<void>}
  */
 const reportDegraded = async (state, result, { dryRun, asJson, alert }) => {
-    const previous = state.shareWatch?.lastKind;
-    if (!dryRun) {
-        state.shareWatch = { ...state.shareWatch, lastKind: result.kind };
-        writeState(state);
-    }
-    if (result.kind === 'authorised' || previous === result.kind) return;
-    if (result.kind !== 'gs-unsupported' && result.kind !== 'unknown') return;
+    const isAlertKind = result.kind === 'gs-unsupported' || result.kind === 'unknown';
+    const alertDue = isAlertKind && state.shareWatch?.lastKind !== result.kind;
     if (dryRun) {
-        if (!asJson) console.log(`[dry-run] would alert: k-on-bot 大文件通道异常 (${result.kind})`);
+        if (alertDue && !asJson) console.log(`[dry-run] would alert: k-on-bot 大文件通道异常 (${result.kind})`);
         return;
     }
-    await alert(
-        'k-on-bot 大文件通道异常',
-        [
-            '共享授权巡检发现 gs:// 大文件链路可能不可用：',
-            `状态 ${result.kind}${result.detail ? ` — ${result.detail}` : ''}`,
-            '检查 .env 的 GEMINI_LARGE_MEDIA_API_KEY 是否指向 Vertex 类渠道的 key。',
-        ].join('\n')
-    );
+    if (alertDue) {
+        await deliverAlert(
+            alert,
+            'k-on-bot 大文件通道异常',
+            [
+                '共享授权巡检发现 gs:// 大文件链路可能不可用：',
+                `状态 ${result.kind}${result.detail ? ` — ${result.detail}` : ''}`,
+                '检查 .env 的 GEMINI_LARGE_MEDIA_API_KEY 是否指向 Vertex 类渠道的 key。',
+            ].join('\n')
+        );
+    }
+    // Recorded after the alert went out, so a failed alert is retried next run
+    recordShareWatch(state, { lastKind: result.kind });
 };
 
 /**
@@ -222,7 +237,8 @@ const reportNeedsGrant = async (state, serviceAgents, { dryRun, asJson, alert })
         return;
     }
     if (isNew) {
-        await alert(
+        await deliverAlert(
+            alert,
             'k-on-bot 大文件需要授权新项目',
             [
                 'hub 上游项目没有桶读权限，gs:// 大文件会失败或回退到自有 Vertex（自动授权已关闭）：',
@@ -232,8 +248,7 @@ const reportNeedsGrant = async (state, serviceAgents, { dryRun, asJson, alert })
         );
     }
     // Recorded after the alert went out, so a failed alert is retried next run
-    state.shareWatch = { ...state.shareWatch, lastKind: 'needs-grant', pendingServiceAgents: serviceAgents };
-    writeState(state);
+    recordShareWatch(state, { lastKind: 'needs-grant', pendingServiceAgents: serviceAgents });
 };
 
 /**
@@ -268,10 +283,7 @@ export const runShareWatch = async ({ dryRun, force, asJson, grant = grantServic
         if (!asJson) console.log(`skipped: last probe ${elapsedMinutes.toFixed(1)} min ago (< ${intervalMinutes} min)`);
         return;
     }
-    if (!dryRun) {
-        state.shareWatch = { ...state.shareWatch, lastRunAt: Date.now() };
-        writeState(state);
-    }
+    if (!dryRun) recordShareWatch(state, { lastRunAt: Date.now() });
 
     const result = await probe(target, probeModel);
     if (asJson) console.log(JSON.stringify(result));
@@ -297,7 +309,8 @@ export const runShareWatch = async ({ dryRun, force, asJson, grant = grantServic
     }
     if (granted.length === 0 || dryRun) return;
 
-    await alert(
+    await deliverAlert(
+        alert,
         'k-on-bot 已自动授权新的 hub 上游项目',
         [
             '为保持 >20MB 大文件可用，已给新的上游项目开通桶只读权限：',
@@ -318,7 +331,10 @@ if (isDirectRun(import.meta.url)) {
     runShareWatch({ dryRun, force, asJson }).catch(async (error) => {
         const message = errorMessage(error);
         console.error(`share watch failed: ${message}`);
-        if (!dryRun) {
+        if (error instanceof AlertDeliveryError) {
+            // The channel that just failed would fail again
+            console.error('alert delivery failed; not re-alerting through the same channel');
+        } else if (!dryRun) {
             try {
                 await sendAlert('k-on-bot 共享授权巡检异常', `巡检脚本运行失败：${message}`);
             } catch (nested) {

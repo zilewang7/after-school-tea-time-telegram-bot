@@ -65,18 +65,28 @@ const runHandler = async (
 
 /**
  * A view of the same tools that only offers those the predicate keeps: a call
- * naming another tool is answered with the usual unknown-tool error and never
- * reaches the real handler. Used for the no-cost rounds after the budget.
+ * naming another tool never reaches the real handler. Used for the no-cost
+ * rounds after the budget and for the hand-off round.
+ *
+ * `refusalOf` answers a tool the turn declares but this view filters out
+ * (e.g. "time ran out"), so the model can tell it from a name it made up;
+ * an undeclared name, or every filtered one without `refusalOf`, gets the
+ * usual unknown-tool error.
  */
-export const filterTurnTools = (tools: TurnTools, predicate: (name: string) => boolean): TurnTools => {
+export const filterTurnTools = (
+    tools: TurnTools,
+    predicate: (name: string) => boolean,
+    refusalOf?: (name: string) => string
+): TurnTools => {
     const kept = tools.definitions.filter((definition) => predicate(definition.name));
     const keptNames = new Set(kept.map((definition) => definition.name));
+    const declaredNames = new Set(tools.definitions.map((definition) => definition.name));
+    const notRunTextOf = (name: string): string =>
+        refusalOf !== undefined && declaredNames.has(name) ? refusalOf(name) : `Unknown tool ${name}`;
     return {
         definitions: kept,
         execute: async (call, signal) =>
-            keptNames.has(call.name)
-                ? tools.execute(call, signal)
-                : { content: `Unknown tool ${call.name}`, isError: true, images: [], record: null },
+            keptNames.has(call.name) ? tools.execute(call, signal) : errorResult(notRunTextOf(call.name)),
         statusOf: tools.statusOf,
     };
 };

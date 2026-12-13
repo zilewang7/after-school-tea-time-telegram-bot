@@ -9,6 +9,7 @@
  */
 import { getBotName, getBotUserIdNumber } from '../config/bot-identity.js';
 import { Message } from './messageDTO.js';
+import type { DbTransaction } from './transaction.js';
 
 export interface BotMessageRow {
     readonly chatId: number;
@@ -35,8 +36,12 @@ export interface BotMessageRow {
     readonly mediaHint?: string | null;
 }
 
-/** Replaces the row's content; whatever the new content lacks is cleared, not kept */
-export const writeBotMessageRow = async (row: BotMessageRow): Promise<void> => {
+/**
+ * Replaces the row's content; whatever the new content lacks is cleared, not
+ * kept. A finalize passes its transaction, so the row commits together with
+ * the version and its picture rows.
+ */
+export const writeBotMessageRow = async (row: BotMessageRow, transaction?: DbTransaction): Promise<void> => {
     const botUserId = getBotUserIdNumber();
     const content = {
         fromBotSelf: true,
@@ -58,12 +63,12 @@ export const writeBotMessageRow = async (row: BotMessageRow): Promise<void> => {
         messageDetail: null,
     };
 
-    const existing = await Message.findOne({ where: { chatId: row.chatId, messageId: row.messageId } });
+    const existing = await Message.findOne({ where: { chatId: row.chatId, messageId: row.messageId }, transaction });
     if (existing) {
         existing.set(content);
-        await existing.save();
+        await existing.save({ transaction });
         return;
     }
 
-    await Message.create({ chatId: row.chatId, messageId: row.messageId, ...content });
+    await Message.create({ chatId: row.chatId, messageId: row.messageId, ...content }, { transaction });
 };

@@ -4,51 +4,116 @@
  * Resolves message attachments from the content-addressed media cache (or
  * legacy BLOBs and Telegram album sub-images) into AI-ready content parts.
  */
+import { match } from 'ts-pattern';
 import type { UnifiedContentPart } from '../ai/types.js';
+import { isGcsMediaExpired, type GcsRetentionFacts } from '../config/media-store-config.js';
 import { getMessage } from '../db/index.js';
 import type { Message } from '../db/messageDTO.js';
 import type { StoredMessageMedia } from '../db/messageMediaDTO.js';
-import {
-    getChildMessageIds,
-    hasMessageFileRef,
-    SUB_IMAGE_TEXT_PATTERN,
-} from '../db/queries/context-queries.js';
+import { listSubImageMessages, type SubImageMessage } from '../db/queries/context-queries.js';
 import { listMessageMedia } from '../db/queries/message-media-queries.js';
-import { getCachedMedia } from './media-cache-service.js';
+import { getCachedMedia, getCachedMediaMetadata, touchCachedMedia } from './media-cache-service.js';
 
-const MEDIA_URI_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days — matches autoClear retention
+const EXPIRED_MEDIA_NOTE = '[system] media expired (past its 7-day retention), not available';
 
-/** Resolved media: inline bytes, a gs:// reference, or an expired GCS object. */
+/** How one attachment reaches the model */
+type MediaDelivery =
+    | { readonly type: 'inline'; readonly bytes: Buffer }
+    | { readonly type: 'gcs'; readonly fileUri: string }
+    /** The GCS object is past the retention: a note instead of a dead reference */
+    | { readonly type: 'expired' }
+    /**
+     * Never read: the model cannot take this medium, so only its facts travel.
+     * The part is dropped by applyModelCapabilities before any request; it
+     * exists so headers, nudges and attachment turns stay exactly as they were.
+     */
+    | { readonly type: 'described' };
+
 interface ResolvedMedia {
-    bytes?: Buffer;
-    fileUri?: string;
-    expired?: boolean;
-    sizeBytes?: number | null;
-    durationSeconds?: number | null;
-    mime: string | null;
-    kind: string | null;
+    readonly delivery: MediaDelivery;
+    readonly sizeBytes: number | null;
+    readonly durationSeconds: number | null;
+    readonly mime: string | null;
+    readonly kind: string | null;
 }
 
+/** Legacy rows may lack a MIME; those were always pictures */
+const isImageMime = (mime: string | null): boolean => mime === null || mime.startsWith('image/');
+
 /**
- * One content-addressed media_cache entry. Large media lives in GCS; past the
- * TTL autoClear has (or soon will) delete the object, so it reports expired
- * rather than feeding a dead gs:// reference.
+ * A GCS-backed entry: past its retention autoClear has (or soon will) delete
+ * the object, so it reports expired rather than feeding a dead gs:// reference.
  */
-const resolveCachedMedia = async (mediaKey: string): Promise<ResolvedMedia | null> => {
+const gcsDeliveryOf = (fileUri: string, retention: GcsRetentionFacts): MediaDelivery =>
+    isGcsMediaExpired(retention) ? { type: 'expired' } : { type: 'gcs', fileUri };
+
+/** One content-addressed media_cache entry, its bytes read */
+const readCachedMedia = async (mediaKey: string): Promise<ResolvedMedia | null> => {
     const cached = await getCachedMedia(mediaKey);
     if (!cached) return null;
+    const facts = { durationSeconds: cached.durationSeconds, mime: cached.mime, kind: cached.kind };
     if (cached.fileUri) {
-        const ageMs = Date.now() - new Date(cached.createdAt).getTime();
-        if (ageMs > MEDIA_URI_TTL_MS) {
-            return { expired: true, sizeBytes: cached.sizeBytes, durationSeconds: cached.durationSeconds, mime: cached.mime, kind: cached.kind };
-        }
-        return { fileUri: cached.fileUri, sizeBytes: cached.sizeBytes, durationSeconds: cached.durationSeconds, mime: cached.mime, kind: cached.kind };
+        return { ...facts, sizeBytes: cached.sizeBytes, delivery: gcsDeliveryOf(cached.fileUri, cached) };
     }
     if (cached.data) {
-        return { bytes: cached.data, sizeBytes: cached.sizeBytes ?? cached.data.length, durationSeconds: cached.durationSeconds, mime: cached.mime, kind: cached.kind };
+        return {
+            ...facts,
+            sizeBytes: cached.sizeBytes ?? cached.data.length,
+            delivery: { type: 'inline', bytes: cached.data },
+        };
     }
     return null;
 };
+
+/** A read medium the model cannot take: its bytes are dropped before any encoding */
+const withoutInlineBytes = (media: ResolvedMedia): ResolvedMedia =>
+    media.delivery.type === 'inline' ? { ...media, delivery: { type: 'described' } } : media;
+
+/**
+ * One entry for a model that cannot take audio or video: a non-image medium
+ * is described from its metadata, never read nor base64-encoded, and its
+ * lastUsedAt is still renewed. Images keep their bytes, because the tool index
+ * (`#N` pictures) reads them before any capability filter. An entry only a
+ * read can vouch for (a legacy inline row, a blob missing on disk) is still
+ * read, so a part exists exactly when it did before, but never encoded.
+ */
+const describeCachedMedia = async (mediaKey: string): Promise<ResolvedMedia | null> => {
+    const metadata = await getCachedMediaMetadata(mediaKey);
+    if (metadata === null) return null;
+    if (isImageMime(metadata.mime)) return readCachedMedia(mediaKey);
+    if (!metadata.blobAvailable && metadata.fileUri === null) {
+        const read = await readCachedMedia(mediaKey);
+        return read === null ? null : withoutInlineBytes(read);
+    }
+    touchCachedMedia(mediaKey);
+    return {
+        sizeBytes: metadata.sizeBytes,
+        durationSeconds: metadata.durationSeconds,
+        mime: metadata.mime,
+        kind: metadata.kind,
+        delivery:
+            metadata.fileUri === null
+                ? { type: 'described' }
+                : gcsDeliveryOf(metadata.fileUri, metadata),
+    };
+};
+
+const resolveCachedMedia = (mediaKey: string, loadNonImageMedia: boolean): Promise<ResolvedMedia | null> =>
+    loadNonImageMedia ? readCachedMedia(mediaKey) : describeCachedMedia(mediaKey);
+
+/** The file columns of a message row: all a media resolution reads of it */
+export type MessageFileRef = Pick<Message, 'file' | 'fileMime' | 'fileUniqueId'>;
+
+const hasFileRef = (ref: MessageFileRef): boolean => Boolean(ref.file || ref.fileUniqueId);
+
+/** A legacy per-message BLOB; a non-image one is only described when the model cannot take it */
+const legacyBlobMedia = (file: Buffer, fileMime: string | null, loadNonImageMedia: boolean): ResolvedMedia => ({
+    sizeBytes: file.length,
+    durationSeconds: null,
+    mime: fileMime,
+    kind: null,
+    delivery: loadNonImageMedia || isImageMime(fileMime) ? { type: 'inline', bytes: file } : { type: 'described' },
+});
 
 /**
  * Resolve the bytes + MIME for a message's file.
@@ -56,60 +121,66 @@ const resolveCachedMedia = async (mediaKey: string): Promise<ResolvedMedia | nul
  * the legacy per-message `file` BLOB for older data / cache misses.
  * Returns null when the message carries no file.
  */
-const resolveFileBytes = async (msg: Message): Promise<ResolvedMedia | null> => {
-    if (msg.fileUniqueId) {
-        const cached = await resolveCachedMedia(msg.fileUniqueId);
+const resolveFileBytes = async (ref: MessageFileRef, loadNonImageMedia: boolean): Promise<ResolvedMedia | null> => {
+    if (ref.fileUniqueId) {
+        const cached = await resolveCachedMedia(ref.fileUniqueId, loadNonImageMedia);
         if (cached) return cached;
     }
-    if (msg.file) {
-        return { bytes: msg.file, sizeBytes: msg.file.length, mime: msg.fileMime, kind: null };
-    }
+    if (ref.file) return legacyBlobMedia(ref.file, ref.fileMime, loadNonImageMedia);
     return null;
+};
+
+/** Inline bytes: an image part (images / legacy null-mime) or a media part */
+const inlinePartOf = (media: ResolvedMedia, bytes: Buffer): UnifiedContentPart => {
+    const base64 = bytes.toString('base64');
+    if (media.mime === null || media.mime.startsWith('image/')) {
+        return {
+            type: 'image',
+            imageData: base64,
+            sizeBytes: media.sizeBytes ?? bytes.length,
+            mimeType: media.mime ?? 'image/png',
+            // Kept on images too: a static sticker is an image, and the
+            // context builder needs the kind to nudge about its pack emoji
+            mediaKind: media.kind ?? undefined,
+        };
+    }
+    return {
+        type: 'media',
+        mediaData: base64,
+        sizeBytes: media.sizeBytes ?? bytes.length,
+        durationSeconds: media.durationSeconds ?? undefined,
+        mimeType: media.mime,
+        mediaKind: media.kind ?? undefined,
+    };
 };
 
 /**
  * One resolved media as the part the model receives:
  * - expired GCS media → short text note (won't be fed to the model)
  * - gs:// reference → media part with fileUri (large media)
+ * - described → media part with facts only (filtered before any request)
  * - inline bytes → image part (images / legacy null-mime) or media part
  */
-const mediaPartOf = (f: ResolvedMedia): UnifiedContentPart => {
-    if (f.expired) {
-        return { type: 'text', text: '[system] media expired (older than 7 days), not available' };
-    }
-    if (f.fileUri) {
-        return {
+const mediaPartOf = (media: ResolvedMedia): UnifiedContentPart =>
+    match(media.delivery)
+        .with({ type: 'expired' }, (): UnifiedContentPart => ({ type: 'text', text: EXPIRED_MEDIA_NOTE }))
+        .with({ type: 'gcs' }, ({ fileUri }): UnifiedContentPart => ({
             type: 'media',
-            fileUri: f.fileUri,
-            sizeBytes: f.sizeBytes ?? undefined,
-            durationSeconds: f.durationSeconds ?? undefined,
-            mimeType: f.mime ?? 'application/octet-stream',
-            mediaKind: f.kind ?? undefined,
-        };
-    }
-    const { mime, kind } = f;
-    const bytes = f.bytes ?? Buffer.alloc(0);
-    const base64 = bytes.toString('base64');
-    if (mime === null || mime.startsWith('image/')) {
-        return {
-            type: 'image',
-            imageData: base64,
-            sizeBytes: f.sizeBytes ?? bytes.length,
-            mimeType: mime ?? 'image/png',
-            // Kept on images too: a static sticker is an image, and the
-            // context builder needs the kind to nudge about its pack emoji
-            mediaKind: f.kind ?? undefined,
-        };
-    }
-    return {
-        type: 'media',
-        mediaData: base64,
-        sizeBytes: f.sizeBytes ?? bytes.length,
-        durationSeconds: f.durationSeconds ?? undefined,
-        mimeType: mime,
-        mediaKind: kind ?? undefined,
-    };
-};
+            fileUri,
+            sizeBytes: media.sizeBytes ?? undefined,
+            durationSeconds: media.durationSeconds ?? undefined,
+            mimeType: media.mime ?? 'application/octet-stream',
+            mediaKind: media.kind ?? undefined,
+        }))
+        .with({ type: 'described' }, (): UnifiedContentPart => ({
+            type: 'media',
+            sizeBytes: media.sizeBytes ?? undefined,
+            durationSeconds: media.durationSeconds ?? undefined,
+            mimeType: media.mime ?? 'application/octet-stream',
+            mediaKind: media.kind ?? undefined,
+        }))
+        .with({ type: 'inline' }, ({ bytes }) => inlinePartOf(media, bytes))
+        .exhaustive();
 
 /** One message's files as context parts, plus the captions a v5 reply keeps per picture */
 export interface MessageFileContents {
@@ -132,9 +203,12 @@ const EMPTY_MESSAGE_FILES: MessageFileContents = { parts: [], captions: [] };
  * picture the rows produce no part and the caller falls back to the row.
  */
 const storedMediaFileContents = async (
-    storedMedia: readonly StoredMessageMedia[]
+    storedMedia: readonly StoredMessageMedia[],
+    loadNonImageMedia: boolean
 ): Promise<MessageFileContents> => {
-    const resolved = await Promise.all(storedMedia.map((item) => resolveCachedMedia(item.mediaKey)));
+    const resolved = await Promise.all(
+        storedMedia.map((item) => resolveCachedMedia(item.mediaKey, loadNonImageMedia))
+    );
     const parts: UnifiedContentPart[] = [];
     const captions: (string | undefined)[] = [];
     for (const [index, media] of resolved.entries()) {
@@ -149,29 +223,46 @@ const storedMediaFileContents = async (
  * A message row's own files: its file plus the items of its Telegram album,
  * ascending by message id (album updates may arrive out of order).
  */
-const legacyFileContentsOf = async (message: Message, childIds: readonly number[]): Promise<MessageFileContents> => {
+const legacyFileContentsOf = async (
+    message: MessageFileRef,
+    albumItems: readonly SubImageMessage[],
+    loadNonImageMedia: boolean
+): Promise<MessageFileContents> => {
     const files: ResolvedMedia[] = [];
 
-    const mainFile = await resolveFileBytes(message);
+    const mainFile = await resolveFileBytes(message, loadNonImageMedia);
     if (mainFile) files.push(mainFile);
 
-    const subImages: (ResolvedMedia & { messageId: number })[] = [];
-    for (const replyId of childIds) {
-        const msg = await getMessage(message.chatId, replyId);
-        if (
-            msg &&
-            hasMessageFileRef(msg) &&
-            msg.text?.match(SUB_IMAGE_TEXT_PATTERN)?.[1] === String(message.messageId)
-        ) {
-            const resolved = await resolveFileBytes(msg);
-            if (resolved) subImages.push({ messageId: replyId, ...resolved });
-        }
+    const ordered = [...albumItems].sort((left, right) => left.messageId - right.messageId);
+    for (const item of ordered) {
+        const resolved = await resolveFileBytes(item, loadNonImageMedia);
+        if (resolved) files.push(resolved);
     }
-    subImages.sort((a, b) => a.messageId - b.messageId);
-    for (const sub of subImages) files.push(sub);
 
     return { parts: files.map(mediaPartOf), captions: [] };
 };
+
+/** Rows a caller already read for one message (a context reads them per batch) */
+export interface PrefetchedMessageFiles {
+    /**
+     * The message row's file columns. Must come from a whole-row read (the
+     * `file` BLOB included even when `fileUniqueId` is set), or a row whose
+     * cache entry is gone loses its legacy fallback.
+     */
+    readonly message: MessageFileRef;
+    /** Its album items, as listSubImageMessages({ blobs: 'all' }) returns them; [] = none */
+    readonly subImages: readonly SubImageMessage[];
+}
+
+export interface MessageFileOptions {
+    /**
+     * false: the model cannot take audio or video, so those media are described
+     * from their metadata instead of read and encoded. Default true.
+     */
+    readonly loadNonImageMedia?: boolean;
+    /** Skips the per-message row and album reads */
+    readonly prefetched?: PrefetchedMessageFiles;
+}
 
 /**
  * A message's files as context parts. A bot reply's v5 pictures come from its
@@ -185,20 +276,26 @@ const legacyFileContentsOf = async (message: Message, childIds: readonly number[
 export const getMessageFileContents = async (
     chatId: number,
     messageId: number,
-    storedMediaRows?: readonly StoredMessageMedia[]
+    storedMediaRows?: readonly StoredMessageMedia[],
+    options: MessageFileOptions = {}
 ): Promise<MessageFileContents> => {
-    const message = await getMessage(chatId, messageId);
+    const loadNonImageMedia = options.loadNonImageMedia ?? true;
+    const message = options.prefetched?.message ?? (await getMessage(chatId, messageId));
     if (!message) return EMPTY_MESSAGE_FILES;
 
     const storedMedia = storedMediaRows ?? (await listMessageMedia(chatId, messageId));
     if (storedMedia.length > 0) {
-        const contents = await storedMediaFileContents(storedMedia);
+        const contents = await storedMediaFileContents(storedMedia, loadNonImageMedia);
         if (contents.parts.length > 0) return contents;
     }
 
-    const childIds = await getChildMessageIds(chatId, messageId);
-    if (!hasMessageFileRef(message) && !childIds.length) return EMPTY_MESSAGE_FILES;
-    return legacyFileContentsOf(message, childIds);
+    const subImages =
+        options.prefetched?.subImages ??
+        (await listSubImageMessages(chatId, [messageId], { blobs: 'all' })).get(messageId) ??
+        [];
+    const albumItems = subImages.filter(hasFileRef);
+    if (!hasFileRef(message) && albumItems.length === 0) return EMPTY_MESSAGE_FILES;
+    return legacyFileContentsOf(message, albumItems, loadNonImageMedia);
 };
 
 /**

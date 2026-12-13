@@ -8,6 +8,7 @@ import { findBotResponseByMessageId } from '../db/index.js';
 import {
     findChildMessages,
     getContextMessage,
+    listContextMessagesByIds,
     listReplyParentsByIds,
     loadContextExclusions,
     SUB_IMAGE_TEXT_PATTERN,
@@ -256,13 +257,62 @@ export const findRootMessageIds = async (
 };
 
 /**
+ * The rows of one tree level. The ids the Message table holds are read whole
+ * in one query (the `file` BLOB included, as a per-row read did, so a row
+ * whose cache entry is gone keeps its legacy fallback). The rest are few: a
+ * bot reply that lives only in BotResponse (or is still streaming) is read one
+ * by one through getContextMessage, and a lost `/chat` target is recovered in
+ * one backfill for the whole level when the caller allows it.
+ */
+const readLevelMessages = async (
+    chatId: number,
+    childIds: readonly number[],
+    recover: boolean
+): Promise<Map<number, ContextMessage>> => {
+    const byId = new Map<number, ContextMessage>();
+    if (childIds.length === 0) return byId;
+    try {
+        const stored = await listContextMessagesByIds(chatId, childIds, { blobs: 'all' });
+        for (const message of stored) byId.set(message.messageId, message);
+    } catch (error) {
+        // The per-id reads below still try each child, as the walk did before
+        console.error('[context-queries] Error collecting a reply level:', error);
+    }
+
+    const unresolved: number[] = [];
+    for (const childId of childIds) {
+        if (byId.has(childId)) continue;
+        try {
+            const message = await getContextMessage(chatId, childId);
+            if (message) byId.set(childId, message);
+            else unresolved.push(childId);
+        } catch (error) {
+            console.error('[context-queries] Error collecting reply:', error);
+        }
+    }
+
+    if (!recover || unresolved.length === 0 || !isMessageBackfillEnabled()) return byId;
+    try {
+        const recovered = await backfillMessages(chatId, unresolved);
+        if (recovered.length > 0) {
+            const reread = await listContextMessagesByIds(chatId, recovered, { blobs: 'all' });
+            for (const message of reread) byId.set(message.messageId, message);
+        }
+    } catch (error) {
+        console.error('[context-queries] Error recovering replies:', error);
+    }
+    return byId;
+};
+
+/**
  * Collect everything hanging off a message: its replies, their replies, and the
  * bystanders `/chat` pulled in along the way.
  *
- * Walked level by level so one whole level costs two queries (reverse reply
- * lookup + links) instead of two per node. `visited` guards against cycles:
- * reply relations always point backwards in time, but /chat can attach an
- * ancestor to its own descendant, which would otherwise loop forever.
+ * Walked level by level so one whole level costs three queries (reverse reply
+ * lookup + links + the rows) instead of a few per node. `visited` guards
+ * against cycles: reply relations always point backwards in time, but /chat
+ * can attach an ancestor to its own descendant, which would otherwise loop
+ * forever.
  */
 const collectDescendants = async (
     chatId: number,
@@ -283,25 +333,19 @@ const collectDescendants = async (
         const children = await findChildMessages(chatId, level, commandByMessageId);
         children.recentLinkedIds.forEach((childId) => recentLinkedIds.add(childId));
         const childIds = children.ids.filter((childId) => !visited.has(childId));
+        childIds.forEach((childId) => visited.add(childId));
+        // A child id comes either from a reply row (which exists by definition)
+        // or from a /chat link, whose target may have been lost — recover that
+        // one too (unless the caller only reads).
+        const rows = await readLevelMessages(chatId, childIds, recover);
         const nextLevel: number[] = [];
 
         for (const childId of childIds) {
-            visited.add(childId);
-            try {
-                // A child id comes either from a reply row (which exists by
-                // definition) or from a /chat link, whose target may have been
-                // lost — recover that one too (unless the caller only reads).
-                const msg = recover
-                    ? await getContextMessageOrRecover(chatId, childId)
-                    : await getContextMessage(chatId, childId);
-                if (msg) {
-                    collected.push(msg);
-                    commandByMessageId.set(childId, msg.chatCommand);
-                    nextLevel.push(childId);
-                }
-            } catch (error) {
-                console.error('[context-queries] Error collecting reply:', error);
-            }
+            const msg = rows.get(childId);
+            if (msg === undefined) continue;
+            collected.push(msg);
+            commandByMessageId.set(childId, msg.chatCommand);
+            nextLevel.push(childId);
         }
 
         level = nextLevel;

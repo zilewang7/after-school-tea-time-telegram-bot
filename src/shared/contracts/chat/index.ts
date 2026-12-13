@@ -146,6 +146,10 @@ export {
 } from './prompt-templates.js';
 export {
     CAPABILITY_EVENT_KINDS,
+    TOOL_USAGE_DETAIL_SEPARATOR,
+    countToolUsageCalls,
+    isToolUsageDetailName,
+    toolUsageDetailName,
     type AgentStats,
     type AgentToolCallRecord,
     type CapabilityEvent,

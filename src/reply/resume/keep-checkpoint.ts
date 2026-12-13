@@ -23,7 +23,7 @@ import { recordCheckpointRounds } from '../../services/reply-metrics-draft.js';
 import { clearReplyResumable } from '../../state.js';
 import { italicText } from '../../telegram/formatters/entity-text.js';
 import { checkpointRegistry, type CheckpointRegistry, type PreparedCheckpoint } from './checkpoint-registry.js';
-import type { ReplyResumeFacts } from './reply-checkpoint.js';
+import type { ReplyResumeFacts, ResumeContextFacts } from './reply-checkpoint.js';
 
 /** What a running reply holds for a later keep; the ChatContext is one */
 export interface CheckpointHolder {
@@ -61,12 +61,34 @@ export const checkpointSinkFor = (holder: CheckpointHolder): ToolLoopCheckpointS
     }
 };
 
+/**
+ * The context facts a kept entry carries. Its absorbed interjection ids come
+ * from the session, which markInjected updates once a round has really taken
+ * them; the facts only hold the ids the entry was resumed from (a resumed
+ * attempt that fails before it seeds its session keeps those).
+ */
+const keptContextOf = (session: BotMessageSession, facts: ResumeContextFacts): ResumeContextFacts => {
+    const { interjectionMessageIds: resumedFrom, ...context } = facts;
+    const absorbed = [
+        ...new Set(
+            (session.interjectionMessageIds ?? []).filter(
+                (messageId) => Number.isSafeInteger(messageId) && messageId > 0
+            )
+        ),
+    ].sort((left, right) => left - right);
+    const interjectionMessageIds = absorbed.length > 0 ? absorbed : resumedFrom;
+    return interjectionMessageIds === undefined || interjectionMessageIds.length === 0
+        ? context
+        : { ...context, interjectionMessageIds };
+};
+
 const prepareEntry = (holder: CheckpointHolder, registry: CheckpointRegistry): PreparedCheckpoint | null => {
     const { session, lastCheckpoint, resumeFacts } = holder;
     if (lastCheckpoint === undefined || resumeFacts === undefined) return null;
     if (lastCheckpoint.completedRounds < 1) return null;
     const prepared = registry.prepare({
         ...resumeFacts,
+        context: keptContextOf(session, resumeFacts.context),
         chatId: session.chatId,
         firstMessageId: session.firstMessageId,
         userMessageId: session.userMessageId,

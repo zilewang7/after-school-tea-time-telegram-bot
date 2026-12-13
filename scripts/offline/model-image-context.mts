@@ -4,7 +4,8 @@
  * beside the original, while `#N` references (crop_image in both units, the
  * generate_image / send_image loader) still read the original bytes; the
  * panel's dry run never asks the sidecar; a picture that arrives mid-reply is
- * drained as its derivative.
+ * drained as its derivative; a GIF the bot sent replays on Gemini as its first
+ * frame while `#N:k` keeps the GIF (audit P2-17).
  *
  * A fake resizer stands in for the sidecar.
  *
@@ -19,8 +20,8 @@ import {
     takeMessageId,
     type CaseResult,
 } from './harness.mts';
-import { createFakeResizer } from './support/fake-resizer.mts';
-import { paddedPng } from './support/synthetic-images.mts';
+import { createFakeGifStill, createFakeResizer } from './support/fake-resizer.mts';
+import { paddedGif, paddedPng } from './support/synthetic-images.mts';
 import type { ModelCapabilities, UnifiedMessage } from '../../src/ai/types.js';
 import type { CropImageInput, CropImageOutcome } from '../../src/services/tgs-client.js';
 
@@ -36,6 +37,8 @@ const { loadContextImages } = await import('../../src/reply/tools/image-referenc
 const { createCropImageTool } = await import('../../src/reply/tools/crop-image-tool.js');
 const { createReplyMediaState } = await import('../../src/reply/tools/reply-media-state.js');
 const { toGeminiInterjectionParts } = await import('../../src/ai/platforms/gemini/gemini-round-contents.js');
+const { transformToGemini } = await import('../../src/ai/message-transformer.js');
+const { replaceMessageMedia } = await import('../../src/db/queries/message-media-queries.js');
 const {
     clearInterjectionStoreForTests,
     closeInterjectionChannel,
@@ -255,6 +258,85 @@ cases.push(
         } finally {
             closeInterjectionChannel(channel);
             clearInterjectionStoreForTests();
+            setModelImageDeriverForTests(null);
+        }
+    })
+);
+
+cases.push(
+    await runCase('a GIF the bot sent replays on Gemini as its first frame; #N:k keeps the GIF', async () => {
+        const still = createFakeGifStill();
+        const resizer = createFakeResizer();
+        setModelImageDeriverForTests(
+            createModelImageDeriver({ config: MODEL_IMAGE_DEFAULTS, resize: resizer.resize, gifStill: still.make })
+        );
+        try {
+            const gif = paddedGif(480, 270, 180_000);
+            const mediaKey = 'model-image-context-bot-gif';
+            await putCachedMedia({ fileUniqueId: mediaKey, data: gif, sizeBytes: gif.length, mime: 'image/gif', kind: 'photo' });
+            const ask = await seedMessage({ text: '发个动图' });
+            const botMessageId = takeMessageId();
+            await Message.create({
+                chatId: OFFLINE_CHAT_ID,
+                messageId: botMessageId,
+                fromBotSelf: true,
+                userId: 7777,
+                date: new Date(botMessageId * 1000),
+                userName: 'Bot',
+                text: '给你',
+                quoteText: null,
+                file: null,
+                fileMime: 'image/gif',
+                fileUniqueId: mediaKey,
+                replyToId: ask,
+                chatCommand: null,
+                modelParts: null,
+                mediaHint: 'an animation',
+                forwardOrigin: null,
+                forwardFromId: null,
+                viaBot: null,
+                ocrText: null,
+            });
+            await replaceMessageMedia(OFFLINE_CHAT_ID, botMessageId, [
+                { ordinal: 1, mediaKey, mimeType: 'image/gif', sizeBytes: gif.length, placement: 'attachment' },
+            ]);
+            const trigger = await seedMessage({ text: '刚才那张动图是什么', replyToId: botMessageId });
+
+            const built = await quietly(async () =>
+                buildContext(await rowOf(trigger), { capabilities: VISION, model: 'gemini-3.8-flash' })
+            );
+            const [image] = imagePartsOf(built.messages);
+            expect(image?.imageData === gif.toString('base64') && image.mimeType === 'image/gif', 'the part keeps the GIF');
+            expect(image?.modelImageData !== undefined && image.modelMimeType === 'image/jpeg', 'and carries its first frame');
+            expect(still.calls.length === 1 && resizer.calls.length === 0, 'one still, no resize');
+
+            const entry = [...built.contextIndex.values()].find((candidate) => candidate.messageId === botMessageId);
+            const indexed = entry?.images[0]?.part;
+            expect(
+                indexed?.imageData === gif.toString('base64') && indexed.modelImageData === undefined,
+                '#N:k (send_image) reads the GIF'
+            );
+
+            const wire = transformToGemini(built.messages).flatMap((content) => content.parts);
+            expect(wire.every((part) => part.inlineData?.mimeType !== 'image/gif'), 'no image/gif on the Gemini wire');
+            expect(
+                wire.some((part) => part.inlineData?.mimeType === 'image/jpeg' && part.inlineData.data === image?.modelImageData),
+                'the carrier turn holds the still'
+            );
+
+            // Without a still (the sidecar is down) the carrier gets a line, not a gap
+            setModelImageDeriverForTests(
+                createModelImageDeriver({ config: MODEL_IMAGE_DEFAULTS, resize: resizer.resize })
+            );
+            const bare = await quietly(async () =>
+                buildContext(await rowOf(trigger), { capabilities: VISION, model: 'gemini-3.8-flash' })
+            );
+            const bareWire = await quietly(async () => transformToGemini(bare.messages).flatMap((content) => content.parts));
+            expect(
+                bareWire.some((part) => part.text?.startsWith('[system] animated GIF not shown') === true),
+                'no still: a placeholder line stands in'
+            );
+        } finally {
             setModelImageDeriverForTests(null);
         }
     })

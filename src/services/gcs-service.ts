@@ -1,11 +1,12 @@
 /**
  * Google Cloud Storage service for large media.
  *
- * Large files (> INLINE_MAX_BYTES) are uploaded here and referenced by a gs://
- * URI in Gemini requests, instead of being inlined as base64 (which would bloat
- * the SQLite cache and the request body). Objects are short-lived: autoClear
- * deletes them (and the cache row) after 7 days, the same window as the message
- * rows they belong to. There is no bucket lifecycle rule any more.
+ * Large files (> MEDIA_INLINE_MAX_BYTES) are uploaded here and referenced by a
+ * gs:// URI in Gemini requests, instead of being inlined as base64 (which would
+ * bloat the SQLite cache and the request body). Objects are short-lived:
+ * autoClear deletes them (and the cache row) 7 days after the last message that
+ * referenced the media (media_cache.gcsRetainUntil, renewed on every reuse; see
+ * isGcsMediaExpired). There is no bucket lifecycle rule any more.
  *
  * Auth is ADC via GOOGLE_APPLICATION_CREDENTIALS (the mounted service account
  * JSON); the same project's service account can read its own private bucket.

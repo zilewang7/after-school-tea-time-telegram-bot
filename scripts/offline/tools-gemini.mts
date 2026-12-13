@@ -1881,10 +1881,12 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                     executions.length === 1,
                     `a charged tool is not executed in the no-cost round (got ${json(executions)})`
                 );
+                const freeRoundContents = JSON.stringify(contentsOf(recordedRequests[2]));
                 expect(
-                    JSON.stringify(contentsOf(recordedRequests[2])).includes('只能再调用不产生开销的工具') &&
-                        JSON.stringify(contentsOf(recordedRequests[2])).includes('Unknown tool lookup_a'),
-                    'the notice lists the no-cost tools and the charged call is answered as unknown'
+                    freeRoundContents.includes('只能再调用不产生开销的工具（send_file / harness_issue / load_skill）') &&
+                        freeRoundContents.includes('工具 lookup_a 未执行：本次回复的工具时间已用完') &&
+                        !freeRoundContents.includes('Unknown tool lookup_a'),
+                    `the notice lists the declared no-cost tools and the charged call is refused as out of time (got ${freeRoundContents})`
                 );
                 expect(textOf(chunks) === 'File sent, here is the answer.', `the answer streams (got ${json(textOf(chunks))})`);
                 expect(

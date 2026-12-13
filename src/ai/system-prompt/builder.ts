@@ -63,6 +63,12 @@ export interface StaticPromptOptions {
     /** schedule_task is offered this turn */
     readonly scheduler?: boolean;
     /**
+     * Skills load_skill offers this turn; a capability line points to a skill
+     * only when it is listed. Must depend on the chat alone (never on who
+     * asks), or one chat's head would stop being byte-identical.
+     */
+    readonly skills?: readonly string[];
+    /**
      * Use the slim static format section and defer low-frequency legends to
      * runtime-context.ts; defaults to `isFormatLegendEnabled()`.
      */
@@ -104,6 +110,7 @@ export const buildStaticSystemPrompt = (
             notepad: options.notepad === true,
             notepadReadOnly: options.notepadReadOnly === true,
             scheduler: options.scheduler === true,
+            skillNames: new Set(options.skills ?? []),
         }),
         NOTES_SECTION,
     ]

@@ -294,7 +294,7 @@ await run('tool registration, quotas, cross-chat isolation, Prompt Cache stabili
     const beforeTools = createReplyTools('gpt-5.4', toolCtx, null);
     const beforePrompt = buildStaticSystemPrompt(
         'gpt-5.4',
-        buildStaticPromptOptions(beforeTools.availability)
+        buildStaticPromptOptions(beforeTools.availability, beforeTools.availableSkills)
     );
     const beforeDefs = JSON.stringify(beforeTools.tools.definitions);
 
@@ -352,7 +352,7 @@ await run('tool registration, quotas, cross-chat isolation, Prompt Cache stabili
     const afterTools = createReplyTools('gpt-5.4', toolCtx, null);
     const afterPrompt = buildStaticSystemPrompt(
         'gpt-5.4',
-        buildStaticPromptOptions(afterTools.availability)
+        buildStaticPromptOptions(afterTools.availability, afterTools.availableSkills)
     );
     const afterDefs = JSON.stringify(afterTools.tools.definitions);
     expect(beforePrompt === afterPrompt, 'static system prompt byte-identical after creating tasks');

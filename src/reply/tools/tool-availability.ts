@@ -71,7 +71,7 @@ export interface ToolAvailability {
     readonly history: boolean;
     /** harness_issue is offered */
     readonly harnessIssues: boolean;
-    /** send_widget is offered (chat can receive widget + TOOL_CHAT_IDS/override + load_skill enabled) */
+    /** send_widget is offered (chat can receive widget + TOOL_CHAT_IDS/override + `skills` on: the card specs are skills) */
     readonly widget: boolean;
     /** workspace is offered */
     readonly workspace: boolean;
@@ -81,7 +81,11 @@ export interface ToolAvailability {
     readonly handoff: boolean;
     /** react_to_message is offered (free, one emoji, visible only in this chat) */
     readonly reaction: boolean;
-    /** Repository skills and load_skill are permitted for this chat (actual declaration still requires >=1 available skill) */
+    /**
+     * Repository skills and load_skill are permitted for this chat: not in
+     * DISABLED_TOOLS and not switched off in the panel (actual declaration still
+     * requires >=1 available skill). send_widget depends on it.
+     */
     readonly skills: boolean;
     /** notepad is offered (per-chat long-term notes) */
     readonly notepad: boolean;
@@ -140,18 +144,25 @@ export const resolveToolAvailability = (
     const sideEffectGate = (key: ToolGroupKey): boolean =>
         toolOverrideOf(overrides, key) ?? config.toolChatIds.has(chatId);
 
+    // Repository skills are on by default across all chats (like reaction),
+    // unless turned off in the panel or disabled via DISABLED_TOOLS=load_skill.
+    const skills =
+        isEnabled(LOAD_SKILL_TOOL_NAME) &&
+        toolOverrideOf(overrides, 'skills') !== false;
+
     // Widget tools follow TOOL_CHAT_IDS (overridable per chat in the panel) and
     // require the chat to be able to receive the card: a private chat gets the
     // native widget, a group gets the Mini App link fallback (Telegram still
     // rejects widgets in groups), which needs both WIDGET_GROUP_FALLBACK and
-    // SHARE_ENABLED.
+    // SHARE_ENABLED. The card formats are only specified in the widget skills,
+    // so a chat with skills off (either switch) gets no widget either.
     const linkFallbackReady = config.widgetGroupFallback && config.shareEnabled;
     const chatCanReceiveWidget = chatId > 0 || linkFallbackReady;
     const widget =
         chatCanReceiveWidget &&
         sideEffectGate('widget') &&
         isEnabled(SEND_WIDGET_TOOL_NAME) &&
-        isEnabled(LOAD_SKILL_TOOL_NAME);
+        skills;
 
     // The model workspace (per-conversation draft files) follows TOOL_CHAT_IDS
     // and can be toggled per chat in the panel. Preview additionally needs a
@@ -205,12 +216,6 @@ export const resolveToolAvailability = (
     const imageSearch = wantsSearchImages && sendImageEnabled;
     const image = wantsGenerateImage && sendImageEnabled;
     const tgsConverterReady = isTgsConverterConfigured();
-
-    // Repository skills are on by default across all chats (like reaction),
-    // unless turned off in the panel or disabled via DISABLED_TOOLS=load_skill.
-    const skills =
-        isEnabled(LOAD_SKILL_TOOL_NAME) &&
-        toolOverrideOf(overrides, 'skills') !== false;
 
     // Per-chat long-term notepad follows TOOL_CHAT_IDS and can be toggled per chat in the panel.
     const notepad = sideEffectGate('notepad') && isEnabled(NOTEPAD_TOOL_NAME);

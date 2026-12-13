@@ -1,12 +1,17 @@
 /**
  * Offline tests for persisting absorbed mid-reply interjection message IDs on
  * BotResponse versions and annotating historical assistant turns in later
- * contexts so chronological message-ID order never misleads the model.
+ * contexts so chronological message-ID order never misleads the model; and for
+ * a kept checkpoint taking those IDs from the session, so "继续" keeps the
+ * newest batch (audit P2-27).
  */
-import { Api, Context } from 'grammy';
+import { Context } from 'grammy';
 import type { ModelCapabilities } from '../../src/ai/types.js';
+import type { ToolLoopCheckpoint } from '../../src/ai/tools/tool-loop-checkpoint.js';
 import type { BotMessageSession } from '../../src/services/bot-message/session-store.js';
+import type { CheckpointHolder } from '../../src/reply/resume/keep-checkpoint.js';
 import { expect, reportResults, runCase, setupOfflineDb, type CaseResult } from './harness.mts';
+import { createFakeTelegram } from './fake-telegram.mts';
 
 const { Message } = await setupOfflineDb();
 const { BotResponse, ButtonState } = await import('../../src/db/index.js');
@@ -29,6 +34,10 @@ const { buildContext, renderAbsorbedInterjectionsNote } = await import(
 );
 const { createStreamController } = await import('../../src/services/bot-message/session-store.js');
 const { createReplyMetricsDraft } = await import('../../src/services/reply-metrics-draft.js');
+const { createCheckpointRegistry } = await import('../../src/reply/resume/checkpoint-registry.js');
+const { keepPreparedCheckpoint, prepareCheckpointKeep } = await import('../../src/reply/resume/keep-checkpoint.js');
+const { captureResumeFacts, withDrainedContext } = await import('../../src/reply/resume/resume-facts.js');
+const { createReplyToolState } = await import('../../src/reply/tools/index.js');
 
 const CAPS: ModelCapabilities = {
     supportsImageInput: false,
@@ -39,7 +48,8 @@ const CAPS: ModelCapabilities = {
     requiresMessageMerge: false,
 };
 
-const TEST_API = new Api('0:test-token');
+// Records the anchors' 👌 reactions instead of calling Telegram
+const TEST_API = createFakeTelegram().api;
 const TEST_BOT_ME = {
     id: 9999,
     is_bot: true as const,
@@ -345,6 +355,200 @@ results.push(
             1
         );
         expect(absentNote === '', `absent ID produces empty string, got ${absentNote}`);
+    })
+);
+
+results.push(
+    await runCase('drain → markInjected → fail → resume → finalize keeps #X', async () => {
+        clearInterjectionStoreForTests();
+        const chatId = -100999704;
+        const seed = async (messageId: number, userId: number, text: string, replyToId: number | null) =>
+            Message.create({
+                chatId,
+                messageId,
+                fromBotSelf: false,
+                userId,
+                userName: userId === 1001 ? 'Alice' : 'Bob',
+                date: new Date(1_800_000_000_000 + messageId * 1000),
+                text,
+                replyToId,
+            });
+        await seed(400, 1001, 'first question', null);
+        await seed(402, 1001, 'first interjection', 401);
+        await seed(403, 1002, 'second interjection', 401);
+        const row400 = await getContextMessage(chatId, 400);
+        if (row400 === null) throw new Error('missing fixture 400');
+
+        const session: BotMessageSession = {
+            chatId,
+            userMessageId: 400,
+            firstMessageId: 401,
+            commandType: 'chat',
+            model: 'gemini-4-hydrogen',
+            messageIds: [401],
+            currentMessageId: 401,
+            textBuffer: 'partial reply',
+            thinkingBuffer: '',
+            producedImages: [],
+            deliveredImages: [],
+            groundingData: [],
+            streamController: createStreamController(),
+            metrics: createReplyMetricsDraft({ model: 'gemini-4-hydrogen', commandType: 'chat', triggerUserId: 1001 }),
+            api: TEST_API,
+            statusLine: null,
+            isRetry: false,
+            isFinalized: false,
+            versionCount: 0,
+            finalize: async () => undefined,
+            handleError: async () => undefined,
+            stop: async () => undefined,
+        };
+        const mutableContextIndex = new Map([
+            [1, { number: 1, messageId: 400, fromBot: false, authorUserId: 1001, authorName: 'Alice', images: [], imageCount: 0 }],
+        ]);
+        const displayNumbering = new Map([[1, 400]]);
+        const holder: CheckpointHolder = {
+            session,
+            resumeFacts: captureResumeFacts({
+                model: 'gemini-4-hydrogen',
+                systemPrompt: '系统提示词',
+                tools: {
+                    definitions: [],
+                    execute: async () => ({ content: '', isError: false, images: [], record: null }),
+                    statusOf: () => ({ text: '', chatAction: 'typing' }),
+                },
+                toolState: createReplyToolState({ chatId, conversationRootIds: [400] }),
+                contextIndex: mutableContextIndex,
+                conversationRootIds: [400],
+                promptAddendum: null,
+                promptAddendumCustom: null,
+                promptTemplateIds: null,
+                promptTemplatesAuto: false,
+                builtAt: Date.now(),
+            }),
+        };
+
+        const channel = openInterjectionChannel({
+            chatId,
+            firstMessageId: 401,
+            userMessageId: 400,
+            rootId: 400,
+            conversationRootIds: [400],
+            capabilities: CAPS,
+            chatTitle: 'Test Group',
+            signal: new AbortController().signal,
+            includedMessageIds: new Set([400]),
+            contextNumbering: { numberOf: new Map([[400, 1]]), byId: new Map([[400, row400]]) },
+            mutableContextIndex,
+            displayNumbering,
+            // Wired as execute-reply-turn wires them
+            onInjectedCommitted: (ids) => {
+                session.interjectionMessageIds = [...ids];
+            },
+            onResumeFactsSync: () => {
+                if (holder.resumeFacts === undefined) return;
+                holder.resumeFacts = withDrainedContext(holder.resumeFacts, displayNumbering, mutableContextIndex);
+            },
+        });
+        const hook = createInterjectionHook(channel);
+        const enqueue = (messageId: number, userId: number) =>
+            tryEnqueueInterjection(channel, {
+                anchorCtx: fakeCtx(chatId, messageId, userId),
+                anchorMessageId: messageId,
+                earlierMessageIds: [],
+                senderUserId: userId,
+                allowStandaloneFallback: true,
+                startNoticeSend: async () => null,
+            });
+
+        try {
+            expect(enqueue(402, 1001).accepted === true, '402 enqueued');
+            expect((await hook.drainForNextRound(2)).length > 0, 'round 2 drains 402');
+            hook.markInjected?.();
+            expect(enqueue(403, 1002).accepted === true, '403 enqueued');
+            expect((await hook.drainForNextRound(3)).length > 0, 'round 3 drains 403');
+            // The drain synced the facts before round 3 committed: they hold no id copy
+            expect(
+                holder.resumeFacts?.context.interjectionMessageIds === undefined,
+                'the drain-time sync copies no interjection ids'
+            );
+            expect(
+                holder.resumeFacts?.context.contextMessageIds.includes(403) === true,
+                'the drain-time sync still follows the grown context'
+            );
+            hook.markInjected?.();
+            expect(
+                JSON.stringify(session.interjectionMessageIds) === JSON.stringify([402, 403]),
+                `the session holds both batches, got ${JSON.stringify(session.interjectionMessageIds)}`
+            );
+        } finally {
+            closeInterjectionChannel(channel);
+        }
+
+        // A copy written at drain time trails by one batch, as builds before
+        // this fix stored it: the kept entry must not trust it
+        const facts = holder.resumeFacts;
+        if (facts === undefined) throw new Error('resume facts were dropped');
+        holder.resumeFacts = { ...facts, context: { ...facts.context, interjectionMessageIds: [402] } };
+        const loop: ToolLoopCheckpoint = {
+            platform: 'gemini',
+            completedRounds: 3,
+            toolUsage: [{ name: 'history', count: 1 }],
+            journal: [{ type: 'text', content: '先查一下。' }],
+            state: { nextRound: 4 },
+        };
+        holder.lastCheckpoint = loop;
+
+        const registry = createCheckpointRegistry();
+        const prepared = prepareCheckpointKeep(holder, registry);
+        expect(
+            JSON.stringify(prepared?.checkpoint.context.interjectionMessageIds) === JSON.stringify([402, 403]),
+            `the kept entry takes the session ids, got ${JSON.stringify(prepared?.checkpoint.context.interjectionMessageIds)}`
+        );
+        keepPreparedCheckpoint(prepared, registry);
+        const entry = registry.peek(chatId, 401);
+        expect(entry !== undefined, 'the entry is kept');
+        if (entry === undefined) return;
+
+        // "继续": the new attempt's session is seeded from the entry (resume-reply)
+        const resumedSession: BotMessageSession = {
+            ...session,
+            versionCount: 1,
+            textBuffer: 'resumed reply',
+            interjectionMessageIds: [...(entry.context.interjectionMessageIds ?? [])],
+        };
+        const finalized = buildResponseVersion(resumedSession, deliveredReplyPicturesOf([]));
+        expect(
+            JSON.stringify(finalized.version.interjectionMessageIds) === JSON.stringify([402, 403]),
+            `the resumed version persists #X of both batches, got ${JSON.stringify(finalized.version.interjectionMessageIds)}`
+        );
+
+        // A resumed attempt that fails before seeding its session keeps the entry's ids
+        const unseeded = prepareCheckpointKeep(
+            {
+                session: { ...session, interjectionMessageIds: undefined },
+                resumeFacts: { toolState: entry.toolState, context: entry.context, request: entry.request },
+                lastCheckpoint: loop,
+            },
+            registry
+        );
+        expect(
+            JSON.stringify(unseeded?.checkpoint.context.interjectionMessageIds) === JSON.stringify([402, 403]),
+            `an unseeded session falls back to the resumed entry, got ${JSON.stringify(unseeded?.checkpoint.context.interjectionMessageIds)}`
+        );
+        const none = prepareCheckpointKeep(
+            {
+                session: { ...session, interjectionMessageIds: [] },
+                resumeFacts: { ...facts, context: { ...facts.context, interjectionMessageIds: undefined } },
+                lastCheckpoint: loop,
+            },
+            registry
+        );
+        expect(
+            none !== null && !('interjectionMessageIds' in none.checkpoint.context),
+            'no ids anywhere: the field is left out'
+        );
+        registry.drop(chatId, 401);
     })
 );
 

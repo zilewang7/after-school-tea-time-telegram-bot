@@ -248,6 +248,15 @@ cases.push(
         expect(description.includes('docker*'), 'it shows the word-tail prefix form');
         expect(description.includes('无 *mid'), 'it says a mid-word fragment cannot be searched');
         expect(description.includes('勿对 #tag 加 *'), 'it warns against putting * on #tag');
+        expect(
+            description.includes('search 关键词语法：空格=AND') && !description.includes('query：空格'),
+            'the keyword syntax is labeled for search, not confusable with action="query"'
+        );
+        const sqlDescription = propertyDescriptionOf(tool.definition.inputSchema, 'sql');
+        expect(
+            !description.includes('history-sql') && !sqlDescription.includes('history-sql'),
+            'the factory names no skill: skill-hints.ts adds the pointer only when history-sql loads'
+        );
     })
 );
 

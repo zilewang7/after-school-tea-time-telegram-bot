@@ -149,9 +149,8 @@ const executeCreate = async (
     }
 };
 
-const MERGED_DESCRIPTION =
-    '查看或记录 harness 自身问题与改进建议（list 查重，create 提单）。' +
-    "提单规范见 load_skill(['harness-reporting'])；勿写进回复正文。";
+// skill-hints.ts appends the harness-reporting pointer when that skill is available
+const MERGED_DESCRIPTION = '查看或记录 harness 自身问题与改进建议（list 查重，create 提单）。勿写进回复正文。';
 
 const MERGED_INPUT_SCHEMA = {
     type: 'object',

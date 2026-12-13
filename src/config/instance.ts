@@ -15,6 +15,11 @@
 import { parseChatIdList } from './chat-id-list.js';
 import { getOwnerUserId } from './owner.js';
 
+/**
+ * Strict `=== '1'` on purpose, unlike the other switches (env-flag.ts): the
+ * flag also picks the database file and the GCS prefix, so only the exact
+ * value the compose file sets may mark a container as the test instance.
+ */
 export const isTestInstance = (): boolean => process.env.TEST_INSTANCE === '1';
 
 interface ParsedAllowlist {

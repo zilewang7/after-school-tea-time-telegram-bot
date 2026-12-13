@@ -2,7 +2,9 @@
  * Offline integration cases for load_skill wiring in createReplyTools:
  * - auto-omission when 0 skills are available & fixed declaration slot when active;
  * - TIME_FREE_TOOL_NAMES and RESERVED_TOOL_NAMES membership + MCP load_skill -> load_skill_2;
- * - default skills availability across all chats, DISABLED_TOOLS=load_skill, and panel 'skills' switch;
+ * - default skills availability across all chats, DISABLED_TOOLS=load_skill, and panel 'skills' switch
+ *   (send_widget follows it; the panel explains why);
+ * - skill pointers in the head and the tool descriptions only for skills available this turn;
  * - SkillToolState preserved across ReplyCheckpoint / "继续" and counted by estimateCheckpointBytes.
  *
  * Run: npx tsx scripts/offline/skill-tools.mts
@@ -126,6 +128,10 @@ const { buildToolMatrix } = await import('../../src/panel/views/tool-matrix.js')
 const { estimateCheckpointBytes } = await import('../../src/reply/resume/checkpoint-size.js');
 const { createReplyToolState } = await import('../../src/reply/tools/reply-tool-state.js');
 const mcp = await import('../../src/ai/mcp/index.js');
+const { applySkillHints, skillHintNamesOf, skillHintOf } = await import('../../src/reply/tools/skill-hints.js');
+const { buildStaticSystemPrompt } = await import('../../src/ai/system-prompt/index.js');
+const { getSkillRegistry } = await import('../../src/reply/skills/skill-registry.js');
+const { POINTED_SKILL_NAMES } = await import('../../src/shared/skill-names.js');
 
 const ACTIVE_CHAT_ID = takeChatId();
 const NO_TOOLS_CHAT_ID = -1009991112223;
@@ -303,6 +309,98 @@ cases.push(
                 skillsGroup.override === false &&
                 skillsGroup.blocked === false,
             `tool-matrix reports skills group accurately (got ${JSON.stringify(skillsGroup)})`
+        );
+        expect(
+            !panelOffTurn.availability.widget &&
+                !panelOffTurn.tools.definitions.some((definition) => definition.name === 'send_widget'),
+            'skills override=false also turns send_widget off'
+        );
+        const widgetGroup = matrix.find((entry) => entry.key === 'widget');
+        expect(
+            widgetGroup !== undefined &&
+                widgetGroup.enabled === false &&
+                widgetGroup.defaultEnabled === true &&
+                widgetGroup.reason === '依赖技能规范，后者未启用' &&
+                widgetGroup.blocked === true,
+            `tool-matrix says the widget is off because skills is off (got ${JSON.stringify(widgetGroup)})`
+        );
+        const widgetOn = buildToolMatrix(MODEL, ACTIVE_CHAT_ID, null).find((entry) => entry.key === 'widget');
+        expect(widgetOn?.enabled === true && widgetOn.reason === null, 'with skills on the widget group is on');
+    })
+);
+
+cases.push(
+    await runCase('skill pointers: only available skills, never for a read-only notepad, never per requester', async () => {
+        const registryNames = new Set(getSkillRegistry().map((skill) => skill.name));
+        const missing = POINTED_SKILL_NAMES.filter((name) => !registryNames.has(name));
+        expect(missing.length === 0, `every pointed skill name has a SKILL.md (missing ${missing.join(',')})`);
+
+        const [firstSkill] = getSkillRegistry();
+        if (firstSkill === undefined) throw new Error('the repository has no skills');
+        const ownerOnlySkill = { ...firstSkill, name: 'owner-tools', ownerOnly: true };
+        const hintNames = skillHintNamesOf([...getSkillRegistry(), ownerOnlySkill]);
+        expect(
+            !hintNames.has('owner-tools') && hintNames.has('workspace-usage'),
+            'owner-only skills are never pointed to (they would vary the head per requester)'
+        );
+
+        const writable = { notepadReadOnly: false };
+        expect(
+            skillHintOf('notepad', new Set(['notepad-usage']), writable) !== null &&
+                skillHintOf('notepad', new Set(['notepad-usage']), { notepadReadOnly: true }) === null,
+            'the read-only notepad is not pointed to its writing guide'
+        );
+        expect(skillHintOf('history', new Set(), writable) === null, 'no skill, no pointer');
+        expect(
+            skillHintOf('history', new Set(['history-sql']), writable) === "query 前先 load_skill(['history-sql']) 看表结构。",
+            'history points to history-sql when it loads'
+        );
+        expect(skillHintOf('load_skill', registryNames, writable) === null, 'tools without a skill get nothing');
+
+        const turn = createReplyTools(MODEL, makeContext(ACTIVE_CHAT_ID), null);
+        const unchanged = applySkillHints(turn.tools.definitions.map((definition) => ({
+            definition,
+            execute: async () => ({ content: '', isError: false, images: [], record: null }),
+        })), new Set(), writable);
+        expect(
+            unchanged.every((handler, index) => handler.definition === turn.tools.definitions[index]),
+            'an empty skill set leaves every definition untouched'
+        );
+
+        // The head: partial skill sets name only what loads; none names no skill
+        const allLines = {
+            workspace: true,
+            harnessIssues: true,
+            widget: true,
+            notepad: true,
+            scheduler: true,
+        };
+        const none = buildStaticSystemPrompt(MODEL, { ...allLines, skills: [] });
+        expect(
+            !none.includes('load_skill') && !none.includes('harness-reporting'),
+            `no skills: the head points to none (got ${none.slice(-600)})`
+        );
+        expect(
+            none.includes('- `send_widget` 发 UI 卡片（支持 `workspace_path`）。') &&
+                none.includes('- `notepad` 读写查删本聊天长期备忘小本本。') &&
+                none.includes('勿写进正文）。'),
+            'the lines stay well-formed without their skill clause'
+        );
+        const a2uiOnly = buildStaticSystemPrompt(MODEL, { ...allLines, skills: ['widget-a2ui'] });
+        expect(
+            a2uiOnly.includes("首次先 `load_skill(['widget-a2ui'])`）") && !a2uiOnly.includes('widget-html'),
+            'only widget-a2ui loads: the widget line names only it'
+        );
+        const everything = buildStaticSystemPrompt(MODEL, { ...allLines, skills: [...registryNames] });
+        expect(
+            everything.includes("首次先 `load_skill(['widget-a2ui'])` 或 `widget-html`") &&
+                everything.includes("规范先 `load_skill(['scheduler-usage'])`") &&
+                everything.includes('规范见 `harness-reporting` 技能'),
+            'all skills: every line carries its pointer'
+        );
+        expect(
+            buildStaticSystemPrompt(MODEL, { ...allLines, skills: [...registryNames].reverse() }) === everything,
+            'the order of the skill list does not change the head bytes'
         );
     })
 );

@@ -34,7 +34,11 @@ export interface ResumeContextFacts {
     readonly builtAt: number;
     /** Every message of the context, for the context-exclusion check */
     readonly contextMessageIds: readonly number[];
-    /** Mid-reply interjection message IDs already committed before the checkpoint */
+    /**
+     * Mid-reply interjection message IDs already committed before the
+     * checkpoint. Written when the entry is kept, from the session's ids (their
+     * single source); a resume seeds its session and channel from here.
+     */
     readonly interjectionMessageIds?: readonly number[];
 }
 

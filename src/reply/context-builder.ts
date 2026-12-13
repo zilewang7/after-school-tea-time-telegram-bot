@@ -12,14 +12,10 @@ import {
     type ContextMessage,
     type WidgetSurfaceInfo,
 } from '../db/queries/context-queries.js';
-import {
-    getMessageFileContents,
-    type MessageFileContents,
-} from '../services/context-media-service.js';
+import type { MessageFileContents } from '../services/context-media-service.js';
 import { findBotReplyBodyMessageIds } from '../db/queries/bot-reply-body-queries.js';
-import { listMessageMediaForMessages } from '../db/queries/message-media-queries.js';
 import { listReactionsForMessages } from '../db/queries/reaction-queries.js';
-import type { StoredMessageMedia } from '../db/messageMediaDTO.js';
+import { loadMessageFileBatch, loadMessageFiles } from './context-message-files.js';
 import { assembleContextMessages, isSubImage, type ContextNumbering } from './context-assembly.js';
 import {
     extractFirstUrl,
@@ -556,31 +552,6 @@ export const stripLeakedWireFormat = (text: string): string => {
     return stripPerQueryResultCitations(cleaned.replace(/^\n+/, ''));
 };
 
-/** No attachments: shared by every message that has none */
-const NO_MESSAGE_FILES: MessageFileContents = { parts: [], captions: [] };
-
-/**
- * The message's own attachments (its file plus album sub-images, or a v5 bot
- * reply's stored pictures) as context parts, unfiltered by model capabilities.
- * A message whose media was left out (`/chat r` videos) contributes no part at
- * all — the bytes are never loaded, whatever the other sources say.
- *
- * A v5 reply's pictures are `message_media` rows of their own, so the batch's
- * rows for this message count as a source too: a reply whose row lost its file
- * slot (an interrupted write, a future path that skips the mirror) still
- * replays them. `storedMediaRows` is empty for the messages without rows, and
- * passing it on saves the per-message read.
- */
-const loadMessageFiles = async (
-    msg: ContextMessage,
-    storedMediaRows: readonly StoredMessageMedia[]
-): Promise<MessageFileContents> => {
-    if (msg.mediaOmitted) return NO_MESSAGE_FILES;
-    return msg.file || msg.fileUniqueId || storedMediaRows.length > 0
-        ? getMessageFileContents(msg.chatId, msg.messageId, storedMediaRows)
-        : NO_MESSAGE_FILES;
-};
-
 /**
  * One assembled turn plus the pictures the model sees in it, in reading order:
  * the message's own attachments first, then the media of its link previews.
@@ -942,10 +913,11 @@ const buildUserMessage = async (
     // pointer line, and their preview media never reaches the context a second
     // time.
     let previewParts: UnifiedContentPart[] = [];
+    // The panel's dry run reads caches only: no live IV recheck, no cache write
     const previewOutcome = await getLinkPreviewOutcome(msg.text, {
         includeOcrFallback: !capabilities.supportsImageInput,
         includeMediaStatus: true,
-        refreshIncompleteIv: true,
+        refreshIncompleteIv: !inputs.dryRun,
     });
     if (previewOutcome.kind === 'ready') {
         const linkPreview = previewOutcome.content;
@@ -1151,7 +1123,26 @@ export interface BuiltContext {
      * injected into the runtime block; 0 when no legend was triggered or off.
      */
     legendChars: number;
+    /**
+     * Legend entries the runtime block carries, in legend order; empty when no
+     * marker was emitted or PROMPT_FORMAT_LEGEND=0. Mid-reply interjections
+     * start from these and announce only what they add.
+     */
+    legendKeys: readonly LegendKey[];
 }
+
+/**
+ * The legend entries a context announces for the marker families it emitted,
+ * in legend order. None when the legends are off: the static head then carries
+ * the full format section.
+ */
+const announcedLegendKeysOf = (legends: ReadonlySet<LegendKey>): LegendKey[] =>
+    isFormatLegendEnabled() ? FORMAT_LEGEND_ORDER.filter((key) => legends.has(key)) : [];
+
+const legendCharsOf = (legendKeys: readonly LegendKey[]): number => {
+    const renderedLegend = legendKeys.length > 0 ? renderFormatLegend(legendKeys) : null;
+    return renderedLegend === null ? 0 : countCodePoints(renderedLegend);
+};
 
 /** The numbering as tools see it: keyed by `#N`, with each message's pictures */
 const buildToolContextIndex = (
@@ -1274,7 +1265,7 @@ export const buildContext = async (
         customEmojiPlan,
         widgetSurfaces,
         absorbedInterjections,
-        storedMediaByMessageId,
+        messageFiles,
     ] = await Promise.all([
         // Reactions of the messages this context really renders; excluded
         // messages are not in contextMessages and their reactions stay hidden.
@@ -1292,12 +1283,10 @@ export const buildContext = async (
                 .map((contextMessage) => contextMessage.messageId)
         ),
         loadAbsorbedInterjectionIds(chatId, botReplyIds),
-        // One read for the whole context: a v5 reply's stored pictures are rows
-        // of their own and decide whether its attachment turn exists at all, so
-        // asking per message would scale with the context length. The map is
-        // authoritative for every message it does not name (no rows), which
-        // also saves the per-message read of these rows.
-        listMessageMediaForMessages(chatId, contextMessageIds),
+        // One read per attachment source for the whole context (v5 reply
+        // pictures, album items); asking per message would scale with the
+        // context length
+        loadMessageFileBatch(chatId, contextMessages, modelCapabilities),
     ]);
     const contextUsers = await collectContextUsers(contextMessages, reactionParticipantsOf(storedReactions));
     // Grouped and ordered in the reply layer: the ai layer renders the view and
@@ -1318,10 +1307,7 @@ export const buildContext = async (
     for (const contextMsg of contextMessages) {
         // Loaded once: the turn is built from these parts, and the tool index
         // keeps the pictures among them before any capability filtering
-        const contents = await loadMessageFiles(
-            contextMsg,
-            storedMediaByMessageId.get(contextMsg.messageId) ?? []
-        );
+        const contents = await loadMessageFiles(contextMsg, messageFiles);
         const builtTurns = await buildMessageContent(contextMsg, contents, {
             capabilities: modelCapabilities,
             index,
@@ -1377,11 +1363,8 @@ export const buildContext = async (
     // keeping it last leaves the cacheable prefix byte-identical. The next
     // request in this tree diverges at this very message and no earlier.
     const chatAddendum = opts.chatAddendum ?? null;
-    const legendKeys = isFormatLegendEnabled()
-        ? FORMAT_LEGEND_ORDER.filter((key) => legends.has(key))
-        : [];
-    const renderedLegend = legendKeys.length > 0 ? renderFormatLegend(legendKeys) : null;
-    const legendChars = renderedLegend === null ? 0 : countCodePoints(renderedLegend);
+    const legendKeys = announcedLegendKeysOf(legends);
+    const legendChars = legendCharsOf(legendKeys);
     const runtimeBlock: UnifiedContentPart = {
         type: 'text',
         text: buildRuntimeContext(
@@ -1420,6 +1403,7 @@ export const buildContext = async (
         triggerTurnIndex: findTriggerTurnIndex(finalMessages, runtimeBlock.text ?? ''),
         conversationRootIds: assembled.conversationRootIds,
         legendChars,
+        legendKeys,
     };
 };
 
@@ -1443,6 +1427,8 @@ export interface BuildInterjectionTurnsInput {
 export interface BuiltInterjectionTurns {
     readonly messages: UnifiedMessage[];
     readonly appendedEntries: readonly ContextIndexEntry[];
+    /** Legend entries the markers of these turns call for (announcedLegendKeysOf) */
+    readonly legendKeys: readonly LegendKey[];
 }
 
 /**
@@ -1455,7 +1441,7 @@ export const buildInterjectionUserTurns = async (
 ): Promise<BuiltInterjectionTurns> => {
     const { chatId, messages, numbering, exclusions, capabilities, chatTitle, introText } = input;
     if (messages.length === 0) {
-        return { messages: [], appendedEntries: [] };
+        return { messages: [], appendedEntries: [], legendKeys: [] };
     }
 
     const sanitizedMessages = messages.map((message): ContextMessage => ({
@@ -1480,9 +1466,9 @@ export const buildInterjectionUserTurns = async (
             text: message.text,
         }))
     );
-    const [customEmojiPlan, storedMediaByMessageId] = await Promise.all([
+    const [customEmojiPlan, messageFiles] = await Promise.all([
         buildCustomEmojiContextPlan(chatId, messageIds, capabilities.supportsImageInput),
-        listMessageMediaForMessages(chatId, messageIds),
+        loadMessageFileBatch(chatId, sanitizedMessages, capabilities),
     ]);
 
     const seenLinkPreviews = new Map<string, number>();
@@ -1492,10 +1478,7 @@ export const buildInterjectionUserTurns = async (
     const newestMessageId = sanitizedMessages.at(-1)?.messageId;
 
     for (const message of sanitizedMessages) {
-        const contents = await loadMessageFiles(
-            message,
-            storedMediaByMessageId.get(message.messageId) ?? []
-        );
+        const contents = await loadMessageFiles(message, messageFiles);
         const contextNumber =
             assignedNumbers.get(message.messageId) ?? numbering.numberOf.get(message.messageId);
         const answeredElsewhereNumber =
@@ -1531,6 +1514,9 @@ export const buildInterjectionUserTurns = async (
         supportsMediaInput: capabilities.supportsMediaInput === true,
         contextNumbers: numbering.numberOf,
     });
+    if (deduped.removed > 0) {
+        legends.add('media-dedupe');
+    }
 
     const rawMessages: UnifiedMessage[] = [];
     const imagesByMessageId = new Map<number, readonly ContextImage[]>();
@@ -1569,6 +1555,7 @@ export const buildInterjectionUserTurns = async (
     return {
         messages: applyModelCapabilities(withIntro, capabilities),
         appendedEntries,
+        legendKeys: announcedLegendKeysOf(legends),
     };
 };
 
@@ -1604,13 +1591,10 @@ export const buildInterjectionEditTurns = async (
         return { messages: [], updatedImagesByNumber: new Map() };
     }
 
-    const mediaChangedIds = edits
+    const mediaChangedMessages = edits
         .filter((item) => item.mediaChanged)
-        .map((item) => item.message.messageId);
-    const storedMediaByMessageId =
-        mediaChangedIds.length > 0
-            ? await listMessageMediaForMessages(chatId, mediaChangedIds)
-            : new Map();
+        .map((item) => item.message);
+    const messageFiles = await loadMessageFileBatch(chatId, mediaChangedMessages, capabilities);
 
     const updatedImagesByNumber = new Map<number, readonly ContextImage[]>();
     const rawMessages: UnifiedMessage[] = [];
@@ -1618,10 +1602,7 @@ export const buildInterjectionEditTurns = async (
     for (const item of edits) {
         const parts: UnifiedContentPart[] = [{ type: 'text', text: item.summaryText }];
         if (item.mediaChanged) {
-            const contents = await loadMessageFiles(
-                item.message,
-                storedMediaByMessageId.get(item.message.messageId) ?? []
-            );
+            const contents = await loadMessageFiles(item.message, messageFiles);
             parts.push(...contents.parts);
             updatedImagesByNumber.set(
                 item.contextNumber,
@@ -1744,7 +1725,7 @@ export const buildScheduledContext = async (
             customEmojiPlan,
             widgetSurfaces,
             absorbedInterjections,
-            storedMediaByMessageId,
+            messageFiles,
         ] = await Promise.all([
             listReactionsForMessages(chatId, contextMessageIds),
             buildCustomEmojiContextPlan(chatId, contextMessageIds, capabilities.supportsImageInput),
@@ -1758,7 +1739,7 @@ export const buildScheduledContext = async (
                     .map((contextMessage) => contextMessage.messageId)
             ),
             loadAbsorbedInterjectionIds(chatId, botReplyIds),
-            listMessageMediaForMessages(chatId, contextMessageIds),
+            loadMessageFileBatch(chatId, contextMessages, capabilities),
         ]);
         contextUsers = await collectContextUsers(contextMessages, reactionParticipantsOf(storedReactions));
         runtimeReactions = buildRuntimeReactionView(storedReactions, index);
@@ -1768,10 +1749,7 @@ export const buildScheduledContext = async (
         const shareExpansion = shareContextExpansionEnabled() ? createShareContextBudget() : undefined;
 
         for (const contextMsg of contextMessages) {
-            const contents = await loadMessageFiles(
-                contextMsg,
-                storedMediaByMessageId.get(contextMsg.messageId) ?? []
-            );
+            const contents = await loadMessageFiles(contextMsg, messageFiles);
             const builtTurns = await buildMessageContent(contextMsg, contents, {
                 capabilities,
                 index,
@@ -1813,11 +1791,8 @@ export const buildScheduledContext = async (
     }
 
     const mergedUsers = mergeContextUsers(contextUsers, extraUsers);
-    const legendKeys = isFormatLegendEnabled()
-        ? FORMAT_LEGEND_ORDER.filter((key) => legends.has(key))
-        : [];
-    const renderedLegend = legendKeys.length > 0 ? renderFormatLegend(legendKeys) : null;
-    const legendChars = renderedLegend === null ? 0 : countCodePoints(renderedLegend);
+    const legendKeys = announcedLegendKeysOf(legends);
+    const legendChars = legendCharsOf(legendKeys);
     const runtimeBlock: UnifiedContentPart = {
         type: 'text',
         text: buildRuntimeContext(
@@ -1852,6 +1827,7 @@ export const buildScheduledContext = async (
         triggerTurnIndex: findTriggerTurnIndex(finalMessages, runtimeBlock.text ?? ''),
         conversationRootIds,
         legendChars,
+        legendKeys,
     };
 };
 

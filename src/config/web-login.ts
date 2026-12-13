@@ -5,9 +5,10 @@
  * loading modules, and the bot command and the panel must agree on one answer.
  */
 import { miniAppPanelLink, webappPublicUrl } from '../shared/public-url.js';
+import { envFlag } from './env-flag.js';
 
-/** WEB_LOGIN is not 0: `/web` and the browser login exist */
-export const webLoginEnabled = (): boolean => process.env.WEB_LOGIN !== '0';
+/** WEB_LOGIN is not off: `/web` and the browser login exist */
+export const webLoginEnabled = (): boolean => envFlag('WEB_LOGIN', true);
 
 /** The public panel origin without a trailing slash; '' when not configured */
 export const webLoginPublicUrl = (): string => webappPublicUrl();

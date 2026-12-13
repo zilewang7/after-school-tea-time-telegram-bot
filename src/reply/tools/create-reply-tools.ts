@@ -48,6 +48,7 @@ import { createSendImageTool } from './send-image-tool.js';
 import { createSendSmsTool } from './send-sms-tool.js';
 import { createSendStickerTool } from './send-sticker-tool.js';
 import { createSendWidgetTool } from './send-widget-tool.js';
+import { applySkillHints, skillHintNamesOf } from './skill-hints.js';
 import { resolveToolAvailability, type ToolAvailability } from './tool-availability.js';
 import { RESERVED_TOOL_NAMES } from './tool-names.js';
 import { createWorkspaceTool } from './workspace-tool.js';
@@ -311,13 +312,18 @@ export const createReplyTools = (
           })
         : [];
 
-    const handlers: ToolHandler[] = [
-        ...beforeSkillHandlers,
-        ...(availableSkills.length > 0
-            ? [createLoadSkillTool({ state: toolState.skills, availableSkills })]
-            : []),
-        ...afterSkillHandlers,
-    ];
+    // Descriptions point to a skill only when load_skill can load it this turn
+    const handlers: ToolHandler[] = applySkillHints(
+        [
+            ...beforeSkillHandlers,
+            ...(availableSkills.length > 0
+                ? [createLoadSkillTool({ state: toolState.skills, availableSkills })]
+                : []),
+            ...afterSkillHandlers,
+        ],
+        skillHintNamesOf(availableSkills),
+        { notepadReadOnly: availability.notepadReadOnly }
+    );
 
     return {
         // Pictures a tool hands the model become bounded derivatives once, at the call

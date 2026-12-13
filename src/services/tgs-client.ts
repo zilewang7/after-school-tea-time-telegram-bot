@@ -74,13 +74,32 @@ export interface CustomEmojiImage {
 }
 
 /**
- * Convert a .tgs buffer to .webm via the converter service.
- * Returns null if the service is unconfigured, unreachable, or fails.
+ * Why a clip render failed. 'permanent': the converter rejected the document
+ * itself (a 4xx such as 422 for a TGS over its limits, 415 for a bad gzip), so
+ * the same bytes fail again. 'transient': unconfigured, unreachable, timed out
+ * or a 5xx, worth retrying later (audit P2-16).
  */
-export const convertTgsToWebm = async (tgs: Buffer): Promise<ConvertedTgs | null> => {
+export type TgsRenderFailure = 'permanent' | 'transient';
+
+export type TgsConvertOutcome =
+    | { readonly ok: true; readonly data: Buffer; readonly mime: string }
+    | { readonly ok: false; readonly failure: TgsRenderFailure };
+
+/** 4xx statuses that still describe a passing condition (timeout, rate limit, client gone) */
+const TRANSIENT_CLIENT_STATUSES: ReadonlySet<number> = new Set([408, 425, 429, 499]);
+
+/** The failure kind of a non-OK converter answer */
+export const renderFailureOfStatus = (status: number): TgsRenderFailure =>
+    status >= 400 && status < 500 && !TRANSIENT_CLIENT_STATUSES.has(status) ? 'permanent' : 'transient';
+
+/**
+ * Convert a .tgs buffer to .webm via the converter service, telling a
+ * permanent rejection from a transient failure.
+ */
+export const convertTgsToWebmOutcome = async (tgs: Buffer): Promise<TgsConvertOutcome> => {
     if (!TGS_CONVERTER_URL) {
         console.warn('[tgs-client] TGS_CONVERTER_URL not set, skipping conversion');
-        return null;
+        return { ok: false, failure: 'transient' };
     }
 
     const controller = new AbortController();
@@ -97,17 +116,28 @@ export const convertTgsToWebm = async (tgs: Buffer): Promise<ConvertedTgs | null
 
         if (!res.ok) {
             console.error(`[tgs-client] convert failed: HTTP ${res.status}`);
-            return null;
+            // Drain the body so the keep-alive socket is released
+            await res.arrayBuffer().catch(() => undefined);
+            return { ok: false, failure: renderFailureOfStatus(res.status) };
         }
 
         const arrayBuffer = await res.arrayBuffer();
-        return { data: Buffer.from(arrayBuffer), mime: 'video/webm' };
+        return { ok: true, data: Buffer.from(arrayBuffer), mime: 'video/webm' };
     } catch (error) {
         console.error('[tgs-client] convert request error:', error instanceof Error ? error.message : error);
-        return null;
+        return { ok: false, failure: 'transient' };
     } finally {
         clearTimeout(timer);
     }
+};
+
+/**
+ * Convert a .tgs buffer to .webm via the converter service.
+ * Returns null if the service is unconfigured, unreachable, or fails.
+ */
+export const convertTgsToWebm = async (tgs: Buffer): Promise<ConvertedTgs | null> => {
+    const outcome = await convertTgsToWebmOutcome(tgs);
+    return outcome.ok ? { data: outcome.data, mime: outcome.mime } : null;
 };
 
 /**

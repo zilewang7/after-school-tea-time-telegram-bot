@@ -35,12 +35,12 @@ import type { ScheduleTaskToolState } from './schedule-task-state.js';
 import { SCHEDULE_TASK_TOOL_NAME } from './tool-names.js';
 import { traceText } from './tool-trace.js';
 
+// The full mode/time rules live in skills/scheduler-usage; the declaration
+// keeps the default mode, when to switch, and which time field to reach for.
 const DESCRIPTION =
-    '在本聊天创建、查看、修改或取消定时任务（一次性提醒、延迟回复指定消息、周期任务或到点主动唤醒 AI 会话）。' +
-    'action 可选 create / list / cancel / update。' +
-    'mode 默认 static（静态直发，0 费用）；需到点查实时信息、读小本本或调用工具后再回复时传 mode="agent"。' +
-    '相对延迟优先用 delay_seconds，绝对时间用带时区的 ISO 8601 run_at；周期任务支持 interval_seconds（≥900）或 5 段 cron + timezone。' +
-    '所有操作严格限定在当前聊天内。';
+    '管理本聊天的定时任务（一次性提醒、延迟回复指定消息、周期任务或到点唤醒 AI 会话），仅限当前聊天。' +
+    'mode 默认 static 到点直发 text（0 费用）；需到点查信息/用工具再回复用 agent。' +
+    '相对延迟优先 delay_seconds，绝对时间用带时区的 ISO 8601 run_at；周期用 interval_seconds 或 cron + timezone。';
 
 const INPUT_SCHEMA = {
     type: 'object',
@@ -48,7 +48,7 @@ const INPUT_SCHEMA = {
         action: {
             type: 'string',
             enum: ['create', 'list', 'cancel', 'update'],
-            description: '操作类型：create 创建、list 查看本聊天待执行任务、cancel 取消、update 修改',
+            description: 'list 查看本聊天待执行任务',
         },
         delay_seconds: {
             type: 'integer',
@@ -64,53 +64,52 @@ const INPUT_SCHEMA = {
             type: 'integer',
             minimum: SCHEDULE_MIN_INTERVAL_SECONDS,
             maximum: SCHEDULE_MAX_INTERVAL_SECONDS,
-            description: '可选：固定周期秒数（≥900 即 15 分钟，与 cron 互斥）',
+            description: '固定周期秒数（≥900，与 cron 互斥）',
         },
         cron: {
             type: 'string',
-            description: '可选：标准 5 段 cron（分 时 日 月 周，如 "0 9 * * 1-5"，最小间隔 15 分钟，与 interval_seconds 互斥）',
+            description: '5 段 cron（分 时 日 月 周，如 "0 9 * * 1-5"，最小间隔 15 分钟，与 interval_seconds 互斥）',
         },
         timezone: {
             type: 'string',
-            description: '可选：IANA 时区（如 "Asia/Shanghai"），默认跟随服务器时区',
+            description: 'IANA 时区（如 "Asia/Shanghai"），默认服务器时区',
         },
         max_runs: {
             type: 'integer',
             minimum: 1,
             maximum: SCHEDULE_MAX_RUNS_LIMIT,
-            description: '可选：周期任务最大执行次数（1..365；默认 90 天自动过期）',
+            description: '周期任务最多执行次数（默认 90 天自动过期）',
         },
         mode: {
             type: 'string',
             enum: ['static', 'agent'],
-            description:
-                '可选：执行模式，默认 static（到点直接发送 text，0 模型费用）；传 agent 时到点真正开启一轮 AI 会话执行 text 指令（可调用工具与读取小本本，但禁止再创建定时任务）',
+            description: 'static 到点直发 text；agent 到点开一轮 AI 会话执行 text 指令（可用工具，不可再建定时任务）',
         },
         title: {
             type: 'string',
-            description: '可选：简短任务标题（≤60 字，供 /tasks 与面板展示）',
+            description: '简短标题（≤60 字，供 /tasks 与面板展示）',
         },
         text: {
             type: 'string',
-            description: 'static 模式为到点直接发送的 Markdown 正文；agent 模式为到点唤醒 AI 执行的任务指令（≤2000 字）',
+            description: 'static 为到点发送的 Markdown 正文；agent 为到点执行的任务指令（≤2000 字）',
         },
         reply_to_message: {
             type: 'integer',
-            description: '可选：到点回复上下文中的 #N 消息（只传数字，不带 #；省略则普通发送）',
+            description: '到点回复上下文中的 #N（只传数字，不带 #；省略则普通发送）',
         },
         mention_users: {
             type: 'array',
             items: { type: 'integer' },
             maxItems: SCHEDULE_MAX_MENTION_USERS,
-            description: '可选：到点要 @ 的 Telegram userId 数组（从运行时用户花名册获取）',
+            description: '到点要 @ 的 userId（取自用户名册）',
         },
         context_snapshot: {
             type: 'string',
-            description: '可选：简要背景摘要（≤800 字，防止 7 天消息清理后丢失背景）',
+            description: '背景摘要（≤800 字，防 7 天消息清理后丢失背景）',
         },
         dedupe_key: {
             type: 'string',
-            description: '可选：幂等去重键（同聊天同键活跃任务不重复创建）',
+            description: '幂等去重键（同聊天同键活跃任务不重复创建）',
         },
         task_id: {
             type: 'integer',

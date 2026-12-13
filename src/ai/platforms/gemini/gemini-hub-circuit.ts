@@ -3,7 +3,10 @@
  * Gemini requests through a custom Hub endpoint with automatic fallback to
  * the operator's own Vertex SA (ADC).
  */
+import { match } from 'ts-pattern';
+import type { HubCircuitHealth } from '../../../shared/contracts/core/index.js';
 import { classifyErrorKind } from '../../../shared/error-kind.js';
+import { isAuthKeyBroken, isModelLevelRejection } from './gemini-hub-errors.js';
 import { classifyRoundFailure } from './gemini-recovery-policy.js';
 import { httpStatusOf } from './gemini-tool-request.js';
 
@@ -28,8 +31,6 @@ export type HubFallbackAction =
 const CONTEXT_LENGTH_MESSAGE =
     /context[_ ]length|too many tokens|token count exceeds|prompt is too long|maximum context|max(?:imum)? tokens? exceeded/i;
 const REQUIRES_BILLING_MESSAGE = /requires billing/i;
-const AUTH_KEY_BROKEN_MESSAGE =
-    /api key.*disabled|invalid[_ ]api[_ ]key|incorrect api key|unauthenticated|key.*invalid|key.*expired|key.*revoked|insufficient.*balance/i;
 /** The channel cannot read gs:// at all; the request, not the Hub, is at fault */
 const GCS_REFERENCE_MESSAGE = /cloud storage|gs:\/\//i;
 
@@ -44,15 +45,21 @@ const errorMessageOf = (error: unknown): string =>
  * - `none`: do not retry Hub, do not fall back, do not trip circuit breaker
  *   (user aborts, 400 bad requests, content filters, context overflow).
  * - `immediate_fallback_open_cb`: skip Hub retry, fall back to Vertex at once,
- *   and open the circuit immediately (402 insufficient balance, 401/key failure).
+ *   and open the circuit immediately (402 insufficient balance, 401, a 403
+ *   that says the key itself is broken: see isAuthKeyBroken).
  * - `immediate_fallback`: skip Hub retry, fall back to Vertex, count toward CB
- *   (403 channel/pricing errors other than `requires billing`).
- * - `immediate_fallback_no_cb`: fall back at once without counting toward CB:
- *   the request carries something this channel cannot serve (gs:// media).
+ *   (other 403 channel errors).
+ * - `immediate_fallback_no_cb`: fall back at once without counting toward CB
+ *   (the Hub answered, so its ticket is settled as a success): the request
+ *   carries something this channel cannot serve (gs:// media), or the channel
+ *   refuses this model only (404, a model-level 403 such as "Model price is
+ *   not configured"), which says nothing about other models on the Hub.
  * - `retry_then_fallback`: wait briefly and retry Hub once (giving AxonHub a
  *   chance to switch channels), then fall back to Vertex if it fails again
  *   (429, 408, 5xx/524, 403 requires billing, timeout, network, empty stream).
  *   Callers skip the Hub retry after a timeout (see isHubRetryWorthwhile).
+ *
+ * The 403 checks run in this order: requires billing, broken key, model-level.
  */
 export interface ClassifyHubFallbackOptions {
     /**
@@ -84,9 +91,11 @@ export const classifyHubFallback = (
     if (status === 402 || status === 401) return 'immediate_fallback_open_cb';
     if (status === 403) {
         if (REQUIRES_BILLING_MESSAGE.test(message)) return 'retry_then_fallback';
-        if (AUTH_KEY_BROKEN_MESSAGE.test(message)) return 'immediate_fallback_open_cb';
+        if (isAuthKeyBroken(error)) return 'immediate_fallback_open_cb';
+        if (isModelLevelRejection(error)) return 'immediate_fallback_no_cb';
         return 'immediate_fallback';
     }
+    if (status === 404) return 'immediate_fallback_no_cb';
     if (status === 429 || status === 408 || (status !== undefined && status >= 500 && status <= 599)) {
         return 'retry_then_fallback';
     }
@@ -113,6 +122,15 @@ export const isHubRetryWorthwhile = (error: unknown, largeMedia: boolean): boole
 
 export type HubCircuitState = 'CLOSED' | 'OPEN' | 'HALF_OPEN';
 export type HubCircuitTicket = 'hub' | 'half-open' | 'bypass';
+
+/** A read-only view of one breaker: the wire shape GET /api/health reports */
+export type HubCircuitSnapshot = HubCircuitHealth;
+
+const SNAPSHOT_STATE_OF: Readonly<Record<HubCircuitState, HubCircuitSnapshot['state']>> = {
+    CLOSED: 'closed',
+    OPEN: 'open',
+    HALF_OPEN: 'half-open',
+};
 
 export interface HubCircuitOptions {
     readonly name: string;
@@ -161,6 +179,24 @@ export class HubCircuitBreaker {
 
     getState(): HubCircuitState {
         return this.state;
+    }
+
+    /** The breaker as it stands now; changes nothing (an elapsed cooldown stays 'open' until a caller acquires) */
+    snapshot(): HubCircuitSnapshot {
+        const isoOf = (epochMs: number): string => new Date(epochMs).toISOString();
+        const nextProbeAtMs = match(this.state)
+            .returnType<number | null>()
+            .with('CLOSED', () => null)
+            .with('OPEN', () => this.openedAt + this.cooldownMs)
+            .with('HALF_OPEN', () => (this.probeInFlight ? this.probeStartedAt + this.probeTimeoutMs : this.now()))
+            .exhaustive();
+        return {
+            lane: this.name,
+            state: SNAPSHOT_STATE_OF[this.state],
+            consecutiveFailures: this.consecutiveFailures,
+            openedAt: this.state === 'CLOSED' ? null : isoOf(this.openedAt),
+            nextProbeAt: nextProbeAtMs === null ? null : isoOf(nextProbeAtMs),
+        };
     }
 
     acquire(): HubCircuitTicket {

@@ -2,9 +2,12 @@
  * A stand-in for tgs-converter's `/resize-image`: answers with a padded JPEG
  * header of the size the real sidecar would produce, records every call and
  * how many ran at once. A failure can be scripted per call.
+ *
+ * `createFakeGifStill` stands in for the GIF → mp4 → `/frame` chain the same
+ * way: a small JPEG per call, or a scripted failure.
  */
 import type { ImageResizeOutcome } from '../../../src/services/tgs-client.js';
-import type { ImageResizer } from '../../../src/services/model-image/model-image-deriver.js';
+import type { GifStillMaker, ImageResizer } from '../../../src/services/model-image/model-image-deriver.js';
 import { readImageSizeOfBytes } from '../../../src/shared/image-size.js';
 import { paddedJpeg } from './synthetic-images.mts';
 
@@ -95,4 +98,36 @@ export const createFakeResizer = (options: FakeResizerOptions = {}): FakeResizer
         peakConcurrency: () => peak,
         idle: () => (running === 0 ? Promise.resolve() : new Promise((resolve) => idleWaiters.push(resolve))),
     };
+};
+
+export interface FakeGifStill {
+    readonly make: GifStillMaker;
+    /** Input byte length of every call */
+    readonly calls: number[];
+}
+
+export interface FakeGifStillOptions {
+    /** Each call takes this long (abortable) */
+    readonly delayMs?: number;
+    /** What a call answers instead of a JPEG (null = failure), by 1-based call number */
+    readonly answerWith?: (callNumber: number) => Buffer | null | undefined;
+}
+
+/** The first frame of a 480×270 GIF, as the sidecar's mp4 frame would come back */
+export const FAKE_GIF_STILL_SIZE = { width: 480, height: 270 } as const;
+
+export const createFakeGifStill = (options: FakeGifStillOptions = {}): FakeGifStill => {
+    const calls: number[] = [];
+    const make: GifStillMaker = async (data, makeOptions) => {
+        calls.push(data.length);
+        const callNumber = calls.length;
+        if (options.delayMs !== undefined) {
+            const finished = await wait(options.delayMs, makeOptions.signal);
+            if (!finished) return null;
+        }
+        const scripted = options.answerWith?.(callNumber);
+        if (scripted !== undefined) return scripted;
+        return paddedJpeg(FAKE_GIF_STILL_SIZE.width, FAKE_GIF_STILL_SIZE.height, 3000, 0x40 + (callNumber & 0x3f));
+    };
+    return { make, calls };
 };

@@ -4,9 +4,10 @@
  * never updated and never cleaned.
  */
 import { QueryTypes } from '@sequelize/core';
-import type { LaneUsageTotals } from '../../config/lane-cost-class.js';
+import type { LaneTokens, LaneUsageTotals } from '../../config/lane-cost-class.js';
 import type { CapabilityEvent } from '../../shared/capability-event.js';
 import { isJsonObject } from '../../shared/json-object.js';
+import { serializeInputModalityTokens } from '../../shared/modality-tokens.js';
 import { sequelize } from '../config.js';
 import { ReplyMetric } from '../replyMetricDTO.js';
 import {
@@ -25,6 +26,7 @@ export {
     REQUESTED_TIERS,
     type CapabilityEvent,
     type ImageGenerationUsage,
+    type InputModalityTokens,
     type ReplyMetricInput,
     type ReplyMetricRecord,
     type ReplyOutcome,
@@ -76,12 +78,21 @@ export interface UsageGroupRow {
     readonly priorityCachedTokens: number;
     readonly priorityOutputTokens: number;
     /**
-     * The token part the primary Hub lanes and the secondary Hub key served:
-     * rounds over every row, tokens over the rows with usage. Rows from before
-     * the lane split add nothing here, so their tokens stay at list price.
+     * The token part the primary Hub lanes and the secondary Hub key served on
+     * the rows not yet snapshotted (written between the lane split and the
+     * multiplier snapshot), priced at the multiplier in force: rounds over
+     * every such row, tokens over those with usage. Rows from before the split
+     * add nothing here, so their tokens stay at list price; snapshotted rows
+     * add their laneExcess instead.
      */
     readonly hubLane: LaneUsageTotals;
     readonly hubSecondaryLane: LaneUsageTotals;
+    /**
+     * Σ (multiplier − 1) × lane part with the multipliers frozen when each row
+     * was written (audit P2-4), over the rows with usage: its list cost is
+     * what the multipliers add on top of the list-price estimate.
+     */
+    readonly laneExcess: LaneTokens;
 }
 
 export type ReplyMetricInsertListener = (chatId: number) => void;
@@ -99,6 +110,7 @@ export const onReplyMetricInserted = (listener: ReplyMetricInsertListener): (() 
 export const insertReplyMetric = async (input: ReplyMetricInput): Promise<void> => {
     await ReplyMetric.create({
         ...input,
+        inputModalityTokens: serializeInputModalityTokens(input.inputModalityTokens),
         toolUsage: serializeToolUsage(input.toolUsage),
         imageGenerationUsage: serializeImageGenerationUsage(input.imageGenerationUsage ?? []),
         catalogVersion: input.catalogVersion ?? null,
@@ -171,6 +183,13 @@ const laneUsageOf = (field: (key: string) => number, prefix: 'hub' | 'hubSeconda
     imageOutputTokens: field(`${prefix}ImageOutputTokens`),
 });
 
+const laneExcessOf = (field: (key: string) => number): LaneTokens => ({
+    promptTokens: field('laneExcessPromptTokens'),
+    cachedTokens: field('laneExcessCachedTokens'),
+    outputTokens: field('laneExcessOutputTokens'),
+    imageOutputTokens: field('laneExcessImageOutputTokens'),
+});
+
 const toUsageGroupRow = (row: unknown): UsageGroupRow | null => {
     if (!isJsonObject(row) || typeof row.model !== 'string') return null;
     const field = (key: string): number => countOf(row[key]);
@@ -194,10 +213,15 @@ const toUsageGroupRow = (row: unknown): UsageGroupRow | null => {
         priorityOutputTokens: field('priorityOutputTokens'),
         hubLane: laneUsageOf(field, 'hub'),
         hubSecondaryLane: laneUsageOf(field, 'hubSecondary'),
+        laneExcess: laneExcessOf(field),
     };
 };
 
-/** Usage sums per (model, route), exactly the aggregation of design §6.5 */
+/**
+ * Usage sums per (model, route), exactly the aggregation of design §6.5. A
+ * row with the lane excess (audit P2-4) adds that instead of its hub* part,
+ * so no lane is priced twice.
+ */
 export const aggregateUsageByModelRoute = async (window: MetricWindow): Promise<UsageGroupRow[]> => {
     const rows: unknown[] = await sequelize.query(
         `SELECT model, route,
@@ -217,17 +241,22 @@ export const aggregateUsageByModelRoute = async (window: MetricWindow): Promise<
                 COALESCE(SUM(CASE WHEN hasUsage THEN priorityPromptTokens END), 0) AS priorityPromptTokens,
                 COALESCE(SUM(CASE WHEN hasUsage THEN priorityCachedTokens END), 0) AS priorityCachedTokens,
                 COALESCE(SUM(CASE WHEN hasUsage THEN priorityOutputTokens END), 0) AS priorityOutputTokens,
-                COALESCE(SUM(hubRounds), 0)                                        AS hubRounds,
-                COALESCE(SUM(CASE WHEN hasUsage THEN hubPromptTokens END), 0)      AS hubPromptTokens,
-                COALESCE(SUM(CASE WHEN hasUsage THEN hubCachedTokens END), 0)      AS hubCachedTokens,
-                COALESCE(SUM(CASE WHEN hasUsage THEN hubOutputTokens END), 0)      AS hubOutputTokens,
-                COALESCE(SUM(CASE WHEN hasUsage THEN hubImageOutputTokens END), 0) AS hubImageOutputTokens,
-                COALESCE(SUM(hubSecondaryRounds), 0)                               AS hubSecondaryRounds,
-                COALESCE(SUM(CASE WHEN hasUsage THEN hubSecondaryPromptTokens END), 0)      AS hubSecondaryPromptTokens,
-                COALESCE(SUM(CASE WHEN hasUsage THEN hubSecondaryCachedTokens END), 0)      AS hubSecondaryCachedTokens,
-                COALESCE(SUM(CASE WHEN hasUsage THEN hubSecondaryOutputTokens END), 0)      AS hubSecondaryOutputTokens,
-                COALESCE(SUM(CASE WHEN hasUsage THEN hubSecondaryImageOutputTokens END), 0) AS hubSecondaryImageOutputTokens
-         FROM (SELECT *, (promptTokens IS NOT NULL AND outputTokens IS NOT NULL) AS hasUsage
+                COALESCE(SUM(CASE WHEN NOT laneSnapshotted THEN hubRounds END), 0)               AS hubRounds,
+                COALESCE(SUM(CASE WHEN hasUsage AND NOT laneSnapshotted THEN hubPromptTokens END), 0)      AS hubPromptTokens,
+                COALESCE(SUM(CASE WHEN hasUsage AND NOT laneSnapshotted THEN hubCachedTokens END), 0)      AS hubCachedTokens,
+                COALESCE(SUM(CASE WHEN hasUsage AND NOT laneSnapshotted THEN hubOutputTokens END), 0)      AS hubOutputTokens,
+                COALESCE(SUM(CASE WHEN hasUsage AND NOT laneSnapshotted THEN hubImageOutputTokens END), 0) AS hubImageOutputTokens,
+                COALESCE(SUM(CASE WHEN NOT laneSnapshotted THEN hubSecondaryRounds END), 0)      AS hubSecondaryRounds,
+                COALESCE(SUM(CASE WHEN hasUsage AND NOT laneSnapshotted THEN hubSecondaryPromptTokens END), 0)      AS hubSecondaryPromptTokens,
+                COALESCE(SUM(CASE WHEN hasUsage AND NOT laneSnapshotted THEN hubSecondaryCachedTokens END), 0)      AS hubSecondaryCachedTokens,
+                COALESCE(SUM(CASE WHEN hasUsage AND NOT laneSnapshotted THEN hubSecondaryOutputTokens END), 0)      AS hubSecondaryOutputTokens,
+                COALESCE(SUM(CASE WHEN hasUsage AND NOT laneSnapshotted THEN hubSecondaryImageOutputTokens END), 0) AS hubSecondaryImageOutputTokens,
+                COALESCE(SUM(CASE WHEN hasUsage THEN laneExcessPromptTokens END), 0)      AS laneExcessPromptTokens,
+                COALESCE(SUM(CASE WHEN hasUsage THEN laneExcessCachedTokens END), 0)      AS laneExcessCachedTokens,
+                COALESCE(SUM(CASE WHEN hasUsage THEN laneExcessOutputTokens END), 0)      AS laneExcessOutputTokens,
+                COALESCE(SUM(CASE WHEN hasUsage THEN laneExcessImageOutputTokens END), 0) AS laneExcessImageOutputTokens
+         FROM (SELECT *, (promptTokens IS NOT NULL AND outputTokens IS NOT NULL) AS hasUsage,
+                         (laneExcessPromptTokens IS NOT NULL) AS laneSnapshotted
                FROM reply_metrics
                WHERE ${windowCondition(window)})
          GROUP BY model, route`,

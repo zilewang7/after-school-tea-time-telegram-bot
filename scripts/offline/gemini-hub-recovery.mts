@@ -5,7 +5,9 @@
  * defaults and no Hub retry after a timeout (P1-4), gs:// media arriving
  * mid-reply (P1-5), the image lane's budget (P1-6), per-round lanes in usage
  * (P1-7), a disabled primary key still trying the secondary key on the same
- * host, and the fallback log excerpt / GCS service agent (P1-12).
+ * host, the fallback log excerpt / GCS service agent (P1-12), the image
+ * lane's own breaker and model-level refusals (P2-1), the secondary key's
+ * rules (P2-2) and no Priority header with the Hub configured (P2-3).
  *
  * Run: `pnpm test:offline gemini-hub-recovery`
  */
@@ -36,6 +38,8 @@ import {
 import { classifyHubFallback, HubCircuitBreaker } from '../../src/ai/platforms/gemini/gemini-hub-circuit.js';
 import { errorExcerptOf, gcsServiceAgentOf, isEdgeBlock } from '../../src/ai/platforms/gemini/gemini-hub-errors.js';
 import { SKIP_THOUGHT_SIGNATURE_SENTINEL } from '../../src/ai/platforms/gemini/gemini-round-contents.js';
+import { createToolLoopRouting, type GeminiTransport } from '../../src/ai/platforms/gemini/gemini-tool-loop-routing.js';
+import { httpStatusOf } from '../../src/ai/platforms/gemini/gemini-tool-request.js';
 import { createUsageSink } from '../../src/ai/usage/usage-sink.js';
 import { createTurnTools, type TurnTools } from '../../src/ai/tools/index.js';
 import type { ToolLoopCheckpoint } from '../../src/ai/tools/tool-loop-checkpoint.js';
@@ -156,6 +160,10 @@ const callPart = (id: string, signature: string): unknown => ({
 
 interface ReplyOptions {
     readonly tools?: boolean;
+    /** Draw with the image model instead of chatting */
+    readonly image?: boolean;
+    readonly maxRetries?: number;
+    readonly serviceTier?: 'priority';
     readonly signal?: AbortSignal;
     readonly resumeFrom?: ToolLoopCheckpoint;
     readonly checkpoints?: ToolLoopCheckpoint[];
@@ -174,8 +182,11 @@ interface ReplyResult {
 const replyLoud = async (platform: GeminiPlatform, options: ReplyOptions = {}): Promise<ReplyResult> => {
         try {
             const stream = await platform.sendMessage(options.messages ?? userMessages('hi'), {
-                model: 'gemini-4-hydrogen',
+                model: options.image === true ? GEMINI_IMAGE_MODEL : 'gemini-4-hydrogen',
                 systemPrompt: 'sys',
+                ...(options.image === true ? { isImageModel: true, maxRetries: 1 } : {}),
+                ...(options.maxRetries === undefined ? {} : { maxRetries: options.maxRetries }),
+                ...(options.serviceTier === undefined ? {} : { serviceTier: options.serviceTier }),
                 ...(options.tools === true || options.resumeFrom !== undefined ? { tools: makeTools() } : {}),
                 ...(options.signal === undefined ? {} : { signal: options.signal }),
                 ...(options.resumeFrom === undefined ? {} : { resumeFrom: options.resumeFrom }),
@@ -233,6 +244,80 @@ const platformWithOpenHub = async (
 };
 
 const COOLDOWN_ENV = { GEMINI_HUB_CB_COOLDOWN_MS: '1000', GEMINI_PROXY_RETRY_DELAY_MS: '10' };
+
+const PRIORITY_HEADER = 'x-vertex-ai-llm-shared-request-type';
+
+/** Every env key the env-built constructor reads for its lanes, cleared */
+const ENV_BUILT_CLEAR: Readonly<Record<string, undefined>> = {
+    GEMINI_API_URL: undefined,
+    GEMINI_API_KEY: undefined,
+    GOOGLE_CLOUD_PROJECT: undefined,
+    GOOGLE_APPLICATION_CREDENTIALS: undefined,
+    GOOGLE_GENAI_USE_VERTEXAI: undefined,
+    GEMINI_VERTEX_FALLBACK: undefined,
+    GEMINI_HUB_SECONDARY_API_KEY: undefined,
+    GEMINI_HUB_SECONDARY_API_URL: undefined,
+    GEMINI_LARGE_MEDIA_API_KEY: undefined,
+    GEMINI_LARGE_MEDIA_API_URL: undefined,
+    GEMINI_IMAGE_API_KEY: undefined,
+    GEMINI_IMAGE_API_URL: undefined,
+    OPENCODE_GO_API_KEY: undefined,
+};
+
+const http503 = (): StubResponder => httpError(503, 'down', 'UNAVAILABLE');
+
+/** The breaker states a platform reports, keyed by lane */
+const circuitStatesOf = (platform: GeminiPlatform): Readonly<Record<string, string>> =>
+    Object.fromEntries(platform.hubCircuitSnapshots().map((snapshot) => [snapshot.lane, snapshot.state]));
+
+const failuresOn = (platform: GeminiPlatform, lane: string): number | undefined =>
+    platform.hubCircuitSnapshots().find((snapshot) => snapshot.lane === lane)?.consecutiveFailures;
+
+/** A routing unit over the stubs, with a transport that only opens */
+const routingOverStubs = () => {
+    const transport: GeminiTransport = {
+        openWithFirstChunkTimeout: async (open, _timeoutMs, signal) => {
+            const requestStartedAt = Date.now();
+            const stream = await open(signal ?? new AbortController().signal);
+            return { stream, requestStartedAt, streamOpenedAt: Date.now() };
+        },
+        sendWithRetry: (open, options) => open(options.signal ?? new AbortController().signal),
+        sleep: () => Promise.resolve(),
+        random: () => 0.5,
+    };
+    const breaker = (name: string): HubCircuitBreaker =>
+        new HubCircuitBreaker({ name, failureThreshold: 3, cooldownMs: 1_000 });
+    const hubClient = makeHubClient(hubStub);
+    return createToolLoopRouting({
+        model: 'gemini-4-hydrogen',
+        client: hubClient,
+        viaLabel: 'hub',
+        baseConfig: {},
+        timeout: 5_000,
+        configuredTimeout: undefined,
+        resumeFrom: null,
+        signal: undefined,
+        fallbackThinking: () => false,
+        clients: {
+            customEndpoint: true,
+            primary: hubClient,
+            secondaryHub: makeHubClient(secondaryStub),
+            secondaryHubSameHost: false,
+            vertexFallback: makeVertexClient(vertexStub),
+            largeMedia: null,
+            largeMediaUsesOwnVertex: false,
+        },
+        circuits: { hub: breaker('hub'), hubSecondary: breaker('hub-secondary'), largeMediaHub: breaker('large-media-hub') },
+        transport,
+        settings: {
+            hubFirstChunkTimeoutMs: 5_000,
+            largeMediaHubTimeoutMs: 5_000,
+            largeMediaTimeoutMs: 5_000,
+            retryDelayMs: 10,
+            secondaryMaxToolRounds: 1,
+        },
+    });
+};
 
 const cases: Array<{ readonly name: string; readonly body: () => Promise<void> }> = [
     {
@@ -676,6 +761,236 @@ const cases: Array<{ readonly name: string; readonly body: () => Promise<void> }
                 warnings.some((line) => line.includes(`[gemini-gcs-denied] sa=${agent}`)),
                 `service agent logged (${warnings.join(' | ')})`
             );
+        },
+    },
+    {
+        name: 'P2-1: the image lane has its own breaker; model-level 403/404 fall back without counting; a disabled key still opens',
+        body: async () => {
+            const counting = { GEMINI_HUB_CB_FAILURE_THRESHOLD: '1', GEMINI_PROXY_RETRY_DELAY_MS: '10', GEMINI_IMAGE_USE_VERTEX: undefined };
+            await withEnv(counting, async () => {
+                const platform = buildPlatform();
+                hubStub.setQueue([httpError(429, 'busy', 'RESOURCE_EXHAUSTED'), httpError(429, 'busy', 'RESOURCE_EXHAUSTED')]);
+                const image = await reply(platform, { image: true });
+                expect(image.text === VERTEX_TEXT, `image 429 x2 fell back to Vertex (got ${image.text || String(image.error)})`);
+                expect(hubStub.received.length === 2, `image retried once on the Hub (got ${hubStub.received.length})`);
+                const states = circuitStatesOf(platform);
+                expect(states['image-hub'] === 'open' && states.hub === 'closed', `only the image breaker opened (${JSON.stringify(states)})`);
+                const text = await reply(platform);
+                expect(text.text === HUB_TEXT, `text still rides the Hub (got ${text.text || String(text.error)})`);
+                const secondImage = await reply(platform, { image: true });
+                expect(secondImage.text === VERTEX_TEXT, 'the next image bypasses the Hub');
+                expect(hubStub.received.length === 3, `the Hub saw only the text request since (got ${hubStub.received.length})`);
+            });
+
+            const modelLevel: ReadonlyArray<readonly [string, StubResponder]> = [
+                ['403 model price', httpError(403, 'Model price is not configured', 'PERMISSION_DENIED')],
+                ['404 model not found', httpError(404, 'models/gemini-4-hydrogen is not found for API version v1beta', 'NOT_FOUND')],
+            ];
+            for (const [label, responder] of modelLevel) {
+                resetStubs();
+                await withEnv(counting, async () => {
+                    const platform = buildPlatform();
+                    hubStub.setQueue([responder]);
+                    const first = await reply(platform);
+                    expect(first.text === VERTEX_TEXT, `${label}: fell back to Vertex (got ${first.text || String(first.error)})`);
+                    expect(hubStub.received.length === 1, `${label}: no Hub retry (got ${hubStub.received.length})`);
+                    expect(failuresOn(platform, 'hub') === 0, `${label}: not counted (${JSON.stringify(platform.hubCircuitSnapshots())})`);
+                    const next = await reply(platform);
+                    expect(next.text === HUB_TEXT, `${label}: the next request rides the Hub (got ${next.text || String(next.error)})`);
+                });
+            }
+
+            // A key-level 403 that mentions a price change still opens at once (default threshold 3)
+            resetStubs();
+            await withEnv({ GEMINI_HUB_CB_FAILURE_THRESHOLD: undefined, GEMINI_PROXY_RETRY_DELAY_MS: '10' }, async () => {
+                const platform = buildPlatform();
+                hubStub.setQueue([
+                    httpError(403, 'API key has been automatically disabled due to upstream price change', 'PERMISSION_DENIED'),
+                ]);
+                const first = await reply(platform);
+                expect(first.text === VERTEX_TEXT, `disabled key fell back (got ${first.text})`);
+                expect(circuitStatesOf(platform).hub === 'open', 'a disabled key opens the breaker at once');
+                const next = await reply(platform);
+                expect(next.text === VERTEX_TEXT && hubStub.received.length === 1, 'the next request bypasses the Hub');
+            });
+
+            const apiError = (status: number, message: string, grpcStatus: string): Error =>
+                Object.assign(new Error(JSON.stringify({ error: { code: status, message, status: grpcStatus } })), { status });
+            const table: ReadonlyArray<readonly [Error, string]> = [
+                [apiError(403, 'Model price is not configured', 'PERMISSION_DENIED'), 'immediate_fallback_no_cb'],
+                [apiError(404, 'models/x is not found', 'NOT_FOUND'), 'immediate_fallback_no_cb'],
+                [apiError(403, 'API key has been automatically disabled due to upstream price change', 'PERMISSION_DENIED'), 'immediate_fallback_open_cb'],
+                [apiError(403, 'The caller does not have permission', 'PERMISSION_DENIED'), 'immediate_fallback'],
+            ];
+            for (const [error, expected] of table) {
+                const action = classifyHubFallback(error, false);
+                expect(action === expected, `${error.message} -> ${expected} (got ${action})`);
+            }
+        },
+    },
+    {
+        name: 'P2-2: a secondary key without own Vertex is not wired and warns (injected and env-built)',
+        body: async () => {
+            hubStub.setQueue([http503()]);
+            const injected = await reply(buildPlatform({ secondary: true, vertex: false }), { maxRetries: 1 });
+            expect(httpStatusOf(injected.error) === 503, `the Hub 503 surfaces (got ${String(injected.error)})`);
+            expect(secondaryStub.received.length === 0, `secondary untouched (got ${secondaryStub.received.length})`);
+
+            resetStubs();
+            const envBuilt = {
+                ...ENV_BUILT_CLEAR,
+                GEMINI_API_URL: hubStub.server.url,
+                GEMINI_API_KEY: 'offline-hub-key',
+                GEMINI_HUB_SECONDARY_API_KEY: 'offline-secondary-key',
+                GEMINI_HUB_SECONDARY_API_URL: secondaryStub.server.url,
+            };
+            await withEnv(envBuilt, async () => {
+                const built: GeminiPlatform[] = [];
+                const warnings = await captureWarnings(async () => {
+                    built.push(new GeminiPlatform({ random: () => 0.5 }));
+                });
+                const platform = built[0];
+                expect(platform !== undefined, 'env-built platform constructed');
+                if (platform === undefined) return;
+                expect(
+                    warnings.some((line) => line.includes('GEMINI_HUB_SECONDARY_API_KEY is set but there is no own-Vertex fallback')),
+                    `construction warns (${warnings.join(' | ')})`
+                );
+                expect(platform.hubCircuitSnapshots().length === 0, 'no breaker is consulted without own Vertex');
+                hubStub.setQueue([http503()]);
+                const result = await reply(platform, { maxRetries: 1 });
+                expect(httpStatusOf(result.error) === 503, `env-built: the Hub 503 surfaces (got ${String(result.error)})`);
+                expect(hubStub.received.length === 1 && secondaryStub.received.length === 0, 'env-built: secondary never asked');
+            });
+        },
+    },
+    {
+        name: 'P2-2: MAX_TOOL_ROUNDS=2: a later secondary round rides its breaker and latches to Vertex; Hub signatures are rewritten for the secondary',
+        body: async () => {
+            await withEnv({ GEMINI_HUB_SECONDARY_MAX_TOOL_ROUNDS: '2', GEMINI_PROXY_RETRY_DELAY_MS: '10' }, async () => {
+                // Round 1 on the secondary; its Round 2 fails there and Vertex takes over
+                hubStub.setQueue([http503(), http503()]);
+                secondaryStub.setQueue([sseParts([callPart('call_r1', 'secondary-sig-r1')]), httpError(503, 'secondary down', 'UNAVAILABLE')]);
+                vertexStub.setQueue([sseText('final-on-vertex')]);
+                const platform = buildPlatform({ secondary: true });
+                const sink = createUsageSink();
+                const onVertex = await reply(platform, { tools: true, sink });
+                expect(onVertex.text === 'final-on-vertex', `Round 2 served by Vertex (got ${onVertex.text || String(onVertex.error)})`);
+                expect(hubStub.received.length === 2, `Round 2 never went back to the primary (got ${hubStub.received.length})`);
+                expect(secondaryStub.received.length === 2, `Round 2 tried once on the secondary (got ${secondaryStub.received.length})`);
+                expect(vertexStub.received.length === 1, `one Vertex request (got ${vertexStub.received.length})`);
+                expect(sink.totals().route === 'vertex-fallback', `route vertex-fallback (got ${sink.totals().route})`);
+                const vertexBody = vertexStub.received[0]?.body ?? '';
+                expect(!vertexBody.includes('secondary-sig-r1') && vertexBody.includes(SKIP_THOUGHT_SIGNATURE_SENTINEL), 'secondary signature rewritten for Vertex');
+                expect(failuresOn(platform, 'hub-secondary') === 1, `the Round 2 failure counted on the secondary breaker (${JSON.stringify(platform.hubCircuitSnapshots())})`);
+
+                // Round 1 on the Hub, Round 2 on the secondary, Round 3 reaches the limit and goes to Vertex
+                resetStubs();
+                hubStub.setQueue([sseParts([callPart('call_r1', 'hub-sig-r1')]), http503(), http503()]);
+                secondaryStub.setQueue([sseParts([callPart('call_r2', 'secondary-sig-r2')])]);
+                vertexStub.setQueue([sseText('final-after-secondary')]);
+                const checkpoints: ToolLoopCheckpoint[] = [];
+                const entered = await reply(buildPlatform({ secondary: true }), { tools: true, checkpoints });
+                expect(entered.text === 'final-after-secondary', `Round 3 on Vertex (got ${entered.text || String(entered.error)})`);
+                const secondaryBody = secondaryStub.received[0]?.body ?? '';
+                expect(
+                    !secondaryBody.includes('hub-sig-r1') && secondaryBody.includes(SKIP_THOUGHT_SIGNATURE_SENTINEL),
+                    'the primary key signature is rewritten for the secondary'
+                );
+                const vertexBodyAfter = vertexStub.received[0]?.body ?? '';
+                expect(
+                    !vertexBodyAfter.includes('hub-sig-r1') && !vertexBodyAfter.includes('secondary-sig-r2'),
+                    'no foreign signature reaches Vertex'
+                );
+                const onSecondary = checkpoints.find((checkpoint) => geminiSnapshotOf(checkpoint).backend === 'hub-secondary');
+                expect(
+                    onSecondary !== undefined && geminiSnapshotOf(onSecondary).switchedAtToolRound === 1,
+                    `checkpoint on the secondary records the switch at round 1 (${checkpoints.map((checkpoint) => `${geminiSnapshotOf(checkpoint).backend}@${geminiSnapshotOf(checkpoint).switchedAtToolRound}`).join(',')})`
+                );
+            });
+        },
+    },
+    {
+        name: 'P2-2: MAX_TOOL_ROUNDS=0 never uses the secondary (single request and tool loop)',
+        body: async () => {
+            await withEnv({ GEMINI_HUB_SECONDARY_MAX_TOOL_ROUNDS: '0', GEMINI_PROXY_RETRY_DELAY_MS: '10' }, async () => {
+                hubStub.setQueue([http503(), http503()]);
+                const single = await reply(buildPlatform({ secondary: true }));
+                expect(single.text === VERTEX_TEXT, `single request went to Vertex (got ${single.text || String(single.error)})`);
+                hubStub.setQueue([http503(), http503()]);
+                const loop = await reply(buildPlatform({ secondary: true }), { tools: true });
+                expect(loop.text === VERTEX_TEXT, `tool loop went to Vertex (got ${loop.text || String(loop.error)})`);
+                expect(secondaryStub.received.length === 0, `secondary never asked (got ${secondaryStub.received.length})`);
+            });
+            // The default (1) still serves a single request on the secondary
+            resetStubs();
+            await withEnv({ GEMINI_HUB_SECONDARY_MAX_TOOL_ROUNDS: undefined, GEMINI_PROXY_RETRY_DELAY_MS: '10' }, async () => {
+                hubStub.setQueue([http503(), http503()]);
+                const single = await reply(buildPlatform({ secondary: true }));
+                expect(single.text === SECONDARY_TEXT, `default: secondary serves (got ${single.text || String(single.error)})`);
+            });
+        },
+    },
+    {
+        name: 'P2-2(c): a secondary 400 in the tool loop surfaces and leaves the lane on the Hub',
+        body: async () => {
+            await quietRun(async () => {
+                const routing = routingOverStubs();
+                const roundRequest = { contents: [{ role: 'user', parts: [{ text: 'hi' }] }], tools: [], final: false };
+                hubStub.setQueue([http503(), http503()]);
+                secondaryStub.setQueue([httpError(400, 'INVALID_ARGUMENT: bad payload', 'INVALID_ARGUMENT')]);
+                let failure: unknown = null;
+                try {
+                    await routing.openRound(roundRequest, new AbortController().signal);
+                } catch (error) {
+                    failure = error;
+                }
+                expect(httpStatusOf(failure) === 400, `the secondary 400 reaches the caller (got ${String(failure)})`);
+                expect(routing.backendOf() === 'hub', `lane back on the Hub (got ${routing.backendOf()})`);
+                expect(routing.viaLabel() === 'hub' && routing.switchedAtOf() === null, 'label and switch point restored');
+                expect(vertexStub.received.length === 0, 'a 400 does not fall back');
+
+                const opened = await routing.openRound(roundRequest, new AbortController().signal);
+                const drained: unknown[] = [];
+                for await (const chunk of opened.stream) drained.push(chunk);
+                expect(drained.length === 1, `the Hub stream was read (${drained.length} chunk)`);
+                expect(hubStub.received.length === 3, `the next attempt starts on the Hub (got ${hubStub.received.length})`);
+                expect(secondaryStub.received.length === 1, 'and not on the secondary');
+            });
+        },
+    },
+    {
+        name: 'P2-3: with the Hub configured neither the Hub nor the own-Vertex lanes ask for Priority; direct Vertex does',
+        body: async () => {
+            await withEnv({ GEMINI_PROXY_RETRY_DELAY_MS: '10' }, async () => {
+                hubStub.setQueue([http503(), http503()]);
+                const sink = createUsageSink();
+                const fallback = await reply(buildPlatform(), { serviceTier: 'priority', sink });
+                expect(fallback.text === VERTEX_TEXT, `Hub 503 x2 fell back (got ${fallback.text || String(fallback.error)})`);
+                const hubAndVertex = [...hubStub.received, ...vertexStub.received];
+                expect(hubAndVertex.length === 3, `two Hub attempts and one Vertex request (got ${hubAndVertex.length})`);
+                expect(hubAndVertex.every((request) => request.headers[PRIORITY_HEADER] === undefined), 'no Priority header anywhere');
+                expect(sink.totals().tierRequested === null, `tier not requested (got ${sink.totals().tierRequested})`);
+
+                resetStubs();
+                const largeSink = createUsageSink();
+                const large = await reply(buildPlatform(), { serviceTier: 'priority', sink: largeSink, messages: largeMediaMessages() });
+                expect(large.text === VERTEX_TEXT, `gs:// served by own Vertex (got ${large.text || String(large.error)})`);
+                expect(largeSink.totals().route === 'vertex-large-media', `route vertex-large-media (got ${largeSink.totals().route})`);
+                expect(vertexStub.received[0]?.headers[PRIORITY_HEADER] === undefined, 'no Priority header on the large-media lane');
+                expect(largeSink.totals().tierRequested === null, 'tier not requested on the large-media lane');
+
+                // Without GEMINI_API_URL own Vertex is primary and the header goes out
+                resetStubs();
+                const directSink = createUsageSink();
+                const direct = await reply(new GeminiPlatform({ client: makeVertexClient(vertexStub), random: () => 0.5 }), {
+                    serviceTier: 'priority',
+                    sink: directSink,
+                });
+                expect(direct.text === VERTEX_TEXT, `direct Vertex answered (got ${direct.text || String(direct.error)})`);
+                expect(vertexStub.received[0]?.headers[PRIORITY_HEADER] === 'priority', 'direct Vertex asks for Priority');
+                expect(directSink.totals().tierRequested === 'priority', 'tier requested on direct Vertex');
+            });
         },
     },
     {

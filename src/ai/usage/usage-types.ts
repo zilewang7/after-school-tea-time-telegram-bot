@@ -6,8 +6,9 @@
 
 import type { LaneUsageTotals } from '../../config/lane-cost-class.js';
 import type { CapabilityEvent } from '../../shared/capability-event.js';
+import type { ModalityTokenCounts } from '../../shared/modality-tokens.js';
 
-export type { LaneUsageTotals };
+export type { LaneUsageTotals, ModalityTokenCounts };
 
 /** One finished model round */
 export interface RoundUsage {
@@ -23,6 +24,14 @@ export interface RoundUsage {
     readonly thoughtsTokens: number | null;
     /** The image-modality part of outputTokens; null when the platform gives no split */
     readonly imageOutputTokens: number | null;
+    /**
+     * promptTokens per modality (Gemini promptTokensDetails), observed only
+     * (audit P2-13). Absent, not null, when the platform gave no breakdown, so
+     * a usage object without one keeps its exact shape.
+     */
+    readonly promptModalityTokens?: ModalityTokenCounts;
+    /** cachedTokens per modality (Gemini cacheTokensDetails); absent when not reported */
+    readonly cachedModalityTokens?: ModalityTokenCounts;
 }
 
 /**
@@ -37,12 +46,19 @@ export interface RoundMeta {
     readonly servedTier?: ServedTier;
     /**
      * The lane label that actually served this round (Gemini: `hub`,
-     * `image-hub`, `large-media`, `hub-secondary`, `vertex-fallback`,
-     * `vertex-large-media`, `image-vertex`, `image-vertex-fallback`,
-     * `opencode-go`); null / undefined = the default client. Its cost class
-     * (config/lane-cost-class.ts) decides which lane totals the round adds to.
+     * `image-hub`, `image-endpoint`, `large-media`, `hub-secondary`,
+     * `vertex-fallback`, `vertex-large-media`, `image-vertex`,
+     * `image-vertex-fallback`, `opencode-go`); null / undefined = the default
+     * client. Its cost class (config/lane-cost-class.ts) decides which lane
+     * totals the round adds to.
      */
     readonly route?: string | null;
+    /**
+     * Decoded bytes of the inline media (inlineData) the round's request
+     * carried, estimated from the base64 length (audit P2-15); gs:// references
+     * are not counted. Undefined when the platform does not measure it.
+     */
+    readonly inlineBytes?: number;
 }
 
 /** The part of a reply's usage that was served at the priority tier */
@@ -61,7 +77,7 @@ export interface ReplyUsageTotals extends RoundUsage {
     /**
      * The lane of the last served round (Gemini); null elsewhere. One label
      * per reply: a reply that moved between lanes is priced per lane from
-     * hubLane / hubSecondaryLane, never from this label.
+     * hubLane / hubSecondaryLane / imageEndpointLane, never from this label.
      */
     readonly route: string | null;
     /** Failed round attempts that were retried automatically */
@@ -74,6 +90,10 @@ export interface ReplyUsageTotals extends RoundUsage {
     readonly hubLane: LaneUsageTotals | null;
     /** What the rounds served by the secondary Hub key add up to; null when none was */
     readonly hubSecondaryLane: LaneUsageTotals | null;
+    /** What the rounds served by the dedicated image endpoint (image-endpoint) add up to; null when none was */
+    readonly imageEndpointLane: LaneUsageTotals | null;
+    /** The largest RoundMeta.inlineBytes of the reply's rounds; null when no round reported it */
+    readonly maxRequestInlineBytes: number | null;
     /** Capability fallback/rejection events collected via noteCapabilityEvent */
     readonly capabilityEvents?: readonly CapabilityEvent[];
 }

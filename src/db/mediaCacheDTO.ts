@@ -24,7 +24,7 @@ export class MediaCache extends Model<
   declare data: Buffer | null;
   // Relative path under MediaBlobStore (e.g. aa/bb/<sha256>.bin). Never stored in fileUri.
   declare blobPath: CreationOptional<string | null>;
-  // GCS gs:// reference for large media (> INLINE_MAX_BYTES). Null for inline or local blob.
+  // GCS gs:// reference for large media (> MEDIA_INLINE_MAX_BYTES). Null for inline or local blob.
   declare fileUri: CreationOptional<string | null>;
   // Original file size in bytes (for logging / observability). Null if unknown.
   declare sizeBytes: CreationOptional<number | null>;
@@ -32,6 +32,10 @@ export class MediaCache extends Model<
   // sampling rate. Null for non-videos and for rows cached before this column.
   declare durationSeconds: CreationOptional<number | null>;
   declare kind: string;
+  // Until when a GCS object (fileUri) must be kept (audit P2-14): every reuse
+  // moves it to max(current, now + 7 days). NULL on rows from before the
+  // column, which keep the createdAt-based retention (isGcsMediaExpired).
+  declare gcsRetainUntil: CreationOptional<Date | null>;
   declare createdAt: CreationOptional<Date>;
   declare lastUsedAt: Date;
 }
@@ -73,6 +77,11 @@ MediaCache.init({
   kind: {
     type: DataTypes.STRING,
     allowNull: false,
+  },
+  gcsRetainUntil: {
+    type: DataTypes.DATE,
+    allowNull: true,
+    defaultValue: null,
   },
   createdAt: {
     type: DataTypes.DATE,

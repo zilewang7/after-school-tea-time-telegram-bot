@@ -132,7 +132,11 @@ export const buildModelView = async (request: ModelViewRequest): Promise<ModelVi
         model,
         asModel: request.asModel !== undefined,
         computedAt: request.now.toISOString(),
-        systemPrompt: buildStaticSystemPrompt(model, buildStaticPromptOptions(availability), capabilities),
+        systemPrompt: buildStaticSystemPrompt(
+            model,
+            buildStaticPromptOptions(availability, availableSkills),
+            capabilities
+        ),
         tools: tools.definitions.map((definition) => definition.name),
         turns: built.messages.map(toModelViewTurn),
         numbers: [...built.contextIndex.values()].map((entry) => ({ number: entry.number, messageId: entry.messageId })),

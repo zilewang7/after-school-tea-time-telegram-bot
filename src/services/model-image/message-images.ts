@@ -5,10 +5,18 @@
  * keeps reading the latter.
  *
  * New part objects are made for the parts that change, so anything holding the
- * original part (the context index behind `#N:k`) is not touched.
+ * original part (the context index behind `#N:k`) is not touched. A GIF gets
+ * its first frame as the model-facing copy (audit P2-17): Gemini refuses
+ * image/gif, and the original stays on the part for send_image.
  */
 import type { UnifiedContentPart, UnifiedMessage } from '../../ai/types.js';
 import { deriveModelImages, type DerivePassOptions } from './model-image-service.js';
+
+/** Base64 and MIME of what the model gets for one part */
+interface ModelFacingCopy {
+    readonly data: string;
+    readonly mimeType: string;
+}
 
 interface ImageTarget {
     readonly messageIndex: number;
@@ -39,13 +47,16 @@ export const deriveMessageImages = async (
 
     const outcomes = await deriveModelImages(
         targets.map((target) => Buffer.from(target.base64, 'base64')),
-        options
+        { ...options, allowGifStill: true }
     );
-    const derivedByPosition = new Map<string, string>();
+    const derivedByPosition = new Map<string, ModelFacingCopy>();
     outcomes.forEach((outcome, index) => {
         const target = targets[index];
         if (target === undefined || outcome.kind !== 'derived') return;
-        derivedByPosition.set(`${target.messageIndex}:${target.partIndex}`, outcome.data.toString('base64'));
+        derivedByPosition.set(`${target.messageIndex}:${target.partIndex}`, {
+            data: outcome.data.toString('base64'),
+            mimeType: outcome.mimeType,
+        });
     });
     if (derivedByPosition.size === 0) return [...messages];
 
@@ -56,10 +67,10 @@ export const deriveMessageImages = async (
         return {
             ...message,
             content: message.content.map((part, partIndex) => {
-                const modelImageData = derivedByPosition.get(`${messageIndex}:${partIndex}`);
-                return modelImageData === undefined
+                const copy = derivedByPosition.get(`${messageIndex}:${partIndex}`);
+                return copy === undefined
                     ? part
-                    : { ...part, modelImageData, modelMimeType: 'image/jpeg' };
+                    : { ...part, modelImageData: copy.data, modelMimeType: copy.mimeType };
             }),
         };
     });

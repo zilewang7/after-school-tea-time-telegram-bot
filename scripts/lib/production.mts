@@ -7,6 +7,8 @@
  * on the live SQLite files or risk corrupting them across mount boundaries.
  */
 import { spawnSync } from 'node:child_process';
+// Type only: this module runs without the offline harness (prod-query, deploy checks)
+import type { PollingState } from '../../src/shared/contracts/core/index.js';
 
 export const PRODUCTION_CONTAINER = 'k-on-bot';
 const PANEL_PORT = 8080;
@@ -109,13 +111,56 @@ export const queryProduction = (sql: string, rowLimit = 200): Record<string, unk
         .filter(isRecord);
 };
 
+/** Long polling as the running bot reports it */
+export interface LivePolling {
+    /** `unrecognized`: a state this checkout does not know (a newer build) */
+    state: PollingState | 'unrecognized';
+    since: string | null;
+    /** e.g. `GrammyError 409`; the bot never reports the error text */
+    errorClass: string | null;
+}
+
 export interface LiveHealth {
     /** Short commit hash of the running build; null when the bot could not tell */
     version: string | null;
     startedAt: string | null;
     /** Replies "继续" can pick up right now; null from a build that does not report it */
     resumableReplies: number | null;
+    /** Null from a build that does not report long polling (released before audit P2-34) */
+    polling: LivePolling | null;
 }
+
+// A Record so that a state added to the contract fails to compile here until it is listed
+const KNOWN_POLLING_STATES: Readonly<Record<PollingState, true>> = { starting: true, running: true, stopped: true, error: true };
+
+const isPollingState = (value: string): value is PollingState => Object.hasOwn(KNOWN_POLLING_STATES, value);
+
+const stringOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
+
+const livePollingOf = (body: Record<string, unknown>): LivePolling | null => {
+    if (typeof body.polling !== 'string') return null;
+    return {
+        state: isPollingState(body.polling) ? body.polling : 'unrecognized',
+        since: stringOrNull(body.pollingSince),
+        errorClass: stringOrNull(body.pollingErrorClass),
+    };
+};
+
+/** Reads an /api/health answer; null when it is not a JSON object */
+export const parseLiveHealth = (stdout: string): LiveHealth | null => {
+    try {
+        const body: unknown = JSON.parse(stdout);
+        if (!isRecord(body)) return null;
+        return {
+            version: stringOrNull(body.version),
+            startedAt: stringOrNull(body.startedAt),
+            resumableReplies: typeof body.resumableReplies === 'number' ? body.resumableReplies : null,
+            polling: livePollingOf(body),
+        };
+    } catch {
+        return null;
+    }
+};
 
 /** What the running bot reports about itself; null while it is not answering */
 export const readLiveHealth = (): LiveHealth | null => {
@@ -124,16 +169,5 @@ export const readLiveHealth = (): LiveHealth | null => {
         ['exec', PRODUCTION_CONTAINER, 'wget', '-qO-', '-T', '5', `http://127.0.0.1:${PANEL_PORT}/api/health`],
         { encoding: 'utf8' }
     );
-    if (outcome.status !== 0) return null;
-    try {
-        const body: unknown = JSON.parse(outcome.stdout);
-        if (!isRecord(body)) return null;
-        return {
-            version: typeof body.version === 'string' ? body.version : null,
-            startedAt: typeof body.startedAt === 'string' ? body.startedAt : null,
-            resumableReplies: typeof body.resumableReplies === 'number' ? body.resumableReplies : null,
-        };
-    } catch {
-        return null;
-    }
+    return outcome.status === 0 ? parseLiveHealth(outcome.stdout) : null;
 };

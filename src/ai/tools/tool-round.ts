@@ -2,7 +2,8 @@
  * One round of client tool calls, shared by every platform's tool loop.
  */
 import type { AgentToolCallRecord, AgentToolUsage, StreamChunk } from '../types.js';
-import { isTimeFreeToolName } from './tool-names.js';
+import { isTimeFreeToolName, LEAVE_HANDOFF_TOOL_NAME } from './tool-names.js';
+import { toolUsageDetailName } from '../../shared/contracts/chat/replies.js';
 import { TOOL_LOG_MAX_LINKS, TOOL_LOG_MAX_RECORDS } from '../../shared/tool-log.js';
 import { buildToolCallRecord } from './tool-call-record.js';
 import type { ToolCall, ToolResult, TurnTools } from './tool-types.js';
@@ -14,18 +15,27 @@ export interface ExecutedToolCall {
     readonly durationMs: number;
 }
 
+/** The no-cost tools in parentheses, in declaration order; nothing when the turn declares none */
+const freeToolListOf = (freeToolNames: readonly string[]): string =>
+    freeToolNames.length === 0 ? '' : `（${freeToolNames.join(' / ')}）`;
+
 /**
  * What the model is told about the tool loop after a round: how many calls it
  * has made so far, so it can judge whether one more look is worth it. There is
  * no round cap to announce — the clock is the bound — but the round that used
  * the clock up says the next step has to be the answer. The last no-cost round
  * instead says the next round is the handoff round: answer, or leave a handoff.
+ *
+ * `freeToolNames`: the no-cost tools this turn declares (TIME_FREE_TOOL_NAMES
+ * ∩ the turn's tools). A no-cost round lists only those, so it never names a
+ * tool the turn does not offer.
  */
 export const toolRoundNotice = (
     toolCalls: number,
     finalRound: boolean,
     freeRound = false,
-    handoffRoundNext = false
+    handoffRoundNext = false,
+    freeToolNames: readonly string[] = []
 ): string => {
     if (handoffRoundNext) {
         return (
@@ -36,14 +46,27 @@ export const toolRoundNotice = (
     if (freeRound) {
         return (
             `[工具轮次] 本次回复已调用工具 ${toolCalls} 次；时间已用完，只能再调用不产生开销的工具` +
-            '（产物工具 generate_image / send_image / send_sticker / send_file / send_widget，' +
-            '工作区工具 workspace / leave_handoff，以及 load_skill / harness_issue / react_to_message），之后必须文字收尾。'
+            `${freeToolListOf(freeToolNames)}，之后必须文字收尾。`
         );
     }
     return finalRound
         ? `[工具轮次] 本次回复已调用工具 ${toolCalls} 次；本次调用后不能再调用工具，下一步仅输出文字回复。`
         : `[工具轮次] 本次回复已调用工具 ${toolCalls} 次。`;
 };
+
+/**
+ * What a declared tool answers when the no-cost round filters it out: the
+ * tool exists, the clock is gone. A name the turn never declared still gets
+ * "Unknown tool", so the model can tell the two apart.
+ */
+export const freeRoundRefusalOf = (name: string, freeToolNames: readonly string[]): string =>
+    `工具 ${name} 未执行：本次回复的工具时间已用完，只能再调用不产生开销的工具` +
+    `${freeToolListOf(freeToolNames)}，之后必须文字收尾。`;
+
+/** What a declared tool other than leave_handoff answers in the hand-off round */
+export const handoffRoundRefusalOf = (name: string): string =>
+    `工具 ${name} 未执行：本次回复的免费轮次已用完，这一轮只能调用 ${LEAVE_HANDOFF_TOOL_NAME} 写下交接，` +
+    '或者直接文字收尾。';
 
 const secondsOf = (ms: number): number => Math.max(0, Math.round(ms / 1000));
 
@@ -72,6 +95,8 @@ export interface ToolBudget {
     readonly freeRound?: boolean;
     /** The last no-cost round ran: the next round is the handoff round, where leave_handoff is the only call left */
     readonly handoffRoundNext?: boolean;
+    /** The no-cost tools this turn declares, in declaration order: what a no-cost round notice lists */
+    readonly freeToolNames: readonly string[];
     /** Reply wall time, for the model to see (never the budget) */
     readonly elapsedMs: number;
     /** Tool time spent so far, the number the budget is compared with */
@@ -95,7 +120,8 @@ export const withToolBudget = (
                         budget.toolCalls,
                         budget.finalRound,
                         budget.freeRound === true,
-                        budget.handoffRoundNext === true
+                        budget.handoffRoundNext === true,
+                        budget.freeToolNames
                     )
                 }\n` +
                 toolTimeNotice(budget),
@@ -237,7 +263,8 @@ const productsOf = (result: ToolResult): StreamChunk[] => {
  *
  * A call naming a tool this turn does not offer still gets its error result,
  * but neither a status line nor a place in the usage tally: nothing ran. An
- * offered call that fails is counted, and marked as failed.
+ * offered call that fails is counted, and marked as failed. An offered call
+ * that succeeds also counts its result's usageDetails as `<tool>:<detail>`.
  */
 export async function* runToolRound(
     tools: TurnTools,
@@ -265,6 +292,10 @@ export async function* runToolRound(
         const result = await tools.execute(call, signal);
         const durationMs = Date.now() - startedAt;
         if (counted && result.isError) tally.fail(call.name);
+        // Before the record and onCallExecuted: a checkpoint taken now keeps the details too
+        if (counted && !result.isError) {
+            for (const detail of result.usageDetails ?? []) tally.count(toolUsageDetailName(call.name, detail));
+        }
         const executed: ExecutedToolCall = { call, result, durationMs };
         executedCalls.push(executed);
         const products = productsOf(result);

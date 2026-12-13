@@ -352,6 +352,10 @@ cases.push(
                 capabilities: VISION,
             });
             expect(runtimeTextOf(ctx.messages).includes(FORMAT_LEGEND_ENTRIES.service), 'service triggers service legend');
+            expect(
+                JSON.stringify(ctx.legendKeys) === JSON.stringify(['service']),
+                `BuiltContext.legendKeys names the rendered legend (got ${JSON.stringify(ctx.legendKeys)})`
+            );
         }
 
         // 3. unsupported (both explicit kind and content-free fallback)
@@ -599,6 +603,7 @@ cases.push(
             });
             const runtime = runtimeTextOf(ctx.messages);
             expect(ctx.legendChars === 0, `legendChars is 0 when rolled back (got ${ctx.legendChars})`);
+            expect(ctx.legendKeys.length === 0, `legendKeys is empty when rolled back (got ${JSON.stringify(ctx.legendKeys)})`);
             expect(!runtime.includes(FORMAT_LEGEND_TITLE), 'no L1 legend block injected when PROMPT_FORMAT_LEGEND=0');
         } finally {
             delete process.env.PROMPT_FORMAT_LEGEND;

@@ -6,14 +6,16 @@
 import { match } from 'ts-pattern';
 import type { AgentStats, AgentToolUsage } from '../ai/types.js';
 import type { ReplyUsageTotals } from '../ai/usage/usage-types.js';
-import { EMPTY_LANE_USAGE } from '../config/lane-cost-class.js';
+import { EMPTY_LANE_USAGE, laneExcessAtCurrentMultipliers } from '../config/lane-cost-class.js';
 import {
     insertReplyMetric,
     type ReplyMetricInput,
     type ReplyOutcome,
     type ToolUsageEntry,
 } from '../db/queries/reply-metrics.js';
+import { countToolUsageCalls } from '../shared/contracts/chat/replies.js';
 import { summarizeErrorMessage, type ErrorKind } from '../shared/error-kind.js';
+import type { InputModalityTokens } from '../shared/modality-tokens.js';
 import type { DeliveredReplyImage } from '../shared/reply-media.js';
 import { to } from '../shared/result.js';
 import type { ReplyMetricsDraft } from './reply-metrics-draft.js';
@@ -141,6 +143,38 @@ const laneColumnsOf = (usage: ReplyUsageTotals): LaneColumns => {
     };
 };
 
+type LaneExcessColumns = Pick<
+    ReplyMetricInput,
+    'laneExcessPromptTokens' | 'laneExcessCachedTokens' | 'laneExcessOutputTokens' | 'laneExcessImageOutputTokens'
+>;
+
+/**
+ * The multipliers frozen into the row (audit P2-4): Σ (multiplier − 1) × the
+ * part of each discounted class, at the env in force now. Always written on
+ * a reply row (0 without a discounted round), so a later env change never
+ * re-prices it; NULL stays the mark of a row from before the snapshot.
+ */
+const laneExcessColumnsOf = (usage: ReplyUsageTotals): LaneExcessColumns => {
+    const excess = laneExcessAtCurrentMultipliers({
+        hub: usage.hubLane,
+        'hub-secondary': usage.hubSecondaryLane,
+        'image-endpoint': usage.imageEndpointLane,
+    });
+    return {
+        laneExcessPromptTokens: excess.promptTokens,
+        laneExcessCachedTokens: excess.cachedTokens,
+        laneExcessOutputTokens: excess.outputTokens,
+        laneExcessImageOutputTokens: excess.imageOutputTokens,
+    };
+};
+
+/** The input split per modality (audit P2-13); null when no round reported one */
+const inputModalityTokensOf = (usage: ReplyUsageTotals): InputModalityTokens | null => {
+    const prompt = usage.promptModalityTokens ?? null;
+    const cached = usage.cachedModalityTokens ?? null;
+    return prompt === null && cached === null ? null : { prompt, cached };
+};
+
 export const buildReplyMetricInput = (source: ReplyMetricSource, attempt: FinalizedAttempt): ReplyMetricInput => {
     const { metrics } = source;
     const usage = metrics.usage.totals();
@@ -176,7 +210,8 @@ export const buildReplyMetricInput = (source: ReplyMetricSource, attempt: Finali
         errorKind: failed ? attempt.errorKind ?? 'other' : null,
         errorSummary: attempt.errorMessage === undefined ? null : summarizeErrorMessage(attempt.errorMessage),
         rounds: usage.rounds,
-        toolCalls: toolUsage.reduce((sum, entry) => sum + entry.count, 0),
+        // Detail entries (load_skill:<name>) label a counted call; they are not calls
+        toolCalls: countToolUsageCalls(toolUsage),
         toolFailures: toolUsage.reduce((sum, entry) => sum + entry.failed, 0),
         toolUsage,
         promptTokens: usage.promptTokens,
@@ -195,6 +230,9 @@ export const buildReplyMetricInput = (source: ReplyMetricSource, attempt: Finali
         hasFile,
         ...recoveryAndTierOf(usage),
         ...laneColumnsOf(usage),
+        ...laneExcessColumnsOf(usage),
+        inputModalityTokens: inputModalityTokensOf(usage),
+        maxRequestInlineBytes: usage.maxRequestInlineBytes,
         resumedRounds: metrics.resumedRounds,
         checkpointRounds: metrics.checkpointRounds,
         thinkingEffortRequested: metrics.thinkingEffortRequested,

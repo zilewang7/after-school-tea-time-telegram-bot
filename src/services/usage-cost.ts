@@ -24,22 +24,31 @@
  * price in force when the row started: a generation with usage by its tokens,
  * one without usage by the model's per-image price (design D4/D5).
  *
- * Hub lanes (audit P1-7): the token part each Hub cost class served
- * (`hubLane`, `hubSecondaryLane`) is priced at its env multiplier, the rest at
- * list price, so a reply that moved from the Hub to own Vertex mid-reply is
- * priced per lane. The route label plays no part: it names one lane per
- * reply. Rows from before the lane columns have no lane part and stay at list
- * price, so changing a multiplier no longer rewrites them (audit P2-4); rows
- * written since are still priced at the multiplier in force when queried.
+ * Discounted lanes (audit P1-7, P2-4): the token part each discounted cost
+ * class served is priced at its multiplier, the rest at list price, so a
+ * reply that moved from the Hub to own Vertex mid-reply is priced per lane.
+ * The route label plays no part: it names one lane per reply. Pricing is
+ * linear, so the multipliers add the list cost of Σ (multiplier − 1) × lane
+ * part on top of the list-price estimate. Three generations of rows:
+ * - written with the snapshot (v55): the row stores that excess
+ *   (`laneExcess`), with the multipliers in force when it was written; an
+ *   image entry stores its `costMultiplier`. A later env change re-prices none
+ *   of them.
+ * - written between the lane split and the snapshot (v54): only the lane
+ *   parts (`hubLane`, `hubSecondaryLane`), priced at the multiplier in force
+ *   when queried. Image entries without a stored multiplier likewise.
+ * - from before the lane split: no lane part, list price.
+ * Per-image fallback prices (rows without usage) stay at list.
  */
-import { match } from 'ts-pattern';
 import {
-    DISCOUNTED_LANE_CLASSES,
+    EMPTY_LANE_TOKENS,
     EMPTY_LANE_USAGE,
+    addLaneTokens,
     addLaneUsage,
-    laneCostClassOf,
     laneCostMultiplierOf,
-    type DiscountedLaneClass,
+    routeCostMultiplierOf,
+    scaleLaneTokens,
+    type LaneTokens,
     type LaneUsageTotals,
 } from '../config/lane-cost-class.js';
 import { findModelPrice, findPriceAt, SUBSCRIPTION_ROUTES, type ModelPrice, type TierPrice } from '../config/model-pricing.js';
@@ -112,9 +121,10 @@ export const estimateCostUsd = (price: ModelPrice, usage: UsageTotals): number =
 /**
  * One lane's token part at the standard list price. Hub lanes are never
  * served at the priority tier and Gemini has no cache writes, so the part is
- * input, cache hits, text output and image output.
+ * input, cache hits, text output and image output. Linear in every count, so
+ * it prices a lane excess (fractional, maybe negative) the same way.
  */
-const laneListCostUsd = (price: ModelPrice, lane: LaneUsageTotals): number => {
+const laneListCostUsd = (price: ModelPrice, lane: LaneTokens): number => {
     const uncachedInput = lane.promptTokens - lane.cachedTokens;
     const textOutput = lane.outputTokens - lane.imageOutputTokens; // includes reasoning tokens
     const tokenCost =
@@ -125,24 +135,28 @@ const laneListCostUsd = (price: ModelPrice, lane: LaneUsageTotals): number => {
     return tokenCost / TOKENS_PER_PRICE_UNIT;
 };
 
-const laneOfClass = (group: UsageGroupRow, costClass: DiscountedLaneClass): LaneUsageTotals =>
-    match(costClass)
-        .returnType<LaneUsageTotals>()
-        .with('hub', () => group.hubLane)
-        .with('hub-secondary', () => group.hubSecondaryLane)
-        .exhaustive();
+/**
+ * The lane parts not yet snapshotted and their class's multiplier as the env
+ * says now. Only the two Hub classes can have one: the dedicated image
+ * endpoint got its label together with the snapshot, so every row it served
+ * carries its excess.
+ */
+const unsnapshottedLanesOf = (group: UsageGroupRow): readonly (readonly [LaneUsageTotals, number])[] => [
+    [group.hubLane, laneCostMultiplierOf('hub')],
+    [group.hubSecondaryLane, laneCostMultiplierOf('hub-secondary')],
+];
 
 /**
- * What the Hub multipliers change on top of the list-price estimate: each
- * class's part costs multiplier x its list cost, i.e. (multiplier - 1) x its
- * list cost more. Per-image fallback prices (rows without usage) stay at list.
+ * What the multipliers change on top of the list-price estimate: the frozen
+ * excess at list price, plus (multiplier - 1) x the list cost of each part
+ * not yet snapshotted. Per-image fallback prices (rows without usage) stay at
+ * list.
  */
 const laneAdjustmentUsd = (price: ModelPrice, group: UsageGroupRow): number =>
-    DISCOUNTED_LANE_CLASSES.reduce((sum, costClass) => {
-        const lane = laneOfClass(group, costClass);
+    unsnapshottedLanesOf(group).reduce((sum, [lane, multiplier]) => {
         if (lane.promptTokens === 0 && lane.outputTokens === 0) return sum;
-        return sum + (laneCostMultiplierOf(costClass) - 1) * laneListCostUsd(price, lane);
-    }, 0);
+        return sum + (multiplier - 1) * laneListCostUsd(price, lane);
+    }, laneListCostUsd(price, group.laneExcess));
 
 export interface PricedUsageGroup {
     readonly group: UsageGroupRow;
@@ -190,6 +204,8 @@ export const priceUsageGroup = (group: UsageGroupRow, price?: ModelPrice | null)
 const hasUsage = (row: ReplyMetricRecord): boolean => row.promptTokens !== null && row.outputTokens !== null;
 
 interface RowLaneColumns {
+    /** The row stores its lane excess: its lane part is not priced at the env multiplier */
+    readonly snapshotted: boolean;
     readonly rounds: number | null;
     readonly promptTokens: number | null;
     readonly cachedTokens: number | null;
@@ -199,6 +215,7 @@ interface RowLaneColumns {
 
 /** Same rules as the SQL aggregate: rounds always, tokens only with usage; NULL (an older row) adds nothing */
 const rowLaneUsageOf = (columns: RowLaneColumns, withUsage: boolean): LaneUsageTotals => {
+    if (columns.snapshotted) return EMPTY_LANE_USAGE;
     const tokens = (value: number | null): number => (withUsage ? value ?? 0 : 0);
     return {
         rounds: columns.rounds ?? 0,
@@ -217,6 +234,8 @@ const rowLaneUsageOf = (columns: RowLaneColumns, withUsage: boolean): LaneUsageT
 export const replyRowUsageGroup = (row: ReplyMetricRecord): UsageGroupRow => {
     const withUsage = hasUsage(row);
     const tokens = (value: number | null): number => (withUsage ? value ?? 0 : 0);
+    // Same marker as the SQL aggregate: one column stands for the four written together
+    const snapshotted = row.laneExcessPromptTokens !== null;
     return {
         model: row.model,
         route: row.route,
@@ -239,6 +258,7 @@ export const replyRowUsageGroup = (row: ReplyMetricRecord): UsageGroupRow => {
         priorityOutputTokens: tokens(row.priorityOutputTokens),
         hubLane: rowLaneUsageOf(
             {
+                snapshotted,
                 rounds: row.hubRounds,
                 promptTokens: row.hubPromptTokens,
                 cachedTokens: row.hubCachedTokens,
@@ -249,6 +269,7 @@ export const replyRowUsageGroup = (row: ReplyMetricRecord): UsageGroupRow => {
         ),
         hubSecondaryLane: rowLaneUsageOf(
             {
+                snapshotted,
                 rounds: row.hubSecondaryRounds,
                 promptTokens: row.hubSecondaryPromptTokens,
                 cachedTokens: row.hubSecondaryCachedTokens,
@@ -257,6 +278,12 @@ export const replyRowUsageGroup = (row: ReplyMetricRecord): UsageGroupRow => {
             },
             withUsage
         ),
+        laneExcess: {
+            promptTokens: tokens(row.laneExcessPromptTokens),
+            cachedTokens: tokens(row.laneExcessCachedTokens),
+            outputTokens: tokens(row.laneExcessOutputTokens),
+            imageOutputTokens: tokens(row.laneExcessImageOutputTokens),
+        },
     };
 };
 
@@ -279,19 +306,15 @@ export const replyRowCostUsd = (row: ReplyMetricRecord): ReplyRowCost => {
 };
 
 /**
- * The lane groups of an image entry: the whole entry is the part of its
- * route's cost class, nothing when the route is list-priced or unknown
+ * The excess of an image entry: the whole entry is its lane's part, at the
+ * multiplier frozen on it, or (an entry from before the snapshot) its route
+ * class's multiplier as the env says now; nothing on a list-priced or unknown
+ * route.
  */
-const imageLaneGroupsOf = (
-    route: string | undefined,
-    lane: LaneUsageTotals
-): Pick<UsageGroupRow, 'hubLane' | 'hubSecondaryLane'> =>
-    match(laneCostClassOf(route))
-        .returnType<Pick<UsageGroupRow, 'hubLane' | 'hubSecondaryLane'>>()
-        .with('hub', () => ({ hubLane: lane, hubSecondaryLane: EMPTY_LANE_USAGE }))
-        .with('hub-secondary', () => ({ hubLane: EMPTY_LANE_USAGE, hubSecondaryLane: lane }))
-        .with('list', () => ({ hubLane: EMPTY_LANE_USAGE, hubSecondaryLane: EMPTY_LANE_USAGE }))
-        .exhaustive();
+const imageLaneExcessOf = (usage: ImageGenerationUsage, lane: LaneTokens): LaneTokens => {
+    const multiplier = usage.costMultiplier ?? routeCostMultiplierOf(usage.route);
+    return multiplier === undefined ? EMPTY_LANE_TOKENS : scaleLaneTokens(lane, multiplier - 1);
+};
 
 /** One image model's generations within a row, as the group the pricing rules price */
 const imageGenerationGroupOf = (usage: ImageGenerationUsage): UsageGroupRow => {
@@ -300,8 +323,7 @@ const imageGenerationGroupOf = (usage: ImageGenerationUsage): UsageGroupRow => {
     // split was billed as image output: the same rule the row aggregate uses
     const unsplitImageOutput =
         usage.generationsWithUsage > 0 && usage.imageOutputTokens === null ? usage.outputTokens ?? 0 : 0;
-    const lane: LaneUsageTotals = {
-        rounds: usage.generationsWithUsage,
+    const lane: LaneTokens = {
         promptTokens: usage.promptTokens ?? 0,
         cachedTokens: usage.cachedTokens ?? 0,
         outputTokens: usage.outputTokens ?? 0,
@@ -326,7 +348,9 @@ const imageGenerationGroupOf = (usage: ImageGenerationUsage): UsageGroupRow => {
         priorityPromptTokens: 0,
         priorityCachedTokens: 0,
         priorityOutputTokens: 0,
-        ...imageLaneGroupsOf(usage.route, lane),
+        hubLane: EMPTY_LANE_USAGE,
+        hubSecondaryLane: EMPTY_LANE_USAGE,
+        laneExcess: imageLaneExcessOf(usage, lane),
     };
 };
 
@@ -405,6 +429,7 @@ const addUsageGroups = (first: UsageGroupRow, second: UsageGroupRow): UsageGroup
     priorityOutputTokens: first.priorityOutputTokens + second.priorityOutputTokens,
     hubLane: addLaneUsage(first.hubLane, second.hubLane),
     hubSecondaryLane: addLaneUsage(first.hubSecondaryLane, second.hubSecondaryLane),
+    laneExcess: addLaneTokens(first.laneExcess, second.laneExcess),
 });
 
 /**

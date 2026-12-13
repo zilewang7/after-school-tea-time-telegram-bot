@@ -38,9 +38,9 @@ const FORBIDDEN_KEYS_BY_ACTION: Readonly<Record<HistoryAction, readonly string[]
 const descriptionOf = (channelId: number | null): string =>
     '检索、读或 SQL 查询归档消息（luoxu PostgreSQL + PGroonga：消息、预览、Instant View、图片 OCR）。' +
     `search 返回从新到旧的 hN 列表（默认${HISTORY_DEFAULT_LIMIT}，最多${HISTORY_MAX_LIMIT}，非相关性序），read 按 ids/around 读全文或对话，` +
-    'query 执行受控只读 SQL（适合统计排行、正则、时间分组、回复链等；首次使用先加载 history-sql 技能看表结构）。' +
+    'query 执行受控只读 SQL（适合统计排行、正则、时间分组、回复链等）。' +
     '规则：OCR 非正文；「（已删除）」仍可读；「（你自己）」折叠块默认省略（folded=true 原样返回）。' +
-    'query：空格=AND、OR、-、()；中文按字，英文/驼峰按整词不分大小写，词首前缀加 *（如 docker*，勿对 #tag 加 *，无 *mid）；before 翻页。' +
+    'search 关键词语法：空格=AND、OR、-、()；中文按字，英文/驼峰按整词不分大小写，词首前缀加 *（如 docker*，勿对 #tag 加 *，无 *mid）；before 翻页。' +
     (channelId === null
         ? '当前私聊无本群归档，scope 仅 all；#N 不适用，可用 hN 或 t.me。'
         : '默认本群；机主可用 scope="all" 跨群。');
@@ -63,7 +63,7 @@ const inputSchemaOf = (channelId: number | null): Readonly<Record<string, unknow
         before: { type: 'string', description: 'search 翻更早页：hN 或时间' },
         sql: {
             type: 'string',
-            description: `query 只读 PostgreSQL SELECT/WITH 语句（≤${HISTORY_SQL_MAX_CHARS}字）；建议先加载 history-sql 技能`,
+            description: `query 只读 PostgreSQL SELECT/WITH 语句（≤${HISTORY_SQL_MAX_CHARS}字）`,
         },
         limit: {
             type: 'integer',

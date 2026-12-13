@@ -6,7 +6,11 @@
  * incident tuning.
  */
 
+import { envFlag } from './env-flag.js';
 import { isModelEffort, type ModelEffort } from './model-capabilities.js';
+
+// Re-exported for the readers that import it from here; env-flag.ts is its home
+export { envFlag };
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
@@ -62,17 +66,6 @@ export type CustomEmojiTuningKey =
     | 'CUSTOM_EMOJI_CONTEXT_LIMIT'
     | 'CUSTOM_EMOJI_CONTEXT_BYTES'
     | 'CUSTOM_EMOJI_CONTEXT_TIMEOUT_MS';
-
-/**
- * A boolean env flag: 1/true/yes/on and 0/false/no/off (any case); anything
- * else, or unset, is the default.
- */
-const envFlag = (name: string, fallback: boolean): boolean => {
-    const raw = process.env[name]?.trim().toLowerCase();
-    if (raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on') return true;
-    if (raw === '0' || raw === 'false' || raw === 'no' || raw === 'off') return false;
-    return fallback;
-};
 
 const parsePositiveIntStrict = (raw: string | undefined, fallback: number): number => {
     if (raw === undefined || raw.trim() === '') return fallback;
@@ -134,7 +127,8 @@ export const getLuoxuPreviewIvRecheckCooldownMs = (): number =>
         TUNING_DEFAULTS.luoxuPreviewIvRecheckCooldownMs,
     );
 
-export const isCustomEmojiEnabled = (): boolean => process.env.CUSTOM_EMOJI_ENABLED !== '0';
+/** CUSTOM_EMOJI_ENABLED: custom emoji previews, recovery and context atlases (default on) */
+export const isCustomEmojiEnabled = (): boolean => envFlag('CUSTOM_EMOJI_ENABLED', true);
 
 export const getCustomEmojiPerMessageLimit = (): number =>
     parseBoundedPositiveSafeInt(
@@ -224,7 +218,16 @@ export const getGeminiHubCbCooldownMs = (): number =>
         TUNING_DEFAULTS.geminiHubCbCooldownMs,
     );
 
-/** Cost multiplier applied to Hub routes (`hub`, `image-hub`) relative to list prices. */
+/**
+ * Cost multiplier of the primary Hub key over list prices: the token part of
+ * the `hub` cost class (lanes `hub`, `large-media` and `image-hub` while images
+ * ride the primary Hub; lane-cost-class.ts is the source of that mapping). A
+ * dedicated image endpoint is priced by its own GEMINI_IMAGE_COST_MULTIPLIER.
+ *
+ * From schema v55 the multiplier is snapshotted into reply_metrics when a row
+ * is written, so changing it re-prices only lane-split rows written before v55;
+ * rows without lane usage (before v54) stay at list price.
+ */
 export const getGeminiHubCostMultiplier = (): number => {
     const raw = process.env.GEMINI_HUB_COST_MULTIPLIER;
     if (raw === undefined || raw.trim() === '') return TUNING_DEFAULTS.geminiHubCostMultiplier;
@@ -232,7 +235,11 @@ export const getGeminiHubCostMultiplier = (): number => {
     return Number.isFinite(parsed) && parsed >= 0 ? parsed : TUNING_DEFAULTS.geminiHubCostMultiplier;
 };
 
-/** Cost multiplier applied to the secondary Hub lane (`hub-secondary`) relative to list prices. */
+/**
+ * Cost multiplier of the secondary Hub key (`hub-secondary` lane and cost
+ * class) over list prices. Snapshotted into reply_metrics from schema v55 like
+ * GEMINI_HUB_COST_MULTIPLIER, so a change re-prices only rows written before.
+ */
 export const getGeminiHubSecondaryCostMultiplier = (): number => {
     const raw = process.env.GEMINI_HUB_SECONDARY_COST_MULTIPLIER;
     if (raw === undefined || raw.trim() === '') return TUNING_DEFAULTS.geminiHubSecondaryCostMultiplier;
@@ -264,7 +271,11 @@ export const getGeminiHubSecondaryMaxToolRounds = (): number => {
     return Number.isInteger(parsed) && parsed >= 0 ? parsed : TUNING_DEFAULTS.geminiHubSecondaryMaxToolRounds;
 };
 
-/** Optional global default thinking effort override for Gemini models when chat setting is null. */
+/**
+ * Operator default thinking effort for a Gemini chat without its own setting.
+ * It applies only to Gemini text (non-image-output) models whose efforts offer
+ * the value; thinking-effort.ts geminiDefaultEffortOverrideOf decides that.
+ */
 export const getGeminiDefaultThinkingEffort = (): ModelEffort | null => {
     const raw = process.env.GEMINI_DEFAULT_THINKING_EFFORT?.trim().toLowerCase();
     if (raw === undefined || raw === '') return null;

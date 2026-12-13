@@ -4,6 +4,7 @@
  * - GROUNDING_CITATIONS=0: no superscript source markers in the reply text;
  *   the GoogleSearch footer keeps its sources
  */
+import { envFlagOf } from './env-flag.js';
 import type { EnvSource } from './env-source.js';
 
 export interface RenderConfig {
@@ -12,7 +13,7 @@ export interface RenderConfig {
 
 /** The settings in `env`; exported for tests, the app goes through getRenderConfig */
 export const readRenderConfig = (env: EnvSource = process.env): RenderConfig => ({
-    groundingCitations: env.GROUNDING_CITATIONS !== '0',
+    groundingCitations: envFlagOf(env, 'GROUNDING_CITATIONS', true),
 });
 
 let cachedRenderConfig: RenderConfig | undefined;

@@ -96,7 +96,7 @@ const LEGACY_44_PRODUCTION_MIGRATIONS: readonly string[] = [
  * When a DTO gains/changes tables or columns, add a new MigrationStep (v48+),
  * bump CURRENT_SCHEMA_VERSION, and update SCHEMA_BASELINE_VERSION + this baseline together.
  */
-const SCHEMA_BASELINE_VERSION = 54;
+const SCHEMA_BASELINE_VERSION = 55;
 const SCHEMA_BASELINE_TABLES: Readonly<Record<string, readonly string[]>> = {
     bili_danmaku_snapshots: ['capturedAt', 'entries', 'entryCount', 'videoKey'],
     bot_reply_messages: ['canonicalMessageId', 'chatId', 'createdAt', 'id', 'messageId', 'part', 'partIndex'],
@@ -194,7 +194,19 @@ const SCHEMA_BASELINE_TABLES: Readonly<Record<string, readonly string[]>> = {
         'title',
         'url',
     ],
-    media_cache: ['blobPath', 'createdAt', 'data', 'durationSeconds', 'fileUniqueId', 'fileUri', 'kind', 'lastUsedAt', 'mime', 'sizeBytes'],
+    media_cache: [
+        'blobPath',
+        'createdAt',
+        'data',
+        'durationSeconds',
+        'fileUniqueId',
+        'fileUri',
+        'gcsRetainUntil',
+        'kind',
+        'lastUsedAt',
+        'mime',
+        'sizeBytes',
+    ],
     message_attachments: [
         'chatId',
         'createdAt',
@@ -330,7 +342,13 @@ const SCHEMA_BASELINE_TABLES: Readonly<Record<string, readonly string[]>> = {
         'imageCount',
         'imageGenerationUsage',
         'imageOutputTokens',
+        'inputModalityTokens',
         'isRetry',
+        'laneExcessCachedTokens',
+        'laneExcessImageOutputTokens',
+        'laneExcessOutputTokens',
+        'laneExcessPromptTokens',
+        'maxRequestInlineBytes',
         'model',
         'outcome',
         'outputTokens',
@@ -767,8 +785,9 @@ results.push(
                 '20261209_studio_and_conversation_receipts',
                 '20261209_studio_reference_messages',
                 '20261213_reply_metrics_lane_usage',
+                '20261213_p2_observability_columns',
             ]),
-            `only the 10 previously unrecorded/new idempotent checks ran (got ${json(boot.preSyncRan)})`
+            `only the 11 previously unrecorded/new idempotent checks ran (got ${json(boot.preSyncRan)})`
         );
         expect(
             boot.postSyncRan.length === 0,
@@ -780,7 +799,7 @@ results.push(
         );
 
         const applied = await loadAppliedMigrationNames();
-        expect(applied.size === 54, `all 54 migration names now recorded (got ${applied.size})`);
+        expect(applied.size === 55, `all 55 migration names now recorded (got ${applied.size})`);
         expect(applied.has('20260909_preview_ocr_revision'), 'preview OCR revision check recorded');
         expect(applied.has('20261128_jailbreak_sessions'), 'jailbreak_sessions check recorded');
         expect(applied.has('20261204_media_cache_blob_path'), 'media_cache blobPath migration recorded');
@@ -791,6 +810,7 @@ results.push(
         expect(applied.has('20261209_studio_and_conversation_receipts'), 'studio & conversation receipts migration recorded');
         expect(applied.has('20261209_studio_reference_messages'), 'studio reference messages migration recorded');
         expect(applied.has('20261213_reply_metrics_lane_usage'), 'reply_metrics lane usage migration recorded');
+        expect(applied.has('20261213_p2_observability_columns'), 'P2 observability columns migration recorded');
 
         // Verify none of the sentinels were touched
         expect(
@@ -847,12 +867,12 @@ results.push(
     await runCase('future incremental migration simulation (user_version = CURRENT - 1) runs only the final step', async () => {
         const finalStep = MIGRATION_STEPS[MIGRATION_STEPS.length - 1];
         expect(
-            finalStep?.name === '20261213_reply_metrics_lane_usage',
-            `final step is 20261213_reply_metrics_lane_usage (got ${String(finalStep?.name)})`
+            finalStep?.name === '20261213_p2_observability_columns',
+            `final step is 20261213_p2_observability_columns (got ${String(finalStep?.name)})`
         );
 
         await sequelize.query(
-            "DELETE FROM schema_migrations WHERE name = '20261213_reply_metrics_lane_usage'"
+            "DELETE FROM schema_migrations WHERE name = '20261213_p2_observability_columns'"
         );
         // Also delete an older migration ledger entry to prove version > userVersion gates it out
         await sequelize.query(
@@ -867,7 +887,7 @@ results.push(
             'version moved from CURRENT - 1 to CURRENT'
         );
         expect(
-            json(boot.preSyncRan) === json(['20261213_reply_metrics_lane_usage']),
+            json(boot.preSyncRan) === json(['20261213_p2_observability_columns']),
             `only the final step ran (got ${json(boot.preSyncRan)})`
         );
         expect(
@@ -884,11 +904,21 @@ results.push(
             { type: QueryTypes.SELECT }
         );
         expect(
-            replyMetricColumns.some((column) => column.name === 'hubSecondaryImageOutputTokens'),
-            'reply_metrics lane columns present after final step'
+            ['laneExcessPromptTokens', 'inputModalityTokens', 'maxRequestInlineBytes'].every((name) =>
+                replyMetricColumns.some((column) => column.name === name)
+            ),
+            'reply_metrics observability columns present after final step'
+        );
+        const mediaCacheColumns = await sequelize.query<{ name: string }>(
+            'PRAGMA table_info(media_cache)',
+            { type: QueryTypes.SELECT }
+        );
+        expect(
+            mediaCacheColumns.some((column) => column.name === 'gcsRetainUntil'),
+            'media_cache gcsRetainUntil present after final step'
         );
         const applied = await loadAppliedMigrationNames();
-        expect(applied.has('20261213_reply_metrics_lane_usage'), 'final step recorded in schema_migrations');
+        expect(applied.has('20261213_p2_observability_columns'), 'final step recorded in schema_migrations');
     })
 );
 

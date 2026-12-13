@@ -22,6 +22,7 @@ const { createHarnessIssueState, MAX_HARNESS_ISSUES_PER_REPLY } = await import(
 const { HarnessIssue } = await import('../../src/db/harnessIssueDTO.js');
 const { readToolConfig } = await import('../../src/config/tool-config.js');
 const { HARNESS_ISSUE_TOOL_NAME, isTimeFreeToolName } = await import('../../src/reply/tools/tool-names.js');
+const { applySkillHints } = await import('../../src/reply/tools/skill-hints.js');
 
 const signal = new AbortController().signal;
 const call = (handler: ToolHandler, args: Readonly<Record<string, unknown>>) => handler.execute(args, signal);
@@ -189,11 +190,22 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'merged harness_issue validates action, resolves dynamic statusText, and references harness-reporting',
+        name: 'merged harness_issue validates action, resolves dynamic statusText, and references harness-reporting only when available',
         body: async () => {
             const tool = makeTool();
             expect(tool.definition.name === HARNESS_ISSUE_TOOL_NAME, 'tool name is harness_issue');
-            expect(tool.definition.description.includes('harness-reporting'), 'description points to harness-reporting skill');
+            const bare = tool.definition.description;
+            expect(
+                !bare.includes('harness-reporting') && bare.includes('勿写进回复正文'),
+                `the factory description keeps the boundary and no skill pointer (got ${bare})`
+            );
+            const [hinted] = applySkillHints([tool], new Set(['harness-reporting']), { notepadReadOnly: false });
+            expect(
+                hinted?.definition.description.includes("load_skill(['harness-reporting'])") === true,
+                `with the skill available the description points to harness-reporting (got ${hinted?.definition.description})`
+            );
+            const [unhinted] = applySkillHints([tool], new Set(['workspace-usage']), { notepadReadOnly: false });
+            expect(unhinted === tool, 'without harness-reporting the handler passes through unchanged');
             expect(typeof tool.statusText === 'function', 'statusText is a dynamic function');
             if (typeof tool.statusText === 'function') {
                 expect(tool.statusText({ action: 'list' }) === '🔍 正在查看 harness issue…', 'list statusText matches');

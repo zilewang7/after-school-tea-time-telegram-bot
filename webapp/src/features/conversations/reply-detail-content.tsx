@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { match } from 'ts-pattern';
-import type { ReplyAttachment, ReplyDetail, ReplyVersion, SourceView } from '../../contracts';
+import {
+    countToolUsageCalls,
+    type ReplyAttachment,
+    type ReplyDetail,
+    type ReplyVersion,
+    type SourceView,
+} from '../../contracts';
 import { useHost } from '../../host';
 import { usePanelApi, usePanelRealtime } from '../../query';
 import { useLiveResource, type RealtimeManager } from '../../realtime';
@@ -119,6 +125,11 @@ const ReplyVersionBody = ({ version, focusWidget, isOwner }: ReplyVersionBodyPro
         () => (version.thinkingText === null ? 0 : Array.from(version.thinkingText).length),
         [version.thinkingText]
     );
+    // load_skill:<name> entries label a counted call, so the total skips them
+    const toolCallCount = useMemo(
+        () => countToolUsageCalls(version.tools.toolUsage),
+        [version.tools.toolUsage]
+    );
     const hasRichSnapshot =
         version.richAnswerMarkdown !== undefined && version.richAnswerMarkdown.trim() !== '';
 
@@ -152,7 +163,7 @@ const ReplyVersionBody = ({ version, focusWidget, isOwner }: ReplyVersionBodyPro
             {isOwner && hasToolRecords(version.tools) ? (
                 <CollapsiblePanel
                     title="工具调用"
-                    summary={`${version.tools.toolUsage.reduce((total, tool) => total + tool.count, 0)} 次调用`}
+                    summary={`${toolCallCount} 次调用`}
                 >
                     <ReplyToolsPanel tools={version.tools} />
                 </CollapsiblePanel>

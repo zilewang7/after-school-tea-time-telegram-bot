@@ -11,8 +11,9 @@ import {
     type CapabilityEvent,
 } from '../../shared/capability-event.js';
 import { isJsonObject } from '../../shared/json-object.js';
+import { parseInputModalityTokens, type InputModalityTokens } from '../../shared/modality-tokens.js';
 
-export type { CapabilityEvent };
+export type { CapabilityEvent, InputModalityTokens };
 
 export type ReplyOutcome = 'ok' | 'error' | 'stopped' | 'empty';
 
@@ -39,11 +40,18 @@ export interface ImageGenerationUsage {
     readonly model: string;
     /**
      * The lane that served these generations (the image call's usage-sink
-     * route, e.g. `image-hub`, `image-vertex`); absent on entries from before
-     * it was recorded and for models without a lane. Entries are kept per
-     * model and route, so each is priced at its lane's multiplier.
+     * route, e.g. `image-hub`, `image-endpoint`, `image-vertex`); absent on
+     * entries from before it was recorded and for models without a lane.
+     * Entries are kept per model and route, so each is priced at its lane's
+     * multiplier.
      */
     readonly route?: string;
+    /**
+     * The lane's multiplier when the entry was recorded (audit P2-4), set for
+     * discounted lanes only. Absent on list-priced lanes and on entries from
+     * before the snapshot, which are priced at the multiplier in force.
+     */
+    readonly costMultiplier?: number;
     readonly generations: number;
     readonly generationsWithUsage: number;
     readonly promptTokens: number | null;
@@ -110,8 +118,10 @@ export interface ReplyMetricInput {
      * Hub lanes (hub, image-hub, large-media), hubSecondary* for the secondary
      * key. Same meaning as the totals (output includes reasoning and image
      * output). A new reply row writes 0 for a class without rounds; NULL marks
-     * a row from before the split (priced at list price). Optional on the
-     * input so fixtures and non-reply rows may leave them NULL.
+     * a row from before the split (priced at list price). Pricing reads them
+     * only on rows without the lane excess below (v54-era rows, priced at the
+     * multiplier in force). Optional on the input so fixtures and non-reply
+     * rows may leave them NULL.
      */
     readonly hubRounds?: number | null;
     readonly hubPromptTokens?: number | null;
@@ -123,6 +133,21 @@ export interface ReplyMetricInput {
     readonly hubSecondaryCachedTokens?: number | null;
     readonly hubSecondaryOutputTokens?: number | null;
     readonly hubSecondaryImageOutputTokens?: number | null;
+    /**
+     * Σ (multiplier − 1) × the part of each discounted lane class, frozen when
+     * the row is written (audit P2-4): its list cost is what the multipliers
+     * add to the list-price estimate. Fractional, negative for a discount. A
+     * new reply row always writes them (0 without a discounted round); NULL
+     * marks a row from before the snapshot.
+     */
+    readonly laneExcessPromptTokens?: number | null;
+    readonly laneExcessCachedTokens?: number | null;
+    readonly laneExcessOutputTokens?: number | null;
+    readonly laneExcessImageOutputTokens?: number | null;
+    /** Input tokens per modality summed over the rounds (audit P2-13); null when none reported a breakdown */
+    readonly inputModalityTokens?: InputModalityTokens | null;
+    /** The largest decoded inline payload one request carried (audit P2-15); null when not measured */
+    readonly maxRequestInlineBytes?: number | null;
     /** Rounds carried over from a checkpoint; null when the attempt is not a resume */
     readonly resumedRounds: number | null;
     /** Rounds the checkpoint saved when this attempt failed or stopped; null when none was saved */
@@ -153,6 +178,12 @@ export interface ReplyMetricRecord extends ReplyMetricInput {
     readonly hubSecondaryCachedTokens: number | null;
     readonly hubSecondaryOutputTokens: number | null;
     readonly hubSecondaryImageOutputTokens: number | null;
+    readonly laneExcessPromptTokens: number | null;
+    readonly laneExcessCachedTokens: number | null;
+    readonly laneExcessOutputTokens: number | null;
+    readonly laneExcessImageOutputTokens: number | null;
+    readonly inputModalityTokens: InputModalityTokens | null;
+    readonly maxRequestInlineBytes: number | null;
     readonly thinkingEffortRequested: string | null;
     readonly thinkingEffortSent: string | null;
     readonly thinkingEffortFallback: string | null;
@@ -163,6 +194,14 @@ export interface ReplyMetricRecord extends ReplyMetricInput {
 
 const integerOrNull = (value: unknown): number | null =>
     typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
+
+/** REAL columns: any finite number, fractions and negatives included */
+const finiteOrNull = (value: unknown): number | null =>
+    typeof value === 'number' && Number.isFinite(value) ? value : null;
+
+/** A stored multiplier: finite and not negative, as the env readers accept */
+const multiplierOf = (value: unknown): number | undefined =>
+    typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
 
 const stringOrNull = (value: unknown): string | null => (typeof value === 'string' ? value : null);
 
@@ -208,9 +247,11 @@ const imageGenerationEntryOf = (value: unknown): ImageGenerationUsage | null => 
     if (failures !== null && failures < 0) return null;
     if (generations === 0 && (failures === null || failures <= 0)) return null;
     const failureKinds = parseFailureKinds(value.failureKinds);
+    const costMultiplier = multiplierOf(value.costMultiplier);
     return {
         model: value.model,
         ...(typeof value.route === 'string' && value.route !== '' ? { route: value.route } : {}),
+        ...(costMultiplier === undefined ? {} : { costMultiplier }),
         generations,
         generationsWithUsage: integerOrNull(value.generationsWithUsage) ?? 0,
         promptTokens: integerOrNull(value.promptTokens),
@@ -350,6 +391,12 @@ export const parseReplyMetricRow = (row: unknown): ReplyMetricRecord | null => {
         hubSecondaryCachedTokens: integerOrNull(row.hubSecondaryCachedTokens),
         hubSecondaryOutputTokens: integerOrNull(row.hubSecondaryOutputTokens),
         hubSecondaryImageOutputTokens: integerOrNull(row.hubSecondaryImageOutputTokens),
+        laneExcessPromptTokens: finiteOrNull(row.laneExcessPromptTokens),
+        laneExcessCachedTokens: finiteOrNull(row.laneExcessCachedTokens),
+        laneExcessOutputTokens: finiteOrNull(row.laneExcessOutputTokens),
+        laneExcessImageOutputTokens: finiteOrNull(row.laneExcessImageOutputTokens),
+        inputModalityTokens: parseInputModalityTokens(row.inputModalityTokens),
+        maxRequestInlineBytes: integerOrNull(row.maxRequestInlineBytes),
         resumedRounds: integerOrNull(row.resumedRounds),
         checkpointRounds: integerOrNull(row.checkpointRounds),
         thinkingEffortRequested: stringOrNull(row.thinkingEffortRequested),

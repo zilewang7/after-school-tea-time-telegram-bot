@@ -13,15 +13,17 @@
  *
  * Once the tool budget is used up (or the absolute wall is reached), up to
  * FREE_TOOL_ROUNDS_MAX no-cost rounds are allowed: only the tools that cost
- * the reply nothing run — the product tools (generate_image / send_image /
- * send_sticker / send_file / send_widget), the workspace tools, `harness_issue`,
- * `load_skill` and `react_to_message` — then the final, tool-less round answers.
+ * the reply nothing run (TIME_FREE_TOOL_NAMES ∩ the turn's tools: the product
+ * tools, the workspace tools, `harness_issue`, `load_skill`, `react_to_message`,
+ * `notepad`, `schedule_task`) — then the final, tool-less round answers. A
+ * charged tool called there is refused as "time ran out", not "unknown".
  */
 import type { AgentStats, InterjectionHook, StreamChunk, UnifiedMessage } from '../types.js';
 import { isTimeFreeToolName } from './tool-names.js';
 import { createRoundTextSeparator, type RoundTextSeparator } from './round-text-separator.js';
 import {
     createToolUsageTally,
+    freeRoundRefusalOf,
     runToolRound,
     toolTimeSpentMs,
     withToolBudget,
@@ -165,11 +167,20 @@ export const budgetExhaustedReason = (clock: ToolTimeClock): string | null =>
         wallMs: clock.wallMs,
     });
 
-const freeToolsOf = (tools: TurnTools): TurnTools =>
-    filterTurnTools(tools, (name) => isTimeFreeToolName(name));
-
-const hasFreeToolsOf = (tools: TurnTools): boolean =>
-    tools.definitions.some((definition) => isTimeFreeToolName(definition.name));
+/**
+ * The no-cost view of the turn's tools. A declared charged tool the model
+ * still calls is refused as "time ran out", naming the no-cost tools left.
+ */
+export const freeToolsOf = (tools: TurnTools): TurnTools => {
+    const freeToolNames = tools.definitions
+        .map((definition) => definition.name)
+        .filter((name) => isTimeFreeToolName(name));
+    return filterTurnTools(
+        tools,
+        (name) => isTimeFreeToolName(name),
+        (name) => freeRoundRefusalOf(name, freeToolNames)
+    );
+};
 
 const defaultAgentStatsOf = (tally: ToolUsageTally): AgentStats | undefined => {
     const toolUsage = tally.snapshot();
@@ -210,7 +221,9 @@ export async function* runToolBudgetLoop<Round extends StreamedToolRound>(
     const tally = createToolUsageTally();
     const separator = createRoundTextSeparator();
     const freeTools = freeToolsOf(tools);
-    const hasFreeTools = hasFreeToolsOf(tools);
+    // TIME_FREE_TOOL_NAMES ∩ this turn's tools: what a no-cost round notice lists
+    const freeToolNames = freeTools.definitions.map((definition) => definition.name);
+    const hasFreeTools = freeToolNames.length > 0;
 
     let mode: ToolLoopMode = 'normal';
     let freeRounds = 0;
@@ -293,6 +306,7 @@ export async function* runToolBudgetLoop<Round extends StreamedToolRound>(
                 toolCalls: executedCallCount,
                 finalRound: noticeFinalRound,
                 freeRound: noticeFreeRound,
+                freeToolNames,
                 elapsedMs: Date.now() - clock.startedAt,
                 toolTimeMs: clock.toolTimeMs,
                 deadlineMs,

@@ -3,6 +3,7 @@
  */
 import type { ChatRow, ChatType } from '../../db/queries/panel-registry.js';
 import { resolveRuntimeTraits } from '../../ai/model-traits.js';
+import { defaultEffortShownOf } from '../../ai/thinking-effort.js';
 import {
     canEnableGeminiPriority,
     defaultChatSettings,
@@ -75,11 +76,13 @@ export const thinkingEffortViewOf = (chatId: number, effectiveModel: string): Th
     // The same source the menu and the request path resolve from (catalog row →
     // code seed → code), so a seed-only id without a catalog row still shows
     // its efforts instead of looking unsupported in the panel.
-    const reasoning = resolveRuntimeTraits(effectiveModel).reasoning.value;
+    const traits = resolveRuntimeTraits(effectiveModel);
+    const reasoning = traits.reasoning.value;
     return {
         value,
         source: value === null ? 'model-default' : 'chat',
-        effectiveDefault: reasoning?.defaultEffort ?? null,
+        // What a null setting sends, operator override included (same as /model)
+        effectiveDefault: defaultEffortShownOf(effectiveModel, traits),
         enabledDefault: reasoning?.defaultEnabled ?? null,
         options: thinkingEffortOptionsOf(reasoning),
         supported: thinkingEffortSupportedOf(reasoning),

@@ -10,6 +10,7 @@ import {
   markCustomEmojiAttachments,
 } from '../db/queries/message-attachment-queries.js';
 import type { MessageRevisionToken } from '../db/queries/message-revision-queries.js';
+import { isCustomEmojiEnabled } from '../config/tuning.js';
 import { getCachedMedia, putCachedMedia } from './media-cache-service.js';
 import {
   createCustomEmojiAtlas,
@@ -575,7 +576,7 @@ const runRecoveryPass = async (bot: CustomEmojiBotClient): Promise<void> => {
 
 /** Start bounded background recovery for persisted pending manifests. */
 export const startCustomEmojiRecovery = (bot: CustomEmojiBotClient): void => {
-  if (process.env.CUSTOM_EMOJI_ENABLED === '0') return;
+  if (!isCustomEmojiEnabled()) return;
   void runRecoveryPass(bot);
   const timer = setInterval(() => void runRecoveryPass(bot), RECOVERY_INTERVAL_MS);
   timer.unref();

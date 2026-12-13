@@ -24,9 +24,9 @@ import { normalizeWorkspacePath, readWorkspaceFile, touchWorkspaceFile } from '.
 import { resolveWorkspaceRef, type WorkspaceState } from '../workspace/workspace-state.js';
 import { traceBytes, traceParts } from './tool-trace.js';
 
-const BASE_DESCRIPTION =
-    '发送 UI 卡片（1附件/回复，不可改）。' +
-    "先 load_skill(['widget-a2ui']) 或 load_skill(['widget-html']) 读规范；a2ui 传 JSON，html 需开启。";
+// The pointer to the widget specs is appended by skill-hints.ts, only when
+// load_skill can load them this turn.
+const BASE_DESCRIPTION = '发送 UI 卡片（1附件/回复，不可改）。a2ui 传 JSON，html 需开启。';
 
 const WORKSPACE_DESCRIPTION =
     BASE_DESCRIPTION +

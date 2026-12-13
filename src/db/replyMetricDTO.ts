@@ -33,8 +33,8 @@ export class ReplyMetric extends Model<
   // The model actually passed to sendMessage
   declare model: string;
   declare platform: string;
-  // Gemini lane of the last served round (hub | vertex-fallback | large-media | image-hub | ...); NULL elsewhere.
-  // One label per reply: per-lane cost comes from the hub* / hubSecondary* columns
+  // Gemini lane of the last served round (hub | vertex-fallback | large-media | image-hub | image-endpoint | ...);
+  // NULL elsewhere. One label per reply: per-lane cost comes from the laneExcess* columns (hub* on older rows)
   declare route: string | null;
   // chat | picbanana | picgpt | picgrok
   declare commandType: string;
@@ -83,7 +83,8 @@ export class ReplyMetric extends Model<
   declare priorityCachedTokens: number | null;
   declare priorityOutputTokens: number | null;
   // The token part the primary Hub lanes (hub, image-hub, large-media) and the
-  // secondary Hub key served; 0 when none was, NULL on rows from before the split
+  // secondary Hub key served; 0 when none was, NULL on rows from before the split.
+  // Priced at the multiplier in force only while laneExcess* is NULL
   declare hubRounds: number | null;
   declare hubPromptTokens: number | null;
   declare hubCachedTokens: number | null;
@@ -94,6 +95,19 @@ export class ReplyMetric extends Model<
   declare hubSecondaryCachedTokens: number | null;
   declare hubSecondaryOutputTokens: number | null;
   declare hubSecondaryImageOutputTokens: number | null;
+  // Σ (multiplier − 1) × the part of each discounted lane class, frozen when the
+  // row was written (audit P2-4); fractional, negative for a discount. NULL on
+  // rows from before the snapshot: those are priced from hub* at the env multiplier
+  declare laneExcessPromptTokens: number | null;
+  declare laneExcessCachedTokens: number | null;
+  declare laneExcessOutputTokens: number | null;
+  declare laneExcessImageOutputTokens: number | null;
+  // JSON { prompt: { TEXT: n, IMAGE: n, ... }, cached: { ... } } summed over the
+  // rounds (audit P2-13, observation only); NULL when no round reported a breakdown
+  declare inputModalityTokens: string | null;
+  // The largest decoded inline payload one request of the attempt carried (bytes,
+  // audit P2-15); NULL when the platform does not measure it
+  declare maxRequestInlineBytes: number | null;
   // Rounds carried over from a checkpoint; NULL = not a resumed attempt
   declare resumedRounds: number | null;
   // Rounds a checkpoint saved when this attempt failed or stopped; NULL = none saved
@@ -117,6 +131,7 @@ export class ReplyMetric extends Model<
 const requiredInteger = () => ({ type: DataTypes.INTEGER, allowNull: false });
 const nullableInteger = () => ({ type: DataTypes.INTEGER, allowNull: true, defaultValue: null });
 const nullableDate = () => ({ type: DataTypes.DATE, allowNull: true, defaultValue: null });
+const nullableReal = () => ({ type: DataTypes.DOUBLE, allowNull: true, defaultValue: null });
 const flag = () => ({ type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false });
 const counter = () => ({ type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 });
 
@@ -180,6 +195,13 @@ ReplyMetric.init({
   hubSecondaryCachedTokens: nullableInteger(),
   hubSecondaryOutputTokens: nullableInteger(),
   hubSecondaryImageOutputTokens: nullableInteger(),
+  // Added with the write-time multiplier snapshot and the observability columns (audit P2-4, P2-13, P2-15)
+  laneExcessPromptTokens: nullableReal(),
+  laneExcessCachedTokens: nullableReal(),
+  laneExcessOutputTokens: nullableReal(),
+  laneExcessImageOutputTokens: nullableReal(),
+  inputModalityTokens: { type: DataTypes.TEXT, allowNull: true, defaultValue: null },
+  maxRequestInlineBytes: nullableInteger(),
   resumedRounds: nullableInteger(),
   checkpointRounds: nullableInteger(),
   // Added with the thinking-effort feature; all NULL on rows from before it

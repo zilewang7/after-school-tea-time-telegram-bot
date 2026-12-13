@@ -197,7 +197,7 @@ results.push(
                 notepadReadOnly: false,
             });
             return {
-                staticPrompt: buildStaticSystemPrompt(MODEL, buildStaticPromptOptions(built.availability)),
+                staticPrompt: buildStaticSystemPrompt(MODEL, buildStaticPromptOptions(built.availability, built.availableSkills)),
                 toolsJson: toolDefinitionsJsonOf(built.tools.definitions),
                 skillNames: built.availableSkills.map((skill) => skill.name),
             };
@@ -511,7 +511,7 @@ results.push(
         const built = createReplyTools(MODEL, makeToolContext(CHAT_A, 201), null, undefined, undefined, {
             notepadReadOnly: false,
         });
-        const staticPrompt = buildStaticSystemPrompt(MODEL, buildStaticPromptOptions(built.availability));
+        const staticPrompt = buildStaticSystemPrompt(MODEL, buildStaticPromptOptions(built.availability, built.availableSkills));
         const traits = resolveRuntimeTraits(MODEL);
         const resumeFacts = captureResumeFacts({
             model: MODEL,

@@ -14,6 +14,9 @@
  * - Sends (new messages / photos) share the same budget via runApiCall
  * - A rich state (rich_message markdown instead of text and entities) is
  *   never degraded here: a refusal goes back to its submitter, who decides
+ * - A message Telegram says is gone (deleted, uneditable, bot removed) is
+ *   remembered on the first refusal: later submits for it resolve false at
+ *   once, without spending the chat's budget on doomed calls
  */
 import { GrammyError } from 'grammy';
 import type { Api } from 'grammy';
@@ -72,6 +75,13 @@ export interface SubmitEditOptions {
      * link preview options are not sent with it (a rich edit takes none)
      */
     rich?: RichEditOptions;
+    /**
+     * Telegram said the message is gone (see isMessageGoneError), on this
+     * state's refusal or because an earlier one already found it gone. The
+     * submit resolves false as well; this is for stopping whatever keeps
+     * submitting (a spinner). May be called more than once.
+     */
+    onMessageGone?: () => void;
 }
 
 interface CoordinatorConfig {
@@ -171,6 +181,8 @@ interface DesiredState {
     onRichRejected?: (error: GrammyError) => void;
     /** Rich states only: who hears about the delivered message */
     onRichDelivered?: (message: Message) => void;
+    /** Who hears that the message is gone */
+    onMessageGone?: () => void;
 }
 
 interface MessageEntry {
@@ -202,9 +214,35 @@ interface ChatCoordinator {
     draining: boolean;
     /** Serializes actual API calls between drain loop and runApiCall */
     callMutex: Promise<void>;
+    /** Messages Telegram said are gone, oldest first (bounded, see GONE_MESSAGE_LIMIT) */
+    goneMessageIds: Set<number>;
 }
 
 const coordinators = new Map<string, ChatCoordinator>();
+
+/**
+ * Gone message ids remembered per chat. A message id is never reused in a
+ * chat, so forgetting the oldest only costs one more doomed call should a
+ * submitter still hold it.
+ */
+const GONE_MESSAGE_LIMIT = 512;
+
+/**
+ * Refusals that mean the message will never take an edit again. "can't be
+ * edited" can in theory also mean the wrong edit kind, but every edit here
+ * targets the bot's own text messages, so for them it means deleted or locked.
+ */
+const GONE_MESSAGE_DESCRIPTION = /message to edit not found|MESSAGE_ID_INVALID|message can't be edited/i;
+
+/**
+ * Whether Telegram's refusal says the message is permanently gone: a 400 that
+ * names a missing or uneditable message, or any 403 (the bot was removed from
+ * the chat or lost the right to write in it).
+ */
+export const isMessageGoneError = (error: unknown): boolean =>
+    error instanceof GrammyError &&
+    (error.error_code === 403 ||
+        (error.error_code === 400 && GONE_MESSAGE_DESCRIPTION.test(error.description)));
 
 const priorityRank: Record<EditPriority, number> = {
     final: 0,
@@ -228,11 +266,16 @@ const getCoordinator = (chatId: number | string): ChatCoordinator => {
             penaltyUntil: 0,
             draining: false,
             callMutex: Promise.resolve(),
+            goneMessageIds: new Set(),
         };
         coordinators.set(key, coordinator);
     }
     return coordinator;
 };
+
+/** Whether Telegram already said this message is gone (see isMessageGoneError) */
+export const isMessageGone = (chatId: number | string, messageId: number): boolean =>
+    coordinators.get(String(chatId))?.goneMessageIds.has(messageId) ?? false;
 
 /**
  * Acquire the per-chat API call mutex; returns the release function
@@ -402,6 +445,43 @@ const settleFailed = (
     }
 };
 
+/** Tell a gone message's submitter; a throwing listener must not end the drain loop */
+const notifyMessageGone = (listener: (() => void) | undefined): void => {
+    try {
+        listener?.();
+    } catch (error) {
+        console.error('[edit-coordinator] onMessageGone listener failed:', error);
+    }
+};
+
+const rememberGoneMessage = (coordinator: ChatCoordinator, messageId: number): void => {
+    coordinator.goneMessageIds.add(messageId);
+    if (coordinator.goneMessageIds.size <= GONE_MESSAGE_LIMIT) return;
+    // A Set iterates in insertion order: the first id is the oldest
+    const oldest = coordinator.goneMessageIds.values().next();
+    if (oldest.done !== true) coordinator.goneMessageIds.delete(oldest.value);
+};
+
+/**
+ * The message is gone for good: remember it, fail whatever is pending for it
+ * and drop its entry, so neither the drain loop nor a later submit calls
+ * Telegram for it again.
+ */
+const settleGone = (
+    coordinator: ChatCoordinator,
+    entry: MessageEntry,
+    refused: DesiredState
+): void => {
+    rememberGoneMessage(coordinator, entry.messageId);
+    // A newer state may have been submitted while the refused one was in flight
+    const pending = entry.desired;
+    entry.desired = null;
+    resolveWaiters(entry, false);
+    coordinator.entries.delete(entry.messageId);
+    notifyMessageGone(refused.onMessageGone);
+    if (pending !== null && pending !== refused) notifyMessageGone(pending.onMessageGone);
+};
+
 const handleEditError = (
     coordinator: ChatCoordinator,
     entry: MessageEntry,
@@ -429,6 +509,19 @@ const handleEditError = (
             settleFailed(coordinator, entry, state);
         }
         // else: entry stays dirty, drain retries the newest state after penalty
+        return;
+    }
+
+    // Before the entity degrade below: a deleted message refuses the plain
+    // retries just the same, each one spending the chat's edit budget
+    if (error instanceof GrammyError && isMessageGoneError(error)) {
+        console.warn(
+            `[edit-coordinator] message gone chat=${coordinator.chatId} msg=${entry.messageId}: ${error.description}`
+        );
+        // A rich submitter still hears the refusal, so its demotion bookkeeping
+        // sees the same outcome as for any other refused rich state
+        if (state.format === 'rich') state.onRichRejected?.(error);
+        settleGone(coordinator, entry, state);
         return;
     }
 
@@ -476,7 +569,8 @@ const handleEditError = (
     }
 
     if (error instanceof GrammyError) {
-        // Other API errors (message not found, can't be edited...) are permanent
+        // Other API errors are permanent for this state (the message itself
+        // may still take another one)
         console.error('[edit-coordinator] Edit failed:', message);
         settleFailed(coordinator, entry, state);
         return;
@@ -530,6 +624,10 @@ const flushEntry = async (
     // Dedup without spending budget
     const desired = entry.desired;
     if (!desired) return;
+    if (coordinator.goneMessageIds.has(entry.messageId)) {
+        settleGone(coordinator, entry, desired);
+        return;
+    }
     if (matchesSentState(entry, desired)) {
         settleDelivered(coordinator, entry, desired);
         return;
@@ -624,6 +722,12 @@ export const submitEdit = (
     const coordinator = getCoordinator(chatId);
     coordinator.api = api;
 
+    // Telegram already refused this message for good: no entry, no call
+    if (coordinator.goneMessageIds.has(messageId)) {
+        notifyMessageGone(options?.onMessageGone);
+        return Promise.resolve(false);
+    }
+
     let entry = coordinator.entries.get(messageId);
     if (!entry) {
         entry = {
@@ -671,6 +775,7 @@ export const submitEdit = (
         mediaJson: richMediaIdentityOf(media),
         onRichRejected: rich?.onRejected,
         onRichDelivered: rich?.onDelivered,
+        onMessageGone: options?.onMessageGone,
     };
 
     if (matchesSentState(entry, state)) {

@@ -18,6 +18,7 @@ import { listModelCatalog } from '../config/model-catalog.js';
 import { resolveChatModel } from '../services/chat-model.js';
 import { isOwnerUser } from '../config/owner.js';
 import { resolveRuntimeTraits } from '../ai/model-traits.js';
+import { defaultEffortShownOf } from '../ai/thinking-effort.js';
 import { isImageOutputModel } from '../ai/model-kinds.js';
 import {
     THINKING_EFFORT_LABELS,
@@ -40,7 +41,6 @@ import {
 } from '../services/bot-notice-service.js';
 import { editMarkdown } from '../telegram/markdown-message.js';
 import {
-    codePolicyDefaultEffortOf,
     formatActionTime,
     renderModelOverview,
     renderModelSwitch,
@@ -101,17 +101,18 @@ const chatModelViewOf = (chatId: number): ChatModelView => {
 
 /**
  * What the thinking menu needs about the current model: catalog efforts and
- * toggle from the traits resolver, the display default from the data (with the
- * code policy only filling an unknown model).
+ * toggle from the traits resolver, the display default from the same
+ * resolution the request makes (operator override and code policy included).
  */
 const chatThinkingViewOf = (chatId: number): ChatThinkingView => {
     const model = resolveChatModel(chatId);
-    const reasoning = resolveRuntimeTraits(model).reasoning.value;
+    const traits = resolveRuntimeTraits(model);
+    const reasoning = traits.reasoning.value;
     const efforts = reasoning?.efforts ?? [];
     return {
         value: getChatSettings(chatId)?.thinkingEffort ?? null,
         efforts,
-        defaultEffort: reasoning?.defaultEffort ?? codePolicyDefaultEffortOf(model),
+        defaultEffort: defaultEffortShownOf(model, traits),
         defaultEnabled: reasoning?.defaultEnabled ?? null,
         toggle: reasoning?.toggle === true,
         supported: efforts.length > 0,

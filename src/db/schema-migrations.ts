@@ -823,6 +823,38 @@ const migrateReplyMetricsLaneColumns = async (transaction: Transaction): Promise
   }
 };
 
+/** The observability columns v55 adds to reply_metrics, with their column definitions */
+const REPLY_METRICS_P2_COLUMNS: readonly (readonly [column: string, definition: string])[] = [
+  // Σ (multiplier − 1) × lane part, frozen at write time (audit P2-4)
+  ['laneExcessPromptTokens', 'REAL DEFAULT NULL'],
+  ['laneExcessCachedTokens', 'REAL DEFAULT NULL'],
+  ['laneExcessOutputTokens', 'REAL DEFAULT NULL'],
+  ['laneExcessImageOutputTokens', 'REAL DEFAULT NULL'],
+  // JSON input tokens per modality (audit P2-13)
+  ['inputModalityTokens', 'TEXT DEFAULT NULL'],
+  // Largest decoded inline payload of one request (audit P2-15)
+  ['maxRequestInlineBytes', 'INTEGER DEFAULT NULL'],
+];
+
+/**
+ * One step for the audit P2 batch: reply_metrics gains the write-time lane
+ * excess (P2-4), the input split per modality (P2-13) and the largest inline
+ * payload (P2-15); media_cache gains gcsRetainUntil (P2-14). Every column is
+ * nullable with no backfill and no index: NULL marks a row from before the
+ * step (lane excess NULL = priced from hub* at the env multiplier, as v54
+ * rows were). Additive, so an older image runs unchanged on the new schema.
+ */
+const migrateP2ObservabilityColumns = async (transaction: Transaction): Promise<void> => {
+  if (await tableExists('reply_metrics', transaction)) {
+    for (const [column, definition] of REPLY_METRICS_P2_COLUMNS) {
+      await ensureColumn('reply_metrics', column, definition, transaction);
+    }
+  }
+  if (await tableExists('media_cache', transaction)) {
+    await ensureColumn('media_cache', 'gcsRetainUntil', 'DATETIME DEFAULT NULL', transaction);
+  }
+};
+
 const migrateThinkingLinks = async (transaction: Transaction): Promise<void> => {
   await sequelize.query(`
     CREATE TABLE IF NOT EXISTS thinking_links (
@@ -1573,6 +1605,7 @@ export const MIGRATION_STEPS: readonly MigrationStep[] = [
     up: migrateStudioReferenceMessages,
   },
   { version: 54, name: '20261213_reply_metrics_lane_usage', phase: 'pre-sync', up: migrateReplyMetricsLaneColumns },
+  { version: 55, name: '20261213_p2_observability_columns', phase: 'pre-sync', up: migrateP2ObservabilityColumns },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATION_STEPS.length;

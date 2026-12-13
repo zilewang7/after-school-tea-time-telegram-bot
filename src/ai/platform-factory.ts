@@ -2,6 +2,7 @@
  * AI Platform factory - creates platform instances based on model name
  */
 import { match } from 'ts-pattern';
+import type { HubCircuitHealth } from '../shared/contracts/core/index.js';
 import { AppError } from '../shared/errors.js';
 import type { IAIPlatform, ModelCapabilities, PlatformConfig, UnifiedMessage, StreamChunk } from './types.js';
 import { GeminiPlatform } from './platforms/gemini-platform.js';
@@ -61,6 +62,17 @@ export const getPlatform = (model: string): IAIPlatform => {
     const created = createPlatform(platformType);
     platformCache.set(platformType, created);
     return created;
+};
+
+/**
+ * The Hub lane breakers of the Gemini platform, for /api/health. Reads the
+ * cache only: a health probe must never build a platform (that reads env,
+ * may throw when unconfigured, and logs endpoints). Null before the first
+ * Gemini request, when no breaker has seen anything yet.
+ */
+export const peekGeminiHubCircuits = (): readonly HubCircuitHealth[] | null => {
+    const cached = platformCache.get('gemini');
+    return cached instanceof GeminiPlatform ? cached.hubCircuitSnapshots() : null;
 };
 
 /**

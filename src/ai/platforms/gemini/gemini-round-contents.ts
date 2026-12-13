@@ -8,7 +8,7 @@
  * tool rounds of the turn, not only the latest one.
  */
 import type { Candidate, Content, FunctionCall, FunctionResponsePart, Part } from '@google/genai';
-import { transformToGemini } from '../../message-transformer.js';
+import { isGeminiDroppedPartNote, transformToGemini } from '../../message-transformer.js';
 import type { ToolCall, ToolResult } from '../../tools/tool-types.js';
 import type { UnifiedMessage } from '../../types.js';
 
@@ -21,6 +21,12 @@ export interface GeminiToolRound {
     readonly interjectionParts?: readonly Part[];
     /** Plain-text interjection fallback used if a gateway rejects sibling parts with 400 */
     readonly interjectionFallbackText?: string;
+    /**
+     * How many parts at the end of the last functionResponse's `parts` are
+     * interjected media the 400 downgrade put there; absent = none. A second
+     * 400 strips exactly these, never the tool results' own media.
+     */
+    readonly interjectionMediaInResponse?: number;
 }
 
 /** The contents round 1 sent, followed by every tool round so far */
@@ -59,18 +65,63 @@ export const extractInterjectionFallbackText = (
         .trim();
 
 /**
- * Extract media-only parts (`inlineData` / `fileData`) from Gemini interjection
- * parts so they can ride inside `functionResponse.parts` when sibling parts on
- * the tool-result user turn are rejected with HTTP 400 (Vertex forbids text in
- * `functionResponse.parts`, but accepts media blobs/file refs there).
+ * The MIME types Gemini documents for media inside `functionResponse.parts`
+ * (multimodal function responses). The interjection 400 downgrade runs on a
+ * gateway that already refused the plain request, so it keeps to this list:
+ * voice, video, GIF and every gs:// file reference become a text placeholder.
  */
-export const extractInterjectionMediaParts = (
-    parts: readonly Part[] | undefined
-): FunctionResponsePart[] => {
-    if (parts === undefined || parts.length === 0) return [];
+const FUNCTION_RESPONSE_MEDIA_MIME_TYPES: ReadonlySet<string> = new Set([
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'application/pdf',
+    'text/plain',
+]);
+
+/** `Audio/OGG; codecs=opus` → `audio/ogg`; '' when absent */
+const bareMimeTypeOf = (mimeType: string | undefined): string =>
+    (mimeType ?? '').split(';')[0]?.trim().toLowerCase() ?? '';
+
+const mimeLabelOf = (mimeType: string | undefined): string => {
+    const bare = bareMimeTypeOf(mimeType);
+    return bare === '' ? 'unknown type' : bare;
+};
+
+/** The line response.interjection carries for a media part the downgrade could not attach */
+const omittedMediaLineOf = (mimeType: string | undefined, isFileReference: boolean): string =>
+    `[system] interjected media not attached (${mimeLabelOf(mimeType)}${isFileReference ? ', file reference' : ''}): ` +
+    'a function response cannot carry it.';
+
+/** The line response.interjection carries for a media part the second 400 removed */
+const removedMediaLineOf = (mimeType: string | undefined): string =>
+    `[system] interjected media removed (${mimeLabelOf(mimeType)}): the gateway rejected it inside a function response.`;
+
+/** The non-empty texts joined by newlines */
+const joinLines = (...texts: readonly string[]): string => texts.filter((text) => text.length > 0).join('\n');
+
+export interface InterjectionMediaSplit {
+    /** Inline media `functionResponse.parts` may carry, in order */
+    readonly media: FunctionResponsePart[];
+    /** One placeholder line per media part left out; '' when none was */
+    readonly omittedNote: string;
+}
+
+/**
+ * Splits the media of Gemini interjection parts for the 400 downgrade, when
+ * sibling parts on the tool-result user turn were rejected: inline media of a
+ * documented MIME type rides inside `functionResponse.parts` (text there is a
+ * 400 too, so text parts are not media), and every other media part, a gs://
+ * `fileData` included, becomes a placeholder line (audit P2-28).
+ */
+export const splitInterjectionMediaParts = (parts: readonly Part[] | undefined): InterjectionMediaSplit => {
     const media: FunctionResponsePart[] = [];
-    for (const part of parts) {
+    const omittedLines: string[] = [];
+    for (const part of parts ?? []) {
         if (part.inlineData !== undefined) {
+            if (!FUNCTION_RESPONSE_MEDIA_MIME_TYPES.has(bareMimeTypeOf(part.inlineData.mimeType))) {
+                omittedLines.push(omittedMediaLineOf(part.inlineData.mimeType, false));
+                continue;
+            }
             media.push({
                 inlineData: {
                     ...(part.inlineData.mimeType === undefined ? {} : { mimeType: part.inlineData.mimeType }),
@@ -79,22 +130,28 @@ export const extractInterjectionMediaParts = (
                         ? {}
                         : { displayName: part.inlineData.displayName }),
                 },
-                ...(part.videoMetadata === undefined ? {} : { videoMetadata: part.videoMetadata }),
             });
         } else if (part.fileData !== undefined) {
-            media.push({
-                fileData: {
-                    ...(part.fileData.mimeType === undefined ? {} : { mimeType: part.fileData.mimeType }),
-                    ...(part.fileData.fileUri === undefined ? {} : { fileUri: part.fileData.fileUri }),
-                    ...(part.fileData.displayName === undefined
-                        ? {}
-                        : { displayName: part.fileData.displayName }),
-                },
-                ...(part.videoMetadata === undefined ? {} : { videoMetadata: part.videoMetadata }),
-            });
+            omittedLines.push(omittedMediaLineOf(part.fileData.mimeType, true));
+        } else if (part.text !== undefined && isGeminiDroppedPartNote(part.text)) {
+            // The wire layer's stand-in for a part it could not send (P2-17); the
+            // interjection's own text travels separately as the fallback text
+            omittedLines.push(part.text);
         }
     }
-    return media;
+    return { media, omittedNote: omittedLines.join('\n') };
+};
+
+/** The inline media of interjection parts that may ride inside `functionResponse.parts` */
+export const extractInterjectionMediaParts = (parts: readonly Part[] | undefined): FunctionResponsePart[] =>
+    splitInterjectionMediaParts(parts).media;
+
+/** Index of the last functionResponse part; -1 when there is none */
+const lastFunctionResponseIndexOf = (responseParts: readonly Part[]): number => {
+    for (let index = responseParts.length - 1; index >= 0; index -= 1) {
+        if (responseParts[index]?.functionResponse !== undefined) return index;
+    }
+    return -1;
 };
 
 /**
@@ -111,13 +168,7 @@ export const withInterjectionInLastFunctionResponse = (
     if (interjectionText.length === 0 && interjectionMediaParts.length === 0) {
         return [...responseParts];
     }
-    let lastFnIndex = -1;
-    for (let index = responseParts.length - 1; index >= 0; index -= 1) {
-        if (responseParts[index]?.functionResponse !== undefined) {
-            lastFnIndex = index;
-            break;
-        }
-    }
+    const lastFnIndex = lastFunctionResponseIndexOf(responseParts);
     if (lastFnIndex === -1) return [...responseParts];
 
     return responseParts.map((part, index) => {
@@ -140,6 +191,72 @@ export const withInterjectionInLastFunctionResponse = (
             },
         };
     });
+};
+
+/**
+ * The tool round with its interjection carried inside the last
+ * functionResponse (the 400 downgrade): the text plus a placeholder line per
+ * media part left out in `response.interjection`, the allowed media at the end
+ * of its `parts`, counted so a second 400 can strip exactly those.
+ */
+export const toolRoundWithInlineInterjection = (
+    modelParts: readonly Part[],
+    rawResponseParts: readonly Part[],
+    interjectionParts: readonly Part[] | undefined,
+    interjectionText: string
+): GeminiToolRound => {
+    const { media, omittedNote } = splitInterjectionMediaParts(interjectionParts);
+    const attachedMediaCount = lastFunctionResponseIndexOf(rawResponseParts) === -1 ? 0 : media.length;
+    return {
+        modelParts,
+        responseParts: withInterjectionInLastFunctionResponse(
+            rawResponseParts,
+            joinLines(interjectionText, omittedNote),
+            media
+        ),
+        ...(attachedMediaCount > 0 ? { interjectionMediaInResponse: attachedMediaCount } : {}),
+    };
+};
+
+/**
+ * The round with the interjected media of its last functionResponse taken out
+ * and named in `response.interjection` instead (the second 400, audit P2-28).
+ * The tool results' own media stay; a round without such media is returned
+ * as it is.
+ */
+export const withoutInterjectionMediaInResponse = (round: GeminiToolRound): GeminiToolRound => {
+    const mediaCount = round.interjectionMediaInResponse ?? 0;
+    if (mediaCount === 0) return round;
+    const { interjectionMediaInResponse: _stripped, ...roundWithoutCount } = round;
+    const lastIndex = lastFunctionResponseIndexOf(round.responseParts);
+    const target = round.responseParts[lastIndex]?.functionResponse;
+    if (target === undefined) return roundWithoutCount;
+
+    const mediaParts = target.parts ?? [];
+    const keptCount = Math.max(0, mediaParts.length - mediaCount);
+    const keptParts = mediaParts.slice(0, keptCount);
+    const removedLines = mediaParts
+        .slice(keptCount)
+        .map((part) => removedMediaLineOf(part.inlineData?.mimeType ?? part.fileData?.mimeType));
+    const response = target.response ?? {};
+    const existingText = typeof response.interjection === 'string' ? response.interjection : '';
+    const text = joinLines(existingText, ...removedLines);
+    const { parts: _replaced, ...functionResponseWithoutParts } = target;
+    return {
+        ...roundWithoutCount,
+        responseParts: round.responseParts.map((part, index) =>
+            index !== lastIndex
+                ? part
+                : {
+                      ...part,
+                      functionResponse: {
+                          ...functionResponseWithoutParts,
+                          response: text.length > 0 ? { ...response, interjection: text } : response,
+                          ...(keptParts.length > 0 ? { parts: keptParts } : {}),
+                      },
+                  }
+        ),
+    };
 };
 
 /** An empty id counts as none */

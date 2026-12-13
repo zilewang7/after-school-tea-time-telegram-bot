@@ -17,7 +17,12 @@ import { Storage } from '@google-cloud/storage';
  * @typedef {NonNullable<GcsPolicy['bindings']>[number]} GcsPolicyBinding
  * @typedef {{ lastSentAt: number, count: number }} AlertWindowState
  * @typedef {{ lastRunAt?: number, lastKind?: string, pendingServiceAgents?: string[] }} ShareWatchState
- * @typedef {{ alerts?: Record<string, AlertWindowState>, lastErrorAt?: number, shareWatch?: ShareWatchState }} GuardState
+ * @typedef {{
+ *   alerts?: Record<string, AlertWindowState>,
+ *   lastErrorAt?: number,
+ *   lastDeliveryFailureAt?: number,
+ *   shareWatch?: ShareWatchState,
+ * }} GuardState
  */
 
 export const BYTES_PER_GB = 1024 ** 3;
@@ -108,6 +113,9 @@ const parseGuardState = (raw) => {
     if (typeof raw.lastErrorAt === 'number') {
         state.lastErrorAt = raw.lastErrorAt;
     }
+    if (typeof raw.lastDeliveryFailureAt === 'number') {
+        state.lastDeliveryFailureAt = raw.lastDeliveryFailureAt;
+    }
     if (isRecord(raw.shareWatch)) {
         /** @type {ShareWatchState} */
         const shareWatch = {};
@@ -148,33 +156,82 @@ export const writeState = (state, stateFile) => {
 };
 
 /**
+ * Read, change and write the state file in one step. Re-reading right before
+ * the write keeps what another guard wrote while this one waited on the network.
+ * @param {(state: GuardState) => GuardState} change
+ * @param {string} [stateFile]
+ * @returns {void}
+ */
+export const updateState = (change, stateFile) => writeState(change(readState(stateFile)), stateFile);
+
+/**
+ * The alert channel itself failed (unset or unsupported URL, unreachable,
+ * timed out, non-2xx). Callers keep it apart from the failure being reported:
+ * re-alerting through the same channel cannot work, and a cooldown must only
+ * start once an alert was really delivered.
+ */
+export class AlertDeliveryError extends Error {
+    /**
+     * @param {string} message
+     * @param {ErrorOptions} [options]
+     */
+    constructor(message, options) {
+        super(message, options);
+        this.name = 'AlertDeliveryError';
+    }
+}
+
+/**
  * @param {string | undefined} raw
- * @returns {string | null}
+ * @returns {string}
  */
 const normalizeAlertUrl = (raw) => {
-    if (!raw) return null;
+    if (!raw) throw new AlertDeliveryError('SHOUTRRR_ALERT_URL is not set');
     if (raw.startsWith('generic://')) return `https://${raw.slice('generic://'.length)}`;
     if (raw.startsWith('https://') || raw.startsWith('http://')) return raw;
-    throw new Error(`unsupported alert url (expected generic:// or https://): ${raw.slice(0, 24)}`);
+    throw new AlertDeliveryError(`unsupported alert url (expected generic:// or https://): ${raw.slice(0, 24)}`);
 };
 
 /**
  * @param {string} title
  * @param {string} message
- * @returns {Promise<void>}
+ * @returns {Promise<void>} rejects with AlertDeliveryError when the alert did not go out
  */
 export const sendAlert = async (title, message) => {
     const url = normalizeAlertUrl(process.env.SHOUTRRR_ALERT_URL);
-    if (!url) throw new Error('SHOUTRRR_ALERT_URL is not set');
-    const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, message }),
-        signal: AbortSignal.timeout(ALERT_TIMEOUT_MS),
-    });
-    const text = await response.text();
-    if (!response.ok) throw new Error(`alert webhook HTTP ${response.status}: ${text.slice(0, 200)}`);
+    /** @type {Response} */
+    let response;
+    /** @type {string} */
+    let text;
+    try {
+        response = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title, message }),
+            signal: AbortSignal.timeout(ALERT_TIMEOUT_MS),
+        });
+        text = await response.text();
+    } catch (error) {
+        throw new AlertDeliveryError(`alert webhook unreachable: ${errorMessage(error)}`, { cause: error });
+    }
+    if (!response.ok) throw new AlertDeliveryError(`alert webhook HTTP ${response.status}: ${text.slice(0, 200)}`);
     console.log(`alert sent: ${title}`);
+};
+
+/**
+ * Run an alert sender and report any failure as AlertDeliveryError, so an
+ * injected sender that throws a plain error is classified like sendAlert.
+ * @param {typeof sendAlert} alert
+ * @param {string} title
+ * @param {string} message
+ * @returns {Promise<void>}
+ */
+export const deliverAlert = async (alert, title, message) => {
+    try {
+        await alert(title, message);
+    } catch (error) {
+        throw error instanceof AlertDeliveryError ? error : new AlertDeliveryError(errorMessage(error), { cause: error });
+    }
 };
 
 /** @returns {string} */

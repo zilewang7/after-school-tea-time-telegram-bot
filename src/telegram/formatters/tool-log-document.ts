@@ -14,6 +14,7 @@ import type {
     GroundingData,
     ToolCallLink,
 } from '../../ai/types.js';
+import { countToolUsageCalls } from '../../shared/contracts/chat/replies.js';
 import {
     TOOL_LOG_ARGUMENT_MAX_CHARS,
     TOOL_LOG_RESULT_MAX_CHARS,
@@ -118,7 +119,8 @@ export const buildToolLogDocument = (
     const usage = (agentStats?.toolUsage ?? []).filter((tool) => tool.name && tool.count > 0);
     const calls = agentStats?.toolCalls ?? [];
     const failedCount = usage.reduce((total, tool) => total + (tool.failed ?? 0), 0);
-    const totalCalls = usage.reduce((total, tool) => total + tool.count, 0);
+    // load_skill:<name> entries label a call already counted under load_skill
+    const totalCalls = countToolUsageCalls(usage);
     const callLines = calls.map(callLineOf);
     return {
         mode: agentStats?.mode ?? null,

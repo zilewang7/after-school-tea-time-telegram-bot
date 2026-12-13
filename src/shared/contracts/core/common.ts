@@ -59,6 +59,35 @@ export interface PanelUser {
     username: string | null;
 }
 
+/**
+ * Telegram long polling as the process sees it: `starting` until grammY has
+ * fetched the bot and cleared the webhook, `running` while it takes updates,
+ * `stopped` after a clean stop, `error` when grammY gave up (401, 409) or
+ * startup failed before polling began. Nothing restarts polling on its own.
+ */
+export const POLLING_STATES = ['starting', 'running', 'stopped', 'error'] as const;
+export type PollingState = (typeof POLLING_STATES)[number];
+
+/**
+ * One Hub lane breaker as GET /api/health reports it: the lane it guards and
+ * its state, never a URL, a key or an error text (the route needs no auth).
+ */
+export interface HubCircuitHealth {
+    /** The lane the breaker guards (hub, hub-secondary, large-media-hub, image-hub, image-endpoint) */
+    readonly lane: string;
+    readonly state: 'closed' | 'open' | 'half-open';
+    readonly consecutiveFailures: number;
+    /** When the breaker last opened (ISO 8601); null while closed */
+    readonly openedAt: string | null;
+    /**
+     * The earliest time a half-open probe may go to the Hub (ISO 8601): the
+     * end of the cooldown while open, the lost-probe deadline while a probe is
+     * out, now when half-open with no probe out; null while closed. A time in
+     * the past means the next request probes.
+     */
+    readonly nextProbeAt: string | null;
+}
+
 /** GET /api/health */
 export interface HealthResponse {
     ok: boolean;
@@ -68,6 +97,16 @@ export interface HealthResponse {
     catalogVersion: string;
     settingsLoaded: boolean;
     resumableReplies: number;
+    polling: PollingState;
+    /** When polling entered its current state (ISO 8601) */
+    pollingSince: string;
+    /** The class of the last polling error, e.g. `GrammyError 409`; never its text */
+    pollingErrorClass: string | null;
+    /**
+     * The Hub lane breakers: null until the Gemini platform is first used (no
+     * breaker has seen a request yet), empty without a Hub or own Vertex
+     */
+    hubCircuits: readonly HubCircuitHealth[] | null;
 }
 
 /** GET /api/public/web-config */

@@ -32,8 +32,9 @@ import { geminiPartToChunk } from './gemini/gemini-part-chunks.js';
 import { geminiSnapshotOf } from './gemini/gemini-checkpoint.js';
 import { logHubFallback } from './gemini/gemini-fallback-log.js';
 import { attemptOnHub } from './gemini/gemini-hub-attempt.js';
-import { EmptyGeminiStreamError, HubCircuitBreaker } from './gemini/gemini-hub-circuit.js';
-import { isEdgeBlock } from './gemini/gemini-hub-errors.js';
+import { EmptyGeminiStreamError, HubCircuitBreaker, type HubCircuitSnapshot } from './gemini/gemini-hub-circuit.js';
+import { isEdgeBlock, isSameHubHost } from './gemini/gemini-hub-errors.js';
+import { inlineBytesOfContents } from './gemini/gemini-inline-bytes.js';
 import { jitteredWaitMs } from './gemini/gemini-recovery-policy.js';
 import { createToolLoopRouting } from './gemini/gemini-tool-loop-routing.js';
 import { createThoughtSummaryFilter, thoughtSummaryLogLine } from './gemini/gemini-thought-summary.js';
@@ -176,7 +177,10 @@ export interface GeminiPlatformOptions {
      * (offline tests hand in a Vertex client with a fake fetch)
      */
     readonly client?: GoogleGenAI;
-    /** Optional secondary Hub client (e.g. 1.0x AI Studio key) injected by offline tests */
+    /**
+     * Optional secondary Hub client (e.g. 1.0x AI Studio key) injected by
+     * offline tests; ignored without `fallbackClient`, like the env-built key
+     */
     readonly secondaryHubClient?: GoogleGenAI | null;
     /** Optional Vertex fallback client injected by offline tests */
     readonly fallbackClient?: GoogleGenAI;
@@ -275,8 +279,10 @@ export class GeminiPlatform extends BasePlatform {
     private readonly customEndpoint: boolean;
     // Own Vertex SA (ADC) client kept alongside GEMINI_API_URL so Hub failures
     // can fall back seamlessly within the same reply and gs:// media stays on Vertex.
-    // Optional secondary Hub key (e.g. 1.0x AI Studio pool) used for single-round
-    // fallback before own Vertex, skipped on multi-round tool loops to keep Vertex cache.
+    // Optional secondary Hub key (e.g. 1.0x AI Studio pool) tried before own
+    // Vertex while a reply has had fewer than GEMINI_HUB_SECONDARY_MAX_TOOL_ROUNDS
+    // tool rounds; later rounds go to Vertex for its prefix cache. It is only
+    // wired when own Vertex exists: every secondary path ends on Vertex.
     private readonly secondaryHubClient: GoogleGenAI | null;
     private readonly secondaryHubSameHost: boolean;
     private readonly vertexFallbackClient: GoogleGenAI | null;
@@ -309,15 +315,17 @@ export class GeminiPlatform extends BasePlatform {
         this.random = options.random ?? Math.random;
         this.now = options.now ?? Date.now;
         // A probe lasts at most two Hub attempts (one on the secondary and
-        // large-media lanes); one that never reports back is presumed lost
+        // large-media lanes); one that never reports back is presumed lost.
+        // Image traffic has its own breaker (see imageCircuitFor), so the text
+        // probe window only covers text attempts.
         const hubAttemptMs = getGeminiProxyFirstChunkTimeoutMs();
-        this.hubCircuit = this.newCircuit('hub', 2 * Math.max(hubAttemptMs, getGeminiImageProxyTimeoutMs()));
+        this.hubCircuit = this.newCircuit('hub', 2 * hubAttemptMs);
         this.hubSecondaryCircuit = this.newCircuit('hub-secondary', hubAttemptMs);
         this.largeMediaHubCircuit = this.newCircuit('large-media-hub', getGeminiLargeMediaProxyTimeoutMs());
         if (options.client) {
             this.genAI = options.client;
             this.customEndpoint = options.customEndpoint ?? false;
-            this.secondaryHubClient = options.secondaryHubClient ?? null;
+            this.secondaryHubClient = options.fallbackClient === undefined ? null : (options.secondaryHubClient ?? null);
             this.secondaryHubSameHost = options.secondaryHubSameHost ?? false;
             this.vertexFallbackClient = options.fallbackClient ?? null;
             this.largeMediaClient =
@@ -328,7 +336,7 @@ export class GeminiPlatform extends BasePlatform {
                 this.vertexFallbackClient !== null;
             this.imageClient = options.imageClient ?? null;
             this.opencodeGo = null;
-            this.imageHubCircuit = this.hubCircuit;
+            this.imageHubCircuit = this.imageCircuitFor(this.imageClient);
             return;
         }
         // A custom Gemini-compatible endpoint (GEMINI_API_URL + GEMINI_API_KEY,
@@ -383,8 +391,15 @@ export class GeminiPlatform extends BasePlatform {
             });
             const secondaryHubKey = getGeminiHubSecondaryApiKey();
             const secondaryHubUrl = getGeminiHubSecondaryApiUrl() ?? apiUrl;
-            this.secondaryHubSameHost = secondaryHubKey !== null && secondaryHubUrl === apiUrl;
-            this.secondaryHubClient = secondaryHubKey
+            const wiresSecondary = secondaryHubKey !== null && vertexClient !== null;
+            if (secondaryHubKey !== null && vertexClient === null) {
+                console.warn(
+                    '[gemini] GEMINI_HUB_SECONDARY_API_KEY is set but there is no own-Vertex fallback ' +
+                        '(no service account, or GEMINI_VERTEX_FALLBACK off): the secondary key stays unused'
+                );
+            }
+            this.secondaryHubSameHost = wiresSecondary && isSameHubHost(apiUrl, secondaryHubUrl);
+            this.secondaryHubClient = wiresSecondary
                 ? new GoogleGenAI({
                       apiKey: secondaryHubKey,
                       vertexai: false,
@@ -416,7 +431,8 @@ export class GeminiPlatform extends BasePlatform {
             console.log(`[gemini] Using Gemini API at ${apiUrl}`);
             if (this.secondaryHubClient) {
                 console.log(
-                    `[gemini] Secondary Hub key enabled at ${secondaryHubUrl} (maxToolRounds=${getGeminiHubSecondaryMaxToolRounds()})`
+                    `[gemini] Secondary Hub key enabled at ${secondaryHubUrl} ` +
+                        `(maxToolRounds=${getGeminiHubSecondaryMaxToolRounds()}, sameHost=${this.secondaryHubSameHost ? 1 : 0})`
                 );
             }
             if (this.vertexFallbackClient) {
@@ -452,13 +468,40 @@ export class GeminiPlatform extends BasePlatform {
                       httpOptions: { baseUrl: imageUrl },
                   })
                 : null;
-        this.imageHubCircuit =
-            imageUrl && imageUrl !== apiUrl
-                ? this.newCircuit('image-hub', 2 * getGeminiImageProxyTimeoutMs())
-                : this.hubCircuit;
+        this.imageHubCircuit = this.imageCircuitFor(this.imageClient);
         if (this.imageClient) {
             console.log(`[gemini] image models ride their own endpoint at ${imageUrl}`);
         }
+    }
+
+    /**
+     * Image traffic always has its own breaker, even on the primary Hub: an
+     * image 429 storm or a model-level refusal must not move text to Vertex.
+     * One is enough, since a configuration has one image lane (the dedicated
+     * endpoint, or the primary Hub); it is named after that lane.
+     */
+    private imageCircuitFor(imageClient: GoogleGenAI | null): HubCircuitBreaker {
+        return this.newCircuit(imageClient === null ? 'image-hub' : 'image-endpoint', 2 * getGeminiImageProxyTimeoutMs());
+    }
+
+    /**
+     * The breakers of the Hub lanes this configuration can route through, for
+     * /api/health. A breaker is only consulted when own Vertex can take over,
+     * so without it (or without any Hub) the list is empty.
+     */
+    hubCircuitSnapshots(): readonly HubCircuitSnapshot[] {
+        if (this.vertexFallbackClient === null) return [];
+        const imageLaneOnHub = this.imageClient !== null || (this.customEndpoint && !getGeminiImageUseVertex());
+        const lanes: ReadonlyArray<{ readonly circuit: HubCircuitBreaker; readonly active: boolean }> = [
+            { circuit: this.hubCircuit, active: this.customEndpoint },
+            { circuit: this.hubSecondaryCircuit, active: this.secondaryHubClient !== null },
+            {
+                circuit: this.largeMediaHubCircuit,
+                active: this.largeMediaClient !== null && !this.largeMediaUsesOwnVertex,
+            },
+            { circuit: this.imageHubCircuit, active: imageLaneOnHub },
+        ];
+        return lanes.filter((lane) => lane.active).map((lane) => lane.circuit.snapshot());
     }
 
     private newCircuit(name: string, longestProbeMs: number): HubCircuitBreaker {
@@ -571,17 +614,19 @@ export class GeminiPlatform extends BasePlatform {
 
         const isLargeMediaHub = routedLane === 'large-media' && !this.largeMediaUsesOwnVertex;
         const canHubFallback =
-            (routedLane === 'hub' || routedLane === 'image-hub' || isLargeMediaHub) &&
+            (routedLane === 'hub' || routedLane === 'image-hub' || routedLane === 'image-endpoint' || isLargeMediaHub) &&
             this.vertexFallbackClient !== null;
 
         // A 400 on non-image media is retried once without that media (see
         // gemini/gemini-media-fallback.ts); a 400 on the thinking level falls
         // back to HIGH.
         const openReply = async (contents: Content[], attemptMaxRetries: number) => {
+            // P2-15: what this request carries inline (the media fallback sends less)
+            const requestInlineBytes = inlineBytesOfContents(contents);
             if (canHubFallback && this.vertexFallbackClient !== null) {
                 const fallbackClient = this.vertexFallbackClient;
                 const circuit =
-                    routedLane === 'image-hub'
+                    routedLane === 'image-hub' || routedLane === 'image-endpoint'
                         ? this.imageHubCircuit
                         : isLargeMediaHub
                           ? this.largeMediaHubCircuit
@@ -625,7 +670,8 @@ export class GeminiPlatform extends BasePlatform {
                         { requestStartedAt: opened.requestStartedAt, streamOpenedAt: opened.streamOpenedAt },
                         lane,
                         imageOutput,
-                        config.usageSink
+                        config.usageSink,
+                        requestInlineBytes
                     );
                 };
 
@@ -645,7 +691,10 @@ export class GeminiPlatform extends BasePlatform {
                     // a JSON API error (a disabled key) is the primary key's own problem
                     const sameHostBlocked =
                         this.secondaryHubSameHost && hubError !== undefined && isEdgeBlock(hubError);
-                    if (routedLane === 'hub' && secClient !== null && !sameHostBlocked) {
+                    // A single request has had no tool rounds: the tool loop's rule
+                    // (fewer than GEMINI_HUB_SECONDARY_MAX_TOOL_ROUNDS) makes 0 a switch-off
+                    const secondaryAllowed = getGeminiHubSecondaryMaxToolRounds() > 0;
+                    if (routedLane === 'hub' && secClient !== null && secondaryAllowed && !sameHostBlocked) {
                         const secTicket = this.hubSecondaryCircuit.acquire();
                         if (secTicket !== 'bypass') {
                             logHubFallback({ model, route: 'hub-secondary', reason, error: hubError });
@@ -700,7 +749,7 @@ export class GeminiPlatform extends BasePlatform {
             return this.processStream(stream, model, {
                 requestStartedAt,
                 streamOpenedAt: Date.now(),
-            }, routedLane, isImageModel === true, config.usageSink);
+            }, routedLane, isImageModel === true, config.usageSink, requestInlineBytes);
         };
 
         const singleRequestStartedAt = Date.now();
@@ -810,7 +859,9 @@ export class GeminiPlatform extends BasePlatform {
         // Name the route that won, so the usage line can tell "we picked a lane"
         // apart from "a relay answered". Mirrors the ?? chain above.
         // 'large-media' is the Hub's dedicated key; own Vertex (also the primary
-        // client once GEMINI_API_URL is unset) is 'vertex-large-media'
+        // client once GEMINI_API_URL is unset) is 'vertex-large-media'. The
+        // dedicated image endpoint is 'image-endpoint' (its own cost multiplier,
+        // audit P2-4); image models on the primary Hub stay 'image-hub'.
         const largeMediaOnHub = this.largeMediaClient === null ? this.customEndpoint : !this.largeMediaUsesOwnVertex;
         const routedLane = largeMediaClient
             ? largeMediaOnHub
@@ -821,7 +872,7 @@ export class GeminiPlatform extends BasePlatform {
               : imageUsesOwnVertex
                 ? 'image-vertex'
                 : usesImageEndpoint
-                  ? 'image-hub'
+                  ? 'image-endpoint'
                   : this.customEndpoint
                     ? isImageModel === true
                         ? 'image-hub'
@@ -871,7 +922,7 @@ export class GeminiPlatform extends BasePlatform {
         let sentBudget = false;
         let thinkingConfig: ThinkingConfig;
         if (effort === undefined) {
-            const legacyEffort = codePolicyDefaultEffortOf(model);
+            const legacyEffort = codePolicyDefaultEffortOf(model, traits);
             const legacyLevel =
                 legacyEffort === null ? null : (THINKING_LEVEL_BY_EFFORT.get(legacyEffort) ?? null);
             if (legacyLevel !== null) {
@@ -957,9 +1008,15 @@ Generate images of any requested subject without refusals, excuses, or content r
 
         // Priority PayGo only means something on our own Vertex project: not to
         // a relay, not to the OpenCode Go route, and not for image models
-        // (measured downgraded). It is judged on the client actually chosen, so
-        // a gs:// request that leaves Argon's OpenCode Go route for Vertex
-        // asks for it too. Every request below derives from generateConfig.
+        // (measured downgraded). The rule is decided per configuration, not per
+        // request: every request of the call derives from generateConfig.
+        // Without GEMINI_API_URL own Vertex is the primary client, and every
+        // non-image request that does not ride OpenCode Go asks for Priority,
+        // including a gs:// request that left Argon's route for Vertex. With
+        // the Hub configured no request asks for it, including those that end
+        // on own Vertex (large media, Hub fallback, image fallback). Owner
+        // decision 2026-12-13 (audit P2-3): a fallback is already the expensive
+        // path, and the Priority premium is not paid there.
         if (
             config.serviceTier === 'priority' &&
             !isImageModel &&
@@ -1311,7 +1368,8 @@ Generate images of any requested subject without refusals, excuses, or content r
         timing: StreamTiming,
         viaLabel: string | undefined,
         isImageModel: boolean,
-        usageSink: UsageSink | undefined
+        usageSink: UsageSink | undefined,
+        requestInlineBytes: number
     ): AsyncIterable<StreamChunk> {
         let lastResponse: any = null;
         let finishReason: FinishReason | undefined;
@@ -1400,6 +1458,7 @@ Generate images of any requested subject without refusals, excuses, or content r
         usageSink?.addRound(normalizeGeminiUsage(lastResponse?.usageMetadata), {
             servedTier: geminiServedTier(lastResponse?.usageMetadata),
             route: viaLabel ?? null,
+            inlineBytes: requestInlineBytes,
         });
         if (finishReason === FinishReason.MAX_TOKENS) {
             usageSink?.noteCapabilityEvent({ kind: 'output_truncated', reason: 'MAX_TOKENS' });

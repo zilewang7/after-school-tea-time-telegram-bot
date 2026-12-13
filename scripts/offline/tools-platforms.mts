@@ -1155,8 +1155,16 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 expect(executions.length === 1, `the charged tool did not run again (got ${json(executions)})`);
                 const freeResults = appendedResults[1] ?? [];
                 expect(
-                    freeResults.length === 6 && freeResults[5]?.includes('Unknown tool lookup_weather') === true,
-                    `the charged call is answered as unknown (got ${json(freeResults)})`
+                    freeResults.length === 6 &&
+                        freeResults[5]?.startsWith('工具 lookup_weather 未执行：本次回复的工具时间已用完') === true &&
+                        freeResults[5]?.includes('Unknown tool') === false,
+                    `the charged call is refused as out of time, not unknown (got ${json(freeResults)})`
+                );
+                expect(
+                    freeResults.every((content) =>
+                        content.includes('（harness_issue / load_skill / send_file / workspace）')
+                    ),
+                    `the no-cost notice lists exactly the declared no-cost tools (got ${json(freeResults)})`
                 );
                 expect(
                     freeResults.every((content) => content.includes('只能再调用不产生开销的工具')),

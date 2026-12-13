@@ -70,7 +70,7 @@ import {
     type ChatContext,
 } from './response-handler.js';
 import { checkpointSinkFor } from './resume/keep-checkpoint.js';
-import { captureResumeFacts } from './resume/resume-facts.js';
+import { captureResumeFacts, withDrainedContext } from './resume/resume-facts.js';
 import { buildStaticPromptOptions } from './static-prompt-options.js';
 import { thinkingRequestOf } from './thinking-request.js';
 import { buildReplyToolContext, createReplyTools } from './tools/index.js';
@@ -296,7 +296,7 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
 
     const staticPrompt = buildStaticSystemPrompt(
         model,
-        buildStaticPromptOptions(availability),
+        buildStaticPromptOptions(availability, availableSkills),
         capabilities
     );
     // The jailbreak policy leads the system instruction: it states the operating
@@ -352,6 +352,7 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
               chatTitle: chatTitleOf(chat),
               signal,
               includedMessageIds: built.includedMessageIds,
+              initialLegendKeys: built.legendKeys,
               contextNumbering: built.contextNumbering,
               mutableContextIndex: built.mutableContextIndex,
               displayNumbering,
@@ -363,20 +364,11 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
               },
               onResumeFactsSync: () => {
                   if (chatContext.resumeFacts === undefined) return;
-                  chatContext.resumeFacts = {
-                      ...chatContext.resumeFacts,
-                      context: {
-                          ...chatContext.resumeFacts.context,
-                          numbering: new Map(displayNumbering),
-                          contextIndex: built.mutableContextIndex,
-                          contextMessageIds: [...built.mutableContextIndex.values()].map(
-                              (entry) => entry.messageId
-                          ),
-                          ...(chatContext.session.interjectionMessageIds?.length
-                              ? { interjectionMessageIds: [...chatContext.session.interjectionMessageIds] }
-                              : {}),
-                      },
-                  };
+                  chatContext.resumeFacts = withDrainedContext(
+                      chatContext.resumeFacts,
+                      displayNumbering,
+                      built.mutableContextIndex
+                  );
               },
           })
         : null;

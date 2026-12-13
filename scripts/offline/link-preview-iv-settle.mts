@@ -13,6 +13,9 @@
  *   historical row or one whose IV arrived after the settle window) gets one
  *   live /preview-url upgrade recheck when buildContext reads it, and stamps
  *   ivRecheckedAt so genuinely non-IV links are never rechecked again;
+ * - the panel's dry run never rechecks (no network, no cache write), and on the
+ *   reply path a recheck slower than its budget keeps the cached card while
+ *   the recheck finishes in the background and upgrades the cache;
  * - runSchemaMigrations idempotently adds ivRecheckedAt to link_preview_cache.
  *
  * luoxu is a local stub; no network. Run:
@@ -40,7 +43,9 @@ await setupOfflineDb();
 const { autoSave } = await import('../../src/ingest/auto-save.js');
 const { getMessage } = await import('../../src/db/index.js');
 const { LinkPreviewCache } = await import('../../src/db/linkPreviewCacheDTO.js');
-const { acquireLinkPreview } = await import('../../src/services/luoxu-preview-service.js');
+const { acquireLinkPreview, getLinkPreviewOutcome } = await import(
+    '../../src/services/luoxu-preview-service.js'
+);
 const { buildContext } = await import('../../src/reply/context-builder.js');
 const { isAsyncPreviewPending } = await import('../../src/state.js');
 const { sequelize } = await import('../../src/db/config.js');
@@ -99,6 +104,44 @@ const allTextOf = (messages: readonly UnifiedMessage[]): string =>
         .flatMap((message) => message.content)
         .flatMap((part) => (part.type === 'text' && part.text ? [part.text] : []))
         .join('\n');
+
+/** Poll the cache row until `condition` holds; the upgrade lands in the background */
+const waitForRow = async (
+    url: string,
+    condition: (row: InstanceType<typeof LinkPreviewCache> | null) => boolean
+): Promise<boolean> => {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+        if (condition(await LinkPreviewCache.findByPk(url))) return true;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    return false;
+};
+
+/** An IV-host row that is due for its one upgrade recheck, with a full card waiting on the URL path */
+const seedDueIvRow = async (messageId: number, url: string, fullText: string): Promise<void> => {
+    luoxu.setMessagePreview(messageId, {
+        title: 'Outer Card',
+        siteName: 'FxTwitter',
+        fullText: null,
+        media: [mediaItem('photo', `due-photo-${messageId}`)],
+    });
+    await ingest(messageId, `看 ${url}`);
+    const row = await LinkPreviewCache.findByPk(url);
+    await row?.update({ lastAttemptAt: new Date(Date.now() - 60_000) });
+    luoxu.setUrlPreview(url, {
+        title: 'Full Card',
+        siteName: 'FxTwitter',
+        fullText,
+        media: [
+            mediaItem('photo', `due-photo-${messageId}`),
+            mediaItem('page_photo_0', `due-p0-${messageId}`),
+        ],
+    });
+};
+
+const urlCallsFor = (url: string): number =>
+    luoxu.askedTo('/preview-url').filter((entry) => entry.url === url).length;
 
 const results: CaseResult[] = [];
 
@@ -297,6 +340,71 @@ results.push(
         await quietly(() => acquireLinkPreview(GROUP_CHAT_ID, secondMsgId, url));
         const afterLater = luoxu.askedTo('/preview-url').filter((entry) => entry.url === url).length;
         expect(afterLater === afterFirst, `never rechecked again (got ${afterLater - afterFirst})`);
+    })
+);
+
+results.push(
+    await runCase('Solution 3: the panel dry run never rechecks and leaves ivRecheckedAt null', async () => {
+        const messageId = takeMessageId();
+        const url = `https://fxtwitter.com/dryrun/status/${messageId}`;
+        await seedDueIvRow(messageId, url, '只有真实回复才会补齐的正文');
+        const msg = await getMessage(GROUP_CHAT_ID, messageId);
+        expect(msg !== null, 'message saved');
+        if (msg === null) return;
+
+        const beforeCalls = urlCallsFor(url);
+        const dryContext = await quietly(() => buildContext(msg, { capabilities: VISION, dryRun: true }));
+        expect(urlCallsFor(url) === beforeCalls, `no /preview-url call in a dry run (got ${urlCallsFor(url) - beforeCalls})`);
+        const untouched = await LinkPreviewCache.findByPk(url);
+        expect(untouched?.ivRecheckedAt === null, 'ivRecheckedAt stays null after a dry run');
+        expect(untouched?.fullText === null, 'the cached card is not rewritten by a dry run');
+        expect(!allTextOf(dryContext.messages).includes('只有真实回复才会补齐的正文'), 'the dry run shows the cached card');
+
+        // The row really was due: the reply path rechecks it
+        await quietly(() => buildContext(msg, { capabilities: VISION }));
+        expect(urlCallsFor(url) === beforeCalls + 1, 'the reply path rechecks the same row once');
+    })
+);
+
+results.push(
+    await runCase('Solution 3: a recheck slower than its budget keeps the cached card and upgrades in the background', async () => {
+        const messageId = takeMessageId();
+        const url = `https://fxtwitter.com/slow/status/${messageId}`;
+        await seedDueIvRow(messageId, url, '慢速补齐后的完整正文');
+        luoxu.setUrlResponseDelay(400);
+        try {
+            const startedAt = Date.now();
+            const outcome = await quietly(() =>
+                getLinkPreviewOutcome(`看 ${url}`, {
+                    includeMediaStatus: true,
+                    refreshIncompleteIv: true,
+                    ivRecheckBudgetMs: 50,
+                })
+            );
+            const waitedMs = Date.now() - startedAt;
+            expect(outcome.kind === 'ready', `the cached card is served (got ${outcome.kind})`);
+            const servedText = outcome.kind === 'ready'
+                ? outcome.content.parts.map((part) => part.text ?? '').join('\n')
+                : '';
+            expect(servedText.includes('Outer Card'), 'the served card is the cached one');
+            expect(!servedText.includes('慢速补齐后的完整正文'), 'the slow upgrade is not waited for');
+            expect(waitedMs < 400, `the build waited about the budget, not the recheck (${waitedMs}ms)`);
+
+            const upgraded = await waitForRow(
+                url,
+                (row) => row?.fullText === '慢速补齐后的完整正文' && row.ivRecheckedAt !== null
+            );
+            expect(upgraded, 'the background recheck upgrades the cache and stamps ivRecheckedAt');
+        } finally {
+            luoxu.setUrlResponseDelay(0);
+        }
+
+        const next = await quietly(() =>
+            getLinkPreviewOutcome(`看 ${url}`, { includeMediaStatus: true, refreshIncompleteIv: true })
+        );
+        const nextText = next.kind === 'ready' ? next.content.parts.map((part) => part.text ?? '').join('\n') : '';
+        expect(nextText.includes('慢速补齐后的完整正文'), 'the next build reads the upgraded card');
+        expect(urlCallsFor(url) === 1, `one recheck in total (got ${urlCallsFor(url)})`);
     })
 );
 

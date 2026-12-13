@@ -9,11 +9,13 @@
  * request rejects its callers and leaves no entry, so the next call retries.
  *
  * k-on is a single process, so there is no cross-process invalidation; entries
- * expire on time only. `LUOXU_CACHE=0` disables both this cache and the archive
- * image byte cache (the value is read per call so a test can flip it).
+ * expire on time only. `LUOXU_CACHE=0` (or any off spelling of env-flag.ts)
+ * disables both this cache and the archive image byte cache (the value is read
+ * per call so a test can flip it).
  *
  * A hit never logs: one reply could hit the cache dozens of times.
  */
+import { envFlag } from '../config/env-flag.js';
 
 /** One entry: the loader's promise and when it stops being fresh */
 interface CacheEntry {
@@ -41,7 +43,7 @@ export interface LuoxuResponseCache {
 }
 
 /** False when the kill switch turns every luoxu read cache off */
-export const isLuoxuCacheEnabled = (): boolean => process.env.LUOXU_CACHE !== '0';
+export const isLuoxuCacheEnabled = (): boolean => envFlag('LUOXU_CACHE', true);
 
 /**
  * A namespace map cannot carry a type parameter per key, so an entry is stored

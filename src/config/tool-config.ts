@@ -38,6 +38,9 @@
  * - SKILLS_DIR: override repository skills directory (tests)
  * - NOTEPAD_MAX_ENTRIES / NOTEPAD_MAX_CHAT_CHARS / NOTEPAD_MAX_GLOBAL_BYTES: notepad quotas
  * - SCHEDULER_MAX_PER_CHAT / SCHEDULER_MAX_PER_USER / SCHEDULER_MAX_GLOBAL: active task quotas
+ *
+ * The switches above (=0 / =1) take every spelling env-flag.ts accepts:
+ * 1/true/yes/on and 0/false/no/off; anything else keeps the default.
  */
 import {
     NOTEPAD_DEFAULT_MAX_CHAT_CHARS,
@@ -45,6 +48,7 @@ import {
     NOTEPAD_DEFAULT_MAX_GLOBAL_BYTES,
 } from '../shared/contracts/notepad.js';
 import { parseChatIdList } from './chat-id-list.js';
+import { envFlagOf } from './env-flag.js';
 import type { EnvSource } from './env-source.js';
 
 export interface OwnerIdentity {
@@ -205,25 +209,25 @@ export const readToolConfig = (env: EnvSource = process.env): ToolConfig => {
     return {
     toolChatIds: new Set(parseChatIdList(env.TOOL_CHAT_IDS)),
     disabledTools,
-    geminiClientTools: env.GEMINI_CLIENT_TOOLS !== '0',
-    imageTools: env.IMAGE_TOOLS !== '0',
+    geminiClientTools: envFlagOf(env, 'GEMINI_CLIENT_TOOLS', true),
+    imageTools: envFlagOf(env, 'IMAGE_TOOLS', true),
     imageSearchUrl: optionalValue(env.IMAGE_SEARCH_URL) ?? DEFAULT_IMAGE_SEARCH_URL,
     imageSearchEngines: splitList(env.IMAGE_SEARCH_ENGINES).join(','),
     imageSearchSafesearch: parseSafesearch(env.IMAGE_SEARCH_SAFESEARCH),
-    imageSearchGrounding: env.IMAGE_SEARCH_GROUNDING !== '0',
-    imageReverseSearch: env.IMAGE_REVERSE_SEARCH !== '0',
+    imageSearchGrounding: envFlagOf(env, 'IMAGE_SEARCH_GROUNDING', true),
+    imageReverseSearch: envFlagOf(env, 'IMAGE_REVERSE_SEARCH', true),
     ownerSmsUrl: env.OWNER_SMS_MCP_URL?.trim() ?? '',
-    ownerSmsAllowTest: env.OWNER_SMS_ALLOW_TEST === '1',
+    ownerSmsAllowTest: envFlagOf(env, 'OWNER_SMS_ALLOW_TEST', false),
     stickerSetName: optionalValue(env.STICKER_SET_NAME) ?? '',
-    stickerTools: env.STICKER_TOOLS !== '0',
-    fileTools: env.FILE_TOOLS !== '0',
-    historyTools: env.HISTORY_TOOLS !== '0',
-    harnessIssues: env.HARNESS_ISSUES !== '0',
+    stickerTools: envFlagOf(env, 'STICKER_TOOLS', true),
+    fileTools: envFlagOf(env, 'FILE_TOOLS', true),
+    historyTools: envFlagOf(env, 'HISTORY_TOOLS', true),
+    harnessIssues: envFlagOf(env, 'HARNESS_ISSUES', true),
     historyChatIds: new Set(parseChatIdList(env.HISTORY_CHAT_IDS)),
     historyBaseUrl: optionalValue(env.LUOXU_PREVIEW_URL) ?? '',
-    widgetAllowHtml: env.WIDGET_ALLOW_HTML === '1',
+    widgetAllowHtml: envFlagOf(env, 'WIDGET_ALLOW_HTML', false),
     widgetApiRoot: optionalValue(env.WIDGET_API_ROOT) ?? 'https://api.telegram.org',
-    widgetReadyCheck: env.WIDGET_READY_CHECK !== '0',
+    widgetReadyCheck: envFlagOf(env, 'WIDGET_READY_CHECK', true),
     widgetProbeChatId: parseOptionalChatId(env.WIDGET_PROBE_CHAT_ID),
     widgetMaxHtmlBytes: parsePositiveInt(env.WIDGET_MAX_HTML_BYTES, 32768),
     widgetMaxGzipBytes: parsePositiveInt(env.WIDGET_MAX_GZIP_BYTES, 4096),
@@ -232,8 +236,8 @@ export const readToolConfig = (env: EnvSource = process.env): ToolConfig => {
         env.WIDGET_RENDER_URL === undefined
             ? 'http://widget-render:8099'
             : env.WIDGET_RENDER_URL.trim(),
-    widgetGroupFallback: env.WIDGET_GROUP_FALLBACK === '1',
-    shareEnabled: env.SHARE_ENABLED !== '0',
+    widgetGroupFallback: envFlagOf(env, 'WIDGET_GROUP_FALLBACK', false),
+    shareEnabled: envFlagOf(env, 'SHARE_ENABLED', true),
     workspaceMaxFileBytes: parsePositiveInt(env.WORKSPACE_MAX_FILE_BYTES, 1024 * 1024),
     workspaceMaxConversationBytes: parsePositiveInt(
         env.WORKSPACE_MAX_CONVERSATION_BYTES,

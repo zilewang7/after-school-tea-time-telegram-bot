@@ -418,7 +418,7 @@ export const executeScheduledAgentTurn = async (
 
         const systemPrompt = buildStaticSystemPrompt(
             model,
-            buildStaticPromptOptions(availability),
+            buildStaticPromptOptions(availability, availableSkills),
             capabilities
         );
         console.log(

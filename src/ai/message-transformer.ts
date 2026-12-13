@@ -2,14 +2,9 @@
  * Message format transformer between unified format and platform-specific formats
  */
 import { match } from 'ts-pattern';
-import type { ChatCompletionMessageParam, ChatCompletionContentPart } from 'openai/resources';
 import type { UnifiedMessage, UnifiedContentPart, ModelCapabilities } from './types.js';
 import { modelImageOf } from './model-image-part.js';
-import {
-    isGeminiSupportedMimeType,
-    normalizeMimeType,
-    toVisionImageMimeType,
-} from './supported-mime.js';
+import { isGeminiSupportedMimeType, normalizeMimeType } from './supported-mime.js';
 
 // Gemini content types
 export interface GeminiPart {
@@ -72,67 +67,90 @@ export interface GeminiContent {
 }
 
 /**
- * True if a part can be sent to Gemini. Text is always fine; image/media carry
- * binary that Gemini must natively support — an unsupported MIME (e.g.
- * application/zip) would make Vertex reject the entire request.
+ * The MIME a part reaches Gemini with, or null for text. An image is judged
+ * by the bytes the model actually gets: a GIF whose first frame was derived
+ * travels as that JPEG, a GIF without one stays image/gif. Inline images
+ * default to image/png (legacy null-mime rows).
  */
-const isGeminiFeedablePart = (part: UnifiedContentPart): boolean => {
-    if (part.type === 'text') return true;
-    // Inline images default to image/png (legacy null-mime); media has its real MIME.
-    const mime = part.type === 'image' ? (part.mimeType ?? 'image/png') : part.mimeType;
-    return isGeminiSupportedMimeType(mime);
-};
+const wireMimeOf = (part: UnifiedContentPart): string | null =>
+    match(part)
+        .returnType<string | null>()
+        .with({ type: 'text' }, () => null)
+        .with({ type: 'image' }, (p) => modelImageOf(p).mimeType ?? 'image/png')
+        .with({ type: 'media' }, (p) => p.mimeType ?? 'application/octet-stream')
+        .exhaustive();
+
+const DROPPED_GIF_NOTE_PREFIX = '[system] animated GIF not shown (image/gif):';
+const DROPPED_PART_NOTE_PREFIX = '[system] attachment not shown';
 
 /**
- * Transform unified content parts to Gemini parts
+ * The text that stands where a part Gemini cannot ingest was. Without it the
+ * turn reads as if nothing had been attached (a bot reply's GIF used to leave
+ * its carrier turn with only the "attachments below" note).
  */
-const transformToGeminiParts = (parts: UnifiedContentPart[]): GeminiPart[] => {
-    // Drop parts Gemini can't ingest before building the request — keeps a single
-    // unsupported attachment from 400-ing the whole context chain. The message's
-    // text hint already tells the model a file was shared.
-    const feedableParts = parts.filter((part) => {
-        if (isGeminiFeedablePart(part)) return true;
-        console.warn(`[gemini] dropping unsupported part (mime=${part.mimeType ?? 'unknown'})`);
-        return false;
-    });
+export const geminiDroppedPartNote = (mimeType: string): string =>
+    normalizeMimeType(mimeType) === 'image/gif'
+        ? `${DROPPED_GIF_NOTE_PREFIX} no still frame of it is available right now.`
+        : `${DROPPED_PART_NOTE_PREFIX} (${mimeType}): this model cannot read this file type.`;
 
-    return feedableParts.map((part) =>
-        match(part)
-            .with({ type: 'text' }, (p): GeminiPart => ({ text: p.text ?? '' }))
-            .with({ type: 'image' }, (p): GeminiPart => {
-                // The model-facing derivative when one was made, else the original
-                const image = modelImageOf(p);
-                return {
-                    inlineData: {
-                        mimeType: normalizeMimeType(image.mimeType ?? 'image/png'),
-                        data: image.data,
-                    },
-                };
-            })
-            .with({ type: 'media' }, (p) => {
-                const mimeType = normalizeMimeType(p.mimeType ?? 'application/octet-stream');
-                // Large media is referenced by gs:// URI (fileData); small media
-                // is inlined as base64 (inlineData).
-                const mediaPart: GeminiPart = p.fileUri
-                    ? { fileData: { mimeType, fileUri: p.fileUri } }
-                    : { inlineData: { mimeType, data: p.mediaData ?? '' } };
-                // Video sampling: dense for stickers (short, fast motion), by
-                // length for regular videos so a long clip still answers.
-                if (mimeType.startsWith('video/')) {
-                    const isStickerClip = Boolean(p.mediaKind && STICKER_MEDIA_KINDS.has(p.mediaKind));
-                    const fps = isStickerClip
-                        ? STICKER_SAMPLING_FPS
-                        : samplingFpsForVideo(p.durationSeconds, Boolean(p.fileUri));
-                    // null = keep Gemini's default sampling
-                    if (fps !== null) {
-                        mediaPart.videoMetadata = { fps };
-                    }
+/**
+ * True for a line `geminiDroppedPartNote` wrote: the interjection downgrade
+ * keeps it when it folds sibling parts into a function response.
+ */
+export const isGeminiDroppedPartNote = (text: string): boolean =>
+    text.startsWith(DROPPED_GIF_NOTE_PREFIX) || text.startsWith(DROPPED_PART_NOTE_PREFIX);
+
+/** One part Gemini can ingest, in its wire shape */
+const toGeminiPart = (part: UnifiedContentPart): GeminiPart =>
+    match(part)
+        .with({ type: 'text' }, (p): GeminiPart => ({ text: p.text ?? '' }))
+        .with({ type: 'image' }, (p): GeminiPart => {
+            // The model-facing derivative when one was made, else the original
+            const image = modelImageOf(p);
+            return {
+                inlineData: {
+                    mimeType: normalizeMimeType(image.mimeType ?? 'image/png'),
+                    data: image.data,
+                },
+            };
+        })
+        .with({ type: 'media' }, (p) => {
+            const mimeType = normalizeMimeType(p.mimeType ?? 'application/octet-stream');
+            // Large media is referenced by gs:// URI (fileData); small media
+            // is inlined as base64 (inlineData).
+            const mediaPart: GeminiPart = p.fileUri
+                ? { fileData: { mimeType, fileUri: p.fileUri } }
+                : { inlineData: { mimeType, data: p.mediaData ?? '' } };
+            // Video sampling: dense for stickers (short, fast motion), by
+            // length for regular videos so a long clip still answers.
+            if (mimeType.startsWith('video/')) {
+                const isStickerClip = Boolean(p.mediaKind && STICKER_MEDIA_KINDS.has(p.mediaKind));
+                const fps = isStickerClip
+                    ? STICKER_SAMPLING_FPS
+                    : samplingFpsForVideo(p.durationSeconds, Boolean(p.fileUri));
+                // null = keep Gemini's default sampling
+                if (fps !== null) {
+                    mediaPart.videoMetadata = { fps };
                 }
-                return mediaPart;
-            })
-            .exhaustive()
-    );
-};
+            }
+            return mediaPart;
+        })
+        .exhaustive();
+
+/**
+ * Transform unified content parts to Gemini parts. A part whose MIME Vertex
+ * does not accept would 400 the whole context chain, so it becomes a
+ * placeholder line instead of being sent.
+ */
+const transformToGeminiParts = (parts: UnifiedContentPart[]): GeminiPart[] =>
+    parts.map((part) => {
+        const wireMime = wireMimeOf(part);
+        if (wireMime !== null && !isGeminiSupportedMimeType(wireMime)) {
+            console.warn(`[gemini] replacing unsupported part with a placeholder (mime=${wireMime})`);
+            return { text: geminiDroppedPartNote(wireMime) };
+        }
+        return toGeminiPart(part);
+    });
 
 /**
  * The bot's own turn: its actual reply text (and images) plus whatever the
@@ -195,91 +213,6 @@ export const transformToGemini = (
 };
 
 /**
- * Transform unified content parts to OpenAI format
- */
-const transformToOpenAIParts = (parts: UnifiedContentPart[]): ChatCompletionContentPart[] => {
-    return parts.map((part) =>
-        match(part)
-            .with({ type: 'text' }, (p) => ({
-                type: 'text' as const,
-                text: p.text ?? '',
-            }))
-            .with({ type: 'image' }, (p): ChatCompletionContentPart => {
-                const image = modelImageOf(p);
-                const mimeType = toVisionImageMimeType(image.mimeType);
-                return mimeType
-                    ? {
-                        type: 'image_url',
-                        image_url: {
-                            url: `data:${mimeType};base64,${image.data}`,
-                        },
-                    }
-                    : {
-                        type: 'text',
-                        text: `[image omitted: unsupported type ${p.mimeType ?? 'unknown'}]`,
-                    };
-            })
-            .with({ type: 'media' }, (p) => ({
-                // OpenAI chat parts can't carry inline audio/video; use a text placeholder
-                type: 'text' as const,
-                text: `[media: ${p.mimeType ?? 'file'}]`,
-            }))
-            .exhaustive()
-    );
-};
-
-/**
- * Transform unified messages to OpenAI format
- */
-export const transformToOpenAI = (
-    messages: UnifiedMessage[],
-    options?: { includeSystemPrompt?: boolean; systemPrompt?: string }
-): ChatCompletionMessageParam[] => {
-    const result: ChatCompletionMessageParam[] = [];
-
-    // Add system prompt if needed
-    if (options?.includeSystemPrompt && options.systemPrompt) {
-        result.push({
-            role: 'system',
-            content: options.systemPrompt,
-        });
-    }
-
-    messages.forEach((msg) => {
-        match(msg)
-            .with({ role: 'user' }, (m) => {
-                result.push({
-                    role: 'user',
-                    content: transformToOpenAIParts(m.content),
-                });
-            })
-            .with({ role: 'assistant' }, (m) => {
-                // OpenAI assistant messages need string content
-                const textContent = m.content
-                    .map((part) =>
-                        match(part)
-                            .with({ type: 'text' }, (p) => p.text ?? '')
-                            .with({ type: 'image' }, () => '[assistant image]')
-                            .with({ type: 'media' }, () => '[assistant media]')
-                            .exhaustive()
-                    )
-                    .join('\n');
-
-                result.push({
-                    role: 'assistant',
-                    content: textContent,
-                });
-            })
-            .with({ role: 'system' }, () => {
-                // System messages already handled above, skip
-            })
-            .exhaustive();
-    });
-
-    return result;
-};
-
-/**
  * Merge consecutive messages of the same role (required for DeepSeek)
  */
 export const mergeConsecutiveMessages = (messages: UnifiedMessage[]): UnifiedMessage[] => {
@@ -331,7 +264,7 @@ export const mergeConsecutiveMessages = (messages: UnifiedMessage[]): UnifiedMes
 /**
  * Filter out image content for models that don't support images
  */
-export const filterImageContent = (messages: UnifiedMessage[]): UnifiedMessage[] => {
+const filterImageContent = (messages: UnifiedMessage[]): UnifiedMessage[] => {
     return messages.map((msg) => ({
         ...msg,
         content: msg.content.filter((part) => part.type === 'text'),
@@ -343,7 +276,7 @@ export const filterImageContent = (messages: UnifiedMessage[]): UnifiedMessage[]
  * Filter out media (audio/video/other) content for models that don't support it.
  * Keeps text and image parts intact.
  */
-export const filterMediaContent = (messages: UnifiedMessage[]): UnifiedMessage[] => {
+const filterMediaContent = (messages: UnifiedMessage[]): UnifiedMessage[] => {
     return messages.map((msg) => ({
         ...msg,
         content: msg.content.filter((part) => part.type !== 'media'),
@@ -375,54 +308,4 @@ export const applyModelCapabilities = (
     }
 
     return result;
-};
-
-/**
- * Convert from legacy ChatContentPart format to UnifiedContentPart
- */
-export const fromLegacyContentPart = (part: {
-    type: 'text' | 'image_url';
-    text?: string;
-    image_url?: { url: string };
-}): UnifiedContentPart => {
-    return match(part)
-        .with({ type: 'text' }, (p) => ({
-            type: 'text' as const,
-            text: p.text,
-        }))
-        .with({ type: 'image_url' }, (p) => {
-            const url = p.image_url?.url ?? '';
-            const base64 = url.includes(',') ? url.split(',')[1] : url;
-            return {
-                type: 'image' as const,
-                imageData: base64,
-            };
-        })
-        .exhaustive();
-};
-
-/**
- * Convert to legacy ChatContentPart format from UnifiedContentPart
- */
-export const toLegacyContentPart = (part: UnifiedContentPart): {
-    type: 'text' | 'image_url';
-    text?: string;
-    image_url?: { url: string };
-} => {
-    return match(part)
-        .with({ type: 'text' }, (p) => ({
-            type: 'text' as const,
-            text: p.text,
-        }))
-        .with({ type: 'image' }, (p) => ({
-            type: 'image_url' as const,
-            image_url: {
-                url: `data:${normalizeMimeType(p.mimeType ?? 'image/png')};base64,${p.imageData ?? ''}`,
-            },
-        }))
-        .with({ type: 'media' }, (p) => ({
-            type: 'text' as const,
-            text: `[media: ${p.mimeType ?? 'file'}]`,
-        }))
-        .exhaustive();
 };

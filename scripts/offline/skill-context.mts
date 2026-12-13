@@ -303,6 +303,10 @@ cases.push(
             now: new Date('2026-11-24T12:01:00.000Z'),
         });
         expect(plainView.tools.includes('load_skill'), 'model-view declares load_skill when skills are available');
+        expect(
+            plainView.systemPrompt.includes("load_skill(['workspace-usage'])"),
+            'with skills available the model-view head points to them'
+        );
         const plainTriggerWire = (plainView.turns.at(-1)?.parts ?? [])
             .filter((part) => part.type === 'text')
             .map((part) => part.text ?? '')
@@ -374,7 +378,11 @@ cases.push(
             richReplies: true,
             availableSkills,
         });
-        const replyHead = buildStaticSystemPrompt(MODEL, buildStaticPromptOptions(availability), capabilities);
+        const replyHead = buildStaticSystemPrompt(
+            MODEL,
+            buildStaticPromptOptions(availability, availableSkills),
+            capabilities
+        );
         expect(richView.systemPrompt === replyHead, 'model-view static head matches reply/retry');
         expect(
             JSON.stringify(richView.tools) === JSON.stringify(tools.definitions.map((definition) => definition.name)),
@@ -405,6 +413,14 @@ cases.push(
             now: new Date('2026-11-24T12:01:00.000Z'),
         });
         expect(!noSkillView.tools.includes('load_skill'), 'skills=false omits load_skill from model-view');
+        expect(
+            !noSkillView.systemPrompt.includes('load_skill') && !noSkillView.systemPrompt.includes('harness-reporting'),
+            'skills=false: the model-view head points to no skill'
+        );
+        expect(
+            !noSkillView.tools.includes('send_widget') && !noSkillView.systemPrompt.includes('`send_widget`'),
+            'skills=false: send_widget and its head line are gone too (the card specs are skills)'
+        );
         expect(
             !turnTextsOf(noSkillView).some((text) => text.includes('[system] 可用技能')),
             'skills=false omits skill catalog from model-view'
@@ -447,6 +463,100 @@ cases.push(
         expect(
             !turnTextsOf(zeroSkillView).some((text) => text.includes('[system] 可用技能')),
             'zero-skill chat omits skill catalog'
+        );
+    })
+);
+
+cases.push(
+    await runCase('head and tool descriptions point to load_skill only for skills available this turn', async () => {
+        const capabilities = capabilitiesOf(resolveRuntimeTraits(MODEL));
+        const turnOf = (userId: number, overrides: Parameters<typeof createReplyTools>[2]) =>
+            createReplyTools(
+                MODEL,
+                buildReplyToolContext({
+                    chat: { id: GROUP_ENABLED, type: 'supergroup', title: 'Skills Enabled Group' },
+                    triggerMessage: { messageId: 1, userId, userName: 'Alice', text: null },
+                    contextIndex: new Map(),
+                    conversationRootIds: [1],
+                    signal: new AbortController().signal,
+                    api: createUnusedApi(),
+                }),
+                overrides,
+                undefined,
+                capabilities
+            );
+        const headOf = (turn: ReturnType<typeof turnOf>): string =>
+            buildStaticSystemPrompt(MODEL, buildStaticPromptOptions(turn.availability, turn.availableSkills), capabilities);
+        const pointedSkillsIn = (text: string): string[] =>
+            [...text.matchAll(/load_skill\(\['([a-z0-9-]+)'\]\)/g)].map((found) => found[1] ?? '');
+
+        const memberTurn = turnOf(MEMBER_ID, null);
+        const available = new Set(memberTurn.availableSkills.map((skill) => skill.name));
+        const memberHead = headOf(memberTurn);
+        const headPointers = pointedSkillsIn(memberHead);
+        expect(
+            headPointers.length >= 4 && headPointers.every((name) => available.has(name)),
+            `every skill the head points to is available (pointers ${headPointers.join(',')}; available ${[...available].join(',')})`
+        );
+        const descriptionPointers = memberTurn.tools.definitions.flatMap((definition) =>
+            pointedSkillsIn(`${definition.description}${JSON.stringify(definition.inputSchema)}`)
+        );
+        expect(
+            descriptionPointers.length >= 5 && descriptionPointers.every((name) => available.has(name)),
+            `every skill a description points to is available (got ${descriptionPointers.join(',')})`
+        );
+        const descriptionOf = (name: string): string =>
+            memberTurn.tools.definitions.find((definition) => definition.name === name)?.description ?? '';
+        expect(
+            descriptionOf('workspace').endsWith("批量/交接与协作规范见 load_skill(['workspace-usage'])。") &&
+                descriptionOf('notepad').endsWith("记录边界与整理规范见 load_skill(['notepad-usage'])。"),
+            'workspace and notepad keep their pointer wording at the end of the description'
+        );
+        expect(
+            descriptionOf('send_widget').includes("load_skill(['widget-html'])") &&
+                descriptionOf('harness_issue').includes("load_skill(['harness-reporting'])") &&
+                descriptionOf('leave_handoff').includes("load_skill(['workspace-usage'])"),
+            'send_widget, harness_issue and leave_handoff point to their skills'
+        );
+
+        // Who asks never changes a chat's head or declarations (prefix cache)
+        const ownerTurn = turnOf(OWNER_ID, null);
+        expect(
+            headOf(ownerTurn) === memberHead &&
+                JSON.stringify(ownerTurn.tools.definitions) === JSON.stringify(memberTurn.tools.definitions),
+            'the owner and a member get the same head and declarations in one chat'
+        );
+
+        // Panel skills off: no pointer anywhere, and the widget goes with the skills
+        const skillsOff = turnOf(MEMBER_ID, { skills: false });
+        const skillsOffHead = headOf(skillsOff);
+        expect(
+            !skillsOffHead.includes('load_skill') && !skillsOffHead.includes('harness-reporting'),
+            'skills=false: the head points to no skill'
+        );
+        expect(
+            skillsOff.tools.definitions.every(
+                (definition) =>
+                    !definition.description.includes('load_skill') &&
+                    !JSON.stringify(definition.inputSchema).includes('load_skill') &&
+                    !definition.description.includes('history-sql')
+            ),
+            'skills=false: no tool description points to load_skill'
+        );
+        expect(
+            !skillsOff.availability.widget && !skillsOff.tools.definitions.some((definition) => definition.name === 'send_widget'),
+            'skills=false: send_widget is not declared'
+        );
+        expect(
+            skillsOffHead.includes('`workspace`') &&
+                skillsOffHead.includes('`notepad`') &&
+                skillsOffHead.includes('`schedule_task`') &&
+                skillsOffHead.includes("mode='agent'"),
+            'skills=false: the tools themselves stay in the head, with the static/agent phrase'
+        );
+        expect(
+            headOf(turnOf(MEMBER_ID, { skills: false })) === skillsOffHead,
+            'the skills-off head is byte-stable across turns'
         );
     })
 );

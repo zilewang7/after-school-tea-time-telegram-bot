@@ -112,9 +112,12 @@ const lastTextOf = (messages: UnifiedMessage[]): string => {
     return lastPart?.type === 'text' ? (lastPart.text ?? '') : '';
 };
 
-/** The static head exactly as the reply pipeline builds it for this chat */
+/**
+ * The static head as the reply pipeline builds it for this chat. These chats
+ * offer no skill-backed tool, so no skill is available to point to.
+ */
 const staticHeadFor = (model: string, chatId: number): string =>
-    buildStaticSystemPrompt(model, buildStaticPromptOptions(resolveToolAvailability(model, chatId)));
+    buildStaticSystemPrompt(model, buildStaticPromptOptions(resolveToolAvailability(model, chatId), []));
 
 const cases: { name: string; body: () => Promise<void> }[] = [
     {

@@ -7,6 +7,13 @@
  * change and its prompt documentation are versioned in the same commit.
  */
 import { formatOwnerLabel, type OwnerIdentity } from '../../config/tool-config.js';
+import {
+    HARNESS_REPORTING_SKILL,
+    NOTEPAD_USAGE_SKILL,
+    SCHEDULER_USAGE_SKILL,
+    WIDGET_SKILLS,
+    WORKSPACE_USAGE_SKILL,
+} from '../../shared/skill-names.js';
 
 /**
  * OCR fallback semantics. Only injected when the model cannot see images:
@@ -179,7 +186,14 @@ export interface CapabilityOptions {
     readonly notepadReadOnly?: boolean;
     /** schedule_task is offered this turn */
     readonly scheduler?: boolean;
+    /**
+     * Skills load_skill can load this turn. A line points to a skill only when
+     * it is listed, so the head never asks for a load that cannot succeed.
+     */
+    readonly skillNames?: ReadonlySet<string>;
 }
+
+const NO_SKILLS: ReadonlySet<string> = new Set();
 
 const searchImageLine = (canDraw: boolean): string =>
     '- `find_image`（`mode="web"`）搜网图；`send_image` 是发图唯一出口（每回复 ≤10 张，多张成相册）' +
@@ -203,34 +217,53 @@ const stickerLine = (canPreview: boolean): string =>
 const fileLine = (workspace: boolean): string =>
     `- \`send_file\` 发文本文件（≤10 MB${workspace ? '，支持 `workspace_path`' : ''}）。`;
 
-const workspaceLine = (preview: boolean, handoff: boolean): string =>
+const workspaceLine = (preview: boolean, handoff: boolean, usageSkill: boolean): string =>
     `- \`workspace\` 读写改查复制删除搜索${preview ? '与预览' : ''}草稿（7 天清理` +
     (handoff ? '；`leave_handoff` 交接' : '') +
-    "），规范先 `load_skill(['workspace-usage'])`。";
+    (usageSkill ? `），规范先 \`load_skill(['${WORKSPACE_USAGE_SKILL}'])\`。` : '）。');
 
 const historyLine = (canFetchImages: boolean): string =>
     '- `history`（`search`/`read`）检索并读归档原文（OCR 会标出非正文' +
     (canFetchImages ? "；图片用 `fetch_image(history='hN')`" : '') +
     '）。';
 
-const widgetLine = (workspace: boolean): string =>
-    `- \`send_widget\` 发 UI 卡片（${workspace ? '支持 `workspace_path`，' : ''}首次先 \`load_skill(['widget-a2ui'])\` 或 \`widget-html\`）。`;
+/** `widgetSkills`: the widget specs load_skill can load, in WIDGET_SKILLS order */
+const widgetLine = (workspace: boolean, widgetSkills: readonly string[]): string => {
+    const [firstSkill, ...otherSkills] = widgetSkills;
+    const notes = [
+        ...(workspace ? ['支持 `workspace_path`'] : []),
+        ...(firstSkill === undefined
+            ? []
+            : [`首次先 \`load_skill(['${firstSkill}'])\`${otherSkills.map((name) => ` 或 \`${name}\``).join('')}`]),
+    ];
+    return `- \`send_widget\` 发 UI 卡片${notes.length > 0 ? `（${notes.join('，')}）` : ''}。`;
+};
 
-const HARNESS_ISSUE_LINE =
-    '- 结束思考前遇到工具/harness 问题可用 `harness_issue`（`list`/`create`，规范见 `harness-reporting` 技能，勿写进正文）。';
+const harnessIssueLine = (reportingSkill: boolean): string =>
+    '- 结束思考前遇到工具/harness 问题可用 `harness_issue`（`list`/`create`，' +
+    (reportingSkill ? `规范见 \`${HARNESS_REPORTING_SKILL}\` 技能，` : '') +
+    '勿写进正文）。';
 
 const REACTION_LINE = '- `react_to_message` 轻量加/改/删 reaction（≤6 条，不代替正文）。';
 
-const notepadLine = (readOnly: boolean): string =>
-    readOnly
-        ? '- `notepad` 查看/检索本聊天长期备忘小本本（当前为只读模式）。'
-        : "- `notepad` 读写查删本聊天长期备忘小本本，规范先 `load_skill(['notepad-usage'])`。";
+const notepadLine = (readOnly: boolean, usageSkill: boolean): string => {
+    if (readOnly) return '- `notepad` 查看/检索本聊天长期备忘小本本（当前为只读模式）。';
+    return (
+        '- `notepad` 读写查删本聊天长期备忘小本本' +
+        (usageSkill ? `，规范先 \`load_skill(['${NOTEPAD_USAGE_SKILL}'])\`。` : '。')
+    );
+};
 
-const SCHEDULER_LINE =
-    "- `schedule_task` 创建/查看/修改/取消本聊天的定时任务（默认 `static` 静态直发，需到点查实时信息/小本本/工具再回复用 `mode='agent'`，规范先 `load_skill(['scheduler-usage'])`）。";
+// The full static/agent rules live in the scheduler-usage skill; the head keeps
+// only the default and when to switch.
+const schedulerLine = (usageSkill: boolean): string =>
+    "- `schedule_task` 管理本聊天定时任务（默认 `static` 直发，需到点查信息/用工具再回复用 `mode='agent'`" +
+    (usageSkill ? `，规范先 \`load_skill(['${SCHEDULER_USAGE_SKILL}'])\`` : '') +
+    '）。';
 
 export const buildCapabilitiesSection = (options: CapabilityOptions): string => {
     const lines: string[] = [CAPABILITIES_SECTION];
+    const skillNames = options.skillNames ?? NO_SKILLS;
     const owner = options.smsOwner;
     if (owner) {
         const ownerLabel = formatOwnerLabel(owner, { idLabel: 'id', withShortName: false });
@@ -248,14 +281,25 @@ export const buildCapabilitiesSection = (options: CapabilityOptions): string => 
     if (options.stickerTools) lines.push(stickerLine(options.imageFetch));
     if (options.fileTools) lines.push(fileLine(options.workspace === true));
     if (options.workspace === true) {
-        lines.push(workspaceLine(options.workspacePreview === true, options.workspaceHandoff === true));
+        lines.push(
+            workspaceLine(
+                options.workspacePreview === true,
+                options.workspaceHandoff === true,
+                skillNames.has(WORKSPACE_USAGE_SKILL)
+            )
+        );
     }
     if (options.historyTools) lines.push(historyLine(options.imageFetch));
-    if (options.harnessIssues) lines.push(HARNESS_ISSUE_LINE);
-    if (options.widget) lines.push(widgetLine(options.workspace === true));
+    if (options.harnessIssues) lines.push(harnessIssueLine(skillNames.has(HARNESS_REPORTING_SKILL)));
+    if (options.widget) {
+        const widgetSkills = WIDGET_SKILLS.filter((name) => skillNames.has(name));
+        lines.push(widgetLine(options.workspace === true, widgetSkills));
+    }
     if (options.reactionTools === true) lines.push(REACTION_LINE);
-    if (options.notepad === true) lines.push(notepadLine(options.notepadReadOnly === true));
-    if (options.scheduler === true) lines.push(SCHEDULER_LINE);
+    if (options.notepad === true) {
+        lines.push(notepadLine(options.notepadReadOnly === true, skillNames.has(NOTEPAD_USAGE_SKILL)));
+    }
+    if (options.scheduler === true) lines.push(schedulerLine(skillNames.has(SCHEDULER_USAGE_SKILL)));
     return lines.join('\n');
 };
 

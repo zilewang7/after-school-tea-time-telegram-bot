@@ -42,7 +42,7 @@ import { GEMINI_IMAGE_MODEL } from '../../src/config/models.js';
 import type { ToolLoopCheckpoint } from '../../src/ai/tools/tool-loop-checkpoint.js';
 import { createTurnTools, type TurnTools } from '../../src/ai/tools/index.js';
 import type { UsageGroupRow } from '../../src/db/queries/reply-metrics.js';
-import { EMPTY_LANE_USAGE, type LaneUsageTotals } from '../../src/config/lane-cost-class.js';
+import { EMPTY_LANE_TOKENS, EMPTY_LANE_USAGE, type LaneUsageTotals } from '../../src/config/lane-cost-class.js';
 
 /** One million prompt tokens served on a single lane round */
 const MILLION_PROMPT_LANE: LaneUsageTotals = { ...EMPTY_LANE_USAGE, rounds: 1, promptTokens: 1_000_000 };
@@ -318,6 +318,11 @@ const cases: TestCase[] = [
             });
             expect(threwAbort, 'aborted signal threw Aborted');
             expect(vertexStub.received.length === 0, 'aborted signal did not fall back to Vertex');
+            const hubCircuit = platform.hubCircuitSnapshots().find((snapshot) => snapshot.lane === 'hub');
+            expect(
+                hubCircuit?.state === 'closed' && hubCircuit.consecutiveFailures === 0,
+                `neither the 400 nor the stop counted on the Hub breaker (${JSON.stringify(hubCircuit)})`
+            );
         },
     },
     {
@@ -480,7 +485,7 @@ const cases: TestCase[] = [
         },
     },
     {
-        name: 'Image generation falls back from image-hub (non-streaming) to image-vertex-fallback (streaming)',
+        name: 'Image generation falls back from the dedicated image endpoint (non-streaming) to image-vertex-fallback (streaming)',
         body: async () => {
             await withEnv({ GEMINI_PROXY_RETRY_DELAY_MS: '10' }, async () => {
                 imageHubStub.setQueue([httpError(403, 'Model price is not configured')]);
@@ -517,7 +522,7 @@ const cases: TestCase[] = [
         },
     },
     {
-        name: 'usage-cost applies GEMINI_HUB_COST_MULTIPLIER to the Hub lane usage, not to the route label',
+        name: 'usage-cost applies GEMINI_HUB_COST_MULTIPLIER in force to unsnapshotted (v54) Hub lane usage, not to the route label',
         body: async () => {
             const makeGroup = (route: string | null, hubLane: LaneUsageTotals = EMPTY_LANE_USAGE): UsageGroupRow => ({
                 model: 'gemini-4-hydrogen',
@@ -539,6 +544,7 @@ const cases: TestCase[] = [
                 priorityOutputTokens: 0,
                 hubLane,
                 hubSecondaryLane: EMPTY_LANE_USAGE,
+                laneExcess: EMPTY_LANE_TOKENS,
             });
             await withEnv({ GEMINI_HUB_COST_MULTIPLIER: '0.15' }, async () => {
                 const direct = priceUsageGroup(makeGroup(null)).costUsd ?? 0;
@@ -687,6 +693,7 @@ const cases: TestCase[] = [
                         priorityOutputTokens: 0,
                         hubLane: MILLION_PROMPT_LANE,
                         hubSecondaryLane: EMPTY_LANE_USAGE,
+                        laneExcess: EMPTY_LANE_TOKENS,
                     };
                     const primaryCost = priceUsageGroup(baseRow).costUsd;
                     const secondaryCost = priceUsageGroup({

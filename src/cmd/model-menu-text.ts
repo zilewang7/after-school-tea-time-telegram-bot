@@ -13,7 +13,6 @@ import { match } from 'ts-pattern';
 import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
 import type { ModelEffort } from '../config/model-capabilities.js';
 import { getTimeZone } from '../config/runtime.js';
-import { codePolicyDefaultEffortOf } from '../ai/thinking-effort.js';
 import {
     THINKING_EFFORT_DEFAULT_LABEL,
     THINKING_EFFORT_LABELS,
@@ -22,8 +21,6 @@ import {
     type ThinkingEffort,
 } from '../shared/contracts/thinking-effort.js';
 import { codeText, plainText } from '../telegram/formatters/entity-text.js';
-
-export { codePolicyDefaultEffortOf };
 
 /** Where a chat's model comes from */
 export type ModelSource = 'global' | 'chat';
@@ -37,15 +34,19 @@ export interface ChatModelView {
 /**
  * What the thinking keyboard needs about the current model (design §4.3).
  * `value` is the stored setting; the offered efforts come from the catalog
- * data, with the code policy only filling the display default of an unknown
- * model.
+ * data; the display default is what a null setting resolves to on this model
+ * (thinking-effort.ts defaultEffortShownOf).
  */
 export interface ChatThinkingView {
     /** Stored setting: null = model default, 'off', or a graded effort */
     readonly value: ThinkingEffort | null;
     /** The graded efforts the current model offers, in catalog order */
     readonly efforts: readonly ModelEffort[];
-    /** Vendor default effort; null = unknown or a toggle-only model */
+    /**
+     * The level a null setting gets here: the operator's Gemini override, else
+     * the vendor default, else the code policy of a model without data; null =
+     * nothing explicit is known (the model decides) or a toggle-only model
+     */
     readonly defaultEffort: ModelEffort | null;
     /** A toggle model's vendor default enabled state; null = not applicable/unknown */
     readonly defaultEnabled: boolean | null;

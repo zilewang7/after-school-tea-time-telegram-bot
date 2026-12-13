@@ -113,11 +113,11 @@ const formatLruSuggestions = (suggestions: readonly NotepadLruSuggestion[]): str
     return `\n最久未访问的非置顶条目（可先 delete 或合并）：\n${lines.join('\n')}`;
 };
 
+// skill-hints.ts appends the notepad-usage pointer to the writable one when that skill is available
 const descriptionOf = (readOnly: boolean): string =>
     readOnly
         ? '查看与检索本聊天长期备忘小本本（list/read/search，当前已设为只读）。'
-        : '读写查删本聊天长期备忘小本本（list/read/search/upsert/delete，按聊天隔离）。' +
-          "记录边界与整理规范见 load_skill(['notepad-usage'])。";
+        : '读写查删本聊天长期备忘小本本（list/read/search/upsert/delete，按聊天隔离）。';
 
 const inputSchemaOf = (readOnly: boolean): Readonly<Record<string, unknown>> => ({
     type: 'object',
