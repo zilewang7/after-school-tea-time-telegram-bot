@@ -13,7 +13,11 @@ import type { Context } from 'grammy';
 import type { ModelCapabilities } from '../../ai/types.js';
 import { getInterjectionMaxPerSession } from '../../config/tuning.js';
 import type { ContextNumbering } from '../context-assembly.js';
-import { consumePendingEditWhileProcessing } from '../../state.js';
+import {
+    consumePendingEditWhileProcessing,
+    getRepliesInFlight,
+    isBotReplyInFlight,
+} from '../../state.js';
 import type { LegendKey } from '../../shared/context-markers.js';
 import type { ContextIndexEntry } from '../context-index.js';
 import {
@@ -22,6 +26,21 @@ import {
 } from './interjection-edit-diff.js';
 
 export type ChannelPhase = 'accepting' | 'closed';
+
+export type SiblingReplyStatus = 'in_flight' | 'completed' | 'interrupted';
+
+/** Whether a persisted bot reply row already carries visible body/media/widget content */
+export const botReplyHasContent = (message: {
+    readonly text: string | null;
+    readonly file: Buffer | null;
+    readonly fileUniqueId: string | null;
+    readonly mediaHint: string | null;
+}): boolean =>
+    (message.text ?? '').trim().length > 0 ||
+    message.file !== null ||
+    message.fileUniqueId !== null ||
+    Boolean(message.mediaHint?.startsWith('a file: ')) ||
+    Boolean(message.mediaHint?.startsWith('a widget'));
 
 export type InterjectionEntryStatus =
     | 'pending'
@@ -77,6 +96,14 @@ export interface InterjectionChannel {
     readonly dirtyEditedMessageIds: Set<number>;
     /** Edit snapshots produced by the latest drain, committed on `markClaimedInterjectionsInjected` */
     readonly pendingEditDrainSnapshots: Map<number, RenderedMessageSnapshot>;
+    /** Last reported live status of sibling bot replies already present in this context */
+    readonly reportedSiblingReplyStatus: Map<number, SiblingReplyStatus>;
+    /** Sibling bot reply statuses staged by the latest drain, committed on `markClaimedInterjectionsInjected` */
+    readonly pendingSiblingReplyStatus: Map<number, SiblingReplyStatus>;
+    /** Context user message IDs already reported as being answered by another session */
+    readonly reportedInFlightUserMessageIds: Set<number>;
+    /** In-flight user message IDs staged by the latest drain, committed on `markClaimedInterjectionsInjected` */
+    readonly pendingInFlightUserMessageIds: Set<number>;
     /**
      * Messages delegated to another standalone session (user clicked `[单独回复]`
      * or rejected by session cap). Still included in incremental context so the
@@ -263,6 +290,23 @@ export const openInterjectionChannel = (input: OpenInterjectionChannelInput): In
         closeInterjectionChannel(existing);
     }
 
+    const reportedSiblingReplyStatus = new Map<number, SiblingReplyStatus>();
+    const initialInFlightUserIds = new Set(getRepliesInFlight(input.chatId));
+    const reportedInFlightUserMessageIds = new Set<number>();
+    for (const [messageId, message] of input.contextNumbering.byId.entries()) {
+        if (message.fromBotSelf) {
+            if (messageId === input.firstMessageId) continue;
+            const status: SiblingReplyStatus = isBotReplyInFlight(input.chatId, messageId)
+                ? 'in_flight'
+                : botReplyHasContent(message)
+                  ? 'completed'
+                  : 'interrupted';
+            reportedSiblingReplyStatus.set(messageId, status);
+        } else if (messageId !== input.userMessageId && initialInFlightUserIds.has(messageId)) {
+            reportedInFlightUserMessageIds.add(messageId);
+        }
+    }
+
     const channel: InterjectionChannel = {
         sessionKey,
         chatId: input.chatId,
@@ -286,6 +330,10 @@ export const openInterjectionChannel = (input: OpenInterjectionChannelInput): In
         ),
         dirtyEditedMessageIds: new Set(),
         pendingEditDrainSnapshots: new Map(),
+        reportedSiblingReplyStatus,
+        pendingSiblingReplyStatus: new Map(),
+        reportedInFlightUserMessageIds,
+        pendingInFlightUserMessageIds: new Set(),
         delegatedMessageIds: new Set(),
         contextNumbering: input.contextNumbering,
         announcedLegendKeys: new Set(input.initialLegendKeys ?? []),
@@ -528,6 +576,20 @@ export const recordDrainedEdits = (
 export const hasPendingDrainedEdits = (channel: InterjectionChannel): boolean =>
     channel.pendingEditDrainSnapshots.size > 0;
 
+/** Stage sibling reply status updates from the latest drain until the round commits */
+export const recordDrainedSiblingReplyStatus = (
+    channel: InterjectionChannel,
+    botStatuses: ReadonlyMap<number, SiblingReplyStatus>,
+    inFlightUserIds: ReadonlySet<number>
+): void => {
+    for (const [messageId, status] of botStatuses) {
+        channel.pendingSiblingReplyStatus.set(messageId, status);
+    }
+    for (const messageId of inFlightUserIds) {
+        channel.pendingInFlightUserMessageIds.add(messageId);
+    }
+};
+
 /**
  * Synchronously mark the most recently claimed entries as `injected` once
  * committed into the next round request, promote drained message IDs into
@@ -561,6 +623,18 @@ export const markClaimedInterjectionsInjected = (
         if (triggerEditedAndDelivered && !channel.dirtyEditedMessageIds.has(channel.userMessageId)) {
             consumePendingEditWhileProcessing(channel.chatId, channel.userMessageId);
         }
+    }
+    if (channel.pendingSiblingReplyStatus.size > 0) {
+        for (const [messageId, status] of channel.pendingSiblingReplyStatus) {
+            channel.reportedSiblingReplyStatus.set(messageId, status);
+        }
+        channel.pendingSiblingReplyStatus.clear();
+    }
+    if (channel.pendingInFlightUserMessageIds.size > 0) {
+        for (const messageId of channel.pendingInFlightUserMessageIds) {
+            channel.reportedInFlightUserMessageIds.add(messageId);
+        }
+        channel.pendingInFlightUserMessageIds.clear();
     }
     return injected;
 };
@@ -643,6 +717,8 @@ export const closeInterjectionChannel = (
     channel.pendingDrainedMessageIds.clear();
     channel.dirtyEditedMessageIds.clear();
     channel.pendingEditDrainSnapshots.clear();
+    channel.pendingSiblingReplyStatus.clear();
+    channel.pendingInFlightUserMessageIds.clear();
 };
 
 /** Synchronously drain the entries that missed the last round for fallback dispatch */

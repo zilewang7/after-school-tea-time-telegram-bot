@@ -4,6 +4,7 @@
 export {
     allMessageIdsIncluded,
     areMessagesRecentlyAbsorbed,
+    botReplyHasContent,
     claimPendingInterjections,
     clearInterjectionStoreForTests,
     closeInterjectionChannel,
@@ -14,6 +15,7 @@ export {
     openInterjectionChannel,
     recordContextMessageEdit,
     recordDrainedEdits,
+    recordDrainedSiblingReplyStatus,
     recordDrainedMessagesAndClaimCovered,
     takeDirtyEditedMessageIds,
     settleClaimedInterjections,
@@ -30,6 +32,7 @@ export {
     type InterjectionEntryStatus,
     type OpenInterjectionChannelInput,
     type PromoteInterjectionResult,
+    type SiblingReplyStatus,
 } from './interjection-store.js';
 export { findTargetInterjectionChannel } from './interjection-router.js';
 export {

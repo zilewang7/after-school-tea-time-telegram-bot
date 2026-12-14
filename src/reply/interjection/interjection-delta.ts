@@ -30,6 +30,7 @@ import { isVideoMediaHint } from '../../shared/media-hint.js';
 import {
     getRepliesInFlight,
     isAsyncFileSavePending,
+    isBotReplyInFlight,
     isAsyncOcrPending,
     isAsyncPreviewPending,
     setContextNumbering,
@@ -43,13 +44,16 @@ import {
 } from './interjection-edit-diff.js';
 import {
     allMessageIdsIncluded,
+    botReplyHasContent,
     claimPendingInterjections,
     recordDrainedEdits,
     recordDrainedMessagesAndClaimCovered,
+    recordDrainedSiblingReplyStatus,
     settleClaimedInterjections,
     takeDirtyEditedMessageIds,
     type InterjectionChannel,
     type InterjectionEntry,
+    type SiblingReplyStatus,
 } from './interjection-store.js';
 
 export interface DrainInterjectionCallbacks {
@@ -323,6 +327,99 @@ const expandActiveEntrySubtrees = async (
     return { ids, recentOmittedVideoIds };
 };
 
+interface SiblingReplyStatusDelta {
+    readonly lines: readonly string[];
+    readonly stagedBotStatuses: ReadonlyMap<number, SiblingReplyStatus>;
+    readonly stagedInFlightUserIds: ReadonlySet<number>;
+}
+
+/**
+ * Detect live lifecycle transitions of sibling bot replies (and user messages
+ * without a bot reply row) already in this channel's context: e.g. an earlier
+ * interrupted reply manually resumed or completed while this tool loop is
+ * still running, or an in-flight sibling reply that failed/completed.
+ */
+const collectSiblingReplyStatusUpdates = async (
+    channel: InterjectionChannel,
+    exclusions: ReadonlySet<number>
+): Promise<SiblingReplyStatusDelta> => {
+    const lines: string[] = [];
+    const stagedBotStatuses = new Map<number, SiblingReplyStatus>();
+    const stagedInFlightUserIds = new Set<number>();
+    const coveredUserIds = new Set<number>();
+
+    const sortedBotIds = [...channel.reportedSiblingReplyStatus.keys()].sort((a, b) => a - b);
+    for (const botMessageId of sortedBotIds) {
+        if (exclusions.has(botMessageId)) continue;
+        const reportedStatus = channel.reportedSiblingReplyStatus.get(botMessageId);
+        if (reportedStatus === undefined) continue;
+        const contextNumber = channel.contextNumbering.numberOf.get(botMessageId);
+        if (contextNumber === undefined) continue;
+
+        const existingRow = channel.contextNumbering.byId.get(botMessageId);
+        const replyToId = existingRow?.replyToId ?? null;
+        if (replyToId !== null) {
+            coveredUserIds.add(replyToId);
+        }
+
+        let liveStatus: SiblingReplyStatus;
+        if (isBotReplyInFlight(channel.chatId, botMessageId)) {
+            liveStatus = 'in_flight';
+        } else if (reportedStatus === 'completed') {
+            liveStatus = 'completed';
+        } else {
+            const fresh = await getContextMessage(channel.chatId, botMessageId);
+            if (channel.signal.aborted || channel.phase !== 'accepting') {
+                return { lines: [], stagedBotStatuses: new Map(), stagedInFlightUserIds: new Set() };
+            }
+            liveStatus = fresh !== null && botReplyHasContent(fresh) ? 'completed' : 'interrupted';
+        }
+
+        if (liveStatus === reportedStatus) continue;
+
+        const targetNumber =
+            replyToId === null ? undefined : channel.contextNumbering.numberOf.get(replyToId);
+        const targetLabel =
+            targetNumber === undefined
+                ? `#${contextNumber} `
+                : `#${contextNumber}（回复 #${targetNumber}）`;
+
+        if (liveStatus === 'in_flight') {
+            lines.push(
+                reportedStatus === 'interrupted'
+                    ? `[system] 之前中断的回复 ${targetLabel}已由用户重新继续，目前正由另一会话生成中，无需在本次回复中代为补答。`
+                    : `[system] 上下文中的回复 ${targetLabel}正在由另一会话重新生成中。`
+            );
+        } else if (liveStatus === 'completed') {
+            lines.push(
+                `[system] 上下文中的回复 ${targetLabel}已由另一会话生成并发送完成，无需在本次回复中代为补答。`
+            );
+        } else {
+            lines.push(
+                `[system] 此前正在生成的回复 ${targetLabel}已中断，尚未发出正文。`
+            );
+        }
+        stagedBotStatuses.set(botMessageId, liveStatus);
+    }
+
+    const inFlightUserIds = getRepliesInFlight(channel.chatId).sort((a, b) => a - b);
+    for (const userMessageId of inFlightUserIds) {
+        if (userMessageId === channel.userMessageId) continue;
+        if (exclusions.has(userMessageId)) continue;
+        if (coveredUserIds.has(userMessageId)) continue;
+        if (!channel.includedMessageIds.has(userMessageId)) continue;
+        if (channel.reportedInFlightUserMessageIds.has(userMessageId)) continue;
+        const userNumber = channel.contextNumbering.numberOf.get(userMessageId);
+        if (userNumber === undefined) continue;
+        lines.push(
+            `[system] 上下文中的消息 #${userNumber} 目前正由另一会话生成回复，无需在本次回复中代为回答。`
+        );
+        stagedInFlightUserIds.add(userMessageId);
+    }
+
+    return { lines, stagedBotStatuses, stagedInFlightUserIds };
+};
+
 /**
  * Drain active interjections + passive reply-tree additions for the upcoming
  * tool round. Returns an empty array when nothing new arrived.
@@ -409,23 +506,23 @@ export const drainInterjectionsForNextRound = async (
             !candidateIds.has(id)
     );
 
-    if (candidateIds.size === 0 && dirtyEditIds.length === 0) return [];
-
     const orderedIds = [...candidateIds].sort((left, right) => left - right);
 
-    // Bounded wait for freshly arrived or edited media/preview/OCR before reading rows;
-    // skip messages whose video media is omitted (`/add r` / `/chat r`).
-    const mediaWaitIds = [
-        ...orderedIds.filter((id) => !recentOmittedIds.has(id)),
-        ...dirtyEditIds,
-    ];
-    await awaitBoundedInterjectionMedia(
-        channel.chatId,
-        mediaWaitIds,
-        channel.signal,
-        !channel.capabilities.supportsImageInput
-    );
-    if (channel.signal.aborted || channel.phase !== 'accepting') return [];
+    if (orderedIds.length > 0 || dirtyEditIds.length > 0) {
+        // Bounded wait for freshly arrived or edited media/preview/OCR before reading rows;
+        // skip messages whose video media is omitted (`/add r` / `/chat r`).
+        const mediaWaitIds = [
+            ...orderedIds.filter((id) => !recentOmittedIds.has(id)),
+            ...dirtyEditIds,
+        ];
+        await awaitBoundedInterjectionMedia(
+            channel.chatId,
+            mediaWaitIds,
+            channel.signal,
+            !channel.capabilities.supportsImageInput
+        );
+        if (channel.signal.aborted || channel.phase !== 'accepting') return [];
+    }
 
     // Re-read fresh rows from DB so edits and newly downloaded media are visible.
     // Explicitly attached active subtrees (e.g. `/add <link>`) may include
@@ -481,7 +578,15 @@ export const drainInterjectionsForNextRound = async (
         return true;
     });
     settleEmptyClaimedEntries(channel, emptiedAfterRead, callbacks);
-    if (freshMessages.length === 0 && editItems.length === 0) return [];
+    const siblingStatus = await collectSiblingReplyStatusUpdates(channel, exclusions);
+    if (channel.signal.aborted || channel.phase !== 'accepting') return [];
+    if (
+        freshMessages.length === 0 &&
+        editItems.length === 0 &&
+        siblingStatus.lines.length === 0
+    ) {
+        return [];
+    }
 
     const combinedMessages: UnifiedMessage[] = [];
     let indexChanged = false;
@@ -577,9 +682,24 @@ export const drainInterjectionsForNextRound = async (
                 channel.userMessageId,
                 new Map(channel.displayNumbering)
             );
+            if (answeredElsewhereIds.size > 0) {
+                recordDrainedSiblingReplyStatus(channel, new Map(), answeredElsewhereIds);
+            }
             indexChanged = true;
             combinedMessages.push(...withNewLegendEntries(channel, built.messages, built.legendKeys));
         }
+    }
+
+    if (siblingStatus.lines.length > 0) {
+        combinedMessages.push({
+            role: 'user',
+            content: [{ type: 'text', text: siblingStatus.lines.join('\n') }],
+        });
+        recordDrainedSiblingReplyStatus(
+            channel,
+            siblingStatus.stagedBotStatuses,
+            siblingStatus.stagedInFlightUserIds
+        );
     }
 
     if (indexChanged) {
