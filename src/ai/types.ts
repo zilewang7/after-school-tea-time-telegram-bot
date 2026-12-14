@@ -264,6 +264,8 @@ export interface StickerDelivery {
     readonly emoji: string;
     readonly fileId: string;
     readonly fileUniqueId: string;
+    /** Telegram sticker set name this sticker came from (omitted in legacy stored rows) */
+    readonly setName?: string;
 }
 
 /**

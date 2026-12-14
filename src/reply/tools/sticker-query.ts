@@ -10,28 +10,15 @@ import {
     findStickerByPackIndex,
     normalizeStickerQuery,
     searchStickersByLabel,
-    STICKER_CATALOG,
+    stickerPackOf,
     type StickerCatalogEntry,
+    type StickerPack,
 } from '../../services/sticker-catalog.js';
 import type { ReplyMediaState } from './reply-media-state.js';
 
 export type StickerQueryResult =
     | { readonly ok: true; readonly entry: StickerCatalogEntry }
     | { readonly ok: false; readonly error: string };
-
-/** Original names whose picture says something else; value = the pack index that picture is */
-const MISLEADING_NAMES: ReadonlyMap<string, number> = new Map([
-    ['新年橘子顶头', 5],
-    ['系蝴蝶结叼棒棒糖', 8],
-    ['戴皇冠斗篷', 17],
-    ['恶魔角翅膀', 24],
-    ['戴黄色猫帽', 42],
-    ['天使光环翅膀', 52],
-    ['戴螃蟹帽', 63],
-]);
-
-/** Never part of the pack: the author has not uploaded it */
-const MISSING_NAMES: ReadonlySet<string> = new Set(['戴蓝黑条纹帽']);
 
 const FETCHED_ID_PATTERN = /^st\d+$/;
 const INDEX_PATTERN = /^#?\d+$/;
@@ -59,19 +46,21 @@ const distance = (left: string, right: string): number => {
     return dp[a.length]![b.length] ?? 0;
 };
 
-const suggestionsOf = (query: string): string => {
-    const ranked = STICKER_CATALOG.map((entry) => ({ entry, distance: distance(query, entry.label) }))
+const suggestionsOf = (query: string, pack: StickerPack): string => {
+    const ranked = pack.entries
+        .map((entry) => ({ entry, distance: distance(query, entry.label) }))
         .sort((left, right) => left.distance - right.distance)
         .slice(0, 3);
     return ranked.map(({ entry }) => `${padPackIndex(entry.packIndex)} ${entry.label}`).join('、');
 };
 
 const misleadingError = (
-    normalized: string
+    normalized: string,
+    pack: StickerPack
 ): { readonly ok: false; readonly error: string } | null => {
-    const packIndex = MISLEADING_NAMES.get(normalized);
+    const packIndex = pack.misleadingNames?.get(normalized);
     if (packIndex !== undefined) {
-        const label = findStickerByPackIndex(packIndex)?.label ?? '';
+        const label = findStickerByPackIndex(packIndex, pack.setName)?.label ?? '';
         return {
             ok: false,
             error:
@@ -79,10 +68,10 @@ const misleadingError = (
                 `${label}。请用实际名称或包内序号。`,
         };
     }
-    if (MISSING_NAMES.has(normalized)) {
+    if (pack.missingNames?.has(normalized)) {
         return {
             ok: false,
-            error: '“戴蓝黑条纹帽”没有收进这个贴纸包，发不了；等作者补包后再加。',
+            error: `“${normalized}”没有收进这个贴纸包，发不了；等作者补包后再加。`,
         };
     }
     return null;
@@ -97,18 +86,23 @@ const CATALOG_ENTRY_PATTERN = /^#?(\d{1,3})[\s、.．·_＿-]*(\S[\s\S]*)$/u;
  * number, so a number that names a different picture than the name does is
  * refused instead of silently picking one of them.
  */
-const resolveByName = (text: string, raw: string, expectedIndex?: number): StickerQueryResult => {
+const resolveByName = (
+    text: string,
+    raw: string,
+    pack: StickerPack,
+    expectedIndex?: number
+): StickerQueryResult => {
     const normalized = normalizeStickerQuery(text);
-    const misleading = misleadingError(normalized);
+    const misleading = misleadingError(normalized, pack);
     if (misleading) return misleading;
 
-    const matches = searchStickersByLabel(text);
+    const matches = searchStickersByLabel(text, pack.setName);
     const first = matches[0];
     if (matches.length === 1 && first) {
         if (expectedIndex === undefined || expectedIndex === first.packIndex) {
             return { ok: true, entry: first };
         }
-        const numbered = findStickerByPackIndex(expectedIndex);
+        const numbered = findStickerByPackIndex(expectedIndex, pack.setName);
         return {
             ok: false,
             error:
@@ -128,14 +122,16 @@ const resolveByName = (text: string, raw: string, expectedIndex?: number): Stick
     }
     return {
         ok: false,
-        error: `没有叫“${raw}”的贴纸。最接近的是：${suggestionsOf(normalized)}。`,
+        error: `没有叫“${raw}”的贴纸。最接近的是：${suggestionsOf(normalized, pack)}。`,
     };
 };
 
 export const resolveStickerQuery = (
     raw: string,
-    state: Pick<ReplyMediaState, 'fetchedStickers'>
+    state: Pick<ReplyMediaState, 'fetchedStickers'>,
+    setName?: string
 ): StickerQueryResult => {
+    const pack = stickerPackOf(setName);
     const trimmed = raw.trim();
     if (trimmed === '') return { ok: false, error: 'sticker 不能为空' };
 
@@ -145,15 +141,18 @@ export const resolveStickerQuery = (
         if (packIndex === undefined) {
             return { ok: false, error: `没有预览过 ${fetchedId}；先用 fetch_image(sticker='…') 看一张。` };
         }
-        const entry = findStickerByPackIndex(packIndex);
+        const entry = findStickerByPackIndex(packIndex, pack.setName);
         return entry ? { ok: true, entry } : { ok: false, error: '贴纸目录里找不到这张。' };
     }
 
     if (INDEX_PATTERN.test(trimmed)) {
         const packIndex = Number.parseInt(trimmed.replace(/^#/, ''), 10);
-        const entry = findStickerByPackIndex(packIndex);
+        const entry = findStickerByPackIndex(packIndex, pack.setName);
         if (entry) return { ok: true, entry };
-        return { ok: false, error: `没有第 ${packIndex} 张；包内序号是 01–72。` };
+        return {
+            ok: false,
+            error: `没有第 ${packIndex} 张；包内序号是 01–${padPackIndex(pack.entries.length)}。`,
+        };
     }
 
     // The catalog prints `30刘海遮眼低落`, so a model copies that line as one value
@@ -161,8 +160,8 @@ export const resolveStickerQuery = (
     if (catalogEntry) {
         const packIndex = Number.parseInt(catalogEntry[1] ?? '', 10);
         const rest = (catalogEntry[2] ?? '').trim();
-        if (rest !== '') return resolveByName(rest, trimmed, packIndex);
+        if (rest !== '') return resolveByName(rest, trimmed, pack, packIndex);
     }
 
-    return resolveByName(trimmed, trimmed);
+    return resolveByName(trimmed, trimmed, pack);
 };

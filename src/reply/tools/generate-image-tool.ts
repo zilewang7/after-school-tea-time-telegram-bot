@@ -262,7 +262,7 @@ const resolveWebReferences = async (
                 problems.push('这一轮不能引用贴纸（没有配置贴纸包）。');
                 continue;
             }
-            const resolved = resolveStickerQuery(reference.sticker, state);
+            const resolved = resolveStickerQuery(reference.sticker, state, sticker.setName);
             if (!resolved.ok) {
                 problems.push(resolved.error);
                 continue;

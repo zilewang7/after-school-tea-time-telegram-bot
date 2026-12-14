@@ -13,8 +13,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, reportResults, runCase, type CaseResult } from './harness.mts';
 import {
+    DEEPSEEK_CN_STICKER_CATALOG,
+    DEEPSEEK_STICKER_SET_NAME,
     STICKER_CATALOG,
     STICKER_CATALOG_TEXT,
+    stickerPackOf,
+    stickerSetNameForPlatform,
 } from '../../src/services/sticker-catalog.js';
 import type { StickerSetApi } from '../../src/services/sticker-set-service.js';
 import { resolveStickerQuery } from '../../src/reply/tools/sticker-query.js';
@@ -310,6 +314,84 @@ cases.push(
         const second = processChunk({ type: 'sticker', sticker: sticker(8) }, first, (text) => text);
         expect(first.stickers.length === 1 && first.stickers[0]?.packIndex === 7, 'first kept');
         expect(second.stickers.length === 1 && second.stickers[0]?.packIndex === 7, 'second ignored');
+    })
+);
+
+cases.push(
+    runCase('DeepSeek platform routes to DeepSeek_cn pack with 41 distinct labels', async () => {
+        expect(DEEPSEEK_CN_STICKER_CATALOG.length === 41, 'DeepSeek_cn has 41 stickers');
+        const labels = new Set(DEEPSEEK_CN_STICKER_CATALOG.map((entry) => entry.label));
+        expect(labels.size === 41, 'every DeepSeek_cn label is unique');
+        expect(
+            DEEPSEEK_CN_STICKER_CATALOG.every(
+                (entry, index) => entry.packIndex === index + 1 && !/[\s、]/.test(entry.label)
+            ),
+            'packIndex is 1..41 and labels have no whitespace or ideographic commas'
+        );
+
+        expect(
+            stickerSetNameForPlatform('deepseek', SET_NAME) === DEEPSEEK_STICKER_SET_NAME,
+            'deepseek platform selects DeepSeek_cn'
+        );
+        expect(
+            stickerSetNameForPlatform('gemini', SET_NAME) === SET_NAME,
+            'gemini keeps default ColorfulHachimi'
+        );
+        expect(
+            stickerSetNameForPlatform('openai', SET_NAME) === SET_NAME,
+            'openai keeps default ColorfulHachimi'
+        );
+        expect(
+            stickerSetNameForPlatform('deepseek', '') === '',
+            'disabled sticker config stays disabled for deepseek'
+        );
+
+        const deepseekApi: StickerSetApi = {
+            getStickerSet: async (name) => {
+                expect(name === DEEPSEEK_STICKER_SET_NAME, 'API receives DeepSeek_cn set name');
+                return {
+                    stickers: DEEPSEEK_CN_STICKER_CATALOG.map((entry) => ({
+                        file_id: `ds-file-${entry.packIndex}`,
+                        file_unique_id: entry.fileUniqueId,
+                        thumbnail: { file_id: `ds-thumb-${entry.packIndex}` },
+                    })),
+                };
+            },
+            getFile: async () => ({ file_path: webpPath }),
+        };
+
+        const state = createReplyMediaState();
+        const tool = createSendStickerTool({
+            state,
+            context: { api: deepseekApi, signal },
+            setName: DEEPSEEK_STICKER_SET_NAME,
+            canPreview: true,
+        });
+        expect(
+            tool.definition.description.includes('01已思考：臭婊子') &&
+                tool.definition.description.includes('41竖大拇指：保证完成任务'),
+            'tool description lists DeepSeek_cn catalog'
+        );
+        expect(
+            stickerPackOf(DEEPSEEK_STICKER_SET_NAME).entries.length === 41,
+            'stickerPackOf resolves DeepSeek_cn'
+        );
+
+        const outOfRange = await tool.execute({ sticker: '42' }, signal);
+        expect(outOfRange.isError && outOfRange.content.includes('01–41'), 'range error reflects 41 entries');
+
+        const byAsciiColon = resolveStickerQuery('已思考:臭婊子', state, DEEPSEEK_STICKER_SET_NAME);
+        expect(byAsciiColon.ok && byAsciiColon.entry.packIndex === 1, 'ASCII colon matches full-width colon label');
+        const withoutColon = resolveStickerQuery('已思考臭婊子', state, DEEPSEEK_STICKER_SET_NAME);
+        expect(withoutColon.ok && withoutColon.entry.packIndex === 1, 'omitted colon still matches label');
+
+        const sent = await tool.execute({ sticker: '快夸我喵' }, signal);
+        expect(
+            !sent.isError &&
+                sent.stickers?.[0]?.packIndex === 4 &&
+                sent.stickers?.[0]?.setName === DEEPSEEK_STICKER_SET_NAME,
+            'send_sticker resolves DeepSeek_cn label and stamps setName on delivery'
+        );
     })
 );
 

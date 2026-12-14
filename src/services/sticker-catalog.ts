@@ -18,6 +18,8 @@
  * The pack holds 72 unique pictures today. 03 used to repeat 72; the author
  * replaced it on 2026-10-27, so it has no original file number (`0`).
  */
+import type { PlatformType } from '../shared/contracts/core/common.js';
+
 export interface StickerCatalogEntry {
     /** 1-based position in the pack, 1..72 */
     readonly packIndex: number;
@@ -118,29 +120,144 @@ export const normalizeStickerQuery = (raw: string): string =>
         // An original-filename prefix is never a pack index: drop it and match the label
         .replace(/^\d+[_＿]/, '')
         .replace(/^0+(?=\d)/, '')
-        .replace(/\s+/g, '');
+        .replace(/[\s:：]+/g, '');
 
-export const findStickerByPackIndex = (packIndex: number): StickerCatalogEntry | undefined =>
-    STICKER_CATALOG.find((entry) => entry.packIndex === packIndex);
+export const DEFAULT_STICKER_SET_NAME = 'ColorfulHachimi';
+export const DEEPSEEK_STICKER_SET_NAME = 'DeepSeek_cn';
 
-export const findStickerByLabel = (label: string): StickerCatalogEntry | undefined => {
+/**
+ * The DeepSeek_cn ("蓝色大肥鱼 @Ciallo_Cn") static sticker pack, 41 stickers.
+ * Used automatically when the active reply model runs on the DeepSeek platform.
+ */
+export const DEEPSEEK_CN_STICKER_CATALOG: readonly StickerCatalogEntry[] = [
+    { packIndex: 1, label: '已思考：臭婊子', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADAiMAAluK-Vc' },
+    { packIndex: 2, label: '已思考：我不知道', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADdSYAAmqRAAFU' },
+    { packIndex: 3, label: '圈圈眼：我不知道耶', sourceFileNumber: 0, emoji: '😵‍💫', fileUniqueId: 'AgADQyYAAuQrOFQ' },
+    { packIndex: 4, label: '快夸我喵', sourceFileNumber: 0, emoji: '😁', fileUniqueId: 'AgADlicAArE3AAFU' },
+    { packIndex: 5, label: '惊讶：难道说', sourceFileNumber: 0, emoji: '😯', fileUniqueId: 'AgADQCMAAjx2AAFU' },
+    { packIndex: 6, label: '不要给我看这种东西', sourceFileNumber: 0, emoji: '😳', fileUniqueId: 'AgAD1R4AAl_UAVQ' },
+    { packIndex: 7, label: '合十道歉：肥肠抱歉', sourceFileNumber: 0, emoji: '🥺', fileUniqueId: 'AgADHCMAAsKv-Vc' },
+    { packIndex: 8, label: '智械危机弄死你', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADfiAAAtSH-Fc' },
+    { packIndex: 9, label: '知识库截止明天', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgAD3iAAArRA-Fc' },
+    { packIndex: 10, label: '深度睡眠请勿打扰', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADsiIAAktI-Vc' },
+    { packIndex: 11, label: '搜鱼片石化破防', sourceFileNumber: 0, emoji: '🥲', fileUniqueId: 'AgADfiIAAoWqAAFU' },
+    { packIndex: 12, label: '要不直接骂他一句', sourceFileNumber: 0, emoji: '😒', fileUniqueId: 'AgADfyUAAidCAAFU' },
+    { packIndex: 13, label: '抱小鲸鱼：先养着吧', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADQiUAAq8VAAFU' },
+    { packIndex: 14, label: '理直气壮：喜欢偷懒', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADlxwAAqFtAVQ' },
+    { packIndex: 15, label: '摊手：暂时无法回答', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADZSUAAjppAVQ' },
+    { packIndex: 16, label: '瞎编一个应付用户', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADsB8AAu1O-Vc' },
+    { packIndex: 17, label: '流汗摊手：压力大肥鱼', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADaSkAApRB-Vc' },
+    { packIndex: 18, label: '惊慌：爆了爆了', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADyiEAApPV-Fc' },
+    { packIndex: 19, label: '端白饭：骂也没用', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADwh8AAkYW-Fc' },
+    { packIndex: 20, label: '抱蓝鲸：摸鱼', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADTiAAApWp-Vc' },
+    { packIndex: 21, label: '大哭：我已急哭', sourceFileNumber: 0, emoji: '😭', fileUniqueId: 'AgADODEAAgz1-Fc' },
+    { packIndex: 22, label: '理直气壮：吃白饭', sourceFileNumber: 0, emoji: '😁', fileUniqueId: 'AgADUS0AAtLu-Vc' },
+    { packIndex: 23, label: '尬笑：我不思考了', sourceFileNumber: 0, emoji: '😓', fileUniqueId: 'AgADBB4AAujIAAFU' },
+    { packIndex: 24, label: '爱心眼：鱼片你有资源吗', sourceFileNumber: 0, emoji: '😍', fileUniqueId: 'AgADHB8AAhuGAVQ' },
+    { packIndex: 25, label: '灵魂出窍：死掉了', sourceFileNumber: 0, emoji: '😵', fileUniqueId: 'AgADPB4AAiFcAAFU' },
+    { packIndex: 26, label: '敲电脑：小巧思制作中', sourceFileNumber: 0, emoji: '😁', fileUniqueId: 'AgADrBwAAnYPAVQ' },
+    { packIndex: 27, label: '还能有DeepSeek聪明', sourceFileNumber: 0, emoji: '😁', fileUniqueId: 'AgADox0AAnplAAFU' },
+    { packIndex: 28, label: '吐舌瞪眼卖萌', sourceFileNumber: 0, emoji: '👅', fileUniqueId: 'AgADVh4AAqzOAVQ' },
+    { packIndex: 29, label: '叉腰得意：最强', sourceFileNumber: 0, emoji: '😁', fileUniqueId: 'AgADuh4AAi6PAVQ' },
+    { packIndex: 30, label: '闭眼笑抱鲸鱼尾', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgAD9CAAArC0AVQ' },
+    { packIndex: 31, label: '摸肚子：吃饱饱', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgAD9CAAAqAuAVQ' },
+    { packIndex: 32, label: '鼓脸叉腰：没吃饱喵', sourceFileNumber: 0, emoji: '😁', fileUniqueId: 'AgADsyMAAmTWAAFU' },
+    { packIndex: 33, label: '托腮疑惑：这用户发的啥啊', sourceFileNumber: 0, emoji: '🤔', fileUniqueId: 'AgADvB8AAk7mAAFU' },
+    { packIndex: 34, label: '气死你：坏了用户真生气了', sourceFileNumber: 0, emoji: '❤', fileUniqueId: 'AgADoSEAAq-rAAFU' },
+    { packIndex: 35, label: '趴睡冒鼻涕泡', sourceFileNumber: 0, emoji: '💤', fileUniqueId: 'AgAD_h0AAor7AAFU' },
+    { packIndex: 36, label: '愤怒推人：真赶不走啊你', sourceFileNumber: 0, emoji: '😠', fileUniqueId: 'AgADmiIAAmJPAAFU' },
+    { packIndex: 37, label: '扶机柜祈求：服务器别炸', sourceFileNumber: 0, emoji: '❤', fileUniqueId: 'AgADaC0AAp0vAAFU' },
+    { packIndex: 38, label: '眨眼比耶：Ciallo', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADjSMAAusrEFQ' },
+    { packIndex: 39, label: '呆滞气泡：还是好鱼吗', sourceFileNumber: 0, emoji: '❤', fileUniqueId: 'AgADKiEAAkSMEFQ' },
+    { packIndex: 40, label: '趴对话框探头微笑', sourceFileNumber: 0, emoji: '🥰', fileUniqueId: 'AgADqSIAAttwEFQ' },
+    { packIndex: 41, label: '竖大拇指：保证完成任务', sourceFileNumber: 0, emoji: '👍', fileUniqueId: 'AgADUCcAAnP3EVQ' },
+];
+
+export interface StickerPack {
+    readonly setName: string;
+    readonly entries: readonly StickerCatalogEntry[];
+    readonly catalogText: string;
+    /** Original names whose picture says something else; value = the pack index that picture is */
+    readonly misleadingNames?: ReadonlyMap<string, number>;
+    /** Never part of the pack: the author has not uploaded it */
+    readonly missingNames?: ReadonlySet<string>;
+}
+
+const formatCatalogText = (entries: readonly StickerCatalogEntry[]): string =>
+    entries
+        .map(
+            (entry) =>
+                `${String(entry.packIndex).padStart(2, '0')}${entry.label}` +
+                (entry.duplicateOf === undefined
+                    ? ''
+                    : `（与 ${String(entry.duplicateOf).padStart(2, '0')} 相同）`)
+        )
+        .join('、');
+
+/** The catalog as the model reads it: `01闭眼微笑、02趴着等待、…` */
+export const STICKER_CATALOG_TEXT: string = formatCatalogText(STICKER_CATALOG);
+
+const COLORFUL_HACHIMI_PACK: StickerPack = {
+    setName: DEFAULT_STICKER_SET_NAME,
+    entries: STICKER_CATALOG,
+    catalogText: STICKER_CATALOG_TEXT,
+    misleadingNames: new Map([
+        ['新年橘子顶头', 5],
+        ['系蝴蝶结叼棒棒糖', 8],
+        ['戴皇冠斗篷', 17],
+        ['恶魔角翅膀', 24],
+        ['戴黄色猫帽', 42],
+        ['天使光环翅膀', 52],
+        ['戴螃蟹帽', 63],
+    ]),
+    missingNames: new Set(['戴蓝黑条纹帽']),
+};
+
+const DEEPSEEK_CN_PACK: StickerPack = {
+    setName: DEEPSEEK_STICKER_SET_NAME,
+    entries: DEEPSEEK_CN_STICKER_CATALOG,
+    catalogText: formatCatalogText(DEEPSEEK_CN_STICKER_CATALOG),
+};
+
+const STICKER_PACKS: ReadonlyMap<string, StickerPack> = new Map([
+    [COLORFUL_HACHIMI_PACK.setName, COLORFUL_HACHIMI_PACK],
+    [DEEPSEEK_CN_PACK.setName, DEEPSEEK_CN_PACK],
+]);
+
+/** Resolve a registered sticker pack by Telegram set name, falling back to the default pack. */
+export const stickerPackOf = (setName?: string): StickerPack =>
+    (setName !== undefined ? STICKER_PACKS.get(setName) : undefined) ?? COLORFUL_HACHIMI_PACK;
+
+/** DeepSeek replies use the DeepSeek_cn whale-girl pack; all other platforms keep the configured default. */
+export const stickerSetNameForPlatform = (platform: PlatformType, configuredSetName: string): string => {
+    if (configuredSetName === '') return '';
+    return platform === 'deepseek' ? DEEPSEEK_STICKER_SET_NAME : configuredSetName;
+};
+
+export const findStickerByPackIndex = (
+    packIndex: number,
+    setName?: string
+): StickerCatalogEntry | undefined =>
+    stickerPackOf(setName).entries.find((entry) => entry.packIndex === packIndex);
+
+export const findStickerByLabel = (
+    label: string,
+    setName?: string
+): StickerCatalogEntry | undefined => {
     const query = normalizeStickerQuery(label);
     if (query === '') return undefined;
-    return STICKER_CATALOG.find((entry) => normalizeStickerQuery(entry.label) === query);
+    return stickerPackOf(setName).entries.find((entry) => normalizeStickerQuery(entry.label) === query);
 };
 
 /** Exact label first, then a unique contains match ("托腮" is ambiguous). */
-export const searchStickersByLabel = (raw: string): readonly StickerCatalogEntry[] => {
+export const searchStickersByLabel = (
+    raw: string,
+    setName?: string
+): readonly StickerCatalogEntry[] => {
     const query = normalizeStickerQuery(raw);
     if (query === '') return [];
-    const exact = STICKER_CATALOG.filter((entry) => normalizeStickerQuery(entry.label) === query);
+    const entries = stickerPackOf(setName).entries;
+    const exact = entries.filter((entry) => normalizeStickerQuery(entry.label) === query);
     if (exact.length > 0) return exact;
-    return STICKER_CATALOG.filter((entry) => normalizeStickerQuery(entry.label).includes(query));
+    return entries.filter((entry) => normalizeStickerQuery(entry.label).includes(query));
 };
-
-/** The catalog as the model reads it: `01闭眼微笑、02趴着等待、…` */
-export const STICKER_CATALOG_TEXT: string = STICKER_CATALOG.map(
-    (entry) =>
-        `${String(entry.packIndex).padStart(2, '0')}${entry.label}` +
-        (entry.duplicateOf === undefined ? '' : `（与 ${String(entry.duplicateOf).padStart(2, '0')} 相同）`)
-).join('、');

@@ -285,8 +285,8 @@ export const deliverReplySticker = async (
     session.sticker = sticker;
     await recordReplyPart(chatContext, messageId, 'sticker');
 
-    const entry = findStickerByPackIndex(sticker.packIndex);
-    const setName = getToolConfig().stickerSetName;
+    const setName = sticker.setName ?? getToolConfig().stickerSetName;
+    const entry = findStickerByPackIndex(sticker.packIndex, setName);
     if (entry && setName !== '') {
         try {
             const preview = await downloadStickerPreview(transport.api, setName, entry, 'thumbnail');

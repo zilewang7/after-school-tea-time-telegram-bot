@@ -22,6 +22,7 @@ import { searchImages } from '../../services/image-search-service.js';
 import { createHistoryService } from '../../services/luoxu-history-service.js';
 import type { ToolOverrides } from '../../services/tool-overrides.js';
 import { toLuoxuChannelId } from '../../services/luoxu-preview-service.js';
+import { stickerSetNameForPlatform } from '../../services/sticker-catalog.js';
 import {
     filterAvailableSkills,
     getSkillRegistry,
@@ -105,6 +106,7 @@ export const createReplyTools = (
             config
         );
     const mediaState = toolState.media;
+    const stickerSetName = stickerSetNameForPlatform(platformTypeOf(model), config.stickerSetName);
     const workspaceState = toolState.workspace;
     const historyState = toolState.history;
     const harnessIssueState = toolState.harnessIssues;
@@ -129,7 +131,7 @@ export const createReplyTools = (
             ? [
                   createGenerateImageTool(context, mediaState, {
                       ...(availability.sticker
-                          ? { sticker: { setName: config.stickerSetName, api: context.api } }
+                          ? { sticker: { setName: stickerSetName, api: context.api } }
                           : {}),
                       // Drawn pictures and failures are recorded on this attempt's metrics row
                       ...(context.recordImageGeneration === undefined
@@ -178,7 +180,7 @@ export const createReplyTools = (
                       ...(availability.sticker
                           ? {
                                 sticker: {
-                                    setName: config.stickerSetName,
+                                    setName: stickerSetName,
                                     api: context.api,
                                 },
                             }
@@ -214,7 +216,7 @@ export const createReplyTools = (
                   createSendStickerTool({
                       state: mediaState,
                       context,
-                      setName: config.stickerSetName,
+                      setName: stickerSetName,
                       canPreview: availability.imageFetch,
                   }),
               ]

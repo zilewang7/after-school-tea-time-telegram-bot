@@ -300,7 +300,7 @@ const readHistorySource = async (
 
 /** One sticker preview of the pack */
 const readStickerSource = async (query: string, context: FetchReadContext): Promise<LaneOutcome> => {
-    const resolvedQuery = resolveStickerQuery(query, context.state);
+    const resolvedQuery = resolveStickerQuery(query, context.state, context.sticker?.setName);
     if (!resolvedQuery.ok) return { ok: false, error: resolvedQuery.error };
     const entry = resolvedQuery.entry;
 

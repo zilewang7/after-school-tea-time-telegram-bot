@@ -17,28 +17,28 @@ import {
     StickerSetError,
     type StickerSetApi,
 } from '../../services/sticker-set-service.js';
-import { STICKER_CATALOG_TEXT } from '../../services/sticker-catalog.js';
+import { stickerPackOf, type StickerPack } from '../../services/sticker-catalog.js';
 import { imageToolError } from './image-tool-result.js';
 import { padPackIndex, resolveStickerQuery } from './sticker-query.js';
 import { ONE_ATTACHMENT_PER_REPLY, type ReplyMediaState } from './reply-media-state.js';
 import { SEND_STICKER_TOOL_NAME } from './tool-names.js';
 
-const descriptionOf = (canPreview: boolean): string =>
+const descriptionOf = (pack: StickerPack, canPreview: boolean): string =>
     '发固定包贴纸（1附件/回复；按包内序号）。目录：\n' +
-    STICKER_CATALOG_TEXT +
+    pack.catalogText +
     '\n思考中即可调用' +
     (canPreview ? '；可用 fetch_image(sticker=…) 预览。' : '。');
 
-const INPUT_SCHEMA = {
+const inputSchemaOf = (pack: StickerPack) => ({
     type: 'object',
     properties: {
         sticker: {
             type: 'string',
-            description: '序号 01–72/画面名/st1/目录行',
+            description: `序号 01–${padPackIndex(pack.entries.length)}/画面名/st1/目录行`,
         },
     },
     required: ['sticker'],
-};
+});
 
 export interface SendStickerToolOptions {
     readonly state: ReplyMediaState;
@@ -66,12 +66,13 @@ const reject = (message: string): ToolResult => {
 
 export const createSendStickerTool = (options: SendStickerToolOptions): ToolHandler => {
     const { state, context, setName } = options;
+    const pack = stickerPackOf(setName);
 
     return {
         definition: {
             name: SEND_STICKER_TOOL_NAME,
-            description: descriptionOf(options.canPreview === true),
-            inputSchema: INPUT_SCHEMA,
+            description: descriptionOf(pack, options.canPreview === true),
+            inputSchema: inputSchemaOf(pack),
         },
         statusText: '🩷 正在发贴纸…',
         chatAction: 'choose_sticker',
@@ -85,7 +86,7 @@ export const createSendStickerTool = (options: SendStickerToolOptions): ToolHand
                 return reject("参数有误：sticker 要传字符串，如 '07' 或 '吃冰棒'");
             }
 
-            const resolvedQuery = resolveStickerQuery(raw, state);
+            const resolvedQuery = resolveStickerQuery(raw, state, setName);
             if (!resolvedQuery.ok) return reject(resolvedQuery.error);
             const entry = resolvedQuery.entry;
 
@@ -137,6 +138,7 @@ export const createSendStickerTool = (options: SendStickerToolOptions): ToolHand
                 emoji: entry.emoji,
                 fileId,
                 fileUniqueId: entry.fileUniqueId,
+                setName,
             };
 
             return {
