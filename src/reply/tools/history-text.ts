@@ -101,11 +101,16 @@ export interface KeywordWindow {
 const collapse = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
 const sliceWindow = (text: string, center: number, radius: number): string => {
-    const start = Math.max(0, center - radius);
-    const end = Math.min(text.length, center + radius);
+    // Slice by Unicode code points so an emoji surrogate pair at the window edge
+    // is never split into a lone surrogate (strict JSON parsers such as DeepSeek
+    // reject lone \uD800–\uDFFF escapes).
+    const points = Array.from(text);
+    const centerPoint = Array.from(text.slice(0, center)).length;
+    const start = Math.max(0, centerPoint - radius);
+    const end = Math.min(points.length, centerPoint + radius);
     const head = start > 0 ? '…' : '';
-    const tail = end < text.length ? '…' : '';
-    return `${head}${text.slice(start, end).trim()}${tail}`;
+    const tail = end < points.length ? '…' : '';
+    return `${head}${points.slice(start, end).join('').trim()}${tail}`;
 };
 
 /**

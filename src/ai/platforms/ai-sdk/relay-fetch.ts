@@ -122,6 +122,12 @@ const wrapSseResponse = (
     });
 };
 
+/** Lone UTF-16 surrogates fail strict JSON parsers (e.g. DeepSeek serde_json) */
+const LONE_SURROGATE_RE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+const replaceLoneSurrogates = (_key: string, value: unknown): unknown =>
+    typeof value === 'string' ? value.replace(LONE_SURROGATE_RE, '\uFFFD') : value;
+
 const withTransformedJsonBody = (
     init: RequestInit | undefined,
     transform: JsonBodyTransform
@@ -131,7 +137,7 @@ const withTransformedJsonBody = (
         const parsed: unknown = JSON.parse(init.body);
         if (!isJsonObject(parsed)) return init;
         transform(parsed);
-        return { ...init, body: JSON.stringify(parsed) };
+        return { ...init, body: JSON.stringify(parsed, replaceLoneSurrogates) };
     } catch {
         return init;
     }

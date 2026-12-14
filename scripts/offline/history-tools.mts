@@ -324,6 +324,29 @@ cases.push(
 );
 
 cases.push(
+    await runCase('the keyword window never splits an emoji surrogate pair', async () => {
+        const loneSurrogate = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+        const html =
+            '前面很多emoji😭😭😭' +
+            '皮下引擎与<span class="keyword">表情</span>包库存：纯血 Gemini <span class="keyword">哈基米</span>——而且 黑猫 给我塞的 72 张贴纸全是紫毛猫猫，我连想掏一张唯姐<span class="keyword">表情</span>包证明清白都掏不出来，属实是有嘴说不清 😭🐾';
+        const window = textKit.keywordWindow(html, '哈基米 表情');
+        expect(window !== null, 'the emoji-edge hit produces a window');
+        expect(
+            window !== null && !loneSurrogate.test(window.text),
+            'the window contains no lone UTF-16 surrogates'
+        );
+        // Also check both edges across multiple radii where a UTF-16 slice would split a pair
+        for (const radius of [3, 4, 5, 6, 59, 60, 61]) {
+            const sample = textKit.keywordWindow('😭😭😭<span class="keyword">词</span>😭😭😭', '词', radius);
+            expect(
+                sample !== null && !loneSurrogate.test(sample.text),
+                `radius=${radius} keeps surrogate pairs intact`
+            );
+        }
+    })
+);
+
+cases.push(
     await runCase('the index extras are compressed into one phrase', async () => {
         expect(
             textKit.attachmentSummary(fixtureMessage().html) === '网页预览、IV 正文',
