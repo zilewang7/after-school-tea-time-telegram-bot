@@ -178,17 +178,22 @@ export type MarkdownEditNoticeOptions = MarkdownEditOptions & {
  * with Telegram entities and record its clean plain text as the bot's own row.
  * Never throws; returns whether the message went out.
  */
-export const sendMarkdownNotice = async (
+/**
+ * Send a Markdown notice (or pre-built RenderedMessage) through `ctx.reply`
+ * with Telegram entities, record its clean plain text as the bot's own row,
+ * and return the sent message id (or null if sending failed). Never throws.
+ */
+export const sendMarkdownNoticeMessageId = async (
     ctx: Context,
     content: MarkdownContent,
     options?: MarkdownReplyOptions
-): Promise<boolean> => {
-    if (!ctx.chat) return false;
+): Promise<number | null> => {
+    if (!ctx.chat) return null;
 
     const [sendError, delivered] = await to(replyMarkdown(ctx, content, options));
     if (sendError) {
         console.error('[bot-notice] send failed:', sendError.message);
-        return false;
+        return null;
     }
 
     const first = delivered.messages[0];
@@ -200,9 +205,16 @@ export const sendMarkdownNotice = async (
             delivered.text,
             dateOfSent(first.date)
         );
+        return first.message_id;
     }
-    return true;
+    return null;
 };
+
+export const sendMarkdownNotice = async (
+    ctx: Context,
+    content: MarkdownContent,
+    options?: MarkdownReplyOptions
+): Promise<boolean> => (await sendMarkdownNoticeMessageId(ctx, content, options)) !== null;
 
 /**
  * Send a Markdown notice from an Api-only caller and record its clean plain

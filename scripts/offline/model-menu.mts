@@ -71,9 +71,14 @@ const sendText = async (chatId: number, userId: number, text: string): Promise<v
     await quietly(() => bot.handleUpdate(messageUpdate({ chatId, messageId: takeBotMessageId(), userId, text })));
 };
 
-const press = async (chatId: number, userId: number, data: string): Promise<void> => {
+const press = async (
+    chatId: number,
+    userId: number,
+    data: string,
+    messageId: number = takeBotMessageId()
+): Promise<void> => {
     telegram.reset();
-    await quietly(() => bot.handleUpdate(callbackUpdate({ chatId, messageId: takeBotMessageId(), userId, data })));
+    await quietly(() => bot.handleUpdate(callbackUpdate({ chatId, messageId, userId, data })));
 };
 
 const fieldsOf = (value: unknown): Record<string, unknown> =>
@@ -497,9 +502,9 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const record = lastEditText();
             expect(
                 record.startsWith(
-                    '思考等级切换为：极高\n当前模型：gemini-4-hydrogen（本聊天单独设置）\n上一个思考等级：模型默认（高）\n操作时间：'
+                    '当前模型：gemini-4-hydrogen（本聊天单独设置）\n思考等级切换为：极高\n上一个思考等级：模型默认（高）（'
                 ) &&
-                    /\n操作时间：\d{2}:\d{2}:\d{2} \S+/.test(record) &&
+                    /\n上一个思考等级：模型默认（高）（\d{2}:\d{2}:\d{2} \S+）/.test(record) &&
                     record.endsWith(FOOTER),
                 `the record states the change, the model, the replaced level and the time (got ${json(record)})`
             );
@@ -521,8 +526,8 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect(lastToastOf(telegram) === '已恢复模型默认', `the default toast (got ${String(lastToastOf(telegram))})`);
             expect(
                 lastEditText().startsWith(
-                    '思考等级切换为：模型默认（高）\n当前模型：gemini-4-hydrogen（本聊天单独设置）\n上一个思考等级：极高\n操作时间：'
-                ),
+                    '当前模型：gemini-4-hydrogen（本聊天单独设置）\n思考等级切换为：模型默认（高）\n上一个思考等级：极高（'
+                ) && /\n上一个思考等级：极高（\d{2}:\d{2}:\d{2} \S+）/.test(lastEditText()),
                 `the record names the level it replaced (got ${json(lastEditText())})`
             );
 
@@ -534,8 +539,8 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect(lastToastOf(telegram) === '已关闭思考', `the off toast (got ${String(lastToastOf(telegram))})`);
             expect(
                 lastEditText().startsWith(
-                    '思考等级切换为：关闭思考\n当前模型：deepseek-flash（本聊天单独设置）\n上一个思考等级：模型默认（思考开）\n操作时间：'
-                ),
+                    '当前模型：deepseek-flash（本聊天单独设置）\n思考等级切换为：关闭思考\n上一个思考等级：模型默认（思考开）（'
+                ) && /\n上一个思考等级：模型默认（思考开）（\d{2}:\d{2}:\d{2} \S+）/.test(lastEditText()),
                 `the toggle record reads like the others (got ${json(lastEditText())})`
             );
         },
@@ -704,6 +709,107 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 if (saved === undefined) delete process.env.GEMINI_DEFAULT_THINKING_EFFORT;
                 else process.env.GEMINI_DEFAULT_THINKING_EFFORT = saved;
             }
+        },
+    },
+    {
+        name: 'model and thinking change histories (with timestamps) stay separate and coexist on the same /model menu',
+        body: async () => {
+            const { parseMenuChangeHistory } = await import('../../src/cmd/model-menu-text.js');
+            const chatId = -7030;
+            await setModelFor(chatId, 'gemini-4-argon');
+            await sendText(chatId, OWNER.id, '/model');
+            const menuMsgId = takeBotMessageId();
+
+            // 1. Model switch first, then thinking switch on the same menu message
+            await press(chatId, OWNER.id, 'mdl:gemini-4-hydrogen', menuMsgId);
+            const afterModel = lastEditText();
+            const modelTimeMatch = /\n上一个模型：gemini-4-argon（(\d{2}:\d{2}:\d{2} \S+)）/.exec(afterModel);
+            expect(modelTimeMatch !== null, `model switch records previous model and time (got ${json(afterModel)})`);
+            expect(!afterModel.includes('上一个思考等级：'), 'no thinking history yet');
+
+            await press(chatId, OWNER.id, 'thk:xhigh', menuMsgId);
+            const afterBoth = lastEditText();
+            expect(
+                afterBoth.startsWith('切换为：gemini-4-hydrogen\n思考等级切换为：极高\n'),
+                `both current statuses show their switch labels (got ${json(afterBoth)})`
+            );
+            expect(
+                afterBoth.includes(`\n上一个模型：gemini-4-argon（${modelTimeMatch?.[1] ?? ''}）`),
+                `model history and timestamp survive thinking switch (got ${json(afterBoth)})`
+            );
+            const thinkingTimeMatch = /\n上一个思考等级：模型默认（高）（(\d{2}:\d{2}:\d{2} \S+)）/.exec(afterBoth);
+            expect(thinkingTimeMatch !== null, `thinking history and timestamp appear alongside model history (got ${json(afterBoth)})`);
+
+            // 2. Subsequent model switch updates only model history, keeps thinking history and warns if incompatible
+            await press(chatId, OWNER.id, 'mdl:gemini-4-argon', menuMsgId);
+            const afterSecondModel = lastEditText();
+            expect(
+                afterSecondModel.includes(
+                    '思考等级切换为：极高（当前模型不支持该档位，将按最接近的受支持档生效）'
+                ),
+                `incompatibility warning still shows after switching to a model without xhigh (got ${json(afterSecondModel)})`
+            );
+            expect(
+                /\n上一个模型：gemini-4-hydrogen（\d{2}:\d{2}:\d{2} \S+）/.test(afterSecondModel),
+                `model history updated to gemini-4-hydrogen (got ${json(afterSecondModel)})`
+            );
+            expect(
+                afterSecondModel.includes(`\n上一个思考等级：模型默认（高）（${thinkingTimeMatch?.[1] ?? ''}）`),
+                `thinking history and original timestamp stay intact after second model switch (got ${json(afterSecondModel)})`
+            );
+
+            // 3. Different menu message id starts fresh without leaking history
+            const freshMenuMsgId = takeBotMessageId();
+            await press(chatId, OWNER.id, 'thk:low', freshMenuMsgId);
+            const freshText = lastEditText();
+            expect(!freshText.includes('上一个模型：'), `fresh menu does not inherit old model history (got ${json(freshText)})`);
+            expect(
+                /\n上一个思考等级：极高（\d{2}:\d{2}:\d{2} \S+）/.test(freshText),
+                `fresh menu records only its own thinking change (got ${json(freshText)})`
+            );
+
+            // 4. Cold-cache fallback parses both new and legacy formats from message text
+            const parsedNew = parseMenuChangeHistory(afterBoth);
+            expect(
+                parsedNew.model?.previousModel === 'gemini-4-argon' &&
+                    parsedNew.model.actionTime === modelTimeMatch?.[1] &&
+                    parsedNew.thinking?.previousLabel === '模型默认（高）' &&
+                    parsedNew.thinking.actionTime === thinkingTimeMatch?.[1],
+                `parseMenuChangeHistory recovers both records (got ${json(parsedNew)})`
+            );
+            const parsedLegacy = parseMenuChangeHistory(
+                '切换为：gpt-6\n思考等级：高（本聊天设置）\n上一个模型：gemini-4\n操作时间：12:34:56 Asia/Shanghai'
+            );
+            expect(
+                parsedLegacy.model?.previousModel === 'gemini-4' &&
+                    parsedLegacy.model.actionTime === '12:34:56 Asia/Shanghai' &&
+                    parsedLegacy.thinking === undefined,
+                `parseMenuChangeHistory handles pre-upgrade two-line format (got ${json(parsedLegacy)})`
+            );
+        },
+    },
+    {
+        name: '/model <id> records its model history on the sent message so a later thk: press keeps both',
+        body: async () => {
+            const chatId = -7031;
+            await setModelFor(chatId, 'gemini-4-argon');
+            await sendText(chatId, OWNER.id, '/model gemini-4-hydrogen');
+            const { Message } = await import('../../src/db/messageDTO.js');
+            const sentRow = await Message.findOne({
+                where: { chatId, fromBotSelf: true },
+                order: [['messageId', 'DESC']],
+            });
+            const sentId = sentRow?.messageId;
+            expect(typeof sentId === 'number', `sendMessage recorded a message id (got ${String(sentId)})`);
+            if (typeof sentId !== 'number') return;
+
+            await press(chatId, OWNER.id, 'thk:high', sentId);
+            const edited = lastEditText();
+            expect(
+                /\n上一个模型：gemini-4-argon（\d{2}:\d{2}:\d{2} \S+）/.test(edited) &&
+                    /\n上一个思考等级：模型默认（高）（\d{2}:\d{2}:\d{2} \S+）/.test(edited),
+                `clicking thk: on a /model <id> message preserves model history alongside thinking history (got ${json(edited)})`
+            );
         },
     },
 ];

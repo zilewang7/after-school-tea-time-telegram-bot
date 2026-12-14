@@ -1051,7 +1051,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const switched = lastReply();
             expect(
                 switched.text.startsWith('切换为：not-in-menu-free-id\n思考等级：') &&
-                    switched.text.includes(`\n上一个模型：${globalModel}\n操作时间：`) &&
+                    new RegExp(`\\n上一个模型：${globalModel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}（\\d{2}:\\d{2}:\\d{2} \\S+）`).test(switched.text) &&
                     switched.text.endsWith(FOOTER),
                 `the switch text names both models and the level (got ${JSON.stringify(switched.text)})`
             );
@@ -1064,7 +1064,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect(resolveChatModel(chatId) === 'button-free-id', 'a button press sets an unknown id too');
             expect(
                 lastEdit().text.startsWith('切换为：button-free-id\n思考等级：') &&
-                    lastEdit().text.includes('\n上一个模型：owner-free-id\n操作时间：'),
+                    /\n上一个模型：owner-free-id（\d{2}:\d{2}:\d{2} \S+）/.test(lastEdit().text),
                 'the menu is edited in place'
             );
             expect(lastToastOf(telegram) === '已切换到 button-free-id', `toast (got ${String(lastToastOf(telegram))})`);
@@ -1090,7 +1090,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             expect(service.getChatSettings(chatId)?.model === null, '/model default clears the chat model');
             expect(
                 lastReply().text.startsWith(`切换为：${globalModel}（跟随全局默认）\n思考等级：`) &&
-                    lastReply().text.includes(`\n上一个模型：${'z'.repeat(64)}\n操作时间：`),
+                    new RegExp(`\\n上一个模型：${'z'.repeat(64)}（\\d{2}:\\d{2}:\\d{2} \\S+）`).test(lastReply().text),
                 `the switch text marks the global default (got ${JSON.stringify(lastReply().text)})`
             );
 

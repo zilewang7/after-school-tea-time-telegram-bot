@@ -6,8 +6,8 @@
  * The same overview also states the chat's thinking level (thinking-effort
  * design 2026-1113-1742 §4.1): the stored value, its source and — for a value
  * the current model does not offer — the fact that the vendor default applies.
- * A change replaces the overview with a record of that change, for the model
- * and the thinking level alike.
+ * Model and thinking changes keep separate history lines (each with its own
+ * timestamp) so both can coexist on the same /model menu message.
  */
 import { match } from 'ts-pattern';
 import { concatMessages, type RenderedMessage } from 'telegram-md-entities';
@@ -62,20 +62,25 @@ export interface ChatMenuView {
     readonly thinking: ChatThinkingView;
 }
 
-export interface ModelSwitchView {
-    readonly current: ChatMenuView;
+/** A model switch recorded on a /model menu message */
+export interface ModelChangeRecord {
     readonly previousModel: string;
     /** See formatActionTime */
     readonly actionTime: string;
 }
 
-/** What a thinking-level change reports: the new value and the stored one it replaced */
-export interface ThinkingSwitchView {
-    readonly current: ChatMenuView;
-    /** The chat's thinking view before the change */
-    readonly previous: ChatThinkingView;
+/** A thinking-level switch recorded on a /model menu message */
+export interface ThinkingChangeRecord {
+    /** Display label of the thinking choice replaced at the time of change */
+    readonly previousLabel: string;
     /** See formatActionTime */
     readonly actionTime: string;
+}
+
+/** Independent model and thinking change records that can coexist on one menu */
+export interface MenuChangeHistory {
+    readonly model?: ModelChangeRecord;
+    readonly thinking?: ThinkingChangeRecord;
 }
 
 const FOOTER: RenderedMessage = concatMessages(
@@ -85,6 +90,12 @@ const FOOTER: RenderedMessage = concatMessages(
     codeText('/model default'),
     plainText(' 恢复全局默认')
 );
+
+const MODEL_HISTORY_LINE_RE = /^上一个模型：(.+)（(\d{2}:\d{2}:\d{2} \S+)）$/;
+const THINKING_HISTORY_LINE_RE = /^上一个思考等级：(.+)（(\d{2}:\d{2}:\d{2} \S+)）$/;
+const LEGACY_MODEL_HISTORY_RE = /^上一个模型：(.+)$/;
+const LEGACY_THINKING_HISTORY_RE = /^上一个思考等级：(.+)$/;
+const LEGACY_ACTION_TIME_RE = /^操作时间：(\d{2}:\d{2}:\d{2} \S+)$/;
 
 const sourceNoteOf = (source: ModelSource): string =>
     match(source)
@@ -105,6 +116,21 @@ const defaultThinkingTextOf = (thinking: ChatThinkingView): string => {
     }
     if (thinking.defaultEffort !== null) return THINKING_EFFORT_LABELS[thinking.defaultEffort];
     return '由模型决定';
+};
+
+/** Applicability warning when the stored thinking value is not offered by the current model */
+const thinkingIncompatibilityNoteOf = (thinking: ChatThinkingView): string => {
+    if (thinking.value === null) return '';
+    if (thinking.value === THINKING_EFFORT_OFF) {
+        return thinking.toggle ? '' : '（当前模型不支持该档位，将按厂商默认生效）';
+    }
+    if (!thinking.supported) {
+        return '（当前模型不支持该档位，将按厂商默认生效）';
+    }
+    if (!thinking.efforts.includes(thinking.value)) {
+        return '（当前模型不支持该档位，将按最接近的受支持档生效）';
+    }
+    return '';
 };
 
 /**
@@ -137,56 +163,126 @@ export const thinkingSummaryOf = (thinking: ChatThinkingView): string => {
  * The value a change record names: the stored choice only, without the source
  * or the applicability notes — the record tells what changed, not how it applies.
  */
-const thinkingChoiceLabelOf = (thinking: ChatThinkingView): string => {
+export const thinkingChoiceLabelOf = (thinking: ChatThinkingView): string => {
     if (thinking.value === null) return `${THINKING_EFFORT_DEFAULT_LABEL}（${defaultThinkingTextOf(thinking)}）`;
     if (thinking.value === THINKING_EFFORT_OFF) return THINKING_EFFORT_OFF_LABEL;
     return THINKING_EFFORT_LABELS[thinking.value];
 };
 
+/**
+ * Recover existing model/thinking change history from a /model menu's text
+ * (e.g. after a restart when the in-memory menu history cache is cold).
+ */
+export const parseMenuChangeHistory = (text: string | undefined): MenuChangeHistory => {
+    if (!text) return {};
+    const lines = text.split('\n');
+    let model: ModelChangeRecord | undefined;
+    let thinking: ThinkingChangeRecord | undefined;
+    let legacyModel: string | undefined;
+    let legacyThinking: string | undefined;
+    let legacyTime: string | undefined;
+
+    for (const line of lines) {
+        const modelMatch = MODEL_HISTORY_LINE_RE.exec(line);
+        if (modelMatch?.[1] && modelMatch[2]) {
+            model = { previousModel: modelMatch[1], actionTime: modelMatch[2] };
+            continue;
+        }
+        const thinkingMatch = THINKING_HISTORY_LINE_RE.exec(line);
+        if (thinkingMatch?.[1] && thinkingMatch[2]) {
+            thinking = { previousLabel: thinkingMatch[1], actionTime: thinkingMatch[2] };
+            continue;
+        }
+        const legacyModelMatch = LEGACY_MODEL_HISTORY_RE.exec(line);
+        if (legacyModelMatch?.[1]) {
+            legacyModel = legacyModelMatch[1];
+            continue;
+        }
+        const legacyThinkingMatch = LEGACY_THINKING_HISTORY_RE.exec(line);
+        if (legacyThinkingMatch?.[1]) {
+            legacyThinking = legacyThinkingMatch[1];
+            continue;
+        }
+        const legacyTimeMatch = LEGACY_ACTION_TIME_RE.exec(line);
+        if (legacyTimeMatch?.[1]) {
+            legacyTime = legacyTimeMatch[1];
+        }
+    }
+
+    if (model === undefined && legacyModel !== undefined && legacyTime !== undefined) {
+        model = { previousModel: legacyModel, actionTime: legacyTime };
+    }
+    if (thinking === undefined && legacyThinking !== undefined && legacyTime !== undefined) {
+        thinking = { previousLabel: legacyThinking, actionTime: legacyTime };
+    }
+
+    return {
+        ...(model !== undefined ? { model } : {}),
+        ...(thinking !== undefined ? { thinking } : {}),
+    };
+};
+
+/**
+ * Unified renderer for the /model menu: shows current model and thinking level,
+ * plus independent model and thinking change records (each with its own time)
+ * whenever either or both have been modified on this menu.
+ */
+export const renderModelMenu = (
+    view: ChatMenuView,
+    history: MenuChangeHistory = {}
+): RenderedMessage => {
+    const parts: RenderedMessage[] = [];
+
+    if (history.model !== undefined) {
+        parts.push(
+            plainText('切换为：'),
+            codeText(view.model.model),
+            plainText(view.model.source === 'global' ? sourceNoteOf('global') : '')
+        );
+    } else {
+        parts.push(
+            plainText('当前模型：'),
+            codeText(view.model.model),
+            plainText(sourceNoteOf(view.model.source))
+        );
+    }
+
+    if (history.thinking !== undefined) {
+        parts.push(
+            plainText('\n思考等级切换为：'),
+            plainText(thinkingChoiceLabelOf(view.thinking)),
+            plainText(thinkingIncompatibilityNoteOf(view.thinking))
+        );
+    } else {
+        parts.push(
+            plainText('\n思考等级：'),
+            plainText(thinkingSummaryOf(view.thinking))
+        );
+    }
+
+    if (history.model !== undefined) {
+        parts.push(
+            plainText('\n上一个模型：'),
+            codeText(history.model.previousModel),
+            plainText('（'),
+            codeText(history.model.actionTime),
+            plainText('）')
+        );
+    }
+
+    if (history.thinking !== undefined) {
+        parts.push(
+            plainText('\n上一个思考等级：'),
+            plainText(history.thinking.previousLabel),
+            plainText('（'),
+            codeText(history.thinking.actionTime),
+            plainText('）')
+        );
+    }
+
+    parts.push(FOOTER);
+    return concatMessages(...parts);
+};
+
 /** `/model` without an argument: the chat's model, thinking level and sources */
-export const renderModelOverview = (view: ChatMenuView): RenderedMessage =>
-    concatMessages(
-        plainText('当前模型：'),
-        codeText(view.model.model),
-        plainText(sourceNoteOf(view.model.source)),
-        plainText('\n思考等级：'),
-        plainText(thinkingSummaryOf(view.thinking)),
-        FOOTER
-    );
-
-/**
- * After a change. Only "follow the global default" is marked: a chat's own
- * model is what the user just picked, so it needs no note.
- */
-export const renderModelSwitch = (change: ModelSwitchView): RenderedMessage =>
-    concatMessages(
-        plainText('切换为：'),
-        codeText(change.current.model.model),
-        plainText(change.current.model.source === 'global' ? sourceNoteOf('global') : ''),
-        plainText('\n思考等级：'),
-        plainText(thinkingSummaryOf(change.current.thinking)),
-        plainText('\n上一个模型：'),
-        codeText(change.previousModel),
-        plainText('\n操作时间：'),
-        codeText(change.actionTime),
-        FOOTER
-    );
-
-/**
- * After a thinking-level change: the same record a model switch leaves, so the
- * menu message says what changed, what it replaced and when — the plain
- * overview would hide the fact that a change just happened.
- */
-export const renderThinkingSwitch = (change: ThinkingSwitchView): RenderedMessage =>
-    concatMessages(
-        plainText('思考等级切换为：'),
-        plainText(thinkingChoiceLabelOf(change.current.thinking)),
-        plainText('\n当前模型：'),
-        codeText(change.current.model.model),
-        plainText(sourceNoteOf(change.current.model.source)),
-        plainText('\n上一个思考等级：'),
-        plainText(thinkingChoiceLabelOf(change.previous)),
-        plainText('\n操作时间：'),
-        codeText(change.actionTime),
-        FOOTER
-    );
+export const renderModelOverview = (view: ChatMenuView): RenderedMessage => renderModelMenu(view);

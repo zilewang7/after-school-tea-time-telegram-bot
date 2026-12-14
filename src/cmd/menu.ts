@@ -37,17 +37,19 @@ import { to } from '../shared/result.js';
 import {
     editMarkdownNotice,
     sendBotNotice,
-    sendMarkdownNotice,
+    sendMarkdownNoticeMessageId,
 } from '../services/bot-notice-service.js';
 import { editMarkdown } from '../telegram/markdown-message.js';
 import {
     formatActionTime,
+    parseMenuChangeHistory,
+    renderModelMenu,
     renderModelOverview,
-    renderModelSwitch,
-    renderThinkingSwitch,
+    thinkingChoiceLabelOf,
     type ChatMenuView,
     type ChatModelView,
     type ChatThinkingView,
+    type MenuChangeHistory,
 } from './model-menu-text.js';
 import {
     registerGenerationCallbacks,
@@ -63,6 +65,44 @@ const THINKING_PREFIX = 'thk:';
 /** `/model default` and `mdl:default`: drop the chat's own model */
 const FOLLOW_GLOBAL_REQUEST = 'default';
 const BUTTONS_PER_ROW = 2;
+const MAX_MENU_HISTORY_ENTRIES = 500;
+
+/**
+ * Per-menu-message change history so model and thinking changes on the same
+ * `/model` message keep independent records (with their own timestamps).
+ * Bounded FIFO/LRU cache; falls back to parsing message text after a restart.
+ */
+const menuChangeHistory = new Map<string, MenuChangeHistory>();
+
+const menuHistoryKeyOf = (chatId: number, messageId: number): string => `${chatId}:${messageId}`;
+
+const readMenuHistory = (
+    chatId: number,
+    messageId: number | undefined,
+    fallbackText: string | undefined
+): MenuChangeHistory => {
+    if (messageId !== undefined) {
+        const cached = menuChangeHistory.get(menuHistoryKeyOf(chatId, messageId));
+        if (cached !== undefined) return cached;
+    }
+    return parseMenuChangeHistory(fallbackText);
+};
+
+const saveMenuHistory = (
+    chatId: number,
+    messageId: number,
+    history: MenuChangeHistory
+): void => {
+    const key = menuHistoryKeyOf(chatId, messageId);
+    menuChangeHistory.delete(key);
+    menuChangeHistory.set(key, history);
+    if (menuChangeHistory.size > MAX_MENU_HISTORY_ENTRIES) {
+        const oldestKey = menuChangeHistory.keys().next().value;
+        if (oldestKey !== undefined) {
+            menuChangeHistory.delete(oldestKey);
+        }
+    }
+};
 
 /** The default menu offers the two sub-menus in one row, plus an optional panel settings link */
 const buildDefaultMenuKeyboard = (chatId?: number): InlineKeyboard => {
@@ -185,7 +225,7 @@ const thinkingRefusalNoticeOf = (code: ChatSettingsErrorCode): string =>
         .exhaustive();
 
 type ModelChangeOutcome =
-    | { kind: 'changed'; text: RenderedMessage; toast: string }
+    | { kind: 'changed'; text: RenderedMessage; toast: string; history: MenuChangeHistory }
     | { kind: 'refused'; notice: string };
 
 /**
@@ -197,7 +237,8 @@ type ModelChangeOutcome =
 const applyModelChange = async (
     chatId: number,
     userId: number,
-    requested: string
+    requested: string,
+    existingHistory: MenuChangeHistory = {}
 ): Promise<ModelChangeOutcome> => {
     const previousModel = resolveChatModel(chatId);
     const followGlobal = requested === FOLLOW_GLOBAL_REQUEST;
@@ -219,15 +260,20 @@ const applyModelChange = async (
     }
 
     const current = chatMenuViewOf(chatId);
+    const history: MenuChangeHistory = {
+        ...existingHistory,
+        model: { previousModel, actionTime: formatActionTime() },
+    };
     return {
         kind: 'changed',
-        text: renderModelSwitch({ current, previousModel, actionTime: formatActionTime() }),
+        text: renderModelMenu(current, history),
         toast: followGlobal ? `已改为跟随全局默认（当前 ${current.model.model}）` : `已切换到 ${current.model.model}`,
+        history,
     };
 };
 
 type ThinkingChangeOutcome =
-    | { kind: 'changed'; text: RenderedMessage; toast: string }
+    | { kind: 'changed'; text: RenderedMessage; toast: string; history: MenuChangeHistory }
     | { kind: 'refused'; notice: string };
 
 const thinkingToastOf = (requested: ThinkingEffortValue | null): string => {
@@ -236,14 +282,15 @@ const thinkingToastOf = (requested: ThinkingEffortValue | null): string => {
     return `思考等级已设为 ${THINKING_EFFORT_LABELS[requested]}`;
 };
 
-/** Store one thinking setting; the message becomes the record of that change */
+/** Store one thinking setting; keeps any model change record on the same menu */
 const applyThinkingChange = async (
     chatId: number,
     userId: number,
-    requested: ThinkingEffortValue | null
+    requested: ThinkingEffortValue | null,
+    existingHistory: MenuChangeHistory = {}
 ): Promise<ThinkingChangeOutcome> => {
     // Captured before the write: the record names the level it replaced
-    const previous = chatThinkingViewOf(chatId);
+    const previousLabel = thinkingChoiceLabelOf(chatThinkingViewOf(chatId));
     try {
         await updateChatSettings({
             chatId,
@@ -256,14 +303,15 @@ const applyThinkingChange = async (
         }
         throw error;
     }
+    const history: MenuChangeHistory = {
+        ...existingHistory,
+        thinking: { previousLabel, actionTime: formatActionTime() },
+    };
     return {
         kind: 'changed',
-        text: renderThinkingSwitch({
-            current: chatMenuViewOf(chatId),
-            previous,
-            actionTime: formatActionTime(),
-        }),
+        text: renderModelMenu(chatMenuViewOf(chatId), history),
         toast: thinkingToastOf(requested),
+        history,
     };
 };
 
@@ -274,11 +322,10 @@ const thinkingValueOf = (action: string): ThinkingEffortValue | null | undefined
     return normalized.ok && normalized.value !== null ? normalized.value : undefined;
 };
 
-const replyWithModelText = async (ctx: Context, text: RenderedMessage): Promise<void> => {
-    await sendMarkdownNotice(ctx, text, {
+const replyWithModelText = async (ctx: Context, text: RenderedMessage): Promise<number | null> =>
+    sendMarkdownNoticeMessageId(ctx, text, {
         reply_markup: buildDefaultMenuKeyboard(ctx.chat?.id),
     });
-};
 
 const editMenuText = async (ctx: Context, text: RenderedMessage, label: string): Promise<void> => {
     const menuMessageId = ctx.callbackQuery?.message?.message_id;
@@ -308,10 +355,18 @@ export const sendModelMsg = async (ctx: Context): Promise<void> => {
 /** `/model <id>`; `requested` is already trimmed and non-empty */
 export const changeModel = async (ctx: Context, requested: string): Promise<void> => {
     if (!ctx.chat || !ctx.from) return;
-    const outcome = await applyModelChange(ctx.chat.id, ctx.from.id, requested);
+    const chatId = ctx.chat.id;
+    const outcome = await applyModelChange(chatId, ctx.from.id, requested);
     await match(outcome)
-        .with({ kind: 'refused' }, ({ notice }) => sendBotNotice(ctx, notice))
-        .with({ kind: 'changed' }, ({ text }) => replyWithModelText(ctx, text))
+        .with({ kind: 'refused' }, async ({ notice }) => {
+            await sendBotNotice(ctx, notice);
+        })
+        .with({ kind: 'changed' }, async ({ text, history }) => {
+            const sentMessageId = await replyWithModelText(ctx, text);
+            if (sentMessageId !== null) {
+                saveMenuHistory(chatId, sentMessageId, history);
+            }
+        })
         .exhaustive();
 };
 
@@ -321,12 +376,17 @@ const handleModelButton = async (ctx: Context, requested: string): Promise<void>
         await ctx.answerCallbackQuery();
         return;
     }
-    const outcome = await applyModelChange(ctx.chat.id, ctx.from.id, requested);
+    const menuMessageId = ctx.callbackQuery?.message?.message_id;
+    const existingHistory = readMenuHistory(ctx.chat.id, menuMessageId, ctx.callbackQuery?.message?.text);
+    const outcome = await applyModelChange(ctx.chat.id, ctx.from.id, requested, existingHistory);
     if (outcome.kind === 'refused') {
         await ctx.answerCallbackQuery({ text: outcome.notice });
         return;
     }
 
+    if (menuMessageId !== undefined) {
+        saveMenuHistory(ctx.chat.id, menuMessageId, outcome.history);
+    }
     await editMenuText(ctx, outcome.text, 'model menu');
     await ctx.answerCallbackQuery({ text: outcome.toast });
 };
@@ -356,12 +416,17 @@ const handleThinkingButton = async (ctx: Context, action: string): Promise<void>
         await ctx.answerCallbackQuery();
         return;
     }
-    const outcome = await applyThinkingChange(ctx.chat.id, ctx.from.id, requested);
+    const menuMessageId = ctx.callbackQuery?.message?.message_id;
+    const existingHistory = readMenuHistory(ctx.chat.id, menuMessageId, ctx.callbackQuery?.message?.text);
+    const outcome = await applyThinkingChange(ctx.chat.id, ctx.from.id, requested, existingHistory);
     if (outcome.kind === 'refused') {
         await ctx.answerCallbackQuery({ text: outcome.notice });
         return;
     }
 
+    if (menuMessageId !== undefined) {
+        saveMenuHistory(ctx.chat.id, menuMessageId, outcome.history);
+    }
     await editMenuText(ctx, outcome.text, 'thinking menu');
     await ctx.answerCallbackQuery({ text: outcome.toast });
 };
