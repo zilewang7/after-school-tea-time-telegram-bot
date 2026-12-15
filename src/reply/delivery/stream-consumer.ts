@@ -5,7 +5,13 @@
 import { match } from 'ts-pattern';
 import { concatMessages, renderMarkdown, type RenderedMessage } from 'telegram-md-entities';
 import { sniffMediaMime } from '../../ai/image-generation/image-mime.js';
-import type { AIResponse, ResponseState, StreamChunk, ToolStatus } from '../../ai/types.js';
+import type {
+    ActiveToolCommentary,
+    AIResponse,
+    ResponseState,
+    StreamChunk,
+    ToolStatus,
+} from '../../ai/types.js';
 import { touchProcessingBotResponse } from '../../db/queries/bot-response-heartbeat.js';
 import {
     appendLiveThinking,
@@ -19,6 +25,7 @@ import { noteStreamChunk } from '../../services/reply-metrics-draft.js';
 import { registerBodyReplyPart, registerReplyPart } from '../../services/reply-part-registry.js';
 import {
     CONTINUATION_PLACEHOLDER,
+    formatCommentaryStatusText,
     formatReasoningTruncatedNotice,
 } from '../../shared/reply-copy.js';
 import type { ProducedReplyImage } from '../../shared/reply-media.js';
@@ -99,6 +106,24 @@ const LINK_PREVIEW_TAIL_CHARS = 4000;
  * Process stream chunk and update state.
  * Exported for the offline tests, which pin the label stripping to this seam.
  */
+const archiveActiveCommentary = (state: ResponseState): readonly string[] | undefined => {
+    const active = state.activeCommentary;
+    if (active === undefined || active.text.trim() === '') return state.toolCommentary;
+    return [...(state.toolCommentary ?? []), active.text];
+};
+
+const commentaryToolStatusOf = (
+    raw: string,
+    current: ToolStatus | undefined
+): ToolStatus | undefined => {
+    const text = formatCommentaryStatusText(raw);
+    if (text === undefined) return current;
+    if (current !== undefined && current.text === text && current.chatAction === 'typing') {
+        return current;
+    }
+    return { text, chatAction: 'typing' };
+};
+
 export const processChunk = (
     chunk: StreamChunk,
     state: ResponseState,
@@ -109,10 +134,20 @@ export const processChunk = (
             // Drops a `[#N]` label the model copied from its own history; a
             // no-op for every reply that doesn't start with one
             const appended = stripLeadingLabel(content ?? '');
+            // Once visible body text starts, any progress commentary currently on
+            // the status line leaves the status bar and archives to the CoT tail.
+            const leavingCommentary = appended !== '' && state.activeCommentary !== undefined;
             return {
                 ...state,
                 textBuffer: state.textBuffer + appended,
                 fullText: state.fullText + appended,
+                ...(leavingCommentary
+                    ? {
+                          toolCommentary: archiveActiveCommentary(state),
+                          activeCommentary: undefined,
+                          toolStatus: undefined,
+                      }
+                    : {}),
             };
         })
         .with({ type: 'thinking' }, ({ content }) => {
@@ -185,28 +220,68 @@ export const processChunk = (
                 ? [...state.groundingData, groundingMetadata]
                 : state.groundingData,
         }))
-        // A status chunk without `status` clears the line unless `foldRoundText`
-        // is set (which stashes pre-tool progress commentary from OpenAI Responses
-        // rounds so it lands at the tail of CoT when CoT is present, or stays in
-        // the main body when there is no CoT).
-        .with({ type: 'status' }, ({ status, foldRoundText }) => {
+        // Status chunks drive the status line and the progress-commentary lifecycle:
+        // - `commentary`: live progress note shown as the status line (`emoji + …`);
+        //   same id updates in place, a new id archives the previous note to CoT tail.
+        // - `foldRoundText`: fallback when a relay strips `phase: 'commentary'`,
+        //   promoting the round's text to the active status-line commentary.
+        // - any other status update (tool status or clear): archives the active
+        //   commentary to the CoT tail as it leaves the status line.
+        .with({ type: 'status' }, ({ status, commentary, foldRoundText }) => {
+            if (commentary !== undefined) {
+                const sameActive = state.activeCommentary?.id === commentary.id;
+                const nextArchived = sameActive
+                    ? state.toolCommentary
+                    : archiveActiveCommentary(state);
+                return {
+                    ...state,
+                    toolCommentary: nextArchived,
+                    activeCommentary: commentary,
+                    toolStatus: commentaryToolStatusOf(commentary.text, state.toolStatus),
+                };
+            }
             if (foldRoundText === true) {
                 const shouldStash =
                     state.textBuffer.trim() !== '' && state.fullText === state.textBuffer;
-                return {
-                    ...state,
-                    ...(status !== undefined ? { toolStatus: status } : {}),
-                    ...(shouldStash
-                        ? {
-                              textBuffer: '',
-                              fullText: '',
-                              toolCommentary: [...(state.toolCommentary ?? []), state.textBuffer],
-                          }
-                        : {}),
-                };
+                if (shouldStash) {
+                    const archivedBefore = archiveActiveCommentary(state);
+                    const promoted: ActiveToolCommentary = {
+                        id: `fold:${archivedBefore?.length ?? 0}`,
+                        text: state.textBuffer,
+                    };
+                    if (status !== undefined) {
+                        return {
+                            ...state,
+                            textBuffer: '',
+                            fullText: '',
+                            toolCommentary: [...(archivedBefore ?? []), promoted.text],
+                            activeCommentary: undefined,
+                            toolStatus: status,
+                        };
+                    }
+                    return {
+                        ...state,
+                        textBuffer: '',
+                        fullText: '',
+                        toolCommentary: archivedBefore,
+                        activeCommentary: promoted,
+                        toolStatus: commentaryToolStatusOf(promoted.text, state.toolStatus),
+                    };
+                }
+                if (status !== undefined) {
+                    return {
+                        ...state,
+                        toolCommentary: archiveActiveCommentary(state),
+                        activeCommentary: undefined,
+                        toolStatus: status,
+                    };
+                }
+                return state;
             }
             return {
                 ...state,
+                toolCommentary: archiveActiveCommentary(state),
+                activeCommentary: undefined,
                 toolStatus: status,
             };
         })
@@ -222,6 +297,9 @@ export const processChunk = (
                 ...state,
                 textBuffer: canSafelyReplaceBufferedText ? finalOutputText : state.textBuffer,
                 fullText: canSafelyReplaceBufferedText ? finalOutputText : state.fullText,
+                toolCommentary: archiveActiveCommentary(state),
+                activeCommentary: undefined,
+                toolStatus: undefined,
             };
             const resolved = resolveReplyBuffers(nextState);
             let finalFullThinking = resolved.fullThinking;
@@ -237,7 +315,7 @@ export const processChunk = (
                 thinkingBuffer: resolved.thinkingBuffer,
                 fullThinking: finalFullThinking,
                 toolCommentary: undefined,
-                thinkingRoundBoundary: false,
+                activeCommentary: undefined,
                 isDone: true,
                 modelParts: extractModelParts(rawResponse),
                 rawResponse,
@@ -410,8 +488,12 @@ const createContinuationMessage = async (chatContext: ChatContext): Promise<numb
  * Display-only: while a tool runs, its status line replaces the spinner word
  * and its chat action replaces "typing"; undefined restores both.
  */
-const showToolStatus = (chatContext: ChatContext, status: ToolStatus | undefined): void => {
-    chatContext.editor.setStatus(status?.text);
+const showToolStatus = (
+    chatContext: ChatContext,
+    status: ToolStatus | undefined,
+    options?: { immediate?: boolean }
+): void => {
+    chatContext.editor.setStatus(status?.text, options);
     chatContext.typing.setAction(status?.chatAction ?? 'typing');
     // The panel's live status shows the same line
     const nextStatusLine = status?.text ?? null;
@@ -761,6 +843,7 @@ export const processStream = async (
         }
 
         const prevFullThinking = state.fullThinking;
+        const hadActiveCommentary = state.activeCommentary !== undefined;
         state = processChunk(chunk, state, stripLeadingLabel);
         // The full thinking goes to the in-memory stream from the very first
         // chunk: the page can be open before the version (and token) exists
@@ -769,8 +852,14 @@ export const processStream = async (
         }
         const toolStatusChanged = state.toolStatus !== shownToolStatus;
         if (toolStatusChanged) {
+            const clearingCommentary =
+                hadActiveCommentary && state.activeCommentary === undefined && state.toolStatus === undefined;
             shownToolStatus = state.toolStatus;
-            showToolStatus(chatContext, shownToolStatus);
+            showToolStatus(
+                chatContext,
+                shownToolStatus,
+                clearingCommentary ? { immediate: true } : undefined
+            );
         }
 
         // Link mode: the thinking itself fills a whole message when the answer

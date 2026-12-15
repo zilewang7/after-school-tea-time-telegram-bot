@@ -189,6 +189,12 @@ export function formatResponsesThinkingDelta(
     return content;
 }
 
+const isCommentaryPhaseMetadata = (providerMetadata: unknown): boolean => {
+    if (!isJsonObject(providerMetadata)) return false;
+    const openai = providerMetadata.openai;
+    return isJsonObject(openai) && openai.phase === 'commentary';
+};
+
 export async function* streamResponsesRound(
     opened: OpenedAiSdkStream,
     roundIndex: number,
@@ -197,11 +203,55 @@ export async function* streamResponsesRound(
 ): AsyncGenerator<StreamChunk, ResponsesRound, undefined> {
     const streamedCalls: StreamedFunctionCalls = new Map();
     let text = '';
+    let nonCommentaryText = '';
+    let activeCommentaryId: string | null = null;
+    let activeCommentaryText = '';
+    let commentarySeq = 0;
     let completedResponse: Record<string, unknown> | null = null;
 
     for await (const part of iterateOpenedAiSdkStream(opened)) {
+        if (part.type === 'text-start') {
+            if (isCommentaryPhaseMetadata(part.providerMetadata)) {
+                const nextId =
+                    typeof part.id === 'string' && part.id !== ''
+                        ? part.id
+                        : `r${roundIndex}-c${commentarySeq++}`;
+                if (activeCommentaryId !== nextId) {
+                    activeCommentaryId = nextId;
+                    activeCommentaryText = '';
+                }
+            } else if (activeCommentaryId !== null && part.id !== activeCommentaryId) {
+                activeCommentaryId = null;
+                activeCommentaryText = '';
+            }
+            continue;
+        }
+
+        if (part.type === 'text-end') {
+            if (
+                activeCommentaryId !== null &&
+                (part.id === activeCommentaryId || isCommentaryPhaseMetadata(part.providerMetadata))
+            ) {
+                activeCommentaryId = null;
+                activeCommentaryText = '';
+            }
+            continue;
+        }
+
         if (part.type === 'text-delta' && part.text) {
             text += part.text;
+            if (activeCommentaryId !== null) {
+                activeCommentaryText += part.text;
+                yield {
+                    type: 'status',
+                    commentary: {
+                        id: activeCommentaryId,
+                        text: activeCommentaryText,
+                    },
+                };
+                continue;
+            }
+            nonCommentaryText += part.text;
             const chunk: StreamChunk = { type: 'text', content: part.text };
             yield separator ? separator.apply(chunk) : chunk;
             continue;
@@ -221,6 +271,19 @@ export async function* streamResponsesRound(
 
         if (part.type === 'raw' && isJsonObject(part.rawValue)) {
             const raw = part.rawValue;
+            if (raw.type === 'response.output_item.added' && isJsonObject(raw.item)) {
+                if (raw.item.type === 'message' && raw.item.phase === 'commentary') {
+                    const nextId =
+                        typeof raw.item.id === 'string' && raw.item.id !== ''
+                            ? raw.item.id
+                            : `r${roundIndex}-c${commentarySeq++}`;
+                    if (activeCommentaryId !== nextId) {
+                        activeCommentaryId = nextId;
+                        activeCommentaryText = '';
+                    }
+                }
+                continue;
+            }
             if (
                 raw.type === 'response.reasoning_summary_part.added' &&
                 thinkingState.hasThinking
@@ -233,6 +296,12 @@ export async function* streamResponsesRound(
                 continue;
             }
             if (raw.type === 'response.output_item.done') {
+                if (isJsonObject(raw.item) && raw.item.type === 'message' && activeCommentaryId !== null) {
+                    if (typeof raw.item.id !== 'string' || raw.item.id === activeCommentaryId) {
+                        activeCommentaryId = null;
+                        activeCommentaryText = '';
+                    }
+                }
                 collectStreamedFunctionCall(streamedCalls, {
                     item: raw.item,
                     output_index: raw.output_index,
@@ -264,7 +333,7 @@ export async function* streamResponsesRound(
         .filter(({ item }) => item.name)
         .map((indexedCall) => toToolCall(indexedCall, roundIndex));
 
-    if (toolCalls.length > 0 && text.trim() !== '') {
+    if (toolCalls.length > 0 && nonCommentaryText.trim() !== '') {
         yield { type: 'status', foldRoundText: true };
     }
 

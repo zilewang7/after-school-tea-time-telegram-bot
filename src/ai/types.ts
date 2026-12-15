@@ -232,6 +232,12 @@ export interface ToolStatus {
     readonly chatAction: ToolChatAction;
 }
 
+/** Progress commentary currently shown on the status line before folding to the CoT tail */
+export interface ActiveToolCommentary {
+    readonly id: string;
+    readonly text: string;
+}
+
 /** Background alpha mode for image models that support native transparency (Nano Banana 3, GPT Image) */
 export type ImageBackground = 'auto' | 'transparent' | 'opaque';
 export type ImageQuality = 'low' | 'medium' | 'high' | 'auto';
@@ -326,7 +332,9 @@ export interface StreamChunk {
     groundingMetadata?: GroundingData;
     /** Tool status; a status chunk without it clears the status */
     status?: ToolStatus;
-    /** When true on a status chunk, folds the just-finished tool round's text into the CoT tail (when CoT exists) */
+    /** Progress commentary shown live on the status line, then archived to the CoT tail once it leaves */
+    commentary?: ActiveToolCommentary;
+    /** When true on a status chunk, promotes the just-finished tool round's text into progress commentary */
     foldRoundText?: boolean;
     agentStats?: AgentStats;
     rawResponse?: unknown;
@@ -508,8 +516,10 @@ export interface ResponseState {
     fullThinking: string;
     /** Total chars truncated from thinking to avoid telegram flood */
     thinkingTruncatedChars: number;
-    /** Raw text segments emitted in tool-calling rounds before the final answer */
+    /** Archived progress commentary segments that have left the status line, rendered at the CoT tail */
     toolCommentary?: readonly string[];
+    /** Progress commentary currently shown on the status line; archived into `toolCommentary` once it leaves */
+    activeCommentary?: ActiveToolCommentary;
     images: Buffer[];
     /** Caption of the first image; the per-image list below is the authority */
     imageCaption?: string;

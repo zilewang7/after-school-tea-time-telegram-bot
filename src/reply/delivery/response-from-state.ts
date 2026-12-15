@@ -19,14 +19,28 @@ const joinParagraphs = (first: string, second: string): string => {
     return first.endsWith('\n\n') ? `${first}${second}` : `${first}\n\n${second}`;
 };
 
+export interface ResolveReplyBuffersOptions {
+    /** Also fold any still-active status-line commentary into the CoT tail (for final/aborted snapshots) */
+    readonly includeActiveCommentary?: boolean;
+}
+
 /**
- * Resolve display and full buffers with tool-round progress commentary placed
- * at the tail of CoT when CoT is present, or kept verbatim in the main body
- * when there is no CoT.
+ * Resolve display and full buffers with archived progress commentary always
+ * placed at the bottom of CoT (even as later reasoning chunks arrive), while
+ * keeping the main body clean for the final answer.
  */
-export const resolveReplyBuffers = (state: ResponseState): ResolvedReplyBuffers => {
-    const segments = state.toolCommentary;
-    if (!segments || segments.length === 0) {
+export const resolveReplyBuffers = (
+    state: ResponseState,
+    options?: ResolveReplyBuffersOptions
+): ResolvedReplyBuffers => {
+    const archived = state.toolCommentary ?? [];
+    const segments =
+        options?.includeActiveCommentary === true &&
+        state.activeCommentary !== undefined &&
+        state.activeCommentary.text.trim() !== ''
+            ? [...archived, state.activeCommentary.text]
+            : archived;
+    if (segments.length === 0) {
         return {
             textBuffer: state.textBuffer,
             fullText: state.fullText,
@@ -35,33 +49,30 @@ export const resolveReplyBuffers = (state: ResponseState): ResolvedReplyBuffers 
         };
     }
 
-    const hasThinking = state.thinkingBuffer.trim() !== '' || state.fullThinking.trim() !== '';
-    if (hasThinking) {
-        const commentary = segments
-            .map((segment) => segment.trim())
-            .filter((segment) => segment !== '')
-            .join('\n\n');
-        const bodyText = state.textBuffer.replace(/^\n+/, '');
-        const bodyFull = state.fullText.replace(/^\n+/, '');
+    const commentary = segments
+        .map((segment) => segment.trim())
+        .filter((segment) => segment !== '')
+        .join('\n\n');
+    if (commentary === '') {
         return {
-            textBuffer: bodyText,
-            fullText: bodyFull,
-            thinkingBuffer:
-                state.thinkingBuffer && commentary
-                    ? joinParagraphs(state.thinkingBuffer, commentary)
-                    : state.thinkingBuffer,
-            fullThinking: commentary
-                ? joinParagraphs(state.fullThinking, commentary)
-                : state.fullThinking,
+            textBuffer: state.textBuffer,
+            fullText: state.fullText,
+            thinkingBuffer: state.thinkingBuffer,
+            fullThinking: state.fullThinking,
         };
     }
 
-    const rawCommentary = segments.join('');
+    const bodyText = state.textBuffer.replace(/^\n+/, '');
+    const bodyFull = state.fullText.replace(/^\n+/, '');
+    // When thinkingLink already emitted, thinkingBuffer was intentionally cleared
+    // while fullThinking remains non-empty: keep thinkingBuffer empty so CoT does
+    // not reappear in the body message.
+    const thinkingMovedToLink = state.thinkingBuffer === '' && state.fullThinking !== '';
     return {
-        textBuffer: rawCommentary + state.textBuffer,
-        fullText: rawCommentary + state.fullText,
-        thinkingBuffer: state.thinkingBuffer,
-        fullThinking: state.fullThinking,
+        textBuffer: bodyText,
+        fullText: bodyFull,
+        thinkingBuffer: thinkingMovedToLink ? '' : joinParagraphs(state.thinkingBuffer, commentary),
+        fullThinking: joinParagraphs(state.fullThinking, commentary),
     };
 };
 
@@ -85,7 +96,7 @@ export const emptyResponseState = (): ResponseState => ({
 
 /** The response the stream state stands for, attachments and their flags included */
 export const responseFromState = (state: ResponseState): AIResponse => {
-    const resolved = resolveReplyBuffers(state);
+    const resolved = resolveReplyBuffers(state, { includeActiveCommentary: true });
     return {
         text: resolved.textBuffer,
         thinkingText: resolved.thinkingBuffer,

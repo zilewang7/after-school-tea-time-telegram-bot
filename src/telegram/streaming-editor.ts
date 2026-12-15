@@ -119,7 +119,7 @@ export interface StreamingEditor {
      * spinner word; undefined restores the spinner. Display only: final
      * updates never carry a status line.
      */
-    setStatus: (statusText: string | undefined) => void;
+    setStatus: (statusText: string | undefined, options?: { immediate?: boolean }) => void;
 
     /**
      * Stop the editor - clears timers, discards pending non-final edits
@@ -367,12 +367,18 @@ export const createStreamingEditor = (options: StreamingEditorOptions): Streamin
             return true;
         },
 
-        setStatus: (statusText: string | undefined): void => {
+        setStatus: (statusText: string | undefined, options?: { immediate?: boolean }): void => {
             if (state.stopped) return;
             // A status arriving while a finished one lingers supersedes it
             if (state.statusClearTimer !== null) cancelStatusClear();
             if (statusText === state.statusOverride) return;
             if (statusText === undefined) {
+                if (options?.immediate === true) {
+                    state.statusOverride = undefined;
+                    state.lastStatusRotateTime = Date.now();
+                    submitStatusRefresh('spinner');
+                    return;
+                }
                 // Clearing is lazy: the finished tool's line stays on screen a
                 // moment longer (fast tools would otherwise flash by unseen),
                 // then the spinner returns on its own.

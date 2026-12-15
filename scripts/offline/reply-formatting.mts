@@ -642,76 +642,258 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         },
     },
     {
-        name: 'OpenAI Responses thinking breaks paragraphs and folds pre-tool commentary to CoT tail when CoT exists',
+        name: 'OpenAI Responses commentary shows as status line first, then stays at CoT tail after leaving status line',
         body: async () => {
             const { processChunk } = await import('../../src/reply/response-handler.js');
-            const { emptyResponseState } = await import('../../src/reply/delivery/response-from-state.js');
-            const { createResponsesThinkingState, formatResponsesThinkingDelta } = await import(
-                '../../src/ai/platforms/openai/responses-tool-round.js'
+            const { emptyResponseState, resolveReplyBuffers, responseFromState } = await import(
+                '../../src/reply/delivery/response-from-state.js'
             );
+            const {
+                createResponsesThinkingState,
+                formatResponsesThinkingDelta,
+                streamResponsesRound,
+            } = await import('../../src/ai/platforms/openai/responses-tool-round.js');
+            const { createRoundTextSeparator } = await import('../../src/ai/tools/round-text-separator.js');
             const keep = (text: string): string => text;
-            const status = { text: '正在翻看聊天记录…', chatAction: 'typing' as const };
+            const status = { text: '🔍 正在翻看聊天记录…', chatAction: 'typing' as const };
             const blank = emptyResponseState;
 
-            // With CoT: consecutive OpenAI Responses reasoning summaries get separated
-            // by blank lines, and pre-tool progress commentary marked with foldRoundText
-            // moves to the tail of CoT while the main body keeps only the final answer.
+            // 1. Live commentary chunks (phase: 'commentary'): shown as status line (emoji + …)
+            //    while active, absent from CoT and body until replaced/cleared, then kept at CoT bottom
+            //    even as later reasoning arrives.
             const thinkingState = createResponsesThinkingState();
-            let withCot = blank();
-            withCot = processChunk(
+            let state = blank();
+            state = processChunk(
                 { type: 'thinking', content: formatResponsesThinkingDelta(thinkingState, '**Checking dragon origin**') },
-                withCot,
+                state,
                 keep
             );
             thinkingState.needsBreak = true;
-            withCot = processChunk({ type: 'text', content: '我先翻一下群聊记录。' }, withCot, keep);
-            withCot = processChunk({ type: 'status', foldRoundText: true }, withCot, keep);
-            withCot = processChunk({ type: 'status', status }, withCot, keep);
-            withCot = processChunk({ type: 'status' }, withCot, keep);
-            withCot = processChunk(
+
+            // Stream commentary #1 in two deltas under the same id: updates status line in place
+            state = processChunk(
+                { type: 'status', commentary: { id: 'msg_c1', text: '我先翻一下' } },
+                state,
+                keep
+            );
+            expect(
+                state.toolStatus?.text === '💬 我先翻一下…',
+                `first commentary delta renders on status line (got ${JSON.stringify(state.toolStatus?.text)})`
+            );
+            state = processChunk(
+                { type: 'status', commentary: { id: 'msg_c1', text: '我先翻一下群聊记录。' } },
+                state,
+                keep
+            );
+            expect(
+                state.toolStatus?.text === '💬 我先翻一下群聊记录…',
+                `updated commentary delta replaces status line in place (got ${JSON.stringify(state.toolStatus?.text)})`
+            );
+            const whileActive1 = resolveReplyBuffers(state);
+            expect(
+                whileActive1.thinkingBuffer === '**Checking dragon origin**' && whileActive1.textBuffer === '',
+                `active commentary is not duplicated into CoT or body while on status line (got cot=${JSON.stringify(whileActive1.thinkingBuffer)}, body=${JSON.stringify(whileActive1.textBuffer)})`
+            );
+
+            // Tool status replaces status line -> commentary #1 leaves status line and moves to CoT tail
+            state = processChunk({ type: 'status', status }, state, keep);
+            expect(
+                state.toolStatus?.text === status.text && state.activeCommentary === undefined,
+                `tool status replaces commentary on status line (got ${JSON.stringify(state.toolStatus?.text)})`
+            );
+            const afterToolStatus1 = resolveReplyBuffers(state);
+            expect(
+                afterToolStatus1.thinkingBuffer === '**Checking dragon origin**\n\n我先翻一下群聊记录。',
+                `archived commentary #1 appears at CoT tail once it leaves status line (got ${JSON.stringify(afterToolStatus1.thinkingBuffer)})`
+            );
+
+            // Clear status line, then Round 2 reasoning arrives: archived commentary #1 MUST stay at CoT bottom
+            state = processChunk({ type: 'status' }, state, keep);
+            state = processChunk(
                 { type: 'thinking', content: formatResponsesThinkingDelta(thinkingState, '**Checking Gemini nickname**') },
-                withCot,
+                state,
                 keep
             );
-            withCot = processChunk(
+            state = processChunk(
                 { type: 'thinking', content: formatResponsesThinkingDelta(thinkingState, '**Checking README**') },
-                withCot,
+                state,
                 keep
             );
-            thinkingState.needsBreak = true;
-            withCot = processChunk({ type: 'text', content: '\n\n再核一下原帖。' }, withCot, keep);
-            withCot = processChunk({ type: 'status', foldRoundText: true }, withCot, keep);
-            withCot = processChunk({ type: 'status', status }, withCot, keep);
-            withCot = processChunk({ type: 'status' }, withCot, keep);
-            withCot = processChunk({ type: 'text', content: '\n\n最终结论在这里。' }, withCot, keep);
-            withCot = processChunk({ type: 'done' }, withCot, keep);
-
+            const afterRound2Thinking = resolveReplyBuffers(state);
             expect(
-                withCot.fullText === '最终结论在这里。' && withCot.textBuffer === '最终结论在这里。',
-                `final body keeps only the final answer (got ${JSON.stringify(withCot.fullText)})`
+                afterRound2Thinking.thinkingBuffer ===
+                    '**Checking dragon origin**\n\n**Checking Gemini nickname**\n\n**Checking README**\n\n我先翻一下群聊记录。',
+                `archived commentary stays at CoT bottom as new reasoning arrives (got ${JSON.stringify(afterRound2Thinking.thinkingBuffer)})`
+            );
+
+            // Commentary #2 arrives: shown as status line while #1 stays at CoT bottom
+            state = processChunk(
+                { type: 'status', commentary: { id: 'msg_c2', text: '再核一下原帖。' } },
+                state,
+                keep
             );
             expect(
-                withCot.fullThinking ===
+                state.toolStatus?.text === '💬 再核一下原帖…',
+                `commentary #2 shown as status line (got ${JSON.stringify(state.toolStatus?.text)})`
+            );
+            expect(
+                resolveReplyBuffers(state).thinkingBuffer ===
+                    '**Checking dragon origin**\n\n**Checking Gemini nickname**\n\n**Checking README**\n\n我先翻一下群聊记录。',
+                'commentary #2 stays out of CoT while active on status line'
+            );
+
+            // Final answer text arrives directly while commentary #2 is on status line:
+            // commentary #2 leaves status line immediately and folds into CoT bottom
+            state = processChunk({ type: 'text', content: '最终结论在这里。' }, state, keep);
+            expect(
+                state.toolStatus === undefined && state.activeCommentary === undefined,
+                'final answer text clears active commentary from status line'
+            );
+            expect(
+                resolveReplyBuffers(state).thinkingBuffer ===
                     '**Checking dragon origin**\n\n**Checking Gemini nickname**\n\n**Checking README**\n\n我先翻一下群聊记录。\n\n再核一下原帖。',
-                `CoT separates headings and appends commentary at tail (got ${JSON.stringify(withCot.fullThinking)})`
+                'commentary #2 moves to CoT bottom when final answer starts'
             );
 
-            // Without CoT: pre-tool commentary stays verbatim in the main body.
-            let noCot = blank();
-            noCot = processChunk({ type: 'text', content: '我先翻一下群聊记录。' }, noCot, keep);
-            noCot = processChunk({ type: 'status', foldRoundText: true }, noCot, keep);
-            noCot = processChunk({ type: 'status', status }, noCot, keep);
-            noCot = processChunk({ type: 'status' }, noCot, keep);
-            noCot = processChunk({ type: 'text', content: '\n\n最终结论在这里。' }, noCot, keep);
-            noCot = processChunk({ type: 'done' }, noCot, keep);
-
+            state = processChunk({ type: 'done' }, state, keep);
             expect(
-                noCot.fullThinking === '' && noCot.thinkingBuffer === '',
-                `no CoT stays empty (got ${JSON.stringify(noCot.fullThinking)})`
+                state.fullText === '最终结论在这里。' && state.textBuffer === '最终结论在这里。',
+                `final body keeps only the final answer (got ${JSON.stringify(state.fullText)})`
             );
             expect(
-                noCot.fullText === '我先翻一下群聊记录。\n\n最终结论在这里。',
-                `without CoT commentary stays in body (got ${JSON.stringify(noCot.fullText)})`
+                state.fullThinking ===
+                    '**Checking dragon origin**\n\n**Checking Gemini nickname**\n\n**Checking README**\n\n我先翻一下群聊记录。\n\n再核一下原帖。',
+                `final CoT separates headings and keeps all commentaries at tail (got ${JSON.stringify(state.fullThinking)})`
+            );
+
+            // 2. Fallback foldRoundText (when relay strips phase) without reasoning summaries:
+            //    first promoted to status line, then archived into CoT collapsible block once status moves on.
+            let noReasoning = blank();
+            noReasoning = processChunk({ type: 'text', content: '我先翻一下群聊记录。' }, noReasoning, keep);
+            noReasoning = processChunk({ type: 'status', foldRoundText: true }, noReasoning, keep);
+            expect(
+                noReasoning.toolStatus?.text === '💬 我先翻一下群聊记录…' &&
+                    resolveReplyBuffers(noReasoning).textBuffer === '' &&
+                    resolveReplyBuffers(noReasoning).thinkingBuffer === '',
+                `foldRoundText promotes commentary to status line first (got status=${JSON.stringify(noReasoning.toolStatus?.text)})`
+            );
+            noReasoning = processChunk({ type: 'status', status }, noReasoning, keep);
+            expect(
+                resolveReplyBuffers(noReasoning).thinkingBuffer === '我先翻一下群聊记录。',
+                `after leaving status line, commentary folds into CoT block even without prior reasoning (got ${JSON.stringify(resolveReplyBuffers(noReasoning).thinkingBuffer)})`
+            );
+            noReasoning = processChunk({ type: 'status' }, noReasoning, keep);
+            noReasoning = processChunk({ type: 'text', content: '\n\n最终结论在这里。' }, noReasoning, keep);
+            noReasoning = processChunk({ type: 'done' }, noReasoning, keep);
+            expect(
+                noReasoning.fullThinking === '我先翻一下群聊记录。' &&
+                    noReasoning.fullText === '最终结论在这里。',
+                `no-reasoning reply folds commentary into CoT and keeps body clean (got cot=${JSON.stringify(noReasoning.fullThinking)}, body=${JSON.stringify(noReasoning.fullText)})`
+            );
+
+            // 3. Aborted mid-commentary: responseFromState folds still-active commentary into CoT tail.
+            let aborted = blank();
+            aborted = processChunk({ type: 'thinking', content: '**Plan**' }, aborted, keep);
+            aborted = processChunk(
+                { type: 'status', commentary: { id: 'msg_abort', text: '正在核对日志。' } },
+                aborted,
+                keep
+            );
+            const abortedResponse = responseFromState(aborted);
+            expect(
+                abortedResponse.thinkingText === '**Plan**\n\n正在核对日志。' && abortedResponse.text === '',
+                `responseFromState folds active commentary into CoT tail on abort (got ${JSON.stringify(abortedResponse.thinkingText)})`
+            );
+
+            // 4. Thinking link already emitted (thinkingBuffer cleared while fullThinking non-empty):
+            //    archived commentary appends to fullThinking without re-populating thinkingBuffer.
+            const linkedState = {
+                ...blank(),
+                thinkingBuffer: '',
+                fullThinking: '**Long reasoning**',
+                toolCommentary: ['我先查一下。'],
+            };
+            const resolvedLinked = resolveReplyBuffers(linkedState);
+            expect(
+                resolvedLinked.thinkingBuffer === '' &&
+                    resolvedLinked.fullThinking === '**Long reasoning**\n\n我先查一下。',
+                `emitted thinking link keeps thinkingBuffer empty while appending commentary to fullThinking (got buf=${JSON.stringify(resolvedLinked.thinkingBuffer)}, full=${JSON.stringify(resolvedLinked.fullThinking)})`
+            );
+
+            // 5. streamResponsesRound routes phase='commentary' text deltas into commentary status chunks
+            //    without polluting textBuffer or round separator, while keeping round.text for replay.
+            type OpenedStream = Parameters<typeof streamResponsesRound>[0];
+            type StreamPart = OpenedStream['buffered'][number];
+            const fakeParts: StreamPart[] = [
+                { type: 'reasoning-delta', id: 'r1', text: '**Step 1**' },
+                {
+                    type: 'text-start',
+                    id: 'msg_1',
+                    providerMetadata: { openai: { itemId: 'msg_1', phase: 'commentary' } },
+                },
+                { type: 'text-delta', id: 'msg_1', text: '我先查' },
+                { type: 'text-delta', id: 'msg_1', text: '群聊记录。' },
+                {
+                    type: 'text-end',
+                    id: 'msg_1',
+                    providerMetadata: { openai: { itemId: 'msg_1', phase: 'commentary' } },
+                },
+                {
+                    type: 'raw',
+                    rawValue: {
+                        type: 'response.output_item.done',
+                        output_index: 2,
+                        item: {
+                            type: 'function_call',
+                            call_id: 'call_1',
+                            name: 'search_history',
+                            arguments: '{"query":"龙"}',
+                        },
+                    },
+                },
+            ];
+            async function* emptyStream(): AsyncGenerator<StreamPart, void, undefined> {
+                // all parts live in buffered
+            }
+            const opened: OpenedStream = {
+                result: {
+                    fullStream: emptyStream(),
+                    response: Promise.resolve({ messages: [] }),
+                    usage: Promise.resolve({}),
+                    finishReason: Promise.resolve('tool-calls'),
+                },
+                iterator: emptyStream()[Symbol.asyncIterator](),
+                buffered: fakeParts,
+            };
+            const separator = createRoundTextSeparator();
+            const emitted: Array<{ type: string; commentary?: { id: string; text: string }; foldRoundText?: boolean }> = [];
+            const gen = streamResponsesRound(opened, 0, separator, createResponsesThinkingState());
+            let next = await gen.next();
+            while (!next.done) {
+                emitted.push(next.value);
+                next = await gen.next();
+            }
+            const round = next.value;
+            expect(
+                round.text === '我先查群聊记录。' && round.toolCalls.length === 1,
+                `streamResponsesRound keeps commentary in round.text for replay (got text=${JSON.stringify(round.text)}, calls=${round.toolCalls.length})`
+            );
+            expect(
+                emitted.filter((c) => c.type === 'text').length === 0 &&
+                    emitted.filter((c) => c.foldRoundText === true).length === 0,
+                'phase=commentary emits no body text chunks and no redundant foldRoundText'
+            );
+            const commentaryChunks = emitted.filter((c) => c.commentary !== undefined);
+            expect(
+                commentaryChunks.length === 2 &&
+                    commentaryChunks[0]?.commentary?.text === '我先查' &&
+                    commentaryChunks[1]?.commentary?.text === '我先查群聊记录。' &&
+                    commentaryChunks[0]?.commentary?.id === commentaryChunks[1]?.commentary?.id,
+                `phase=commentary streams cumulative commentary status chunks with stable id (got ${JSON.stringify(commentaryChunks)})`
+            );
+            expect(
+                separator.state().textShown === false,
+                'phase=commentary does not taint RoundTextSeparator for the later final answer'
             );
         },
     },

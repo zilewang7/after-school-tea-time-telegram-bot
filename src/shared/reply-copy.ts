@@ -43,3 +43,23 @@ export const NO_IMAGE_RESPONSE_TEXT = '（未生成图片）';
 /** Notice prepended when the streaming thinking preview buffer is truncated */
 export const formatReasoningTruncatedNotice = (omittedChars: number): string =>
     `（思考过程较长，已省略前 ${omittedChars} 字）\n`;
+
+/** Maximum characters of progress commentary shown on the single-line status bar */
+const COMMENTARY_STATUS_MAX_CHARS = 80;
+
+/**
+ * Format a model's progress commentary as a single-line status bar (`emoji + …`).
+ * Returns undefined when the commentary has no visible text yet.
+ */
+export const formatCommentaryStatusText = (raw: string): string | undefined => {
+    const normalized = raw.replace(/\s+/g, ' ').trim();
+    if (normalized === '') return undefined;
+    const withoutTrailingPunct = normalized.replace(/[。！？.!?…]+$/u, '').trim();
+    const base = withoutTrailingPunct === '' ? normalized : withoutTrailingPunct;
+    const chars = Array.from(base);
+    const clipped =
+        chars.length > COMMENTARY_STATUS_MAX_CHARS
+            ? chars.slice(0, COMMENTARY_STATUS_MAX_CHARS).join('').trimEnd()
+            : base;
+    return `💬 ${clipped}…`;
+};
