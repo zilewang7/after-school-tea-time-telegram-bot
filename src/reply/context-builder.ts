@@ -23,6 +23,7 @@ import {
     hasRetainableVideoCandidates,
     omitPriorTurnVideos,
 } from './context-video-retention.js';
+import { applyVideoPreviewFallback } from './context-video-preview.js';
 import {
     extractFirstUrl,
     getLinkPreviewOutcome,
@@ -884,7 +885,14 @@ const buildUserMessage = async (
         chatTitle,
     } = inputs;
     const replyAnnotations = await buildReplyAnnotations(msg, index, inputs.exclusions);
-    const mediaVisible = mediaVisibleToModel(fileContents, capabilities);
+    const previewFallback = await applyVideoPreviewFallback(
+        msg,
+        fileContents,
+        capabilities,
+        inputs.dryRun
+    );
+    const effectiveFileContents = previewFallback.parts;
+    const mediaVisible = mediaVisibleToModel(effectiveFileContents, capabilities);
 
     const header = renderMessageHeader(
         msg,
@@ -900,7 +908,7 @@ const buildUserMessage = async (
     // Parts this model cannot see are filtered downstream, so they stay out of
     // the block: moving a note that will never be shown next to the media would
     // only split the text for nothing.
-    const attachedMedia: UnifiedContentPart[] = [...fileContents, ...customEmojiAtlasParts];
+    const attachedMedia: UnifiedContentPart[] = [...effectiveFileContents, ...customEmojiAtlasParts];
     // A text part among the file contents is a system note (an expired media
     // file), not media: it keeps to the metadata after the block instead of
     // splitting the message text.
@@ -1025,11 +1033,14 @@ const buildUserMessage = async (
 
     // Nudges about the attachments the model can really see (watch/listen,
     // sticker emoji, sticker clips).
-    const visibleParts = [...fileContents, ...previewParts, ...messageLinkParts].filter((part) =>
+    const visibleParts = [...effectiveFileContents, ...previewParts, ...messageLinkParts].filter((part) =>
         partVisibleToModel(part, capabilities)
     );
     for (const nudge of buildMediaNudges(visibleParts, inputs.requireVideoDescription === true)) {
         parts.push({ type: 'text', text: nudge });
+    }
+    for (const note of previewFallback.notes) {
+        parts.push({ type: 'text', text: note });
     }
 
     // Another session is generating the reply this message asks for
