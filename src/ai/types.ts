@@ -325,6 +325,8 @@ export interface StreamChunk {
     groundingMetadata?: GroundingData;
     /** Tool status; a status chunk without it clears the status */
     status?: ToolStatus;
+    /** When true on a status chunk, folds the just-finished tool round's text into the CoT tail (when CoT exists) */
+    foldRoundText?: boolean;
     agentStats?: AgentStats;
     rawResponse?: unknown;
     /**
@@ -503,6 +505,8 @@ export interface ResponseState {
     fullThinking: string;
     /** Total chars truncated from thinking to avoid telegram flood */
     thinkingTruncatedChars: number;
+    /** Raw text segments emitted in tool-calling rounds before the final answer */
+    toolCommentary?: readonly string[];
     images: Buffer[];
     /** Caption of the first image; the per-image list below is the authority */
     imageCaption?: string;

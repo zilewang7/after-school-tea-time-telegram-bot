@@ -149,10 +149,51 @@ const rawErrorMessageOf = (raw: Record<string, unknown>, fallback: string): stri
  * ignores, `response.output_item.done` for relay-tolerant call reconciliation,
  * and `response.completed` for raw usage, incomplete_details, and output images).
  */
+/**
+ * Tracks OpenAI Responses reasoning summary boundaries across rounds and
+ * adjacent `**...**` summary headings so consecutive summaries are separated
+ * by `\n\n` instead of gluing together as `**A****B**`.
+ */
+export interface ResponsesThinkingState {
+    hasThinking: boolean;
+    needsBreak: boolean;
+    endsWithNewline: boolean;
+    endsWithBoldClose: boolean;
+}
+
+export function createResponsesThinkingState(): ResponsesThinkingState {
+    return {
+        hasThinking: false,
+        needsBreak: false,
+        endsWithNewline: false,
+        endsWithBoldClose: false,
+    };
+}
+
+export function formatResponsesThinkingDelta(
+    state: ResponsesThinkingState,
+    delta: string
+): string {
+    if (delta === '') return delta;
+    const shouldBreak =
+        state.hasThinking &&
+        ((state.needsBreak && !state.endsWithNewline && !delta.startsWith('\n')) ||
+            (state.endsWithBoldClose && delta.startsWith('**')));
+    const content = shouldBreak ? `\n\n${delta}` : delta;
+    state.hasThinking = true;
+    if (delta.trim() !== '') {
+        state.needsBreak = false;
+    }
+    state.endsWithNewline = delta.endsWith('\n');
+    state.endsWithBoldClose = delta.endsWith('**');
+    return content;
+}
+
 export async function* streamResponsesRound(
     opened: OpenedAiSdkStream,
     roundIndex: number,
-    separator?: RoundTextSeparator
+    separator?: RoundTextSeparator,
+    thinkingState: ResponsesThinkingState = createResponsesThinkingState()
 ): AsyncGenerator<StreamChunk, ResponsesRound, undefined> {
     const streamedCalls: StreamedFunctionCalls = new Map();
     let text = '';
@@ -166,15 +207,29 @@ export async function* streamResponsesRound(
             continue;
         }
 
+        if (part.type === 'reasoning-start') {
+            if (thinkingState.hasThinking) {
+                thinkingState.needsBreak = true;
+            }
+            continue;
+        }
+
         if (part.type === 'reasoning-delta' && part.text) {
-            yield { type: 'thinking', content: part.text };
+            yield { type: 'thinking', content: formatResponsesThinkingDelta(thinkingState, part.text) };
             continue;
         }
 
         if (part.type === 'raw' && isJsonObject(part.rawValue)) {
             const raw = part.rawValue;
+            if (
+                raw.type === 'response.reasoning_summary_part.added' &&
+                thinkingState.hasThinking
+            ) {
+                thinkingState.needsBreak = true;
+                continue;
+            }
             if (raw.type === 'response.reasoning_text.delta' && typeof raw.delta === 'string' && raw.delta) {
-                yield { type: 'thinking', content: raw.delta };
+                yield { type: 'thinking', content: formatResponsesThinkingDelta(thinkingState, raw.delta) };
                 continue;
             }
             if (raw.type === 'response.output_item.done') {
@@ -200,10 +255,18 @@ export async function* streamResponsesRound(
         }
     }
 
+    if (thinkingState.hasThinking) {
+        thinkingState.needsBreak = true;
+    }
+
     const closingOutput = completedResponse !== null ? completedResponse.output : undefined;
     const toolCalls = reconcileFunctionCalls(streamedCalls, closingOutput, '[openai]')
         .filter(({ item }) => item.name)
         .map((indexedCall) => toToolCall(indexedCall, roundIndex));
+
+    if (toolCalls.length > 0 && text.trim() !== '') {
+        yield { type: 'status', foldRoundText: true };
+    }
 
     return { text, toolCalls, completedResponse };
 }

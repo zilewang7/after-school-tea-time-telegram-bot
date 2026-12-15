@@ -73,7 +73,7 @@ import {
     extractModelParts,
     extractRawOutputText,
 } from './reply-delivery-plan.js';
-import { emptyResponseState, responseFromState } from './response-from-state.js';
+import { emptyResponseState, resolveReplyBuffers, responseFromState } from './response-from-state.js';
 
 /** Streaming budget; the final layout re-renders per message (TELEGRAM_MAX_LENGTH) */
 const MESSAGE_LENGTH_LIMIT = STREAMING_MAX_LENGTH;
@@ -185,11 +185,31 @@ export const processChunk = (
                 ? [...state.groundingData, groundingMetadata]
                 : state.groundingData,
         }))
-        // A status chunk without `status` clears the line
-        .with({ type: 'status' }, ({ status }) => ({
-            ...state,
-            toolStatus: status,
-        }))
+        // A status chunk without `status` clears the line unless `foldRoundText`
+        // is set (which stashes pre-tool progress commentary from OpenAI Responses
+        // rounds so it lands at the tail of CoT when CoT is present, or stays in
+        // the main body when there is no CoT).
+        .with({ type: 'status' }, ({ status, foldRoundText }) => {
+            if (foldRoundText === true) {
+                const shouldStash =
+                    state.textBuffer.trim() !== '' && state.fullText === state.textBuffer;
+                return {
+                    ...state,
+                    ...(status !== undefined ? { toolStatus: status } : {}),
+                    ...(shouldStash
+                        ? {
+                              textBuffer: '',
+                              fullText: '',
+                              toolCommentary: [...(state.toolCommentary ?? []), state.textBuffer],
+                          }
+                        : {}),
+                };
+            }
+            return {
+                ...state,
+                toolStatus: status,
+            };
+        })
         .with({ type: 'done' }, ({ rawResponse, agentStats }) => {
             const rawFinalText = extractRawOutputText(rawResponse);
             // This text bypassed the streaming stripper, so clean it here too
@@ -198,11 +218,26 @@ export const processChunk = (
             const canSafelyReplaceBufferedText =
                 finalOutputText !== undefined && state.fullText === state.textBuffer;
 
-            return {
+            const nextState: ResponseState = {
                 ...state,
-                agentStats: agentStats ?? state.agentStats,
                 textBuffer: canSafelyReplaceBufferedText ? finalOutputText : state.textBuffer,
                 fullText: canSafelyReplaceBufferedText ? finalOutputText : state.fullText,
+            };
+            const resolved = resolveReplyBuffers(nextState);
+            let finalFullThinking = resolved.fullThinking;
+            if (finalFullThinking.length > THINKING_MAX_CHARS) {
+                finalFullThinking =
+                    finalFullThinking.slice(0, THINKING_MAX_CHARS) + THINKING_TRUNCATION_MARK;
+            }
+            return {
+                ...nextState,
+                agentStats: agentStats ?? state.agentStats,
+                textBuffer: resolved.textBuffer,
+                fullText: resolved.fullText,
+                thinkingBuffer: resolved.thinkingBuffer,
+                fullThinking: finalFullThinking,
+                toolCommentary: undefined,
+                thinkingRoundBoundary: false,
                 isDone: true,
                 modelParts: extractModelParts(rawResponse),
                 rawResponse,
@@ -234,13 +269,14 @@ const formatStateForDisplay = (
     suppressThinking = false,
     inlineImagesEnabled = false
 ): RenderedMessage => {
+    const view = resolveReplyBuffers(state);
     // Link mode: the CoT lives behind the link, so the message only shows the
     // fixed-height link + last-two-sections preview instead of a quote
-    if (thinkingLink !== undefined && !state.textBuffer) {
+    if (thinkingLink !== undefined && !view.textBuffer) {
         return linkifyContextNumbers(
             renderThinkingLinkStreaming(
                 thinkingLink,
-                formatThinkingPreviewForLink(linkPreviewTailOf(state))
+                formatThinkingPreviewForLink(linkPreviewTailOf({ ...state, ...view }))
             ),
             resolveContextLink
         );
@@ -248,27 +284,27 @@ const formatStateForDisplay = (
 
     const parts: (RenderedMessage | string)[] = [];
 
-    if (state.thinkingBuffer && !suppressThinking) {
+    if (view.thinkingBuffer && !suppressThinking) {
         parts.push(
             isProcessing
-                ? formatThinkingForStreaming(state.thinkingBuffer, {
-                      answerStarted: Boolean(state.textBuffer),
+                ? formatThinkingForStreaming(view.thinkingBuffer, {
+                      answerStarted: Boolean(view.textBuffer),
                   })
-                : renderThinkingQuote(state.thinkingBuffer, { expandable: true })
+                : renderThinkingQuote(view.thinkingBuffer, { expandable: true })
         );
-        if (state.textBuffer) {
+        if (view.textBuffer) {
             parts.push('\n');
         }
     }
 
-    if (state.textBuffer) {
+    if (view.textBuffer) {
         // The whole text is cleaned here, not just the opening: a label the
         // model dropped further down must not show up mid-stream and then
         // disappear in the final edit. Inline picture markers are hidden the
         // same way (a demoted reply shows the text, never a half-written ref).
         const displayText = inlineImagesEnabled
-            ? stripInlineMarkersForDisplay(state.textBuffer, { embed: true })
-            : state.textBuffer;
+            ? stripInlineMarkersForDisplay(view.textBuffer, { embed: true })
+            : view.textBuffer;
         parts.push(renderMarkdown(cleanReplyBody(displayText), { streaming: isProcessing }));
     }
 
@@ -724,13 +760,13 @@ export const processStream = async (
             });
         }
 
+        const prevFullThinking = state.fullThinking;
+        state = processChunk(chunk, state, stripLeadingLabel);
         // The full thinking goes to the in-memory stream from the very first
         // chunk: the page can be open before the version (and token) exists
-        if (linkFeatureOn && chunk.type === 'thinking' && chunk.content) {
-            appendLiveThinking(attemptKey, chunk.content);
+        if (linkFeatureOn && state.fullThinking.length > prevFullThinking.length) {
+            appendLiveThinking(attemptKey, state.fullThinking.slice(prevFullThinking.length));
         }
-
-        state = processChunk(chunk, state, stripLeadingLabel);
         const toolStatusChanged = state.toolStatus !== shownToolStatus;
         if (toolStatusChanged) {
             shownToolStatus = state.toolStatus;
@@ -771,8 +807,9 @@ export const processStream = async (
         }
 
         // Sync complete text to session buffers (not the display buffers)
-        session.textBuffer = state.fullText;
-        session.thinkingBuffer = state.fullThinking;
+        const resolvedForSession = resolveReplyBuffers(state);
+        session.textBuffer = resolvedForSession.fullText;
+        session.thinkingBuffer = resolvedForSession.fullThinking;
         if (state.images !== syncedProducedImagesRef) {
             syncedProducedImagesRef = state.images;
             session.producedImages = state.images.map((data, index): ProducedReplyImage => {
@@ -807,13 +844,13 @@ export const processStream = async (
         // this very chunk.
         if (chatContext.delivery === 'rich' && linkForDisplay === undefined) {
             const richUpdateDue =
-                (state.textBuffer || state.thinkingBuffer) &&
+                (resolvedForSession.textBuffer || resolvedForSession.thinkingBuffer) &&
                 (toolStatusChanged || Date.now() - lastUpdateTime > updateInterval);
             if (!richUpdateDue) continue;
             const frame = buildRichStreamingFrame({
-                thinking: isContinuationMessage(chatContext) ? '' : state.thinkingBuffer,
-                text: cleanReplyBody(state.textBuffer),
-                answerStarted: state.textBuffer !== '',
+                thinking: isContinuationMessage(chatContext) ? '' : resolvedForSession.thinkingBuffer,
+                text: cleanReplyBody(resolvedForSession.textBuffer),
+                answerStarted: resolvedForSession.textBuffer !== '',
                 resolveContextLink,
                 inlineImagesEnabled: chatContext.inlineImagesEnabled,
             });
@@ -848,12 +885,17 @@ export const processStream = async (
                 rendered.entities.length >= MESSAGE_ENTITY_LIMIT)
         ) {
             console.log('[response-handler] Message budget exceeded, switching to continuation...');
+            const resolvedState: ResponseState = {
+                ...state,
+                ...resolvedForSession,
+                toolCommentary: undefined,
+            };
             const { thinkingToSend, remainingThinking, textToSend, remainingText } =
-                splitOverflowingDisplay(state, resolveContextLink);
+                splitOverflowingDisplay(resolvedState, resolveContextLink);
 
             // Finalize current message with what we can send
             await finalizeCurrentMessage(chatContext, {
-                ...state,
+                ...resolvedState,
                 thinkingBuffer: thinkingToSend,
                 textBuffer: textToSend,
             });
@@ -878,6 +920,7 @@ export const processStream = async (
             // Update state with remaining content
             state.thinkingBuffer = remainingThinking;
             state.textBuffer = remainingText;
+            state.toolCommentary = undefined;
 
             // Reset last update time
             lastUpdateTime = Date.now();
@@ -888,7 +931,7 @@ export const processStream = async (
         // the text streamed right before a long tool call must not sit behind
         // the throttle until the tool is done.
         const shouldUpdate =
-            (state.textBuffer || state.thinkingBuffer) &&
+            (resolvedForSession.textBuffer || resolvedForSession.thinkingBuffer) &&
             (toolStatusChanged || Date.now() - lastUpdateTime > updateInterval);
 
         if (shouldUpdate) {

@@ -24,6 +24,7 @@ import {
 import { generateOpenAIImage } from './openai/openai-image.js';
 import {
     buildAiSdkToolRoundMessages,
+    createResponsesThinkingState,
     OPENAI_FINAL_ROUND_NOTE_TEXT,
     streamResponsesRound,
     type ResponsesRound,
@@ -385,6 +386,8 @@ export class OpenAIPlatform extends BasePlatform {
         const answerChunks = (round: ResponsesRound): AsyncGenerator<StreamChunk, void, undefined> =>
             this.outputImageChunks(round.completedResponse);
 
+        const thinkingState = createResponsesThinkingState();
+
         yield* runToolBudgetLoop<ResponsesRound>({
             tools,
             signal,
@@ -402,7 +405,7 @@ export class OpenAIPlatform extends BasePlatform {
                     reasoning: reasoningOf(),
                 };
                 const opened = await openRound(request);
-                const round = yield* streamResponsesRound(opened, roundIndex, separator);
+                const round = yield* streamResponsesRound(opened, roundIndex, separator, thinkingState);
                 noteCompletedResponseUsage(round.completedResponse, usageSink);
                 return round;
             },

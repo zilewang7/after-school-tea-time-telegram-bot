@@ -641,6 +641,80 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             );
         },
     },
+    {
+        name: 'OpenAI Responses thinking breaks paragraphs and folds pre-tool commentary to CoT tail when CoT exists',
+        body: async () => {
+            const { processChunk } = await import('../../src/reply/response-handler.js');
+            const { emptyResponseState } = await import('../../src/reply/delivery/response-from-state.js');
+            const { createResponsesThinkingState, formatResponsesThinkingDelta } = await import(
+                '../../src/ai/platforms/openai/responses-tool-round.js'
+            );
+            const keep = (text: string): string => text;
+            const status = { text: '正在翻看聊天记录…', chatAction: 'typing' as const };
+            const blank = emptyResponseState;
+
+            // With CoT: consecutive OpenAI Responses reasoning summaries get separated
+            // by blank lines, and pre-tool progress commentary marked with foldRoundText
+            // moves to the tail of CoT while the main body keeps only the final answer.
+            const thinkingState = createResponsesThinkingState();
+            let withCot = blank();
+            withCot = processChunk(
+                { type: 'thinking', content: formatResponsesThinkingDelta(thinkingState, '**Checking dragon origin**') },
+                withCot,
+                keep
+            );
+            thinkingState.needsBreak = true;
+            withCot = processChunk({ type: 'text', content: '我先翻一下群聊记录。' }, withCot, keep);
+            withCot = processChunk({ type: 'status', foldRoundText: true }, withCot, keep);
+            withCot = processChunk({ type: 'status', status }, withCot, keep);
+            withCot = processChunk({ type: 'status' }, withCot, keep);
+            withCot = processChunk(
+                { type: 'thinking', content: formatResponsesThinkingDelta(thinkingState, '**Checking Gemini nickname**') },
+                withCot,
+                keep
+            );
+            withCot = processChunk(
+                { type: 'thinking', content: formatResponsesThinkingDelta(thinkingState, '**Checking README**') },
+                withCot,
+                keep
+            );
+            thinkingState.needsBreak = true;
+            withCot = processChunk({ type: 'text', content: '\n\n再核一下原帖。' }, withCot, keep);
+            withCot = processChunk({ type: 'status', foldRoundText: true }, withCot, keep);
+            withCot = processChunk({ type: 'status', status }, withCot, keep);
+            withCot = processChunk({ type: 'status' }, withCot, keep);
+            withCot = processChunk({ type: 'text', content: '\n\n最终结论在这里。' }, withCot, keep);
+            withCot = processChunk({ type: 'done' }, withCot, keep);
+
+            expect(
+                withCot.fullText === '最终结论在这里。' && withCot.textBuffer === '最终结论在这里。',
+                `final body keeps only the final answer (got ${JSON.stringify(withCot.fullText)})`
+            );
+            expect(
+                withCot.fullThinking ===
+                    '**Checking dragon origin**\n\n**Checking Gemini nickname**\n\n**Checking README**\n\n我先翻一下群聊记录。\n\n再核一下原帖。',
+                `CoT separates headings and appends commentary at tail (got ${JSON.stringify(withCot.fullThinking)})`
+            );
+
+            // Without CoT: pre-tool commentary stays verbatim in the main body.
+            let noCot = blank();
+            noCot = processChunk({ type: 'text', content: '我先翻一下群聊记录。' }, noCot, keep);
+            noCot = processChunk({ type: 'status', foldRoundText: true }, noCot, keep);
+            noCot = processChunk({ type: 'status', status }, noCot, keep);
+            noCot = processChunk({ type: 'status' }, noCot, keep);
+            noCot = processChunk({ type: 'text', content: '\n\n最终结论在这里。' }, noCot, keep);
+            noCot = processChunk({ type: 'done' }, noCot, keep);
+
+            expect(
+                noCot.fullThinking === '' && noCot.thinkingBuffer === '',
+                `no CoT stays empty (got ${JSON.stringify(noCot.fullThinking)})`
+            );
+            expect(
+                noCot.fullText === '我先翻一下群聊记录。\n\n最终结论在这里。',
+                `without CoT commentary stays in body (got ${JSON.stringify(noCot.fullText)})`
+            );
+        },
+    },
 ];
 
 const results: CaseResult[] = [];
