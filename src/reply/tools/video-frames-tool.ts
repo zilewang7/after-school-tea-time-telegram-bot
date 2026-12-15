@@ -209,7 +209,7 @@ export const createExtractFramesTool = (options: ExtractFramesToolOptions): Tool
             inputSchema: INPUT_SCHEMA,
         },
         statusText: '🎞️ 正在取帧…',
-        chatAction: 'upload_photo',
+        chatAction: 'upload_video',
         execute: async (rawArgs): Promise<ToolResult> => {
             const parsed = parseExtractFramesArgs(rawArgs);
             if (!parsed.ok) return imageToolError(parsed.error);

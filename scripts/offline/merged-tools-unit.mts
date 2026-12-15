@@ -210,49 +210,67 @@ const makeFakeHistoryService = (): HistoryService => ({
 const results: CaseResult[] = [];
 
 results.push(
-    await runCase('TurnTools.statusOf supports dynamic statusText, fallbacks, and runToolRound switching', async () => {
+    await runCase('TurnTools.statusOf supports dynamic statusText/chatAction, fallbacks, and runToolRound switching', async () => {
         const dynamicHandler: ToolHandler = {
             definition: { name: 'dyn', description: 'd', inputSchema: { type: 'object', properties: {} } },
             statusText: (args) => {
                 if (args.boom === true) throw new Error('boom');
                 return typeof args.mode === 'string' ? `mode:${args.mode}` : undefined;
             },
+            chatAction: (args) => {
+                if (args.boom === true) throw new Error('boom');
+                return args.mode === 'sticker' ? 'choose_sticker' : args.mode === 'photo' ? 'upload_photo' : undefined;
+            },
             execute: async () => ({ content: 'ok', isError: false, images: [], record: null }),
         };
         const staticHandler: ToolHandler = {
             definition: { name: 'stat', description: 's', inputSchema: { type: 'object', properties: {} } },
             statusText: '静态状态',
+            chatAction: 'upload_document',
             execute: async () => ({ content: 'ok', isError: false, images: [], record: null }),
         };
         const tools = createTurnTools([dynamicHandler, staticHandler]);
 
         expect(tools.statusOf('stat').text === '静态状态', 'single-arg statusOf keeps working');
+        expect(tools.statusOf('stat').chatAction === 'upload_document', 'static chatAction keeps working');
         expect(tools.statusOf('dyn', '{"mode":"a"}').text === 'mode:a', 'parses argumentsJson');
+        expect(tools.statusOf('dyn', '{"mode":"sticker"}').chatAction === 'choose_sticker', 'dynamic chatAction parses argumentsJson');
         expect(tools.statusOf('dyn').text === '⚙ 正在调用 dyn…', 'omitted argumentsJson falls back when handler returns undefined');
+        expect(tools.statusOf('dyn').chatAction === 'typing', 'omitted argumentsJson falls back to typing when chatAction returns undefined');
         expect(tools.statusOf('dyn', '{broken').text === '⚙ 正在调用 dyn…', 'invalid JSON falls back cleanly');
+        expect(tools.statusOf('dyn', '{broken').chatAction === 'typing', 'invalid JSON falls back chatAction cleanly');
         expect(tools.statusOf('dyn', '[1,2]').text === '⚙ 正在调用 dyn…', 'non-object JSON falls back cleanly');
+        expect(tools.statusOf('dyn', '[1,2]').chatAction === 'typing', 'non-object JSON falls back chatAction cleanly');
         expect(tools.statusOf('dyn', '{"boom":true}').text === '⚙ 正在调用 dyn…', 'throwing statusText falls back cleanly');
+        expect(tools.statusOf('dyn', '{"boom":true}').chatAction === 'typing', 'throwing chatAction falls back cleanly');
 
-        const statuses: string[] = [];
+        const statuses: { text: string; chatAction: string }[] = [];
         for await (const chunk of runToolRound(
             tools,
             [
-                { id: '1', name: 'dyn', argumentsJson: '{"mode":"first"}' },
-                { id: '2', name: 'dyn', argumentsJson: '{"mode":"second"}' },
+                { id: '1', name: 'dyn', argumentsJson: '{"mode":"sticker"}' },
+                { id: '2', name: 'dyn', argumentsJson: '{"mode":"photo"}' },
             ],
             createToolUsageTally(),
             signal
         )) {
             if (chunk.type === 'status' && chunk.status !== undefined) {
-                statuses.push(chunk.status.text);
+                statuses.push({ text: chunk.status.text, chatAction: chunk.status.chatAction });
             }
         }
-        expect(statuses.length === 2 && statuses[0] === 'mode:first' && statuses[1] === 'mode:second', 'runToolRound passes call.argumentsJson per call');
+        expect(
+            statuses.length === 2 &&
+                statuses[0]?.text === 'mode:sticker' &&
+                statuses[0]?.chatAction === 'choose_sticker' &&
+                statuses[1]?.text === 'mode:photo' &&
+                statuses[1]?.chatAction === 'upload_photo',
+            'runToolRound passes call.argumentsJson per call for both statusText and chatAction'
+        );
     })
 );
 
 results.push(
-    await runCase('fetch_image statusText distinguishes pure sticker selection from normal/mixed reads', async () => {
+    await runCase('sticker operations (fetch_image/send_sticker/send_image as_sticker) use choose_sticker chatAction', async () => {
         const ctx = makeContext();
         const media = createReplyMediaState();
         const fetchTool = createFetchImageTool({
@@ -260,16 +278,45 @@ results.push(
             dependencies: PRODUCTION_FETCH_DEPENDENCIES,
             sticker: { setName: 'pack', api: ctx.api },
         });
-        const tools = createTurnTools([fetchTool]);
+        const sendImageTool = createSendImageTool({ state: media, context: ctx });
+        const sendStickerTool = createSendStickerTool({ state: media, context: ctx, setName: 'pack' });
+        const tools = createTurnTools([fetchTool, sendImageTool, sendStickerTool]);
 
         expect(tools.statusOf('fetch_image', '{"sticker":"07"}').text === '🩷 正在挑选贴纸…', 'single sticker -> sticker status');
+        expect(tools.statusOf('fetch_image', '{"sticker":"07"}').chatAction === 'choose_sticker', 'single sticker -> choose_sticker');
         expect(tools.statusOf('fetch_image', '{"stickers":["07","08"]}').text === '🩷 正在挑选贴纸…', 'stickers array -> sticker status');
+        expect(tools.statusOf('fetch_image', '{"stickers":["07","08"]}').chatAction === 'choose_sticker', 'stickers array -> choose_sticker');
         expect(tools.statusOf('fetch_image', '{"sticker":"07","url":"","search_ids":[]}').text === '🩷 正在挑选贴纸…', 'empty fillers do not override sticker status');
+        expect(tools.statusOf('fetch_image', '{"sticker":"07","url":"","search_ids":[]}').chatAction === 'choose_sticker', 'empty fillers do not override choose_sticker');
         expect(tools.statusOf('fetch_image', '{"sticker":"07","url":"https://a.com/x.png"}').text === '🖼 正在读图…', 'mixed sticker + url -> normal image status');
+        expect(tools.statusOf('fetch_image', '{"sticker":"07","url":"https://a.com/x.png"}').chatAction === 'typing', 'mixed sticker + url -> typing');
         expect(tools.statusOf('fetch_image', '{"sticker":"07","search_ids":["s1"]}').text === '🖼 正在读图…', 'mixed sticker + search_ids -> normal image status');
+        expect(tools.statusOf('fetch_image', '{"sticker":"07","search_ids":["s1"]}').chatAction === 'typing', 'mixed sticker + search_ids -> typing');
         expect(tools.statusOf('fetch_image', '{"url":"https://a.com/x.png"}').text === '🖼 正在读图…', 'url read -> normal image status');
+        expect(tools.statusOf('fetch_image', '{"url":"https://a.com/x.png"}').chatAction === 'typing', 'url read -> typing');
         expect(tools.statusOf('fetch_image', '{"stickers":[]}').text === '🖼 正在读图…', 'empty stickers array -> normal image status');
+        expect(tools.statusOf('fetch_image', '{"stickers":[]}').chatAction === 'typing', 'empty stickers array -> typing');
         expect(tools.statusOf('fetch_image', '{"stickers":["  "]}').text === '🖼 正在读图…', 'blank-only stickers -> normal image status');
+        expect(tools.statusOf('fetch_image', '{"stickers":["  "]}').chatAction === 'typing', 'blank-only stickers -> typing');
+
+        expect(tools.statusOf('send_sticker', '{"sticker":"07"}').chatAction === 'choose_sticker', 'send_sticker -> choose_sticker');
+
+        const sendAsSticker = tools.statusOf('send_image', '{"image_id":"g1","as_sticker":true}');
+        expect(sendAsSticker.text === '📤 正在发图…', 'send_image as_sticker keeps status line');
+        expect(sendAsSticker.chatAction === 'choose_sticker', 'send_image as_sticker -> choose_sticker');
+        expect(tools.statusOf('send_image', '{"image_id":"g1","as_sticker":false}').chatAction === 'upload_photo', 'send_image as_sticker:false -> upload_photo');
+        expect(tools.statusOf('send_image', '{"image_id":"g1"}').chatAction === 'upload_photo', 'send_image normal -> upload_photo');
+        expect(tools.statusOf('send_image').chatAction === 'upload_photo', 'send_image omitted args -> upload_photo');
+        expect(tools.statusOf('send_image', '{broken').chatAction === 'typing', 'send_image malformed JSON -> typing fallback');
+
+        const extractFramesTool = createExtractFramesTool({ state: media, context: ctx });
+        const sendWidgetTool = createSendWidgetTool({
+            state: media,
+            limits: { allowHtml: true, maxHtmlBytes: 65_536, maxGzipBytes: 24_576 },
+        });
+        const mediaTools = createTurnTools([extractFramesTool, sendWidgetTool]);
+        expect(mediaTools.statusOf('extract_frames', '{}').chatAction === 'upload_video', 'extract_frames -> upload_video');
+        expect(mediaTools.statusOf('send_widget', '{}').chatAction === 'upload_photo', 'send_widget -> upload_photo');
     })
 );
 
@@ -319,7 +366,10 @@ results.push(
         expect(tools.statusOf('workspace', '{"action":"delete"}').text === '🗑️ 正在删除工作区文件…', 'status delete');
         expect(tools.statusOf('workspace', '{"action":"find"}').text === '🔍 正在搜索工作区…', 'status find');
         expect(tools.statusOf('workspace', '{"action":"preview"}').text === '🖼️ 正在渲染工作区预览…', 'status preview');
+        expect(tools.statusOf('workspace', '{"action":"preview"}').chatAction === 'upload_photo', 'preview -> upload_photo');
+        expect(tools.statusOf('workspace', '{"action":"write"}').chatAction === 'typing', 'write -> typing');
         expect(tools.statusOf('workspace', '{}').text === '⚙️ 正在操作工作区…', 'status default');
+        expect(tools.statusOf('workspace', '{}').chatAction === 'typing', 'default -> typing');
 
         const wrote = await toolWithPreview.execute({ action: 'write', path: 'card.html', content: '<div>hi</div>' }, signal);
         expect(!wrote.isError && Boolean(wrote.trace?.argument?.startsWith('write · ')), 'write succeeds with action trace prefix');

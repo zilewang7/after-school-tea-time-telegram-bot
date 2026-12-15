@@ -360,6 +360,11 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 );
                 expect(Boolean(firstPhoto?.reply_markup), 'with a 🎲 reroll button on it');
                 expect(telegram.callsOf('deleteMessage').length === 1, 'and the placeholder is cleaned up');
+                const picActions = telegram.callsOf('sendChatAction').map((call) => call.payload.action);
+                expect(
+                    picActions.includes('upload_photo'),
+                    `/pic sends upload_photo chat action (got ${JSON.stringify(picActions)})`
+                );
 
                 const stored = await Message.findOne({
                     where: { chatId: OFFLINE_CHAT_ID, messageId: photoMessageId },

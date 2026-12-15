@@ -114,8 +114,8 @@ export interface ToolHandler {
     readonly definition: ToolDefinition;
     /** Status line while this tool runs; a function derives it from the parsed arguments */
     readonly statusText?: string | ((args: Readonly<Record<string, unknown>>) => string | undefined);
-    /** Chat action while this tool runs; 'typing' when absent */
-    readonly chatAction?: ToolChatAction;
+    /** Chat action while this tool runs; a function derives it from the parsed arguments; 'typing' when absent */
+    readonly chatAction?: ToolChatAction | ((args: Readonly<Record<string, unknown>>) => ToolChatAction | undefined);
     /** Should not throw; the dispatcher converts throws into error results anyway */
     readonly execute: (args: Readonly<Record<string, unknown>>, signal: AbortSignal) => Promise<ToolResult>;
 }

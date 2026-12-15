@@ -4,7 +4,7 @@
  */
 import type { Context, GrammyError } from 'grammy';
 import type { ToolLoopCheckpoint } from '../../ai/tools/tool-loop-checkpoint.js';
-import type { ResponseState } from '../../ai/types.js';
+import type { ResponseState, ToolChatAction } from '../../ai/types.js';
 import { ButtonState, type CommandType } from '../../db/index.js';
 import {
     createSessionFromTransport,
@@ -27,6 +27,7 @@ import type { ContextIndex } from '../context-index.js';
 import type { ReplyResumeFacts } from '../resume/reply-checkpoint.js';
 import { demoteToEntities, initialDeliveryOf, type ReplyDelivery } from '../rich-delivery.js';
 import type { ReplyMediaState } from '../tools/reply-media-state.js';
+import { isImageGenerationCommand } from './reply-delivery-plan.js';
 
 /**
  * Chat context for response handling
@@ -221,13 +222,16 @@ const buildChatContext = ({
  * Create a chat context from a detached ReplyTransport (used by proactive
  * scheduled agent turns without an inbound grammY Context).
  */
+const initialChatActionOf = (commandType: CommandType | undefined): ToolChatAction =>
+    commandType !== undefined && isImageGenerationCommand(commandType) ? 'upload_photo' : 'typing';
+
 export const createChatContextFromTransport = async (
     transport: ReplyTransport,
     userMessageId: number,
     options: CreateChatContextOptions
 ): Promise<ChatContext | null> => {
     const chatId = transport.chat.id;
-    const typing = createTypingIndicator(transport.api, chatId);
+    const typing = createTypingIndicator(transport.api, chatId, undefined, initialChatActionOf(options.commandType));
     typing.start();
 
     const session = await createSessionFromTransport(transport, userMessageId, {
@@ -299,7 +303,7 @@ export const createChatContextForRetry = (
     };
 
     // Create typing indicator
-    const typing = createTypingIndicator(transport.api, chatId);
+    const typing = createTypingIndicator(transport.api, chatId, undefined, initialChatActionOf(commandType));
     typing.start();
 
     const built = buildChatContext({

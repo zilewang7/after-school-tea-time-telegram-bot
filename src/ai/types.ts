@@ -224,7 +224,7 @@ export interface GroundingData {
 }
 
 // Chat action shown while a tool runs
-export type ToolChatAction = 'typing' | 'upload_photo' | 'choose_sticker' | 'upload_document';
+export type ToolChatAction = 'typing' | 'upload_photo' | 'record_video' | 'upload_video' | 'choose_sticker' | 'upload_document';
 
 // Transient status line while a tool runs (never persisted)
 export interface ToolStatus {

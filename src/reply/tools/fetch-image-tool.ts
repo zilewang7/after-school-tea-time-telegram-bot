@@ -309,7 +309,7 @@ export const createFetchImageTool = (options: FetchImageToolOptions): ToolHandle
             ),
         },
         statusText: (args) => (isStickerOnlyFetch(args) ? '🩷 正在挑选贴纸…' : '🖼 正在读图…'),
-        chatAction: 'typing',
+        chatAction: (args) => (isStickerOnlyFetch(args) ? 'choose_sticker' : 'typing'),
         execute: async (rawArgs, signal) => {
             const request = describeFetchImageRequest(rawArgs);
             const traceArgument = describeFetchImageArgument(rawArgs);

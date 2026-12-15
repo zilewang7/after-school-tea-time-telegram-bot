@@ -3,7 +3,7 @@
  * so a hallucinated tool name comes back as an error result instead.
  */
 import { isJsonObject } from '../../shared/json-object.js';
-import type { ToolStatus } from '../types.js';
+import type { ToolChatAction, ToolStatus } from '../types.js';
 import type { ToolCall, ToolHandler, ToolResult, TurnTools } from './tool-types.js';
 
 const errorResult = (content: string): ToolResult => ({
@@ -94,19 +94,34 @@ export const filterTurnTools = (
 const resolveStatusText = (
     handler: ToolHandler | undefined,
     name: string,
-    argumentsJson?: string
+    args: Readonly<Record<string, unknown>> | null
 ): string => {
     const fallback = `⚙ 正在调用 ${name}…`;
     if (handler === undefined) return fallback;
     const { statusText } = handler;
     if (typeof statusText === 'string') return statusText;
     if (typeof statusText !== 'function') return fallback;
-    const args = parseToolArguments(argumentsJson ?? '');
     if (args === null) return fallback;
     try {
         return statusText(args) ?? fallback;
     } catch {
         return fallback;
+    }
+};
+
+const resolveChatAction = (
+    handler: ToolHandler | undefined,
+    args: Readonly<Record<string, unknown>> | null
+): ToolChatAction => {
+    if (handler === undefined) return 'typing';
+    const { chatAction } = handler;
+    if (typeof chatAction === 'string') return chatAction;
+    if (typeof chatAction !== 'function') return 'typing';
+    if (args === null) return 'typing';
+    try {
+        return chatAction(args) ?? 'typing';
+    } catch {
+        return 'typing';
     }
 };
 
@@ -126,9 +141,13 @@ export const createTurnTools = (handlers: readonly ToolHandler[]): TurnTools => 
         },
         statusOf: (name, argumentsJson): ToolStatus => {
             const handler = handlersByName.get(name);
+            const needsArgs =
+                handler !== undefined &&
+                (typeof handler.statusText === 'function' || typeof handler.chatAction === 'function');
+            const parsedArgs = needsArgs ? parseToolArguments(argumentsJson ?? '') : null;
             return {
-                text: resolveStatusText(handler, name, argumentsJson),
-                chatAction: handler?.chatAction ?? 'typing',
+                text: resolveStatusText(handler, name, parsedArgs),
+                chatAction: resolveChatAction(handler, parsedArgs),
             };
         },
     };

@@ -41,6 +41,7 @@ import {
     type GenerationMediaKind,
     type GenerationRequest,
 } from '../../services/comfy-forward-service.js';
+import { createTypingIndicator, type TypingIndicator } from '../../telegram/index.js';
 import { rememberJob, recallJob } from './generation-job-store.js';
 import { rememberAction, type GenerationActionFn } from './generation-actions.js';
 import { buildCancelButton, buildRerollButton, buildRetryButton } from './generation-buttons.js';
@@ -368,7 +369,8 @@ const deliver = async (
     run: GenerationRun,
     jobId: string,
     job: GenerationJob,
-    placeholder: Placeholder
+    placeholder: Placeholder,
+    activeTyping?: TypingIndicator
 ): Promise<DeliveryMetricSummary> => {
     const results = resultsOf(job, run.kind);
     if (results.length === 0) {
@@ -378,84 +380,97 @@ const deliver = async (
         return { outcome: 'empty', firstMessageId: placeholder.messageId, deliveredCount: 0 };
     }
 
-    const ordered = [...results].sort((a, b) => a.index - b.index);
-    const noun = run.kind === 'video' ? '视频' : '图';
+    const deliveryAction = run.kind === 'video' ? 'upload_video' : 'upload_photo';
+    const ownTyping =
+        activeTyping === undefined ? createTypingIndicator(run.api, run.chatId, undefined, deliveryAction) : null;
+    if (ownTyping !== null) {
+        ownTyping.start();
+    } else {
+        activeTyping?.setAction(deliveryAction);
+    }
 
-    // Worth saying out loud: the box uploads at ~66 KB/s, so fetching a
-    // finished result is a visible wait, not a formality
-    await to(
-        run.api.editMessageText(
-            run.chatId,
-            placeholder.messageId,
-            ordered.length === 1
-                ? `${iconOf(run.kind)} 生成好了 · 下载中…`
-                : `${iconOf(run.kind)} 生成好了 · 下载 ${ordered.length} 个${noun}中…`,
-            { reply_markup: undefined }
-        )
-    );
+    try {
+        const ordered = [...results].sort((a, b) => a.index - b.index);
+        const noun = run.kind === 'video' ? '视频' : '图';
 
-    // Retrying delivery re-downloads rather than re-generating: the result is
-    // already sitting on the far side, and making the GPU redo three minutes of
-    // work because the transfer stalled would be daft. If the job has aged out
-    // of the server by then, the 404 says so in Chinese on its own.
-    const retryDelivery = async (): Promise<void> => {
-        await deliver(run, jobId, job, placeholder);
-    };
+        // Worth saying out loud: the box uploads at ~66 KB/s, so fetching a
+        // finished result is a visible wait, not a formality
+        await to(
+            run.api.editMessageText(
+                run.chatId,
+                placeholder.messageId,
+                ordered.length === 1
+                    ? `${iconOf(run.kind)} 生成好了 · 下载中…`
+                    : `${iconOf(run.kind)} 生成好了 · 下载 ${ordered.length} 个${noun}中…`,
+                { reply_markup: undefined }
+            )
+        );
 
-    const downloaded: Buffer[] = [];
-    for (const result of ordered) {
-        const [downloadError, bytes] = await to(downloadResult(run.kind, jobId, result.index));
-        if (downloadError) {
-            if (!(downloadError instanceof ComfyError)) {
-                console.error('[gen] download result failed:', downloadError);
+        // Retrying delivery re-downloads rather than re-generating: the result is
+        // already sitting on the far side, and making the GPU redo three minutes of
+        // work because the transfer stalled would be daft. If the job has aged out
+        // of the server by then, the 404 says so in Chinese on its own.
+        const retryDelivery = async (): Promise<void> => {
+            await deliver(run, jobId, job, placeholder);
+        };
+
+        const downloaded: Buffer[] = [];
+        for (const result of ordered) {
+            const [downloadError, bytes] = await to(downloadResult(run.kind, jobId, result.index));
+            if (downloadError) {
+                if (!(downloadError instanceof ComfyError)) {
+                    console.error('[gen] download result failed:', downloadError);
+                }
+                const reason =
+                    downloadError instanceof ComfyError
+                        ? downloadError.userMessage
+                        : formatErrorForUser(downloadError);
+                await settlePlaceholder(
+                    run,
+                    placeholder,
+                    `下载生成的${noun}失败：${reason}`,
+                    retryDelivery
+                );
+                return {
+                    outcome: 'error',
+                    firstMessageId: placeholder.messageId,
+                    deliveredCount: 0,
+                    errorSummary: downloadError.message,
+                };
             }
-            const reason =
-                downloadError instanceof ComfyError
-                    ? downloadError.userMessage
-                    : formatErrorForUser(downloadError);
-            await settlePlaceholder(
-                run,
-                placeholder,
-                `下载生成的${noun}失败：${reason}`,
-                retryDelivery
-            );
+            downloaded.push(bytes);
+        }
+
+        const [sendError, firstSentMessageId] = await to(
+            match(run.kind)
+                .with('video', () => sendVideos(run, jobId, downloaded))
+                .with('image', () =>
+                    downloaded.length === 1
+                        ? sendSingleImage(run, jobId, downloaded[0]!)
+                        : sendImageBatch(run, downloaded)
+                )
+                .exhaustive()
+        );
+        if (sendError) {
+            console.error('[gen] send result failed:', sendError);
+            await settlePlaceholder(run, placeholder, '发送失败，请稍后重试', retryDelivery);
             return {
                 outcome: 'error',
                 firstMessageId: placeholder.messageId,
                 deliveredCount: 0,
-                errorSummary: downloadError.message,
+                errorSummary: sendError.message,
             };
         }
-        downloaded.push(bytes);
-    }
 
-    const [sendError, firstSentMessageId] = await to(
-        match(run.kind)
-            .with('video', () => sendVideos(run, jobId, downloaded))
-            .with('image', () =>
-                downloaded.length === 1
-                    ? sendSingleImage(run, jobId, downloaded[0]!)
-                    : sendImageBatch(run, downloaded)
-            )
-            .exhaustive()
-    );
-    if (sendError) {
-        console.error('[gen] send result failed:', sendError);
-        await settlePlaceholder(run, placeholder, '发送失败，请稍后重试', retryDelivery);
+        await to(run.api.deleteMessage(run.chatId, placeholder.messageId));
         return {
-            outcome: 'error',
-            firstMessageId: placeholder.messageId,
-            deliveredCount: 0,
-            errorSummary: sendError.message,
+            outcome: 'ok',
+            firstMessageId: firstSentMessageId,
+            deliveredCount: downloaded.length,
         };
+    } finally {
+        ownTyping?.stop();
     }
-
-    await to(run.api.deleteMessage(run.chatId, placeholder.messageId));
-    return {
-        outcome: 'ok',
-        firstMessageId: firstSentMessageId,
-        deliveredCount: downloaded.length,
-    };
 };
 
 const generationCommandTypeOf = (kind: GenerationMediaKind): 'pic' | 'vid' =>
@@ -522,84 +537,95 @@ export const runGeneration = async (run: GenerationRun): Promise<void> => {
         return;
     }
     const placeholder: Placeholder = { messageId: placeholderResult[1].message_id };
-
-    const submitResult = await to(submitGeneration(run.request));
-    if (isErr(submitResult)) {
-        const error = submitResult[0];
-        if (!(error instanceof ComfyError)) {
-            console.error('[gen] submit failed:', error);
-        }
-        await settlePlaceholder(
-            run,
-            placeholder,
-            error instanceof ComfyError
-                ? error.userMessage
-                : `提交任务失败：${formatErrorForUser(error)}`,
-            retryEverything
-        );
-        await recordMetric('error', placeholder.messageId, { errorSummary: error.message });
-        return;
-    }
-    const jobId = submitResult[1];
-
-    rememberJob(jobId, {
-        kind: run.kind,
-        chatId: run.chatId,
-        userMessageId: run.userMessageId,
-        request: run.request,
-        spoiler: run.spoiler,
-        workflowName: run.workflowName,
-        cancelled: false,
-    });
-
-    await to(
-        run.api.editMessageReplyMarkup(run.chatId, placeholder.messageId, {
-            reply_markup: buildCancelButton(jobId),
-        })
+    const typing = createTypingIndicator(
+        run.api,
+        run.chatId,
+        undefined,
+        run.kind === 'video' ? 'record_video' : 'upload_photo'
     );
+    typing.start();
 
-    const outcome = await pollUntilDone(run, jobId, placeholder);
+    try {
+        const submitResult = await to(submitGeneration(run.request));
+        if (isErr(submitResult)) {
+            const error = submitResult[0];
+            if (!(error instanceof ComfyError)) {
+                console.error('[gen] submit failed:', error);
+            }
+            await settlePlaceholder(
+                run,
+                placeholder,
+                error instanceof ComfyError
+                    ? error.userMessage
+                    : `提交任务失败：${formatErrorForUser(error)}`,
+                retryEverything
+            );
+            await recordMetric('error', placeholder.messageId, { errorSummary: error.message });
+            return;
+        }
+        const jobId = submitResult[1];
 
-    if (outcome.stopped !== undefined) {
-        // Cancelling was deliberate; offering to undo it with one tap would
-        // just be a way to start a job by accident
-        await settlePlaceholder(
-            run,
-            placeholder,
-            outcome.stopped,
-            outcome.cancelled ? undefined : retryEverything
-        );
-        await recordMetric(outcome.cancelled ? 'stopped' : 'error', placeholder.messageId, {
-            errorSummary: outcome.cancelled ? null : outcome.stopped,
+        rememberJob(jobId, {
+            kind: run.kind,
+            chatId: run.chatId,
+            userMessageId: run.userMessageId,
+            request: run.request,
+            spoiler: run.spoiler,
+            workflowName: run.workflowName,
+            cancelled: false,
         });
-        return;
-    }
-    if (!outcome.job) return;
 
-    if (outcome.job.status === 'failed') {
-        console.error('[gen] job failed:', outcome.job.error);
-        const rawJobError = outcome.job.error?.trim() ?? '';
-        const safeJobError =
-            rawJobError === ''
-                ? '服务端没有说明原因'
-                : /[\u4e00-\u9fff]/.test(rawJobError) && !/[A-Za-z]{4,}/.test(rawJobError)
-                  ? rawJobError.length > 120
-                      ? `${rawJobError.slice(0, 119)}…`
-                      : rawJobError
-                  : '生成服务返回异常，请稍后重试';
-        await settlePlaceholder(
-            run,
-            placeholder,
-            `生成失败：${safeJobError}`,
-            retryEverything
+        await to(
+            run.api.editMessageReplyMarkup(run.chatId, placeholder.messageId, {
+                reply_markup: buildCancelButton(jobId),
+            })
         );
-        await recordMetric('error', placeholder.messageId, { errorSummary: rawJobError || 'job failed' });
-        return;
-    }
 
-    const delivery = await deliver(run, jobId, outcome.job, placeholder);
-    await recordMetric(delivery.outcome, delivery.firstMessageId, {
-        deliveredCount: delivery.deliveredCount,
-        errorSummary: delivery.errorSummary ?? null,
-    });
+        const outcome = await pollUntilDone(run, jobId, placeholder);
+
+        if (outcome.stopped !== undefined) {
+            // Cancelling was deliberate; offering to undo it with one tap would
+            // just be a way to start a job by accident
+            await settlePlaceholder(
+                run,
+                placeholder,
+                outcome.stopped,
+                outcome.cancelled ? undefined : retryEverything
+            );
+            await recordMetric(outcome.cancelled ? 'stopped' : 'error', placeholder.messageId, {
+                errorSummary: outcome.cancelled ? null : outcome.stopped,
+            });
+            return;
+        }
+        if (!outcome.job) return;
+
+        if (outcome.job.status === 'failed') {
+            console.error('[gen] job failed:', outcome.job.error);
+            const rawJobError = outcome.job.error?.trim() ?? '';
+            const safeJobError =
+                rawJobError === ''
+                    ? '服务端没有说明原因'
+                    : /[\u4e00-\u9fff]/.test(rawJobError) && !/[A-Za-z]{4,}/.test(rawJobError)
+                      ? rawJobError.length > 120
+                          ? `${rawJobError.slice(0, 119)}…`
+                          : rawJobError
+                      : '生成服务返回异常，请稍后重试';
+            await settlePlaceholder(
+                run,
+                placeholder,
+                `生成失败：${safeJobError}`,
+                retryEverything
+            );
+            await recordMetric('error', placeholder.messageId, { errorSummary: rawJobError || 'job failed' });
+            return;
+        }
+
+        const delivery = await deliver(run, jobId, outcome.job, placeholder, typing);
+        await recordMetric(delivery.outcome, delivery.firstMessageId, {
+            deliveredCount: delivery.deliveredCount,
+            errorSummary: delivery.errorSummary ?? null,
+        });
+    } finally {
+        typing.stop();
+    }
 };

@@ -18,11 +18,12 @@ export interface TypingIndicator {
 export const createTypingIndicator = (
     api: Api,
     chatId: number,
-    intervalMs: number = 5000
+    intervalMs: number = 5000,
+    initialAction: ToolChatAction = 'typing'
 ): TypingIndicator => {
     let interval: NodeJS.Timeout | undefined;
     let active = false;
-    let currentAction: ToolChatAction = 'typing';
+    let currentAction: ToolChatAction = initialAction;
 
     const sendAction = () => {
         api.sendChatAction(chatId, currentAction).catch((err) => {

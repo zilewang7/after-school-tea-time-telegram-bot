@@ -800,6 +800,11 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                     downloadedPath === '/v1/generations/job-2/videos/0',
                     `the video is fetched from the videos path (got ${JSON.stringify(downloadedPath)})`
                 );
+                const vidActions = telegram.callsOf('sendChatAction').map((call) => call.payload.action);
+                expect(
+                    vidActions[0] === 'record_video' && vidActions.includes('upload_video'),
+                    `/vid sends record_video then upload_video chat actions (got ${JSON.stringify(vidActions)})`
+                );
                 expect(sentPhotos.length === 0, 'and it does not go out as a photo');
                 expect(sentVideos.length === 1, 'one video is sent');
                 expect(firstVideo?.has_spoiler === true, 'and /vid masked it');

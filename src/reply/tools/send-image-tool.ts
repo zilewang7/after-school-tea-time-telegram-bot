@@ -410,7 +410,7 @@ export const createSendImageTool = (options: SendImageToolOptions): ToolHandler 
             inputSchema: INPUT_SCHEMA,
         },
         statusText: '📤 正在发图…',
-        chatAction: 'upload_photo',
+        chatAction: (args) => (args.as_sticker === true ? 'choose_sticker' : 'upload_photo'),
         execute: async (rawArgs) => {
             // Stickers, files and cards keep their one-attachment-per-reply rule;
             // pictures among themselves are a list now

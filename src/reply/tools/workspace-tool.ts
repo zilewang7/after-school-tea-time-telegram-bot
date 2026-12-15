@@ -67,6 +67,7 @@ export const createWorkspaceTool = (options: WorkspaceToolOptions): ToolHandler 
             inputSchema: workspaceInputSchemaOf(previewEnabled),
         },
         statusText: (args) => workspaceStatusTextOf(args),
+        chatAction: (args) => (args.action === 'preview' ? 'upload_photo' : 'typing'),
         execute: async (rawArgs) => {
             const action = rawArgs.action;
             if (!isWorkspaceAction(action)) {

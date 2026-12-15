@@ -119,6 +119,7 @@ export const createSendWidgetTool = (options: SendWidgetToolOptions): ToolHandle
             inputSchema: inputSchemaOf(workspace !== null),
         },
         statusText: '🧩 正在准备卡片…',
+        chatAction: 'upload_photo',
         execute: async (rawArgs) => {
             if (state.hasReplyImage || state.hasReplySticker || state.hasReplyFile || state.hasReplyWidget) {
                 return reject(ONE_ATTACHMENT_PER_REPLY);
