@@ -70,6 +70,7 @@ export const CATALOG_MODEL_REFS: readonly CatalogModelRef[] = [
     { model: 'grok-4.20-multi-agent-0309', provider: 'xai', modelFile: 'grok-4.20-multi-agent-0309' },
     // Relay-only id: no models.dev TOML, hence the empty modelFile
     { model: 'gpt-image-2.5-dev', provider: 'openai', modelFile: '' },
+    { model: 'gpt-image-2.6-sunburst', provider: 'openai', modelFile: 'gpt-image-2.6-sunburst' },
 ];
 
 /**

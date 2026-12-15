@@ -5,7 +5,7 @@ export interface ModelConfig {
 }
 
 /** GPT image generation: /picgpt and the gpt half of generate_image */
-export const OPENAI_IMAGE_MODEL = "gpt-image-2.5-dev";
+export const OPENAI_IMAGE_MODEL = "gpt-image-2.6-sunburst";
 /** Gemini image generation: /picbanana and generate_image */
 export const GEMINI_IMAGE_MODEL = "gemini-nano-banana-3";
 /** xAI image generation: /picgrok (a one-shot images API call, not a chat platform) */
@@ -16,7 +16,7 @@ export const GROK_IMAGE_MODEL = "grok-imagine-image-quality";
  * recorded as a count only (no token usage), so the cost estimate prices it by
  * the model's perImageUsd instead of mixing token prices into a call fee.
  */
-export const CALL_BILLED_IMAGE_MODELS: ReadonlySet<string> = new Set([OPENAI_IMAGE_MODEL]);
+export const CALL_BILLED_IMAGE_MODELS: ReadonlySet<string> = new Set(["gpt-image-2.5-dev"]);
 
 /**
  * `name` is the menu button text and the label the catalog stores, so it uses

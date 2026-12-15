@@ -201,6 +201,17 @@ export const SEED_SPECS: readonly SeedSpec[] = [
         sourceUrl: 'https://api.ephone.ai/api/pricing',
         checkedOn: '2026-11-16',
     },
+    // Official OpenAI Images API token pricing (2026-11-12): text input $5 /
+    // cached $1.25, image output $30 per 1M tokens.
+    {
+        model: 'gpt-image-2.6-sunburst',
+        inputPerM: 5,
+        cachedInputPerM: 1.25,
+        outputPerM: 30,
+        imageOutputPerM: 30,
+        sourceUrl: OPENAI_PRICING,
+        checkedOn: '2026-12-15',
+    },
     // >272K input: the whole request at 0.20 / 0.02 / 0.75 (not modelled)
     { model: 'gpt-6-luna', inputPerM: 0.1, cachedInputPerM: 0.01, outputPerM: 0.5, sourceUrl: OPENAI_PRICING, checkedOn: '2026-11-07' },
     // >272K: 4 / 0.40 / 15

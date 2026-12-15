@@ -308,6 +308,14 @@ const MODEL_CAPABILITY_SEEDS: Readonly<Record<string, ModelCatalogCapabilities>>
         contextTokens: null,
         outputTokens: null,
     }),
+    'gpt-image-2.6-sunburst': capabilityOf({
+        kind: 'image',
+        vision: false,
+        imageOutput: true,
+        tools: false,
+        contextTokens: null,
+        outputTokens: null,
+    }),
 };
 
 /** The ids the seed covers (11 menu + 2 image + gemini-3.8-flash) */

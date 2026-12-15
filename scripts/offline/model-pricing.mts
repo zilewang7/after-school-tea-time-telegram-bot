@@ -408,8 +408,8 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         body: async () => {
             const entries = Object.entries(MODEL_PRICES);
             expect(
-                entries.length === 17,
-                `the 11 menu ids, three history-only ids and three image ids (got ${entries.length})`
+                entries.length === 18,
+                `the 11 menu ids, three history-only ids and four image ids (got ${entries.length})`
             );
             for (const [model, price] of entries) {
                 if (CALL_BILLED_IMAGE_MODELS.has(model)) continue;
@@ -424,7 +424,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             }
             // The relay bills the call, not its tokens: zero token prices and a
             // per-image price instead (design D5).
-            const image = findModelPrice(OPENAI_IMAGE_MODEL);
+            const image = findModelPrice('gpt-image-2.5-dev');
             expect(
                 image !== null &&
                     image.inputPerM === 0 &&
@@ -433,9 +433,10 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                     image.perImageUsd === 0.1048 &&
                     image.sourceUrl.startsWith('https://') &&
                     /^\d{4}-\d{2}-\d{2}$/.test(image.checkedOn),
-                `${OPENAI_IMAGE_MODEL}: call-billed, $0.1048 per image (got ${json(image)})`
+                `gpt-image-2.5-dev: call-billed, $0.1048 per image (got ${json(image)})`
             );
-            expect(CALL_BILLED_IMAGE_MODELS.has(OPENAI_IMAGE_MODEL), 'the image id is in the call-billed set');
+            expect(CALL_BILLED_IMAGE_MODELS.has('gpt-image-2.5-dev'), 'the historical image id is in the call-billed set');
+            expect(!CALL_BILLED_IMAGE_MODELS.has(OPENAI_IMAGE_MODEL), 'the active 2.6 image id is token-billed');
             expect(findModelPrice('my-own-model') === null, 'a free-form id is unpriced');
             expect(findModelPrice('toString') === null && findModelPrice('__proto__') === null, 'no prototype keys');
             expect(SUBSCRIPTION_ROUTES.has('opencode-go') && SUBSCRIPTION_ROUTES.size === 1, 'opencode-go is the subscription lane');

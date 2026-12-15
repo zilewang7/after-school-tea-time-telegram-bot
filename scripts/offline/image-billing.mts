@@ -385,13 +385,13 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                             ...entryOf({
                                 model: OPENAI_IMAGE_MODEL,
                                 generations: 1,
-                                generationsWithUsage: 0,
-                                promptTokens: null,
-                                cachedTokens: null,
+                                generationsWithUsage: 1,
+                                promptTokens: 40,
+                                cachedTokens: 0,
                                 cacheWriteTokens: null,
-                                outputTokens: null,
-                                thoughtsTokens: null,
-                                imageOutputTokens: null,
+                                outputTokens: 1500,
+                                thoughtsTokens: 500,
+                                imageOutputTokens: 1000,
                             }),
                             failures: 1,
                             failureKinds: { blocked: 1 },
@@ -420,28 +420,27 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         },
     },
     {
-        name: 'gpt is call-billed: only the count is recorded, no sink rides its request',
+        name: 'gpt-image-2.6-sunburst is token-billed: usage sink rides its request and records tokens',
         body: async () => {
             const draft = draftFor();
-            // The relay may report usage, but a call-billed model is priced per image
             const model = stubImageModel({ reports: [generation(39, 654, 1120)] });
             const result = await runTool(toolFor(draft, model), { prompt: '一只猫', model: 'gpt' });
 
             expect(!result.isError, 'the generation succeeded');
             expect(
-                model.requests.length === 1 && model.requests[0]?.config.usageSink === undefined,
-                'a call-billed model must not carry a usage sink'
+                model.requests.length === 1 && model.requests[0]?.config.usageSink !== undefined,
+                'a token-billed image model carries a usage sink'
             );
             const expected = entryOf({
                 model: OPENAI_IMAGE_MODEL,
                 generations: 1,
-                generationsWithUsage: 0,
-                promptTokens: null,
-                cachedTokens: null,
+                generationsWithUsage: 1,
+                promptTokens: 39,
+                cachedTokens: 0,
                 cacheWriteTokens: null,
-                outputTokens: null,
-                thoughtsTokens: null,
-                imageOutputTokens: null,
+                outputTokens: 1774,
+                thoughtsTokens: 654,
+                imageOutputTokens: 1120,
             });
             expect(entriesOf(draft) === json([expected]), `count only (got ${entriesOf(draft)})`);
         },
@@ -469,13 +468,13 @@ const cases: { name: string; body: () => Promise<void> }[] = [
             const gpt = entryOf({
                 model: OPENAI_IMAGE_MODEL,
                 generations: 1,
-                generationsWithUsage: 0,
-                promptTokens: null,
-                cachedTokens: null,
+                generationsWithUsage: 1,
+                promptTokens: 39,
+                cachedTokens: 0,
                 cacheWriteTokens: null,
-                outputTokens: null,
-                thoughtsTokens: null,
-                imageOutputTokens: null,
+                outputTokens: 1774,
+                thoughtsTokens: 654,
+                imageOutputTokens: 1120,
             });
             expect(
                 entriesOf(draft) === json([banana, gpt]),
