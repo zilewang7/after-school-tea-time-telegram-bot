@@ -56,6 +56,7 @@ export interface ResumeRequestFacts {
     /** Resolved model traits when the checkpoint was captured (for continue-time staleness checks) */
     readonly imageInput?: boolean;
     readonly mediaInput?: boolean;
+    readonly audioInput?: boolean;
     readonly outputTokens?: number | null;
 }
 

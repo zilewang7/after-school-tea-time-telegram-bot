@@ -37,6 +37,7 @@ export interface RuntimeTraits {
     readonly imageOutput: Trait<boolean>;
     readonly imageInput: Trait<boolean>;
     readonly mediaInput: Trait<boolean>;
+    readonly audioInput: Trait<boolean>;
     readonly clientTools: Trait<boolean>;
     readonly geminiToolsMixing: Trait<boolean>;
     readonly imageSearchGrounding: Trait<boolean>;
@@ -465,6 +466,8 @@ export interface ModelCapabilities {
     supportsThinking?: boolean;
     /** Audio/video/other non-image inline input (full-modal models) */
     supportsMediaInput: boolean;
+    /** Native inline audio input (e.g. OpenAI Responses `input_audio`, or full-modal models) */
+    supportsAudioInput?: boolean;
     /**
      * Tool results may carry an mp4 (a GIF re-encoded so the model sees the
      * motion). Only the Gemini replay puts media in functionResponse.parts;

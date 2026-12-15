@@ -174,6 +174,8 @@ export class OpenAIPlatform extends BasePlatform {
             });
         }
 
+        const supportsAudioInput = capabilities.supportsAudioInput === true;
+
         // Client tool loop (live streaming)
         if (tools && tools.definitions.length > 0) {
             return this.sendMessageWithTools(
@@ -181,14 +183,15 @@ export class OpenAIPlatform extends BasePlatform {
                 config,
                 tools,
                 capabilities.supportsThinking === true,
-                supportedEfforts
+                supportedEfforts,
+                supportsAudioInput
             );
         }
 
         this.logMessageContents(messages);
         console.log(`[openai] Using model: ${model}, supportsThinking: ${capabilities.supportsThinking}`);
 
-        const sdkMessages = toAiSdkMessages(messages);
+        const sdkMessages = toAiSdkMessages(messages, { enableOpenAIAudio: supportsAudioInput });
         const wire = effortWireOf(config);
         const reasoning = wire === null
             ? this.legacyReasoningOf(codePolicyDefaultEffortOf(model))
@@ -354,7 +357,8 @@ export class OpenAIPlatform extends BasePlatform {
         config: PlatformConfig,
         tools: TurnTools,
         supportsThinking: boolean,
-        supportedEfforts: readonly string[]
+        supportedEfforts: readonly string[],
+        supportsAudioInput: boolean
     ): AsyncGenerator<StreamChunk, void, undefined> {
         const { model, systemPrompt, timeout = 85000, maxRetries = 3, signal, usageSink } = config;
 
@@ -363,7 +367,8 @@ export class OpenAIPlatform extends BasePlatform {
 
         const sdkTools = toAiSdkTools(tools.definitions);
         const instructions = systemPrompt || undefined;
-        let currentMessages: ModelMessage[] = toAiSdkMessages(messages);
+        const sdkMessageOptions = { enableOpenAIAudio: supportsAudioInput };
+        let currentMessages: ModelMessage[] = toAiSdkMessages(messages, sdkMessageOptions);
         const wire = effortWireOf(config);
 
         const openRound = (request: OpenAIRequestParams): Promise<OpenedAiSdkStream> =>
@@ -413,7 +418,7 @@ export class OpenAIPlatform extends BasePlatform {
                 currentMessages = [
                     ...currentMessages,
                     ...buildAiSdkToolRoundMessages(round.text, executedCalls),
-                    ...(interjections.length > 0 ? toAiSdkMessages(interjections) : []),
+                    ...(interjections.length > 0 ? toAiSdkMessages(interjections, sdkMessageOptions) : []),
                 ];
             },
             answerChunks,

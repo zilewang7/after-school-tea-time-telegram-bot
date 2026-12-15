@@ -55,6 +55,7 @@ interface PlatformCodeDefaults {
     readonly imageOutput: boolean;
     readonly imageInput: boolean;
     readonly mediaInput: boolean;
+    readonly audioInput: boolean;
     readonly clientTools: boolean;
     readonly geminiToolsMixing: boolean;
     readonly imageSearchGrounding: boolean;
@@ -73,6 +74,7 @@ const codeDefaultsOf = (id: string, platform: PlatformType): PlatformCodeDefault
                 imageOutput: traits.imageOutput,
                 imageInput: traits.imageInput,
                 mediaInput: traits.mediaInput,
+                audioInput: traits.mediaInput,
                 clientTools: traits.clientTools,
                 geminiToolsMixing: traits.geminiToolsMixing,
                 imageSearchGrounding: traits.imageSearchGrounding,
@@ -88,6 +90,7 @@ const codeDefaultsOf = (id: string, platform: PlatformType): PlatformCodeDefault
                 imageOutput: traits.imageOutput,
                 imageInput: traits.imageInput,
                 mediaInput: traits.mediaInput,
+                audioInput: traits.audioInput,
                 clientTools: traits.clientTools,
                 geminiToolsMixing: traits.clientTools,
                 imageSearchGrounding: false,
@@ -103,6 +106,7 @@ const codeDefaultsOf = (id: string, platform: PlatformType): PlatformCodeDefault
                 imageOutput: traits.imageOutput,
                 imageInput: traits.imageInput,
                 mediaInput: traits.mediaInput,
+                audioInput: false,
                 clientTools: traits.clientTools,
                 geminiToolsMixing: !traits.imageOutput,
                 imageSearchGrounding: false,
@@ -118,6 +122,7 @@ const codeDefaultsOf = (id: string, platform: PlatformType): PlatformCodeDefault
                 imageOutput: traits.imageOutput,
                 imageInput: traits.imageInput,
                 mediaInput: traits.mediaInput,
+                audioInput: false,
                 clientTools: traits.clientTools,
                 geminiToolsMixing: !traits.imageOutput,
                 imageSearchGrounding: false,
@@ -133,6 +138,7 @@ const codeDefaultsOf = (id: string, platform: PlatformType): PlatformCodeDefault
                 imageOutput: traits.imageOutput,
                 imageInput: traits.imageInput,
                 mediaInput: traits.mediaInput,
+                audioInput: false,
                 clientTools: traits.clientTools,
                 geminiToolsMixing: !traits.imageOutput,
                 imageSearchGrounding: false,
@@ -144,9 +150,13 @@ const codeDefaultsOf = (id: string, platform: PlatformType): PlatformCodeDefault
         })
         .exhaustive();
 
-/** Only Gemini encodes inline audio/video in its request protocol */
+/** Only Gemini encodes full inline audio/video in its request protocol */
 const protocolSupportsMedia = (platform: PlatformType): boolean =>
     platform === 'gemini';
+
+/** Gemini (inlineData) and OpenAI Responses (`input_audio`) encode inline audio */
+const protocolSupportsAudio = (platform: PlatformType): boolean =>
+    platform === 'gemini' || platform === 'openai';
 
 /** Build a trait whose active runtime value still follows code (S6) */
 const codeBackedTrait = <T>(codeValue: T, dataValue: T | null): Trait<T> => ({
@@ -196,6 +206,16 @@ const dataMediaInputOf = (
     if (input === undefined) return null;
     if (!protocolSupportsMedia(platform)) return false;
     return input.includes('audio') || input.includes('video');
+};
+
+const dataAudioInputOf = (
+    capabilities: ModelCatalogCapabilities | null,
+    platform: PlatformType
+): boolean | null => {
+    const input = capabilities?.modalities?.input;
+    if (input === undefined) return null;
+    if (!protocolSupportsAudio(platform)) return false;
+    return input.includes('audio');
 };
 
 const dataGeminiToolsMixingOf = (
@@ -343,6 +363,11 @@ export const resolveRuntimeTraits = (model: string): RuntimeTraits => {
             dataMediaInputOf(capabilities, platform),
             hasVerifiedFieldProvenance(capabilities, 'modalities.input')
         ),
+        audioInput: provenanceGatedTrait(
+            code.audioInput,
+            dataAudioInputOf(capabilities, platform),
+            hasVerifiedFieldProvenance(capabilities, 'modalities.input')
+        ),
         clientTools,
         geminiToolsMixing,
         imageSearchGrounding: dataBackedTrait(
@@ -378,6 +403,7 @@ export const capabilitiesOf = (traits: RuntimeTraits): ModelCapabilities => ({
     requiresMessageMerge: traits.requiresMessageMerge,
     ...(traits.supportsThinking === undefined ? {} : { supportsThinking: traits.supportsThinking }),
     supportsMediaInput: traits.mediaInput.value,
+    ...(traits.audioInput.value ? { supportsAudioInput: true } : {}),
     ...(traits.supportsVideoToolResult ? { supportsVideoToolResult: true } : {}),
     supportsClientTools:
         traits.platform === 'gemini'

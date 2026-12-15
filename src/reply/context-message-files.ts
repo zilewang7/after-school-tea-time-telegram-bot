@@ -26,8 +26,10 @@ export interface MessageFileBatch {
      * Authoritative for those messages: a parent it does not name has none.
      */
     readonly subImagesByParentId: ReadonlyMap<number, readonly SubImageMessage[]>;
-    /** false: the model cannot take audio or video, so those are described, not read */
+    /** false: the model cannot take full non-image media, so non-audio media are described, not read */
     readonly loadNonImageMedia: boolean;
+    /** true: the model accepts native inline audio even when loadNonImageMedia is false */
+    readonly loadAudioMedia: boolean;
 }
 
 /** No attachments: shared by every message that has none */
@@ -59,6 +61,7 @@ export const loadMessageFileBatch = async (
         storedMediaByMessageId,
         subImagesByParentId,
         loadNonImageMedia: capabilities.supportsMediaInput === true,
+        loadAudioMedia: capabilities.supportsAudioInput === true,
     };
 };
 
@@ -84,6 +87,7 @@ export const loadMessageFiles = async (
     if (!ownFile && storedMediaRows.length === 0) return NO_MESSAGE_FILES;
     return getMessageFileContents(message.chatId, message.messageId, storedMediaRows, {
         loadNonImageMedia: batch.loadNonImageMedia,
+        loadAudioMedia: batch.loadAudioMedia,
         ...(ownFile
             ? {
                   prefetched: {

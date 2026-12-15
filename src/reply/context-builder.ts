@@ -203,7 +203,12 @@ const partVisibleToModel = (
 ): boolean =>
     match(part.type)
         .with('image', () => capabilities.supportsImageInput)
-        .with('media', () => capabilities.supportsMediaInput)
+        .with(
+            'media',
+            () =>
+                capabilities.supportsMediaInput ||
+                (capabilities.supportsAudioInput === true && Boolean(part.mimeType?.startsWith('audio/')))
+        )
         .with('text', () => true)
         .exhaustive();
 
@@ -1407,6 +1412,7 @@ export const buildContext = async (
     const deduped = dedupeContextMedia(turns, {
         supportsImageInput: modelCapabilities.supportsImageInput === true,
         supportsMediaInput: modelCapabilities.supportsMediaInput === true,
+        supportsAudioInput: modelCapabilities.supportsAudioInput === true,
         contextNumbers: index.numberOf,
     });
     if (deduped.removed > 0) {
@@ -1584,6 +1590,7 @@ export const buildInterjectionUserTurns = async (
     const deduped = dedupeContextMedia(turns, {
         supportsImageInput: capabilities.supportsImageInput === true,
         supportsMediaInput: capabilities.supportsMediaInput === true,
+        supportsAudioInput: capabilities.supportsAudioInput === true,
         contextNumbers: numbering.numberOf,
     });
     if (deduped.removed > 0) {
@@ -1862,6 +1869,7 @@ export const buildScheduledContext = async (
         const deduped = dedupeContextMedia(turns, {
             supportsImageInput: capabilities.supportsImageInput === true,
             supportsMediaInput: capabilities.supportsMediaInput === true,
+            supportsAudioInput: capabilities.supportsAudioInput === true,
             contextNumbers: index.numberOf,
         });
         if (deduped.removed > 0) {

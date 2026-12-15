@@ -29,6 +29,7 @@ import type { ContextImage } from './context-images.js';
 export interface MediaDedupeCapabilities {
     readonly supportsImageInput: boolean;
     readonly supportsMediaInput: boolean;
+    readonly supportsAudioInput?: boolean;
     /** messageId → `#N`, for naming where the kept copy is */
     readonly contextNumbers: ReadonlyMap<number, number>;
 }
@@ -60,7 +61,12 @@ const isDedupable = (part: UnifiedContentPart, capabilities: MediaDedupeCapabili
     // points at it, so it is never replaced by a pointer to another message
     if (part.mediaKind === CUSTOM_EMOJI_ATLAS) return false;
     if (part.type === 'image') return capabilities.supportsImageInput;
-    if (part.type === 'media') return capabilities.supportsMediaInput;
+    if (part.type === 'media') {
+        return (
+            capabilities.supportsMediaInput ||
+            (capabilities.supportsAudioInput === true && Boolean(part.mimeType?.startsWith('audio/')))
+        );
+    }
     return false;
 };
 

@@ -276,10 +276,18 @@ const filterImageContent = (messages: UnifiedMessage[]): UnifiedMessage[] => {
  * Filter out media (audio/video/other) content for models that don't support it.
  * Keeps text and image parts intact.
  */
-const filterMediaContent = (messages: UnifiedMessage[]): UnifiedMessage[] => {
+const isAudioMediaPart = (part: UnifiedContentPart): boolean =>
+    part.type === 'media' && Boolean(part.mimeType?.startsWith('audio/'));
+
+const filterMediaContent = (
+    messages: UnifiedMessage[],
+    keepAudio: boolean
+): UnifiedMessage[] => {
     return messages.map((msg) => ({
         ...msg,
-        content: msg.content.filter((part) => part.type !== 'media'),
+        content: msg.content.filter(
+            (part) => part.type !== 'media' || (keepAudio && isAudioMediaPart(part))
+        ),
     }));
 };
 
@@ -292,9 +300,9 @@ export const applyModelCapabilities = (
 ): UnifiedMessage[] => {
     let result = messages;
 
-    // Strip media (audio/video) first if not supported
+    // Strip media (audio/video) first if not supported, preserving audio when native audio input is enabled
     if (!capabilities.supportsMediaInput) {
-        result = filterMediaContent(result);
+        result = filterMediaContent(result, capabilities.supportsAudioInput === true);
     }
 
     // Filter images if not supported

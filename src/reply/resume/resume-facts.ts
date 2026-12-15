@@ -94,6 +94,9 @@ export const modelCapabilitiesChangedNoticeOf = (
     if (request.mediaInput !== undefined && traits.mediaInput.value !== request.mediaInput) {
         return MODEL_CAPABILITIES_CHANGED_NOTICE;
     }
+    if (request.audioInput !== undefined && traits.audioInput.value !== request.audioInput) {
+        return MODEL_CAPABILITIES_CHANGED_NOTICE;
+    }
     if (request.outputTokens !== undefined && traits.outputTokens.value !== request.outputTokens) {
         return MODEL_CAPABILITIES_CHANGED_NOTICE;
     }
@@ -124,6 +127,7 @@ export const captureResumeFacts = (input: ResumeFactsInput): ReplyResumeFacts =>
             : {
                   imageInput: input.traits.imageInput.value,
                   mediaInput: input.traits.mediaInput.value,
+                  audioInput: input.traits.audioInput.value,
                   outputTokens: input.traits.outputTokens.value,
               }),
     },

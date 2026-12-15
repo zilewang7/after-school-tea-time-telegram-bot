@@ -64,6 +64,28 @@ export const toVisionImageMimeType = (
     return null;
 };
 
+const OPENAI_AUDIO_MIME_TYPES: ReadonlySet<string> = new Set([
+    'audio/ogg',
+    'audio/opus',
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/wav',
+    'audio/mp4',
+    'audio/m4a',
+    'audio/flac',
+    'audio/aac',
+    'audio/webm',
+]);
+
+/** Audio MIME types accepted by OpenAI Responses `input_audio` data URLs. */
+export const toOpenAIAudioMimeType = (mime: string | null | undefined): string | null => {
+    if (!mime) return null;
+    const base = mime.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+    if (!base) return null;
+    const normalized = normalizeMimeType(base);
+    return OPENAI_AUDIO_MIME_TYPES.has(normalized) ? normalized : null;
+};
+
 /**
  * True if Gemini can ingest this MIME type as binary media.
  * Aliases are normalized first; any text/* type is always accepted.

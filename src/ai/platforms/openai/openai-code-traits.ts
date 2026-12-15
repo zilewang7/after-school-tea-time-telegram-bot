@@ -8,6 +8,7 @@ export interface OpenAICodeTraits {
     readonly imageOutput: boolean;
     readonly imageInput: boolean;
     readonly mediaInput: boolean;
+    readonly audioInput: boolean;
     readonly clientTools: boolean;
     readonly requiresMessageMerge: boolean;
     readonly supportsThinking: boolean;
@@ -31,6 +32,7 @@ export const openaiCodeTraitsOf = (model: string): OpenAICodeTraits => {
         imageOutput,
         imageInput: true,
         mediaInput: false,
+        audioInput: !imageOutput && id.startsWith('gpt-6.3'),
         clientTools: !imageOutput,
         requiresMessageMerge: false,
         supportsThinking: isOpenAIReasoningModel(id),

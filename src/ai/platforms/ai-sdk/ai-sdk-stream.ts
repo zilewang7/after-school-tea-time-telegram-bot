@@ -20,7 +20,8 @@ import {
 } from 'ai';
 import { match } from 'ts-pattern';
 import { modelImageOf } from '../../model-image-part.js';
-import { toVisionImageMimeType } from '../../supported-mime.js';
+import { toOpenAIAudioMimeType, toVisionImageMimeType } from '../../supported-mime.js';
+import { OPENAI_INPUT_AUDIO_PREFIX } from './relay-fetch.js';
 import { stripSchemaMeta, type ToolDefinition } from '../../tools/index.js';
 import type { UnifiedContentPart, UnifiedMessage } from '../../types.js';
 
@@ -56,7 +57,47 @@ export const toAiSdkTools = (definitions: readonly ToolDefinition[]): ToolSet =>
     return tools;
 };
 
-const toUserContentParts = (parts: readonly UnifiedContentPart[]): Exclude<UserContent, string> =>
+/** OpenAI Responses `input_audio` limits (GPT-6.3): 50 MiB inline, 20 min per request */
+export const OPENAI_AUDIO_MAX_BYTES = 50 * 1024 * 1024;
+export const OPENAI_AUDIO_MAX_DURATION_SECONDS = 20 * 60;
+
+const toOpenAIAudioPart = (part: UnifiedContentPart): { type: 'text'; text: string } => {
+    const audioMime = toOpenAIAudioMimeType(part.mimeType);
+    if (!audioMime) {
+        return {
+            type: 'text',
+            text: `[audio omitted: unsupported type ${part.mimeType ?? 'unknown'}]`,
+        };
+    }
+    if (!part.mediaData) {
+        return {
+            type: 'text',
+            text: `[audio omitted: unavailable ${audioMime}]`,
+        };
+    }
+    const sizeBytes = part.sizeBytes ?? Math.floor((part.mediaData.length * 3) / 4);
+    if (sizeBytes > OPENAI_AUDIO_MAX_BYTES) {
+        return {
+            type: 'text',
+            text: '[audio omitted: exceeds 50 MiB inline limit]',
+        };
+    }
+    if (part.durationSeconds !== undefined && part.durationSeconds > OPENAI_AUDIO_MAX_DURATION_SECONDS) {
+        return {
+            type: 'text',
+            text: '[audio omitted: exceeds 20 min duration limit]',
+        };
+    }
+    return {
+        type: 'text',
+        text: `${OPENAI_INPUT_AUDIO_PREFIX}data:${audioMime};base64,${part.mediaData}`,
+    };
+};
+
+const toUserContentParts = (
+    parts: readonly UnifiedContentPart[],
+    enableOpenAIAudio = false
+): Exclude<UserContent, string> =>
     parts.map((part) =>
         match(part)
             .with({ type: 'text' }, (p) => ({
@@ -78,10 +119,15 @@ const toUserContentParts = (parts: readonly UnifiedContentPart[]): Exclude<UserC
                           text: `[image omitted: unsupported type ${p.mimeType ?? 'unknown'}]`,
                       };
             })
-            .with({ type: 'media' }, (p) => ({
-                type: 'text' as const,
-                text: `[media: ${p.mimeType ?? 'file'}]`,
-            }))
+            .with({ type: 'media' }, (p) => {
+                if (enableOpenAIAudio && p.mimeType?.startsWith('audio/')) {
+                    return toOpenAIAudioPart(p);
+                }
+                return {
+                    type: 'text' as const,
+                    text: `[media: ${p.mimeType ?? 'file'}]`,
+                };
+            })
             .exhaustive()
     );
 
@@ -98,6 +144,8 @@ export interface ToAiSdkMessagesOptions {
     readonly dropEmptyAssistant?: boolean;
     /** Anthropic requires messages[0] to be a user turn */
     readonly ensureLeadingUser?: boolean;
+    /** Encode inline audio parts with OpenAI Responses `input_audio` sentinel for relay-fetch */
+    readonly enableOpenAIAudio?: boolean;
 }
 
 /**
@@ -116,7 +164,7 @@ export const toAiSdkMessages = (
             .with({ role: 'user' }, (m) => {
                 result.push({
                     role: 'user',
-                    content: toUserContentParts(m.content),
+                    content: toUserContentParts(m.content, options.enableOpenAIAudio === true),
                 });
             })
             .with({ role: 'assistant' }, (m) => {

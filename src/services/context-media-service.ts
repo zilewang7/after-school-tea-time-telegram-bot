@@ -40,6 +40,8 @@ interface ResolvedMedia {
 /** Legacy rows may lack a MIME; those were always pictures */
 const isImageMime = (mime: string | null): boolean => mime === null || mime.startsWith('image/');
 
+const isAudioMime = (mime: string | null): boolean => Boolean(mime && mime.startsWith('audio/'));
+
 /**
  * A GCS-backed entry: past its retention autoClear has (or soon will) delete
  * the object, so it reports expired rather than feeding a dead gs:// reference.
@@ -77,10 +79,15 @@ const withoutInlineBytes = (media: ResolvedMedia): ResolvedMedia =>
  * read can vouch for (a legacy inline row, a blob missing on disk) is still
  * read, so a part exists exactly when it did before, but never encoded.
  */
-const describeCachedMedia = async (mediaKey: string): Promise<ResolvedMedia | null> => {
+const describeCachedMedia = async (
+    mediaKey: string,
+    loadAudioMedia: boolean
+): Promise<ResolvedMedia | null> => {
     const metadata = await getCachedMediaMetadata(mediaKey);
     if (metadata === null) return null;
-    if (isImageMime(metadata.mime)) return readCachedMedia(mediaKey);
+    if (isImageMime(metadata.mime) || (loadAudioMedia && isAudioMime(metadata.mime))) {
+        return readCachedMedia(mediaKey);
+    }
     if (!metadata.blobAvailable && metadata.fileUri === null) {
         const read = await readCachedMedia(mediaKey);
         return read === null ? null : withoutInlineBytes(read);
@@ -98,8 +105,12 @@ const describeCachedMedia = async (mediaKey: string): Promise<ResolvedMedia | nu
     };
 };
 
-const resolveCachedMedia = (mediaKey: string, loadNonImageMedia: boolean): Promise<ResolvedMedia | null> =>
-    loadNonImageMedia ? readCachedMedia(mediaKey) : describeCachedMedia(mediaKey);
+const resolveCachedMedia = (
+    mediaKey: string,
+    loadNonImageMedia: boolean,
+    loadAudioMedia: boolean
+): Promise<ResolvedMedia | null> =>
+    loadNonImageMedia ? readCachedMedia(mediaKey) : describeCachedMedia(mediaKey, loadAudioMedia);
 
 /** The file columns of a message row: all a media resolution reads of it */
 export type MessageFileRef = Pick<Message, 'file' | 'fileMime' | 'fileUniqueId'>;
@@ -107,12 +118,20 @@ export type MessageFileRef = Pick<Message, 'file' | 'fileMime' | 'fileUniqueId'>
 const hasFileRef = (ref: MessageFileRef): boolean => Boolean(ref.file || ref.fileUniqueId);
 
 /** A legacy per-message BLOB; a non-image one is only described when the model cannot take it */
-const legacyBlobMedia = (file: Buffer, fileMime: string | null, loadNonImageMedia: boolean): ResolvedMedia => ({
+const legacyBlobMedia = (
+    file: Buffer,
+    fileMime: string | null,
+    loadNonImageMedia: boolean,
+    loadAudioMedia: boolean
+): ResolvedMedia => ({
     sizeBytes: file.length,
     durationSeconds: null,
     mime: fileMime,
     kind: null,
-    delivery: loadNonImageMedia || isImageMime(fileMime) ? { type: 'inline', bytes: file } : { type: 'described' },
+    delivery:
+        loadNonImageMedia || isImageMime(fileMime) || (loadAudioMedia && isAudioMime(fileMime))
+            ? { type: 'inline', bytes: file }
+            : { type: 'described' },
 });
 
 /**
@@ -121,12 +140,16 @@ const legacyBlobMedia = (file: Buffer, fileMime: string | null, loadNonImageMedi
  * the legacy per-message `file` BLOB for older data / cache misses.
  * Returns null when the message carries no file.
  */
-const resolveFileBytes = async (ref: MessageFileRef, loadNonImageMedia: boolean): Promise<ResolvedMedia | null> => {
+const resolveFileBytes = async (
+    ref: MessageFileRef,
+    loadNonImageMedia: boolean,
+    loadAudioMedia: boolean
+): Promise<ResolvedMedia | null> => {
     if (ref.fileUniqueId) {
-        const cached = await resolveCachedMedia(ref.fileUniqueId, loadNonImageMedia);
+        const cached = await resolveCachedMedia(ref.fileUniqueId, loadNonImageMedia, loadAudioMedia);
         if (cached) return cached;
     }
-    if (ref.file) return legacyBlobMedia(ref.file, ref.fileMime, loadNonImageMedia);
+    if (ref.file) return legacyBlobMedia(ref.file, ref.fileMime, loadNonImageMedia, loadAudioMedia);
     return null;
 };
 
@@ -204,10 +227,11 @@ const EMPTY_MESSAGE_FILES: MessageFileContents = { parts: [], captions: [] };
  */
 const storedMediaFileContents = async (
     storedMedia: readonly StoredMessageMedia[],
-    loadNonImageMedia: boolean
+    loadNonImageMedia: boolean,
+    loadAudioMedia: boolean
 ): Promise<MessageFileContents> => {
     const resolved = await Promise.all(
-        storedMedia.map((item) => resolveCachedMedia(item.mediaKey, loadNonImageMedia))
+        storedMedia.map((item) => resolveCachedMedia(item.mediaKey, loadNonImageMedia, loadAudioMedia))
     );
     const parts: UnifiedContentPart[] = [];
     const captions: (string | undefined)[] = [];
@@ -226,16 +250,17 @@ const storedMediaFileContents = async (
 const legacyFileContentsOf = async (
     message: MessageFileRef,
     albumItems: readonly SubImageMessage[],
-    loadNonImageMedia: boolean
+    loadNonImageMedia: boolean,
+    loadAudioMedia: boolean
 ): Promise<MessageFileContents> => {
     const files: ResolvedMedia[] = [];
 
-    const mainFile = await resolveFileBytes(message, loadNonImageMedia);
+    const mainFile = await resolveFileBytes(message, loadNonImageMedia, loadAudioMedia);
     if (mainFile) files.push(mainFile);
 
     const ordered = [...albumItems].sort((left, right) => left.messageId - right.messageId);
     for (const item of ordered) {
-        const resolved = await resolveFileBytes(item, loadNonImageMedia);
+        const resolved = await resolveFileBytes(item, loadNonImageMedia, loadAudioMedia);
         if (resolved) files.push(resolved);
     }
 
@@ -256,10 +281,15 @@ export interface PrefetchedMessageFiles {
 
 export interface MessageFileOptions {
     /**
-     * false: the model cannot take audio or video, so those media are described
-     * from their metadata instead of read and encoded. Default true.
+     * false: the model cannot take full non-image media (video/pdf/etc.), so those
+     * media are described from metadata instead of read and encoded. Default true.
      */
     readonly loadNonImageMedia?: boolean;
+    /**
+     * true when `loadNonImageMedia` is false but the model still accepts native
+     * inline audio (`audio/*`). Default false.
+     */
+    readonly loadAudioMedia?: boolean;
     /** Skips the per-message row and album reads */
     readonly prefetched?: PrefetchedMessageFiles;
 }
@@ -280,12 +310,13 @@ export const getMessageFileContents = async (
     options: MessageFileOptions = {}
 ): Promise<MessageFileContents> => {
     const loadNonImageMedia = options.loadNonImageMedia ?? true;
+    const loadAudioMedia = options.loadAudioMedia ?? false;
     const message = options.prefetched?.message ?? (await getMessage(chatId, messageId));
     if (!message) return EMPTY_MESSAGE_FILES;
 
     const storedMedia = storedMediaRows ?? (await listMessageMedia(chatId, messageId));
     if (storedMedia.length > 0) {
-        const contents = await storedMediaFileContents(storedMedia, loadNonImageMedia);
+        const contents = await storedMediaFileContents(storedMedia, loadNonImageMedia, loadAudioMedia);
         if (contents.parts.length > 0) return contents;
     }
 
@@ -295,7 +326,7 @@ export const getMessageFileContents = async (
         [];
     const albumItems = subImages.filter(hasFileRef);
     if (!hasFileRef(message) && albumItems.length === 0) return EMPTY_MESSAGE_FILES;
-    return legacyFileContentsOf(message, albumItems, loadNonImageMedia);
+    return legacyFileContentsOf(message, albumItems, loadNonImageMedia, loadAudioMedia);
 };
 
 /**

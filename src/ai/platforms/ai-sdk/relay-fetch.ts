@@ -25,6 +25,9 @@ export const EPHONE_DEVELOPER_PREFIX = '\u0000__EPHONE_DEVELOPER__\u0000';
 /** Sentinel prefix for OpenAI ephone assistant replay messages */
 export const EPHONE_ASSISTANT_PREFIX = '\u0000__EPHONE_ASSISTANT__\u0000';
 
+/** Sentinel prefix for OpenAI Responses `input_audio` data URL parts */
+export const OPENAI_INPUT_AUDIO_PREFIX = '\u0000__OPENAI_INPUT_AUDIO__\u0000';
+
 const ANTHROPIC_KNOWN_SSE_TYPES = new Set([
     'message_start',
     'content_block_start',
@@ -166,7 +169,37 @@ const extractSingleTextFromInputContent = (content: unknown): string | null => {
     return null;
 };
 
-const rewriteOpenAIRequestBody = (body: Record<string, unknown>): void => {
+const unwrapOpenAIInputAudioContent = (content: unknown): unknown => {
+    if (typeof content === 'string') {
+        if (!content.startsWith(OPENAI_INPUT_AUDIO_PREFIX)) return content;
+        return [
+            {
+                type: 'input_audio',
+                audio_url: content.slice(OPENAI_INPUT_AUDIO_PREFIX.length),
+            },
+        ];
+    }
+    if (!Array.isArray(content)) return content;
+    let changed = false;
+    const mapped = content.map((part) => {
+        if (
+            isJsonObject(part) &&
+            (part.type === 'input_text' || part.type === 'text') &&
+            typeof part.text === 'string' &&
+            part.text.startsWith(OPENAI_INPUT_AUDIO_PREFIX)
+        ) {
+            changed = true;
+            return {
+                type: 'input_audio',
+                audio_url: part.text.slice(OPENAI_INPUT_AUDIO_PREFIX.length),
+            };
+        }
+        return part;
+    });
+    return changed ? mapped : content;
+};
+
+export const rewriteOpenAIRequestBody = (body: Record<string, unknown>): void => {
     stripAutoToolChoice(body);
 
     if (Array.isArray(body.tools)) {
@@ -181,20 +214,22 @@ const rewriteOpenAIRequestBody = (body: Record<string, unknown>): void => {
         body.input = body.input.map((item) => {
             if (!isJsonObject(item)) return item;
             const text = extractSingleTextFromInputContent(item.content);
-            if (text === null) return item;
-            if (text.startsWith(EPHONE_DEVELOPER_PREFIX)) {
-                return {
-                    role: 'developer',
-                    content: text.slice(EPHONE_DEVELOPER_PREFIX.length),
-                };
+            if (text !== null) {
+                if (text.startsWith(EPHONE_DEVELOPER_PREFIX)) {
+                    return {
+                        role: 'developer',
+                        content: text.slice(EPHONE_DEVELOPER_PREFIX.length),
+                    };
+                }
+                if (text.startsWith(EPHONE_ASSISTANT_PREFIX)) {
+                    return {
+                        role: 'assistant',
+                        content: text.slice(EPHONE_ASSISTANT_PREFIX.length),
+                    };
+                }
             }
-            if (text.startsWith(EPHONE_ASSISTANT_PREFIX)) {
-                return {
-                    role: 'assistant',
-                    content: text.slice(EPHONE_ASSISTANT_PREFIX.length),
-                };
-            }
-            return item;
+            const rewrittenContent = unwrapOpenAIInputAudioContent(item.content);
+            return rewrittenContent === item.content ? item : { ...item, content: rewrittenContent };
         });
     }
 };

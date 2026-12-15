@@ -1,4 +1,6 @@
 export {
+    OPENAI_AUDIO_MAX_BYTES,
+    OPENAI_AUDIO_MAX_DURATION_SECONDS,
     iterateOpenedAiSdkStream,
     openAiSdkStream,
     toAiSdkMessages,
@@ -31,8 +33,10 @@ export {
 export {
     EPHONE_ASSISTANT_PREFIX,
     EPHONE_DEVELOPER_PREFIX,
+    OPENAI_INPUT_AUDIO_PREFIX,
     createAnthropicRelayFetch,
     createDeepSeekRelayFetch,
     createGrokRelayFetch,
     createOpenAIRelayFetch,
+    rewriteOpenAIRequestBody,
 } from './relay-fetch.js';
