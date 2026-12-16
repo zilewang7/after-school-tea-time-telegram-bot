@@ -30,6 +30,7 @@ import type {
 } from '../services/scheduler-engine.js';
 import type { ScheduledTask } from '../services/scheduler-service.js';
 import { toolOverrideOf } from '../services/tool-overrides.js';
+import { createTgChatLookup, enqueueTgMessageLinkAcquire } from '../services/tg-message-link-service.js';
 import { toApiEntities } from '../telegram/api-entities.js';
 import { runApiCall } from '../telegram/edit-coordinator.js';
 import { TELEGRAM_MAX_ENTITIES, TELEGRAM_MAX_LENGTH } from '../telegram/formatters/message-budget.js';
@@ -262,6 +263,15 @@ const executeStaticTask = async (
             file: null,
             fileMime: null,
         });
+        enqueueTgMessageLinkAcquire(
+            typeof deps.api?.getChat === 'function' ? createTgChatLookup(deps.api) : null,
+            {
+                chatId: task.chatId,
+                chatTitle: null,
+                messageId: firstMessageId,
+                text: storedText,
+            }
+        );
     } catch (error) {
         console.warn(
             `[scheduler] failed to record bot message row for task #${task.id} (${firstMessageId}):`,

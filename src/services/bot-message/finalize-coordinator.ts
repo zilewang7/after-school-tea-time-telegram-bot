@@ -27,6 +27,7 @@ import { emitOpsStatusEvent, emitReplyLifecycleEvent } from '../panel-event-bus.
 import { pushRecentReplyError } from '../recent-reply-errors.js';
 import { recordReplyMetric } from '../reply-metric-record.js';
 import { thinkingStream } from '../thinking-stream.js';
+import { createTgChatLookup, enqueueTgMessageLinkAcquire } from '../tg-message-link-service.js';
 import type { BotMessageSession, FinalizeOptions } from './session-store.js';
 import { persistFinalizedVersion } from './version-store.js';
 
@@ -166,6 +167,18 @@ export const finalizeSession = async (
     } finally {
         releaseFinishedSession(session, options, version !== null, onFinalized);
     }
+
+    // Prewarm any t.me message links cited in the persisted reply so the next
+    // turn reads them from cache without blocking.
+    enqueueTgMessageLinkAcquire(
+        typeof session.api?.getChat === 'function' ? createTgChatLookup(session.api) : null,
+        {
+            chatId: session.chatId,
+            chatTitle: null,
+            messageId: session.firstMessageId,
+            text: version.text,
+        }
+    );
 
     // After the cleanup, and never throwing: a failed metrics write costs the
     // panel one row, not the reply its finalize. An unsaved reply has no

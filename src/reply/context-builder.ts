@@ -800,20 +800,46 @@ const captionNoteOf = (captions: readonly (string | undefined)[]): string => {
 const buildAssistantAttachmentTurn = (
     msg: ContextMessage,
     contents: MessageFileContents,
+    messageLinkParts: UnifiedContentPart[],
     inputs: TurnInputs
 ): BuiltTurn => {
     const contextNumber = inputs.index.numberOf.get(msg.messageId);
-    const note =
-        contextNumber === undefined
+    const hasAttachments = contents.parts.length > 0;
+    const hasMessageLinks = messageLinkParts.length > 0;
+    const note = hasAttachments && hasMessageLinks
+        ? contextNumber === undefined
+            ? '[system] 以下是你在对话中发出的附件与引用的消息链接预览。'
+            : `[system] 以下是你在 #${contextNumber} 那条回复里发出的附件与引用的消息链接预览。`
+        : hasMessageLinks
+          ? contextNumber === undefined
+              ? '[system] 以下是你在对话中引用的消息链接预览。'
+              : `[system] 以下是你在 #${contextNumber} 那条回复中引用的消息链接预览。`
+          : contextNumber === undefined
             ? '[system] 以下是你在对话中发出的附件。'
             : `[system] 以下是你在 #${contextNumber} 那条回复里发出的附件。`;
+    const captions = hasAttachments ? captionNoteOf(contents.captions) : '';
+    const visibleLinkParts = messageLinkParts.filter((part) =>
+        partVisibleToModel(part, inputs.capabilities)
+    );
+    const linkNudges: UnifiedContentPart[] = buildMediaNudges(
+        visibleLinkParts,
+        inputs.requireVideoDescription === true
+    ).map((nudge) => ({ type: 'text', text: nudge }));
     return {
         message: {
             role: 'user',
-            content: [{ type: 'text', text: `${note}${captionNoteOf(contents.captions)}` }, ...contents.parts],
+            content: [
+                { type: 'text', text: `${note}${captions}` },
+                ...contents.parts,
+                ...messageLinkParts,
+                ...linkNudges,
+            ],
         },
-        // The attachment pictures stay this message's for tools (#N 的第 k 张图)
-        images: contextImagesOf(contents.parts, 'attachment'),
+        // Both attachments and linked-message pictures stay this message's for tools (#N 的第 k 张图)
+        images: [
+            ...contextImagesOf(contents.parts, 'attachment'),
+            ...contextImagesOf(messageLinkParts, 'messageLink'),
+        ],
     };
 };
 
@@ -1081,11 +1107,20 @@ const buildMessageContent = async (
     inputs: TurnInputs
 ): Promise<BuiltTurn[]> => {
     if (!msg.fromBotSelf) return [await buildUserMessage(msg, contents.parts, inputs)];
+    const messageLinkParts = await getTgMessageLinkPreviewParts(
+        msg.chatId,
+        inputs.messageLinkPlan,
+        inputs.index.numberOf,
+        { chatTitle: inputs.chatTitle }
+    );
+    if (messageLinkParts.length > 0) {
+        inputs.legends.add('tg-message-link');
+    }
     const textTurn = buildAssistantTextTurn(msg, inputs, contents.parts.length > 0);
-    if (contents.parts.length === 0) return [textTurn];
-    const attachmentTurn = buildAssistantAttachmentTurn(msg, contents, inputs);
+    if (contents.parts.length === 0 && messageLinkParts.length === 0) return [textTurn];
+    const carrierTurn = buildAssistantAttachmentTurn(msg, contents, messageLinkParts, inputs);
     // A reply that carried nothing but attachments has no text turn to keep
-    return textTurn.message.content.length === 0 ? [attachmentTurn] : [textTurn, attachmentTurn];
+    return textTurn.message.content.length === 0 ? [carrierTurn] : [textTurn, carrierTurn];
 };
 
 /**
@@ -1300,16 +1335,15 @@ export const buildContext = async (
     });
     const contextMessages = assembled.messages;
     const index = assembled.numbering;
-    // Newest-first budget: keeps the current exchange covered when a long
-    // history carries many pasted links.
+    // Newest-first budget (user messages prioritized over bot replies): keeps
+    // the current exchange covered when a long history carries many pasted links.
     const messageLinkPlan = planTgMessageLinkPreviews(
         chatId,
-        contextMessages
-            .filter((contextMessage) => !contextMessage.fromBotSelf)
-            .map((contextMessage) => ({
-                messageId: contextMessage.messageId,
-                text: contextMessage.text,
-            }))
+        contextMessages.map((contextMessage) => ({
+            messageId: contextMessage.messageId,
+            text: contextMessage.text,
+            fromBotSelf: contextMessage.fromBotSelf,
+        }))
     );
     if (!dryRun) await publishContextNumbering(chatId, messageId, index);
     const repliesInFlightElsewhere = findRepliesInFlightElsewhere(chatId, messageId, index);
@@ -1541,6 +1575,7 @@ export const buildInterjectionUserTurns = async (
         sanitizedMessages.map((message) => ({
             messageId: message.messageId,
             text: message.text,
+            fromBotSelf: message.fromBotSelf,
         }))
     );
     const [customEmojiPlan, messageFiles] = await Promise.all([
@@ -1784,12 +1819,11 @@ export const buildScheduledContext = async (
 
         const messageLinkPlan = planTgMessageLinkPreviews(
             chatId,
-            contextMessages
-                .filter((contextMessage) => !contextMessage.fromBotSelf)
-                .map((contextMessage) => ({
-                    messageId: contextMessage.messageId,
-                    text: contextMessage.text,
-                }))
+            contextMessages.map((contextMessage) => ({
+                messageId: contextMessage.messageId,
+                text: contextMessage.text,
+                fromBotSelf: contextMessage.fromBotSelf,
+            }))
         );
         if (!dryRun && numberingKey !== undefined) {
             await publishContextNumbering(chatId, numberingKey, index);

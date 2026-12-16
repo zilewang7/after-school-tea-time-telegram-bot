@@ -21,7 +21,7 @@ export interface TelegramMessageLink {
  * `?comment=`, `?thread=`). Usernames are 5–32 chars, so `c` cannot be one.
  */
 const LINK_PATTERN =
-    /^https?:\/\/(?:www\.)?t(?:elegram)?\.me\/(?:c\/(\d+)|([A-Za-z][A-Za-z0-9_]{4,31}))\/(\d+)(?:\/(\d+))?(?:\?\S*)?$/;
+    /^https?:\/\/(?:www\.)?t(?:elegram)?\.me\/(?:c\/(\d+)|([A-Za-z][A-Za-z0-9_]{4,31}))\/(\d+)(?:\/(\d+))?(?:\?[^\s)\]]*)?$/;
 
 export const parseTelegramMessageLink = (token: string): TelegramMessageLink | null => {
     const matched = token.match(LINK_PATTERN);
@@ -80,7 +80,7 @@ export const canonicalTelegramMessageLink = (link: TelegramMessageLink): string 
  * it and then fail to parse. The pattern ends at the message id, or at a `?query`.
  */
 const MESSAGE_LINK_PATTERN =
-    /https?:\/\/(?:www\.)?t(?:elegram)?\.me\/(?:c\/\d+|[A-Za-z][A-Za-z0-9_]{4,31})\/\d+(?:\/\d+)?(?:\?\S*)?/g;
+    /https?:\/\/(?:www\.)?t(?:elegram)?\.me\/(?:c\/\d+|[A-Za-z][A-Za-z0-9_]{4,31})\/\d+(?:\/\d+)?(?:\?[^\s)\]]*)?/g;
 
 /** Punctuation that commonly trails a pasted link but is not part of it */
 const TRAILING_PUNCTUATION = /[.,;:!?，。；：！？、]+$/;

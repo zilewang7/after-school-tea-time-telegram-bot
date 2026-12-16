@@ -15,6 +15,7 @@
  */
 import { createHash } from 'node:crypto';
 import { entitiesToMarkdown } from 'telegram-md-entities';
+import type { Api } from 'grammy';
 import type { MessageEntity } from 'grammy/types';
 import { TgMessageLinkCache } from '../db/tgMessageLinkCacheDTO.js';
 import { getContextMessage } from '../db/queries/context-queries.js';
@@ -40,6 +41,7 @@ import {
     TG_MESSAGE_LINK_PREVIEW_PREFIX,
     TG_MESSAGE_LINK_STATUS_PREFIX,
 } from '../shared/context-markers.js';
+import { addAsyncPreviewTask, removeAsyncPreviewTask } from '../state.js';
 
 const luoxuBaseUrl = getLuoxuPreviewUrl();
 
@@ -70,6 +72,18 @@ const CHAT_CACHE_MAX = 200;
 export interface TgChatLookup {
     getChat(username: string): Promise<{ id: number; type: string; title?: string }>;
 }
+
+/** Adapt a grammy Api client to TgChatLookup for public `@username` resolution */
+export const createTgChatLookup = (api: Pick<Api, 'getChat'>): TgChatLookup => ({
+    getChat: async (username) => {
+        const chat = await api.getChat(username);
+        return {
+            id: chat.id,
+            type: chat.type,
+            ...('title' in chat ? { title: chat.title } : {}),
+        };
+    },
+});
 
 interface ResolvedChat {
     chatId: number;
@@ -148,6 +162,12 @@ export interface TgMessageLinkPlanEntry {
 }
 
 export type TgMessageLinkPlan = TgMessageLinkPlanEntry[];
+
+export interface TgMessageLinkPlanMessage {
+    messageId: number;
+    text: string | null;
+    fromBotSelf?: boolean;
+}
 
 const toLuoxuChannelId = (chatId: number): number | null => {
     if (chatId >= -1_000_000_000_000) return null;
@@ -661,6 +681,9 @@ const linksOf = (context: TgMessageLinkContext): ParsedTelegramMessageLink[] =>
         .filter((parsed) => !isSelfLink(parsed.link, context.chatId, context.messageId))
         .slice(0, MAX_LINKS_PER_MESSAGE);
 
+const ACQUIRE_BACKSTOP_MS = 70_000;
+let nextAcquireTaskSeq = 0;
+
 /**
  * Resolve every message link of one freshly stored message. Fire-and-forget from
  * autoSave/autoUpdate; never throws.
@@ -675,13 +698,47 @@ export const acquireTgMessageLinkPreviews = async (
 };
 
 /**
+ * Prewarm t.me message-link snapshots in the background after a bot reply is
+ * persisted. No-op when the text carries no non-self t.me message links.
+ */
+export const enqueueTgMessageLinkAcquire = (
+    lookup: TgChatLookup | null,
+    context: TgMessageLinkContext
+): void => {
+    if (linksOf(context).length === 0) return;
+
+    nextAcquireTaskSeq += 1;
+    const taskId = `bot-tg-link:${context.chatId}:${context.messageId}:${nextAcquireTaskSeq}`;
+    addAsyncPreviewTask(context.chatId, context.messageId, taskId);
+
+    const backstop = setTimeout(() => {
+        removeAsyncPreviewTask(context.chatId, context.messageId, taskId);
+    }, ACQUIRE_BACKSTOP_MS);
+    // Do not keep short-lived test processes alive if a background fetch stalls.
+    backstop.unref();
+
+    void acquireTgMessageLinkPreviews(lookup, context)
+        .catch((error: unknown) => {
+            console.error(
+                '[tg-message-link] background acquire failed:',
+                error instanceof Error ? error.message : error
+            );
+        })
+        .finally(() => {
+            clearTimeout(backstop);
+            removeAsyncPreviewTask(context.chatId, context.messageId, taskId);
+        });
+};
+
+/**
  * Decide which messages get a link block and which of those keep their media.
- * Walks the context newest-first so the budget protects the current exchange
- * and drops the oldest historical links.
+ * Allocates the shared budget in two newest-first passes: user-authored messages
+ * first so bot links never crowd them out, then bot replies with any remaining
+ * blocks and media slots, sharing one deduplication map across both passes.
  */
 export const planTgMessageLinkPreviews = (
     chatId: number,
-    messages: ReadonlyArray<{ messageId: number; text: string | null }>,
+    messages: ReadonlyArray<TgMessageLinkPlanMessage>,
     options: { maxBlocks?: number; maxWithMedia?: number } = {}
 ): Map<number, TgMessageLinkPlan> => {
     const maxBlocks = options.maxBlocks ?? MAX_BLOCKS_PER_CONTEXT;
@@ -691,30 +748,35 @@ export const planTgMessageLinkPreviews = (
     // canonical URL → the message whose full snapshot the budget was spent on
     const planned = new Map<string, number>();
 
-    for (let index = messages.length - 1; index >= 0 && blocks < maxBlocks; index -= 1) {
-        const message = messages[index];
-        if (!message) continue;
-        const links = extractTelegramMessageLinks(message.text)
-            .filter((parsed) => !isSelfLink(parsed.link, chatId, message.messageId))
-            .slice(0, MAX_LINKS_PER_MESSAGE);
-        if (!links.length) continue;
+    const planPass = (include: (message: TgMessageLinkPlanMessage) => boolean): void => {
+        for (let index = messages.length - 1; index >= 0; index -= 1) {
+            const message = messages[index];
+            if (!message || !include(message)) continue;
+            const links = extractTelegramMessageLinks(message.text)
+                .filter((parsed) => !isSelfLink(parsed.link, chatId, message.messageId))
+                .slice(0, MAX_LINKS_PER_MESSAGE);
+            if (!links.length) continue;
 
-        const entries: TgMessageLinkPlan = [];
-        for (const parsed of links) {
-            const plannedFor = planned.get(parsed.url);
-            if (plannedFor !== undefined) {
-                // The snapshot is already paid for: a pointer line costs its
-                // tokens, not a second block of the per-context budget.
-                entries.push({ parsed, withMedia: false, duplicateOfMessageId: plannedFor });
-                continue;
+            const entries: TgMessageLinkPlan = [];
+            for (const parsed of links) {
+                const plannedFor = planned.get(parsed.url);
+                if (plannedFor !== undefined) {
+                    // The snapshot is already paid for: a pointer line costs its
+                    // tokens, not a second block of the per-context budget.
+                    entries.push({ parsed, withMedia: false, duplicateOfMessageId: plannedFor });
+                    continue;
+                }
+                if (blocks >= maxBlocks) continue;
+                entries.push({ parsed, withMedia: blocks < maxWithMedia });
+                planned.set(parsed.url, message.messageId);
+                blocks += 1;
             }
-            if (blocks >= maxBlocks) break;
-            entries.push({ parsed, withMedia: blocks < maxWithMedia });
-            planned.set(parsed.url, message.messageId);
-            blocks += 1;
+            if (entries.length) plan.set(message.messageId, entries);
         }
-        if (entries.length) plan.set(message.messageId, entries);
-    }
+    };
+
+    planPass((message) => message.fromBotSelf !== true);
+    planPass((message) => message.fromBotSelf === true);
 
     return plan;
 };

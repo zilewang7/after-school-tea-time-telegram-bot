@@ -40,6 +40,7 @@ import {
 } from '../../telegram/response-buttons.js';
 import { decideFinalButtonState } from '../final-button-state.js';
 import { getCachedMedia, putCachedMedia } from '../media-cache-service.js';
+import { enqueueTgMessageLinkAcquire } from '../tg-message-link-service.js';
 import type { BotMessageSession, FinalizeOptions } from './session-store.js';
 
 /** The pictures a reply actually delivered, ready for the version and the media cache */
@@ -802,25 +803,27 @@ export const persistVersionSwitch = async (input: PersistVersionSwitchInput): Pr
         }
     }
 
+    const switchedText = botRowTextOf({
+        text: newVersion.text || '',
+        wasStoppedByUser: newVersion.wasStoppedByUser,
+        hasImage: hasMedia,
+        imageCaption: !includeLegacyCaption
+            ? undefined
+            : newVersion.sticker !== undefined
+              ? undefined
+              : storedFile !== undefined
+                ? storedFile.caption
+                : storedWidget !== undefined
+                  ? storedWidget.caption
+                  : newVersion.imageCaption,
+    });
+
     await writeBotMessageRow({
         chatId,
         messageId: firstMessageId,
         replyToId: userMessageId,
         date: new Date(),
-        text: botRowTextOf({
-            text: newVersion.text || '',
-            wasStoppedByUser: newVersion.wasStoppedByUser,
-            hasImage: hasMedia,
-            imageCaption: !includeLegacyCaption
-                ? undefined
-                : newVersion.sticker !== undefined
-                  ? undefined
-                  : storedFile !== undefined
-                    ? storedFile.caption
-                    : storedWidget !== undefined
-                      ? storedWidget.caption
-                      : newVersion.imageCaption,
-        }),
+        text: switchedText,
         modelParts: newVersion.modelParts ?? null,
         file: rowPicture,
         fileMime: rowFileMime,
@@ -835,6 +838,15 @@ export const persistVersionSwitch = async (input: PersistVersionSwitchInput): Pr
                   ? { mediaHint: 'a picture' }
                   : {}),
     });
+
+    if (switchedText !== null) {
+        enqueueTgMessageLinkAcquire(null, {
+            chatId,
+            chatTitle: null,
+            messageId: firstMessageId,
+            text: switchedText,
+        });
+    }
 };
 
 /**

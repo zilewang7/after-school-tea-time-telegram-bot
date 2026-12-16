@@ -17,23 +17,28 @@ import type { UnifiedContentPart } from '../../ai/types.js';
 const textsOf = (parts: readonly UnifiedContentPart[]): string[] =>
     parts.flatMap((part) => (part.type === 'text' && part.text ? [part.text] : []));
 
-/** messageId → preview text, for the user messages of the context that have one */
+/** messageId → preview text, for context messages (user link previews + user/bot t.me message links) */
 export const buildLinkPreviewTexts = async (
     chatId: number,
     contextMessages: readonly ContextMessage[],
     numbering: ContextNumbering,
     chatTitle: string | null
 ): Promise<Map<number, string>> => {
-    const userMessages = contextMessages.filter((message) => !message.fromBotSelf);
     const plan = planTgMessageLinkPreviews(
         chatId,
-        userMessages.map((message) => ({ messageId: message.messageId, text: message.text })),
+        contextMessages.map((message) => ({
+            messageId: message.messageId,
+            text: message.text,
+            fromBotSelf: message.fromBotSelf,
+        })),
         { maxWithMedia: 0 }
     );
 
     const previews = new Map<number, string>();
-    for (const message of userMessages) {
-        const linkPreview = await getLinkPreviewParts(message.text, { withMedia: false });
+    for (const message of contextMessages) {
+        const linkPreview = message.fromBotSelf
+            ? []
+            : await getLinkPreviewParts(message.text, { withMedia: false });
         const messageLinks = await getTgMessageLinkPreviewParts(
             chatId,
             plan.get(message.messageId),
