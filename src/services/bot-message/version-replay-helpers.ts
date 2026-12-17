@@ -162,6 +162,8 @@ export const buildVersionMessages = (
 export const isMediaOnlyVersion = (version: ResponseVersion): boolean => {
     // A rich body is an editable message even when pictures ride inside it
     if (version.delivery !== undefined) return false;
+    // An interjection-split version keeps an editable redirect stub at messageIds[0]
+    if (version.interjectionSplit === true) return false;
     const hasPictures = (version.media?.length ?? 0) > 0;
     const hasLegacyMedia = Boolean(
         version.imageBase64 ||

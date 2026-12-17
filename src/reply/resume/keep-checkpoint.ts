@@ -68,7 +68,11 @@ export const checkpointSinkFor = (holder: CheckpointHolder): ToolLoopCheckpointS
  * attempt that fails before it seeds its session keeps those).
  */
 const keptContextOf = (session: BotMessageSession, facts: ResumeContextFacts): ResumeContextFacts => {
-    const { interjectionMessageIds: resumedFrom, ...context } = facts;
+    const {
+        interjectionMessageIds: resumedFrom,
+        activeInterjectionAnchorIds: resumedActiveFrom,
+        ...context
+    } = facts;
     const absorbed = [
         ...new Set(
             (session.interjectionMessageIds ?? []).filter(
@@ -76,10 +80,24 @@ const keptContextOf = (session: BotMessageSession, facts: ResumeContextFacts): R
             )
         ),
     ].sort((left, right) => left - right);
+    const activeAnchors = [
+        ...new Set(
+            (session.activeInterjectionAnchorIds ?? []).filter(
+                (messageId) => Number.isSafeInteger(messageId) && messageId > 0
+            )
+        ),
+    ].sort((left, right) => left - right);
     const interjectionMessageIds = absorbed.length > 0 ? absorbed : resumedFrom;
-    return interjectionMessageIds === undefined || interjectionMessageIds.length === 0
-        ? context
-        : { ...context, interjectionMessageIds };
+    const activeInterjectionAnchorIds = activeAnchors.length > 0 ? activeAnchors : resumedActiveFrom;
+    return {
+        ...context,
+        ...(interjectionMessageIds !== undefined && interjectionMessageIds.length > 0
+            ? { interjectionMessageIds }
+            : {}),
+        ...(activeInterjectionAnchorIds !== undefined && activeInterjectionAnchorIds.length > 0
+            ? { activeInterjectionAnchorIds }
+            : {}),
+    };
 };
 
 const prepareEntry = (holder: CheckpointHolder, registry: CheckpointRegistry): PreparedCheckpoint | null => {

@@ -9,10 +9,14 @@ import { EMPTY_RESPONSE_TEXT } from '../../shared/reply-copy.js';
 import { to } from '../../shared/result.js';
 import { thinkingLinkRefOfVersion } from '../../shared/thinking-page.js';
 import { showsResumableVersion } from '../../state.js';
+import { submitEdit } from '../../telegram/edit-coordinator.js';
 import { layOutChunks, type LayoutChunk } from '../../telegram/final-message-layout.js';
 import { plainText } from '../../telegram/formatters/entity-text.js';
 import { buildRichLayoutOfVersion } from '../../telegram/formatters/rich-layout-of-version.js';
-import { buildMessageLinkResolver } from '../../telegram/message-link.js';
+import {
+    buildInterjectionRedirectMessage,
+    buildMessageLinkResolver,
+} from '../../telegram/message-link.js';
 import { buildResponseButtons } from '../../telegram/response-buttons.js';
 import { editWidgetReplyMarkup } from '../../telegram/widget-api.js';
 import { forgetReplyPart } from '../reply-part-registry.js';
@@ -98,6 +102,15 @@ export const refreshToFinalState = async (
         return true;
     }
 
+    // An interjection-split version keeps its redirect stub at textMessageIds[0];
+    // lay the reply's chunks out over the body messages after it and refresh the stub.
+    const splitStubId =
+        version.interjectionSplit === true && textMessageIds.length > 1
+            ? textMessageIds[0]
+            : undefined;
+    const layoutMessageIds =
+        splitStubId !== undefined ? textMessageIds.slice(1) : textMessageIds;
+
     // Lay the stored layout over the reply's text messages: edits in order, sends
     // the missing chunks, deletes the ones the final layout no longer needs. The
     // final delivery uses the same helper, so a replay matches the live layout.
@@ -106,7 +119,7 @@ export const refreshToFinalState = async (
         chatId,
         userMessageId: response.userMessageId,
         firstMessageId,
-        messageIds: textMessageIds,
+        messageIds: layoutMessageIds,
         chunks,
         replyMarkup: hasMedia ? undefined : buttons,
         // A refresh re-delivers the same layout: the ledger follows it, and a
@@ -120,12 +133,27 @@ export const refreshToFinalState = async (
     });
     let allDelivered = laidOut.allDelivered;
 
+    if (splitStubId !== undefined) {
+        const targetMessageId = laidOut.messageIds[0];
+        if (targetMessageId !== undefined) {
+            const redirect = buildInterjectionRedirectMessage(chatId, targetMessageId);
+            const stubDelivered = await submitEdit(api, chatId, splitStubId, redirect.text, {
+                entities: redirect.entities,
+                linkPreviewOptions: redirect.linkPreviewOptions,
+                isFinal: true,
+            });
+            if (!stubDelivered) allDelivered = false;
+        }
+    }
+
     // The text/body messages come first in the stored order, then the picture
     // messages the delivery appended (a single image or the album's ids).
     const currentIsMedia = mediaMessageIds.includes(version.currentMessageId);
+    const bodyMessageIds =
+        splitStubId !== undefined ? [splitStubId, ...laidOut.messageIds] : laidOut.messageIds;
     const nextMessageIds = hasMedia
-        ? [...laidOut.messageIds, ...mediaMessageIds]
-        : laidOut.messageIds;
+        ? [...bodyMessageIds, ...mediaMessageIds]
+        : bodyMessageIds;
     // Live carrier rule (response-handler.ts deliverReplyImages): one picture
     // puts the keyboard on that picture (rich-text fallbacks included); several
     // keep the last layout message — the search link message when the footer is

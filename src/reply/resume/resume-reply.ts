@@ -158,6 +158,9 @@ const continueFromCheckpoint = async (
     if (entry.context.interjectionMessageIds?.length) {
         session.interjectionMessageIds = [...entry.context.interjectionMessageIds];
     }
+    if (entry.context.activeInterjectionAnchorIds?.length) {
+        session.activeInterjectionAnchorIds = [...entry.context.activeInterjectionAnchorIds];
+    }
     const interjectionChannel = canAcceptInterjections
         ? openInterjectionChannel({
               chatId,
@@ -171,6 +174,9 @@ const continueFromCheckpoint = async (
               includedMessageIds: new Set(entry.context.contextMessageIds),
               ...(entry.context.interjectionMessageIds?.length
                   ? { initialInjectedMessageIds: entry.context.interjectionMessageIds }
+                  : {}),
+              ...(entry.context.activeInterjectionAnchorIds?.length
+                  ? { initialActiveInterjectionAnchorIds: entry.context.activeInterjectionAnchorIds }
                   : {}),
               contextNumbering: {
                   numberOf: new Map(
@@ -187,6 +193,9 @@ const continueFromCheckpoint = async (
               },
               onInjectedCommitted: (ids) => {
                   session.interjectionMessageIds = [...ids];
+              },
+              onActiveInterjectionCommitted: (ids) => {
+                  session.activeInterjectionAnchorIds = [...ids];
               },
               onResumeFactsSync: () => {
                   if (chatContext.resumeFacts === undefined) return;

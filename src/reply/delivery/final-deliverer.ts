@@ -28,12 +28,18 @@ import {
     type DeliveredReplyImage,
 } from '../../shared/reply-media.js';
 import { isErr, to } from '../../shared/result.js';
-import { showsResumableVersion } from '../../state.js';
+import {
+    showsResumableVersion,
+    unregisterBotReplyInFlight,
+    unregisterContinuation,
+} from '../../state.js';
 import { toApiEntities } from '../../telegram/api-entities.js';
 import { followUpReplyParametersOf, threadOptionOf } from '../../telegram/reply-transport.js';
-import { runApiCall } from '../../telegram/edit-coordinator.js';
+import { runApiCall, submitEdit } from '../../telegram/edit-coordinator.js';
 import { chunkPartsOf, layOutChunks } from '../../telegram/final-message-layout.js';
 import type { ContextLinkResolver } from '../../telegram/formatters/context-links.js';
+import { plainText } from '../../telegram/formatters/entity-text.js';
+import { buildInterjectionRedirectMessage } from '../../telegram/message-link.js';
 import {
     buildFinalMessages,
     type FinalMessageChunk,
@@ -494,6 +500,52 @@ export const finishAfterTextLayout = async (
 };
 
 /**
+ * Turn the original placeholder message into a redirect stub pointing to the
+ * first freshly delivered bottom message, clean up any stale pre-interjection
+ * continuations, and record the split on the session.
+ */
+const finalizeInterjectionSplitStub = async (
+    chatContext: ChatContext,
+    stubMessageId: number,
+    staleContinuationIds: readonly number[]
+): Promise<boolean> => {
+    const { transport, chatId, session } = chatContext;
+    const targetMessageId = session.messageIds[0];
+    if (targetMessageId === undefined || targetMessageId === stubMessageId) {
+        return false;
+    }
+
+    const redirect = buildInterjectionRedirectMessage(chatId, targetMessageId);
+    await submitEdit(transport.api, chatId, stubMessageId, redirect.text, {
+        entities: redirect.entities,
+        linkPreviewOptions: redirect.linkPreviewOptions,
+        isFinal: true,
+    });
+    await forgetReplyPart(chatId, stubMessageId);
+
+    for (const staleId of staleContinuationIds) {
+        const [deleteError] = await to(
+            runApiCall(chatId, () => transport.api.deleteMessage(chatId, staleId))
+        );
+        if (deleteError === null) {
+            unregisterContinuation(chatId, staleId);
+            unregisterBotReplyInFlight(chatId, staleId);
+            await forgetReplyPart(chatId, staleId);
+        } else {
+            console.warn(
+                '[response-handler] Failed to delete stale pre-interjection continuation:',
+                staleId,
+                deleteError
+            );
+        }
+    }
+
+    session.messageIds = [stubMessageId, ...session.messageIds];
+    session.interjectionSplit = true;
+    return true;
+};
+
+/**
  * Send final response (text and/or images).
  * Handles the last message in the chain (may be first or continuation).
  */
@@ -505,6 +557,19 @@ export const sendFinalResponse = async (
     chatContext.isFinalized = true;
 
     const { transport, chatId, userMessageId, editor, typing, session } = chatContext;
+
+    const wantsInterjectionSplit = (session.activeInterjectionAnchorIds?.length ?? 0) > 0;
+    const stubMessageId = session.firstMessageId;
+    const staleContinuationIds = wantsInterjectionSplit
+        ? session.messageIds.filter((id) => id !== stubMessageId)
+        : [];
+    if (wantsInterjectionSplit) {
+        // Deliver the entire final reply fresh at the bottom of the chat
+        session.messageIds = [];
+        if (session.thinkingLink?.emitted === true) {
+            session.thinkingLink.emitted = false;
+        }
+    }
 
     typing.stop();
     editor.stop();
@@ -571,6 +636,17 @@ export const sendFinalResponse = async (
 
     // Branch 1: rich delivery succeeded
     if (richResult.kind === 'delivered') {
+        if (wantsInterjectionSplit) {
+            if (session.messageIds.length === 0) {
+                session.messageIds = [stubMessageId, ...staleContinuationIds];
+            } else {
+                await finalizeInterjectionSplitStub(
+                    chatContext,
+                    stubMessageId,
+                    staleContinuationIds
+                );
+            }
+        }
         await finishAfterTextLayout(chatContext, settledResponse, captions, finalizeOptions, true);
         return;
     }
@@ -608,6 +684,93 @@ export const sendFinalResponse = async (
         commandType: chatContext.commandType,
         wasStoppedByUser,
     });
+
+    if (wantsInterjectionSplit) {
+        if (shape.kind === 'single-message' && shape.media.hasMedia && !shape.hasText) {
+            const mediaDelivered = await deliverReplyMedia(
+                chatContext,
+                settledResponse,
+                captions,
+                false
+            );
+            if (mediaDelivered && session.messageIds.length > 0) {
+                await finalizeInterjectionSplitStub(
+                    chatContext,
+                    stubMessageId,
+                    staleContinuationIds
+                );
+            } else {
+                session.messageIds = [stubMessageId, ...staleContinuationIds];
+                session.currentMessageId =
+                    session.messageIds[session.messageIds.length - 1] ?? stubMessageId;
+                await submitEdit(transport.api, chatId, stubMessageId, shape.notSentText, {
+                    isFinal: true,
+                });
+            }
+            const outcome = await finalizeKeepingCheckpoint(
+                chatContext,
+                finalizeOptions,
+                settledResponse.streamEnded === true
+            );
+            await applyFinalButtonsToCurrentMessage(chatContext, outcome);
+            return;
+        }
+
+        const chunksToSend: FinalMessageChunk[] = match(shape)
+            .with({ kind: 'single-message' }, (single) => {
+                const finalMessage: FinalMessageChunk = single.noImageInResponse
+                    ? {
+                          ...concatMessages(
+                              initialFinalMessage,
+                              initialFinalMessage.text
+                                  ? `\n\n${NO_IMAGE_RESPONSE_TEXT}`
+                                  : NO_IMAGE_RESPONSE_TEXT
+                          ),
+                          linkPreviewOptions: initialFinalMessage.linkPreviewOptions,
+                      }
+                    : initialFinalMessage;
+                if (single.hasText || single.noImageInResponse) return [finalMessage];
+                if (wasStoppedByUser) return [plainText(STOPPED_RESPONSE_TEXT)];
+                return [plainText(EMPTY_FALLBACK_TEXT)];
+            })
+            .with({ kind: 'relayout' }, { kind: 'multi-chunk' }, () => finalChunks)
+            .with({ kind: 'rich-delivered' }, () => finalChunks)
+            .exhaustive();
+
+        const replyParameters = followUpReplyParametersOf(transport);
+        const laidOut = await layOutChunks({
+            api: transport.api,
+            chatId,
+            userMessageId,
+            ...(replyParameters === undefined ? {} : { replyParameters }),
+            threadId: transport.threadId,
+            firstMessageId: session.firstMessageId,
+            messageIds: session.messageIds,
+            chunks: chunksToSend,
+            ...layoutLedgerCallbacksOf(chatContext),
+        });
+        if (laidOut.messageIds.length > 0) {
+            session.messageIds = laidOut.messageIds;
+            session.currentMessageId = laidOut.currentMessageId;
+            if (!laidOut.allDelivered) {
+                console.warn('[response-handler] Interjection split layout did not fully deliver');
+            }
+            await finalizeInterjectionSplitStub(chatContext, stubMessageId, staleContinuationIds);
+            await finishAfterTextLayout(
+                chatContext,
+                settledResponse,
+                captions,
+                finalizeOptions,
+                true
+            );
+            return;
+        }
+
+        // Send failed completely: restore original messages and fall back to in-place delivery
+        session.messageIds = [stubMessageId, ...staleContinuationIds];
+        session.currentMessageId =
+            session.messageIds[session.messageIds.length - 1] ?? stubMessageId;
+    }
 
     await match(shape)
         .with({ kind: 'rich-delivered' }, async () => {

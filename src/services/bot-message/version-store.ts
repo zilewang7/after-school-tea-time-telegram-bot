@@ -451,6 +451,7 @@ export const buildResponseVersion = (
         groundingData: session.groundingData.length ? session.groundingData : undefined,
         agentStats: session.agentStats,
         ...(interjectionMessageIds.length > 0 ? { interjectionMessageIds } : {}),
+        ...(session.interjectionSplit === true ? { interjectionSplit: true } : {}),
         errorMessage: options?.errorMessage,
         modelParts: options?.modelParts,
         wasStoppedByUser: options?.wasStoppedByUser ?? false,

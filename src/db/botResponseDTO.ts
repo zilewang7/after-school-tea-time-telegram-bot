@@ -165,6 +165,11 @@ export interface ResponseVersion {
      * during this version's generation (sorted ascending, deduplicated).
      */
     interjectionMessageIds?: number[];
+    /**
+     * True when an active mid-reply interjection split the final reply to fresh
+     * bottom message(s) and turned `messageIds[0]` into a redirect stub.
+     */
+    interjectionSplit?: boolean;
 }
 
 /**

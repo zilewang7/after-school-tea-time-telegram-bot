@@ -84,10 +84,16 @@ export const createInterjectionHook = (channel: InterjectionChannel): Interjecti
     markInjected: () => {
         const hadEditDiffs = hasPendingDrainedEdits(channel);
         const prevInjectedCount = channel.injectedMessageIds.size;
+        const prevActiveCount = channel.activeInterjectionAnchorIds.size;
         const injected = markClaimedInterjectionsInjected(channel);
         if (channel.injectedMessageIds.size > prevInjectedCount) {
             channel.onInjectedCommitted?.(
                 [...channel.injectedMessageIds].sort((left, right) => left - right)
+            );
+        }
+        if (channel.activeInterjectionAnchorIds.size > prevActiveCount) {
+            channel.onActiveInterjectionCommitted?.(
+                [...channel.activeInterjectionAnchorIds].sort((left, right) => left - right)
             );
         }
         if (injected.length > 0 || hadEditDiffs) {

@@ -40,6 +40,8 @@ export interface ResumeContextFacts {
      * single source); a resume seeds its session and channel from here.
      */
     readonly interjectionMessageIds?: readonly number[];
+    /** Active trigger interjection anchor IDs already committed before the checkpoint */
+    readonly activeInterjectionAnchorIds?: readonly number[];
 }
 
 /** What the request was made of; a continue may only send the same */

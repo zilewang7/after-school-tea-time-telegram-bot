@@ -170,6 +170,10 @@ export interface BotMessageSession {
     agentStats?: AgentStats;
     /** Mid-reply interjection message IDs successfully injected during this attempt (sorted ascending) */
     interjectionMessageIds?: number[];
+    /** Active trigger interjection anchor IDs committed into a model round (sorted ascending) */
+    activeInterjectionAnchorIds?: number[];
+    /** True once final delivery split the reply to fresh bottom message(s) with a redirect stub at firstMessageId */
+    interjectionSplit?: boolean;
 
     /**
      * The long-thinking link this reply is showing instead of its thinking

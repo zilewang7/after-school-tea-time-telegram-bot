@@ -88,6 +88,8 @@ export interface InterjectionChannel {
     readonly committedMessageIds: Set<number>;
     /** Mid-reply interjection messages successfully committed into at least one model round */
     readonly injectedMessageIds: Set<number>;
+    /** Active trigger interjection anchor IDs (allowStandaloneFallback === true) committed into a model round */
+    readonly activeInterjectionAnchorIds: Set<number>;
     /** Messages added by the latest drain, awaiting round commit via `markClaimedInterjectionsInjected` */
     readonly pendingDrainedMessageIds: Set<number>;
     /** Snapshots of messages already rendered into the model context (for mid-reply edit diffs) */
@@ -126,6 +128,8 @@ export interface InterjectionChannel {
     readonly onInjectedStatus?: () => void;
     /** Optional hook called whenever committed mid-reply interjection IDs are updated */
     readonly onInjectedCommitted?: (injectedMessageIds: readonly number[]) => void;
+    /** Optional hook called whenever committed active trigger interjection anchor IDs are updated */
+    readonly onActiveInterjectionCommitted?: (anchorIds: readonly number[]) => void;
     /** Optional hook to sync updated numbering/contextIndex onto resumeFacts */
     readonly onResumeFactsSync?: () => void;
     phase: ChannelPhase;
@@ -149,6 +153,8 @@ export interface OpenInterjectionChannelInput {
     readonly includedMessageIds: Set<number>;
     /** Previously committed interjection IDs carried across a resumed checkpoint */
     readonly initialInjectedMessageIds?: readonly number[];
+    /** Previously committed active trigger interjection anchor IDs carried across a resumed checkpoint */
+    readonly initialActiveInterjectionAnchorIds?: readonly number[];
     /** Legend entries the initial context's runtime block already carries */
     readonly initialLegendKeys?: readonly LegendKey[];
     readonly contextNumbering: ContextNumbering;
@@ -156,6 +162,7 @@ export interface OpenInterjectionChannelInput {
     readonly displayNumbering: Map<number, number>;
     readonly onInjectedStatus?: () => void;
     readonly onInjectedCommitted?: (injectedMessageIds: readonly number[]) => void;
+    readonly onActiveInterjectionCommitted?: (anchorIds: readonly number[]) => void;
     readonly onResumeFactsSync?: () => void;
 }
 
@@ -322,6 +329,7 @@ export const openInterjectionChannel = (input: OpenInterjectionChannelInput): In
         includedMessageIds: input.includedMessageIds,
         committedMessageIds: new Set(input.includedMessageIds),
         injectedMessageIds: new Set(input.initialInjectedMessageIds ?? []),
+        activeInterjectionAnchorIds: new Set(input.initialActiveInterjectionAnchorIds ?? []),
         pendingDrainedMessageIds: new Set(),
         renderedSnapshots: new Map(
             [...input.contextNumbering.byId.entries()].map(
@@ -341,6 +349,7 @@ export const openInterjectionChannel = (input: OpenInterjectionChannelInput): In
         displayNumbering: input.displayNumbering,
         onInjectedStatus: input.onInjectedStatus,
         onInjectedCommitted: input.onInjectedCommitted,
+        onActiveInterjectionCommitted: input.onActiveInterjectionCommitted,
         onResumeFactsSync: input.onResumeFactsSync,
         phase: 'accepting',
         entries: [],
@@ -604,6 +613,9 @@ export const markClaimedInterjectionsInjected = (
         if (entry.status !== 'claimed') continue;
         entry.status = 'injected';
         injected.push(entry);
+        if (entry.allowStandaloneFallback === true) {
+            channel.activeInterjectionAnchorIds.add(entry.anchorMessageId);
+        }
     }
     channel.lastClaimedEntries = [];
     for (const messageId of channel.pendingDrainedMessageIds) {

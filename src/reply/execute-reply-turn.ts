@@ -362,6 +362,9 @@ const runTurnBody = async (input: TurnBodyInput): Promise<void> => {
               onInjectedCommitted: (ids) => {
                   chatContext.session.interjectionMessageIds = [...ids];
               },
+              onActiveInterjectionCommitted: (ids) => {
+                  chatContext.session.activeInterjectionAnchorIds = [...ids];
+              },
               onResumeFactsSync: () => {
                   if (chatContext.resumeFacts === undefined) return;
                   chatContext.resumeFacts = withDrainedContext(
