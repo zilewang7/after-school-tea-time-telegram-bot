@@ -46,6 +46,7 @@ export const TUNING_DEFAULTS = {
     geminiHubCostMultiplier: 1,
     geminiHubSecondaryCostMultiplier: 1,
     geminiHubSecondaryMaxToolRounds: 1,
+    geminiGroundingProxyTimeoutMs: 25_000,
 } as const;
 
 export type ComfyTimeoutEnvKey =
@@ -290,6 +291,19 @@ export const getGeminiHubSecondaryMaxToolRounds = (): number => {
     const parsed = Number(raw);
     return Number.isInteger(parsed) && parsed >= 0 ? parsed : TUNING_DEFAULTS.geminiHubSecondaryMaxToolRounds;
 };
+
+/** Optional primary-Hub Flash model backing google_search/url_context proxy tools on hub-secondary. */
+export const getGeminiGroundingProxyModel = (): string | null => {
+    const raw = process.env.GEMINI_GROUNDING_PROXY_MODEL?.trim();
+    return raw ? raw : null;
+};
+
+/** Timeout (ms) for a single grounding proxy sub-call. */
+export const getGeminiGroundingProxyTimeoutMs = (): number =>
+    parsePositiveIntStrict(
+        process.env.GEMINI_GROUNDING_PROXY_TIMEOUT_MS,
+        TUNING_DEFAULTS.geminiGroundingProxyTimeoutMs,
+    );
 
 /**
  * Operator default thinking effort for a Gemini chat without its own setting.

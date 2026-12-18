@@ -34,6 +34,8 @@ declare global {
             GEMINI_HUB_SECONDARY_API_KEY?: string
             GEMINI_HUB_SECONDARY_API_URL?: string
             GEMINI_HUB_SECONDARY_MAX_TOOL_ROUNDS?: string
+            GEMINI_GROUNDING_PROXY_MODEL?: string
+            GEMINI_GROUNDING_PROXY_TIMEOUT_MS?: string
             /** Hub attempt timeouts (ms): chat first chunk, image request, gs:// first chunk */
             GEMINI_PROXY_FIRST_CHUNK_TIMEOUT_MS?: string
             GEMINI_IMAGE_PROXY_TIMEOUT_MS?: string

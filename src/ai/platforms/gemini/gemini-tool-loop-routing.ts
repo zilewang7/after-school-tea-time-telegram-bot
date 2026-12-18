@@ -14,7 +14,7 @@
  * on, so a reply latched to Vertex never sends Vertex signatures back to the
  * Hub.
  */
-import type { Content, GenerateContentConfig, GenerateContentResponse, GoogleGenAI } from '@google/genai';
+import type { Content, FunctionDeclaration, GenerateContentConfig, GenerateContentResponse, GoogleGenAI } from '@google/genai';
 import type { GeminiCheckpointBackend, GeminiSnapshot } from './gemini-checkpoint.js';
 import { logHubFallback } from './gemini-fallback-log.js';
 import { contentsCarryFileData, withoutFileData } from './gemini-file-data.js';
@@ -23,6 +23,7 @@ import { classifyHubFallback, type HubCircuitBreaker } from './gemini-hub-circui
 import { isEdgeBlock } from './gemini-hub-errors.js';
 import { countToolRoundsInContents, rewriteForeignThoughtSignatures } from './gemini-round-contents.js';
 import type { OpenedGeminiRound, OpenGeminiRound } from './gemini-round-open.js';
+import { injectProxyToolsForSecondary } from './gemini-grounding-proxy.js';
 import { toRoundConfig, type GeminiRoundRequest } from './gemini-tool-request.js';
 
 /** maxRetries 1: one transport attempt; the round runner owns recovery */
@@ -92,6 +93,8 @@ export interface ToolLoopRoutingOptions {
     readonly circuits: GeminiHubCircuits;
     readonly transport: GeminiTransport;
     readonly settings: ToolLoopRoutingSettings;
+    /** Optional grounding proxy declarations injected only on hub-secondary */
+    readonly secondaryProxyDeclarations?: readonly FunctionDeclaration[];
 }
 
 export interface ToolLoopRouting {
@@ -254,14 +257,21 @@ export const createToolLoopRouting = (options: ToolLoopRoutingOptions): ToolLoop
         return lane.readsBucket ? signed : withoutFileData(signed);
     };
 
+    const secondaryProxyDeclarations = options.secondaryProxyDeclarations ?? [];
+
     const openerFor =
         (target: GoogleGenAI, roundRequest: GeminiRoundRequest, contents: Content[]): StreamOpener =>
-        (transportSignal) =>
-            target.models.generateContentStream({
+        (transportSignal) => {
+            const effectiveRequest =
+                lane.backend === 'hub-secondary' && secondaryProxyDeclarations.length > 0
+                    ? injectProxyToolsForSecondary(roundRequest, secondaryProxyDeclarations)
+                    : roundRequest;
+            return target.models.generateContentStream({
                 model,
                 contents,
-                config: toRoundConfig(baseConfig, roundRequest, transportSignal),
+                config: toRoundConfig(baseConfig, effectiveRequest, transportSignal),
             });
+        };
 
     const withThinkingFallback = async (open: () => Promise<OpenedGeminiRound>): Promise<OpenedGeminiRound> => {
         try {
