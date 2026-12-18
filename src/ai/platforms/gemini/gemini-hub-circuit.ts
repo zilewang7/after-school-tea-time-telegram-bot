@@ -33,6 +33,8 @@ const CONTEXT_LENGTH_MESSAGE =
 const REQUIRES_BILLING_MESSAGE = /requires billing/i;
 /** The channel cannot read gs:// at all; the request, not the Hub, is at fault */
 const GCS_REFERENCE_MESSAGE = /cloud storage|gs:\/\//i;
+const UPSTREAM_TOOL_INCOMPATIBLE_MESSAGE =
+    /unsupported tool type|tool definitions are invalid/i;
 
 const isAbortError = (error: unknown): boolean =>
     error instanceof Error && (error.name === 'AbortError' || error.message === 'Aborted');
@@ -85,7 +87,9 @@ export const classifyHubFallback = (
     if (error instanceof EmptyGeminiStreamError) return 'retry_then_fallback';
     if (status === 400) {
         if (options?.largeMedia === true) return 'immediate_fallback';
-        return GCS_REFERENCE_MESSAGE.test(message) ? 'immediate_fallback_no_cb' : 'none';
+        if (GCS_REFERENCE_MESSAGE.test(message)) return 'immediate_fallback_no_cb';
+        if (UPSTREAM_TOOL_INCOMPATIBLE_MESSAGE.test(message)) return 'retry_then_fallback';
+        return 'none';
     }
 
     if (status === 402 || status === 401) return 'immediate_fallback_open_cb';

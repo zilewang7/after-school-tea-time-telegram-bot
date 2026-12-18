@@ -282,6 +282,18 @@ const cases: TestCase[] = [
         name: '400, content_filter and Abort do not fall back to Vertex and do not trip circuit',
         body: async () => {
             expect(classifyHubFallback(Object.assign(new Error('Invalid argument'), { status: 400 }), false) === 'none', '400 -> none');
+            expect(
+                classifyHubFallback(Object.assign(new Error('unsupported tool type "google_search"'), { status: 400 }), false) ===
+                    'retry_then_fallback',
+                '400 unsupported tool type -> retry_then_fallback'
+            );
+            expect(
+                classifyHubFallback(
+                    Object.assign(new Error('The tool definitions are invalid or unsupported.'), { status: 400 }),
+                    false
+                ) === 'retry_then_fallback',
+                '400 invalid tool definitions -> retry_then_fallback'
+            );
             expect(classifyHubFallback(new Error('Blocked by safety system content_filter'), false) === 'none', 'content_filter -> none');
             expect(classifyHubFallback(new Error('Aborted'), true) === 'none', 'stopped -> none');
             expect(classifyHubFallback(new EmptyGeminiStreamError(), false) === 'retry_then_fallback', 'empty stream -> retry_then_fallback');
