@@ -758,4 +758,21 @@ results.push(
     })
 );
 
+results.push(
+    await runCase('googleSearchFooterPlan folds when there are more than 2 GoogleSearch blocks', async () => {
+        const makeStep = (i: number) => ({
+            searchQueries: [`query ${i}`],
+            groundingChunks: [{ web: { title: `Site ${i}`, uri: `https://example.com/${i}` } }],
+        });
+        expect(
+            googleSearchFooterPlan([makeStep(1), makeStep(2)]) === 'fits',
+            '2 small GoogleSearch blocks stay inline'
+        );
+        expect(
+            googleSearchFooterPlan([makeStep(1), makeStep(2), makeStep(3)]) === 'overflows',
+            '3 GoogleSearch blocks fold into search-link'
+        );
+    })
+);
+
 reportResults(results);

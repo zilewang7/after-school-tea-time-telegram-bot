@@ -261,10 +261,14 @@ export type GoogleSearchFooterPlan = 'none' | 'fits' | 'overflows';
  * split uses. `overflows` means the footer alone needs more than one message,
  * which is exactly when the chat shows the compact link message instead.
  */
+/** Maximum inline GoogleSearch blocks kept in chat before folding into a search-link message */
+export const MAX_INLINE_GOOGLE_SEARCH_BLOCKS = 2;
+
 export const googleSearchFooterPlanOfDocument = (
     document: GoogleSearchDocument
 ): GoogleSearchFooterPlan => {
     if (document.blocks.length === 0) return 'none';
+    if (document.blocks.length > MAX_INLINE_GOOGLE_SEARCH_BLOCKS) return 'overflows';
     const footer = renderGoogleSearchFooter(document);
     const chunks = splitMessage(footer, {
         maxLength: TELEGRAM_MAX_LENGTH,
