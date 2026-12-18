@@ -54,7 +54,7 @@ export const geminiCodeTraitsOf = (model: string): GeminiCodeTraits => {
         clientTools: toolsMixing,
         geminiToolsMixing: toolsMixing,
         imageSearchGrounding: GEMINI_IMAGE_SEARCH_GROUNDING_MODELS.has(id),
-        xhighThinking: id.startsWith('gemini-4-hydrogen') || id.startsWith('gemini-4-neon'),
+        xhighThinking: id.startsWith('gemini-helium') || id.startsWith('gemini-4-hydrogen') || id.startsWith('gemini-4-neon'),
         requiresMessageMerge: false,
         supportsThinking: true,
         supportsVideoToolResult: true,

@@ -915,7 +915,7 @@ export class GeminiPlatform extends BasePlatform {
         // 'default' sends no level at all (the vendor default), 'explicit' sends
         // the requested level, and 'off' cannot disable thinking on Gemini, so it
         // behaves like 'default'.
-        const isGemini4 = model.toLowerCase().startsWith('gemini-4');
+        const isGemini4 = model.toLowerCase().startsWith('gemini-4') || model.toLowerCase().startsWith('gemini-helium');
         const isLegacyBudgetModel = /^gemini-[123](?:[.-]|$)/i.test(model);
         const supportedEfforts: readonly string[] = traits.reasoning.value?.efforts ?? [];
         const effort = config.thinkingEffort;

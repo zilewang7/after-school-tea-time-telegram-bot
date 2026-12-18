@@ -253,6 +253,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
         name: 'only hydrogen and neon take XHIGH (data-first via traits.xhighThinking with code fallback)',
         body: async () => {
             const hasXhigh = (model: string): boolean => resolveRuntimeTraits(model).xhighThinking.value;
+            expect(hasXhigh('gemini-helium'), 'helium takes XHIGH');
+            expect(hasXhigh('GEMINI-HELIUM'), 'helium id is case-insensitive');
             expect(hasXhigh('gemini-4-hydrogen'), 'hydrogen takes XHIGH');
             expect(hasXhigh('gemini-4-hydrogen-001'), 'a hydrogen version suffix takes XHIGH');
             expect(hasXhigh('GEMINI-4-HYDROGEN'), 'the id is case-insensitive');

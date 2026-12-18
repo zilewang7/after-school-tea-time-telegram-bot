@@ -70,6 +70,7 @@ const PROBE_PRICES: Readonly<Record<string, ModelPrice>> = {
     'gpt-6-astra': price(10, 50),
     'claude-sonnet-5-5': price(2, 10),
     'claude-opus-5-5': price(4, 20),
+    'gemini-helium': price(1.5, 7.5),
     'gemini-4-hydrogen': price(1.5, 7.5),
     'gemini-4-neon': price(3, 15),
     'gemini-4-carbon': price(4, 20),

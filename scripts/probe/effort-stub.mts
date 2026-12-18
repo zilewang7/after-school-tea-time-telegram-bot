@@ -78,6 +78,12 @@ interface StubModelBehavior {
 }
 
 const GEMINI_BEHAVIOR: Readonly<Record<string, StubModelBehavior>> = {
+    'gemini-helium': {
+        baselineReasoningTokens: 1200,
+        reasoningByEffort: { MINIMAL: 120, LOW: 420, MEDIUM: 840, HIGH: 1200, XHIGH: 2400, MAX: 1200 },
+        acceptedLevels: ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'],
+        toggle: false,
+    },
     'gemini-4-hydrogen': {
         baselineReasoningTokens: 1200,
         reasoningByEffort: { LOW: 420, MEDIUM: 840, HIGH: 1200, XHIGH: 2400, MAX: 1200 },

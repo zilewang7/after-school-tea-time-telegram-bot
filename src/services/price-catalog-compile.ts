@@ -467,6 +467,7 @@ interface OfficialModelRef {
 }
 
 const OFFICIAL_MODEL_REFS: readonly OfficialModelRef[] = [
+    { model: 'gemini-helium', label: 'gemini helium', exclude: null },
     { model: 'gemini-4-hydrogen', label: 'gemini 4 hydrogen', exclude: null },
     { model: 'gemini-4-neon', label: 'gemini 4 neon', exclude: null },
     { model: 'gemini-4-argon', label: 'gemini 4 argon', exclude: null },
@@ -833,6 +834,7 @@ const LITELLM_KEYS: Readonly<Record<string, string>> = {
     'claude-sonnet-5': 'claude-sonnet-5',
     'claude-sonnet-5-5': 'claude-sonnet-5-5',
     'claude-opus-5-5': 'claude-opus-5-5',
+    'gemini-helium': 'vertex_ai/gemini-helium',
     'gemini-4-hydrogen': 'vertex_ai/gemini-4-hydrogen',
     'gemini-4-neon': 'vertex_ai/gemini-4-neon',
     'gemini-3.8-flash': 'vertex_ai/gemini-3.8-flash',

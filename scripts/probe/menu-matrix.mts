@@ -69,6 +69,14 @@ export const MENU_MATRIX: readonly MenuMatrixEntry[] = [
         vendorDefaultEnabled: null,
     },
     {
+        model: 'gemini-helium',
+        platform: 'gemini',
+        vendorEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh'],
+        vendorDefaultEffort: 'high',
+        vendorToggle: false,
+        vendorDefaultEnabled: null,
+    },
+    {
         model: 'gemini-4-hydrogen',
         platform: 'gemini',
         vendorEfforts: ['low', 'medium', 'high', 'xhigh'],

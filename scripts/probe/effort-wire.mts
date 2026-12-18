@@ -123,7 +123,7 @@ export interface BuildOptions {
  */
 export const buildGeminiParams = (candidate: ProbeCandidate, options: BuildOptions): GenerateContentParameters => {
     const thinkingConfig: ThinkingConfig = { includeThoughts: true };
-    const isGemini4 = candidate.model.toLowerCase().startsWith('gemini-4');
+    const isGemini4 = candidate.model.toLowerCase().startsWith('gemini-4') || candidate.model.toLowerCase().startsWith('gemini-helium');
     let extraBody: Record<string, unknown> | null = null;
     if (candidate.variant === 'budget' || (candidate.variant !== 'level' && !isGemini4)) {
         // Pre-Gemini-4 models cannot take a level; production sends the

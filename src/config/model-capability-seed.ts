@@ -53,6 +53,7 @@ const MUSE_EMBER_MODALITIES: ModelCatalogModalities = {
 
 const EFFORTS_NONE_TO_MAX: readonly ModelEffort[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 const EFFORTS_LOW_TO_MAX: readonly ModelEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
+const EFFORTS_GEMINI_HELIUM: readonly ModelEffort[] = ['minimal', 'low', 'medium', 'high', 'xhigh'];
 const EFFORTS_GEMINI4: readonly ModelEffort[] = ['low', 'medium', 'high', 'xhigh'];
 const EFFORTS_GEMINI_MEDIUM: readonly ModelEffort[] = ['low', 'medium', 'high'];
 const EFFORTS_NANO_BANANA: readonly ModelEffort[] = ['minimal', 'medium', 'high'];
@@ -187,6 +188,18 @@ const MODEL_CAPABILITY_SEEDS: Readonly<Record<string, ModelCatalogCapabilities>>
         modalities: TEXT_IMAGE_PDF,
         reasoningSeed: { efforts: EFFORTS_LOW_TO_MAX, defaultEffort: 'medium' },
         apis: apisOf(ANTHROPIC_APIS),
+    }),
+    'gemini-helium': capabilityOf({
+        kind: 'chat',
+        vision: true,
+        tools: true,
+        contextTokens: 1_048_576,
+        outputTokens: 65_536,
+        modalities: GEMINI_MODALITIES,
+        reasoningSeed: { efforts: EFFORTS_GEMINI_HELIUM, defaultEffort: 'high' },
+        apis: apisOf(GEMINI_APIS),
+        toolsMixing: 'allowed',
+        checkedOn: '2026-12-18',
     }),
     'gemini-4-hydrogen': capabilityOf({
         kind: 'chat',

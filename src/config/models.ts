@@ -30,6 +30,7 @@ export const modelConfigs: ModelConfig[] = [
     { id: "gpt-6-astra", name: "GPT-6 Astra" },
     { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5" },
     { id: "claude-opus-5-5", name: "Claude Opus 5.5" },
+    { id: "gemini-helium", name: "Gemini Helium" },
     { id: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
     { id: "gemini-4-neon", name: "Gemini 4 Neon" },
     { id: "gemini-4-carbon", name: "Gemini 4 Carbon" },

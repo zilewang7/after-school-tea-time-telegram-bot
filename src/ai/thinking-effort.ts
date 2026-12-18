@@ -68,7 +68,7 @@ export const codePolicyDefaultEffortOf = (model: string, traits?: RuntimeTraits)
         .with('gemini', () => {
             const override = geminiDefaultEffortOverrideOf(model, traits);
             if (override !== null) return override;
-            if (id.startsWith('gemini-4-hydrogen') || id.startsWith('gemini-4-neon')) return 'xhigh';
+            if (id.startsWith('gemini-helium') || id.startsWith('gemini-4-hydrogen') || id.startsWith('gemini-4-neon')) return 'xhigh';
             if (id.startsWith('gemini-4')) return 'high';
             return null;
         })

@@ -408,8 +408,8 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         body: async () => {
             const entries = Object.entries(MODEL_PRICES);
             expect(
-                entries.length === 19,
-                `the 12 menu ids, three history-only ids and four image ids (got ${entries.length})`
+                entries.length === 20,
+                `the 13 menu ids, three history-only ids and four image ids (got ${entries.length})`
             );
             for (const [model, price] of entries) {
                 if (CALL_BILLED_IMAGE_MODELS.has(model)) continue;
@@ -573,6 +573,7 @@ cases.push(
                         'gemini-4-carbon',
                         'gemini-4-hydrogen',
                         'gemini-4-neon',
+                        'gemini-helium',
                         'gemini-nano-banana-2.1',
                         'gemini-nano-banana-3',
                     ]),

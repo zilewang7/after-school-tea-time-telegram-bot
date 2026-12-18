@@ -250,6 +250,17 @@ export const SEED_SPECS: readonly SeedSpec[] = [
         sourceUrl: ANTHROPIC_PRICING,
         checkedOn: '2026-11-07',
     },
+    // Helium reached GA on 2026-12-18 at Hydrogen's price (1.50 / 0.075 / 7.50,
+    // Priority PayGo 1.8x: 2.70 / 0.135 / 13.50).
+    {
+        model: 'gemini-helium',
+        inputPerM: 1.5,
+        cachedInputPerM: 0.075,
+        outputPerM: 7.5,
+        priority: { inputPerM: 2.7, cachedInputPerM: 0.135, outputPerM: 13.5 },
+        sourceUrl: GEMINI_PRICING,
+        checkedOn: '2026-12-18',
+    },
     // Vertex published the standard price on 2026-11-12 (1.50 / 0.075 / 7.50);
     // the 0.75/3.75 this seed used before was the Batch tier, not the standard.
     {
