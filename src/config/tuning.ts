@@ -39,6 +39,8 @@ export const TUNING_DEFAULTS = {
     geminiLargeMediaProxyTimeoutMs: 300_000,
     geminiImageVertexFallbackMaxRetries: 3,
     geminiProxyRetryDelayMs: 800,
+    geminiProxyMaxRetries: 1,
+    geminiHubSecondaryMaxRetries: 0,
     geminiHubCbFailureThreshold: 3,
     geminiHubCbCooldownMs: 300_000,
     geminiHubCostMultiplier: 1,
@@ -71,6 +73,12 @@ const parsePositiveIntStrict = (raw: string | undefined, fallback: number): numb
     if (raw === undefined || raw.trim() === '') return fallback;
     const parsed = Number(raw);
     return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+};
+
+const parseNonNegativeIntStrict = (raw: string | undefined, fallback: number): number => {
+    if (raw === undefined || raw.trim() === '') return fallback;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : fallback;
 };
 
 const parseBoundedPositiveSafeInt = (
@@ -202,6 +210,18 @@ export const getGeminiProxyRetryDelayMs = (): number =>
     parsePositiveIntStrict(
         process.env.GEMINI_PROXY_RETRY_DELAY_MS,
         TUNING_DEFAULTS.geminiProxyRetryDelayMs,
+    );
+
+export const getGeminiProxyMaxRetries = (): number =>
+    parseNonNegativeIntStrict(
+        process.env.GEMINI_PROXY_MAX_RETRIES,
+        TUNING_DEFAULTS.geminiProxyMaxRetries,
+    );
+
+export const getGeminiHubSecondaryMaxRetries = (): number =>
+    parseNonNegativeIntStrict(
+        process.env.GEMINI_HUB_SECONDARY_MAX_RETRIES,
+        TUNING_DEFAULTS.geminiHubSecondaryMaxRetries,
     );
 
 /** Consecutive Hub failures required to trip the Hub circuit breaker. */

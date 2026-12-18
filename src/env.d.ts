@@ -40,6 +40,8 @@ declare global {
             GEMINI_LARGE_MEDIA_PROXY_TIMEOUT_MS?: string
             /** Wait (ms) before the one Hub retry */
             GEMINI_PROXY_RETRY_DELAY_MS?: string
+            GEMINI_PROXY_MAX_RETRIES?: string
+            GEMINI_HUB_SECONDARY_MAX_RETRIES?: string
             /** Hub circuit breaker: consecutive failures to open, cooldown (ms) before a probe */
             GEMINI_HUB_CB_FAILURE_THRESHOLD?: string
             GEMINI_HUB_CB_COOLDOWN_MS?: string

@@ -31,6 +31,7 @@ import {
     EmptyGeminiStreamError,
     HubCircuitBreaker,
 } from '../../src/ai/platforms/gemini/gemini-hub-circuit.js';
+import { attemptOnHub, hubRetryWaitMs } from '../../src/ai/platforms/gemini/gemini-hub-attempt.js';
 import {
     rewriteForeignThoughtSignatures,
     SKIP_THOUGHT_SIGNATURE_SENTINEL,
@@ -772,6 +773,170 @@ const cases: TestCase[] = [
             expect(
                 sink.totals().route === 'vertex-large-media',
                 `expected route=vertex-large-media, got ${sink.totals().route}`
+            );
+        },
+    },
+    {
+        name: 'primary Hub retries up to maxRetries=3 with exponential backoff and succeeds on attempt 3 without Vertex fallback',
+        body: async () => {
+            const cb = new HubCircuitBreaker({ name: 'hub', failureThreshold: 3, cooldownMs: 60_000 });
+            const ticket = cb.acquire();
+            expect(ticket !== 'bypass', 'closed circuit yields a ticket');
+            const waits: number[] = [];
+            let calls = 0;
+            const outcome = await attemptOnHub({
+                circuit: cb,
+                ticket: ticket === 'bypass' ? 'hub' : ticket,
+                open: async () => {
+                    calls += 1;
+                    if (calls < 3) throw Object.assign(new Error('rate limit'), { status: 429 });
+                    return 'ok';
+                },
+                largeMedia: false,
+                maxRetries: 3,
+                isStopped: () => false,
+                waitBeforeRetry: async (attempt) => {
+                    waits.push(hubRetryWaitMs(800, attempt, () => 0.5));
+                },
+            });
+            expect(outcome.kind === 'opened' && outcome.value === 'ok', 'attemptOnHub succeeded on attempt 3');
+            expect(calls === 3, `expected 3 attempts, got ${calls}`);
+            expect(
+                waits.length === 2 && waits[0] === 800 && waits[1] === 1600,
+                `expected exponential waits [800, 1600], got ${JSON.stringify(waits)}`
+            );
+            expect(hubRetryWaitMs(800, 6, () => 0.5) === 15_000, 'exponential backoff caps at 15000ms');
+            expect(cb.snapshot().consecutiveFailures === 0, 'success resets circuit failures');
+
+            await withEnv({ GEMINI_PROXY_MAX_RETRIES: '3', GEMINI_PROXY_RETRY_DELAY_MS: '10' }, async () => {
+                hubStub.setQueue([
+                    httpError(429, 'rate limit', 'RESOURCE_EXHAUSTED'),
+                    httpError(429, 'rate limit', 'RESOURCE_EXHAUSTED'),
+                ]);
+                const platform = buildPlatform();
+                const result = await quietRun(async () => {
+                    const stream = await platform.sendMessage(userMessages('hi'), {
+                        model: 'gemini-4-hydrogen',
+                        systemPrompt: 'sys',
+                    });
+                    return collectText(stream);
+                });
+                expect(result.text === 'from-hub', `expected hub text, got ${result.text}`);
+                expect(hubStub.received.length === 3, `expected 3 hub attempts, got ${hubStub.received.length}`);
+                expect(vertexStub.received.length === 0, `vertex untouched (got ${vertexStub.received.length})`);
+            });
+        },
+    },
+    {
+        name: 'primary Hub exhausts maxRetries=2 on 429 and falls back to Vertex with a single circuit-breaker failure',
+        body: async () => {
+            await withEnv({ GEMINI_PROXY_MAX_RETRIES: '2', GEMINI_PROXY_RETRY_DELAY_MS: '10' }, async () => {
+                hubStub.setQueue([
+                    httpError(429, 'rate limit', 'RESOURCE_EXHAUSTED'),
+                    httpError(429, 'rate limit', 'RESOURCE_EXHAUSTED'),
+                    httpError(429, 'rate limit', 'RESOURCE_EXHAUSTED'),
+                ]);
+                const platform = buildPlatform();
+                const result = await quietRun(async () => {
+                    const stream = await platform.sendMessage(userMessages('hi'), {
+                        model: 'gemini-4-hydrogen',
+                        systemPrompt: 'sys',
+                    });
+                    return collectText(stream);
+                });
+                expect(result.text === 'from-vertex', `expected vertex text, got ${result.text}`);
+                expect(hubStub.received.length === 3, `expected 3 hub attempts (1 + 2 retries), got ${hubStub.received.length}`);
+                expect(vertexStub.received.length === 1, `expected 1 vertex fallback, got ${vertexStub.received.length}`);
+                const hubCircuit = platform.hubCircuitSnapshots().find((snapshot) => snapshot.lane === 'hub');
+                expect(
+                    hubCircuit?.state === 'closed' && hubCircuit.consecutiveFailures === 1,
+                    `expected single CB failure record, got ${JSON.stringify(hubCircuit)}`
+                );
+            });
+        },
+    },
+    {
+        name: 'hub-secondary retries on 429 when secondaryMaxRetries=2 and succeeds without latching to Vertex',
+        body: async () => {
+            await withEnv(
+                {
+                    GEMINI_PROXY_MAX_RETRIES: '0',
+                    GEMINI_HUB_SECONDARY_MAX_RETRIES: '2',
+                    GEMINI_PROXY_RETRY_DELAY_MS: '10',
+                },
+                async () => {
+                    hubStub.setQueue([httpError(429, 'primary rate limit', 'RESOURCE_EXHAUSTED')]);
+                    secondaryHubStub.setQueue([
+                        httpError(429, 'secondary rate limit 1', 'RESOURCE_EXHAUSTED'),
+                        httpError(429, 'secondary rate limit 2', 'RESOURCE_EXHAUSTED'),
+                    ]);
+                    const platform = new GeminiPlatform({
+                        client: makeHubClient(hubStub),
+                        secondaryHubClient: makeHubClient(secondaryHubStub),
+                        fallbackClient: makeVertexClient(vertexStub),
+                        customEndpoint: true,
+                        random: () => 0.5,
+                    });
+                    const sink = createUsageSink();
+                    const result = await quietRun(async () => {
+                        const stream = await platform.sendMessage(userMessages('hi'), {
+                            model: 'gemini-4-hydrogen',
+                            systemPrompt: 'sys',
+                            tools: makeTools(),
+                            usageSink: sink,
+                        });
+                        return collectText(stream);
+                    });
+                    expect(result.text === 'from-hub-secondary', `expected secondary hub text, got ${result.text}`);
+                    expect(hubStub.received.length === 1, `expected 1 primary attempt, got ${hubStub.received.length}`);
+                    expect(
+                        secondaryHubStub.received.length === 3,
+                        `expected 3 secondary attempts (1 + 2 retries), got ${secondaryHubStub.received.length}`
+                    );
+                    expect(vertexStub.received.length === 0, `vertex untouched (got ${vertexStub.received.length})`);
+                    expect(
+                        sink.totals().route === 'hub-secondary',
+                        `expected route=hub-secondary, got ${sink.totals().route}`
+                    );
+                }
+            );
+        },
+    },
+    {
+        name: 'attemptOnHub exits immediately without waiting on non-retryable error (403 or timeout)',
+        body: async () => {
+            const runNonRetryable = async (err: Error): Promise<{ calls: number; waits: number; kind: string }> => {
+                const cb = new HubCircuitBreaker({ name: 'hub', failureThreshold: 3, cooldownMs: 60_000 });
+                const ticket = cb.acquire();
+                let calls = 0;
+                let waits = 0;
+                const outcome = await attemptOnHub({
+                    circuit: cb,
+                    ticket: ticket === 'bypass' ? 'hub' : ticket,
+                    open: async () => {
+                        calls += 1;
+                        throw err;
+                    },
+                    largeMedia: false,
+                    maxRetries: 3,
+                    isStopped: () => false,
+                    waitBeforeRetry: async () => {
+                        waits += 1;
+                    },
+                });
+                return { calls, waits, kind: outcome.kind };
+            };
+
+            const forbidden = await runNonRetryable(Object.assign(new Error('Forbidden'), { status: 403 }));
+            expect(
+                forbidden.calls === 1 && forbidden.waits === 0 && forbidden.kind === 'fall-back',
+                `403 must exit immediately without waiting (got ${JSON.stringify(forbidden)})`
+            );
+
+            const timedOut = await runNonRetryable(new Error('Request timed out'));
+            expect(
+                timedOut.calls === 1 && timedOut.waits === 0 && timedOut.kind === 'fall-back',
+                `timeout must exit immediately without waiting (got ${JSON.stringify(timedOut)})`
             );
         },
     },

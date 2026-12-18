@@ -18,10 +18,9 @@ import type { Content, GenerateContentConfig, GenerateContentResponse, GoogleGen
 import type { GeminiCheckpointBackend, GeminiSnapshot } from './gemini-checkpoint.js';
 import { logHubFallback } from './gemini-fallback-log.js';
 import { contentsCarryFileData, withoutFileData } from './gemini-file-data.js';
-import { attemptOnHub, type HubAttemptOutcome } from './gemini-hub-attempt.js';
+import { attemptOnHub, hubRetryWaitMs, type HubAttemptOutcome } from './gemini-hub-attempt.js';
 import { classifyHubFallback, type HubCircuitBreaker } from './gemini-hub-circuit.js';
 import { isEdgeBlock } from './gemini-hub-errors.js';
-import { jitteredWaitMs } from './gemini-recovery-policy.js';
 import { countToolRoundsInContents, rewriteForeignThoughtSignatures } from './gemini-round-contents.js';
 import type { OpenedGeminiRound, OpenGeminiRound } from './gemini-round-open.js';
 import { toRoundConfig, type GeminiRoundRequest } from './gemini-tool-request.js';
@@ -69,6 +68,8 @@ export interface ToolLoopRoutingSettings {
     /** Per-attempt timeout once a round carries gs:// media */
     readonly largeMediaTimeoutMs: number;
     readonly retryDelayMs: number;
+    readonly maxRetries: number;
+    readonly secondaryMaxRetries: number;
     readonly secondaryMaxToolRounds: number;
 }
 
@@ -344,9 +345,10 @@ export const createToolLoopRouting = (options: ToolLoopRoutingOptions): ToolLoop
                         open: () =>
                             openWithFirstChunk(secondary, roundRequest, totalToolRounds, attemptSignal, hubTimeoutFor(false)),
                         largeMedia: false,
-                        allowRetry: false,
+                        maxRetries: settings.secondaryMaxRetries,
                         isStopped: () => attemptSignal.aborted,
-                        waitBeforeRetry: () => Promise.resolve(),
+                        waitBeforeRetry: (attempt) =>
+                            transport.sleep(hubRetryWaitMs(settings.retryDelayMs, attempt, transport.random), attemptSignal),
                     });
                 } catch (error) {
                     // The secondary served nothing: the next attempt starts where this one did
@@ -380,10 +382,10 @@ export const createToolLoopRouting = (options: ToolLoopRoutingOptions): ToolLoop
             ticket,
             open: () => openWithFirstChunk(hubClient, roundRequest, totalToolRounds, attemptSignal, hubTimeoutFor(largeMedia)),
             largeMedia,
-            allowRetry: true,
+            maxRetries: settings.maxRetries,
             isStopped: () => attemptSignal.aborted,
-            waitBeforeRetry: () =>
-                transport.sleep(jitteredWaitMs(settings.retryDelayMs, transport.random), attemptSignal),
+            waitBeforeRetry: (attempt) =>
+                transport.sleep(hubRetryWaitMs(settings.retryDelayMs, attempt, transport.random), attemptSignal),
         });
         if (outcome.kind === 'opened') return outcome.value;
         return openSecondaryOrVertex(roundRequest, attemptSignal, totalToolRounds, vertex, 'hub-err', outcome.error);
@@ -413,9 +415,10 @@ export const createToolLoopRouting = (options: ToolLoopRoutingOptions): ToolLoop
             open: () =>
                 openWithFirstChunk(secondaryClient, roundRequest, totalToolRounds, attemptSignal, hubTimeoutFor(false)),
             largeMedia: false,
-            allowRetry: false,
+            maxRetries: settings.secondaryMaxRetries,
             isStopped: () => attemptSignal.aborted,
-            waitBeforeRetry: () => Promise.resolve(),
+            waitBeforeRetry: (attempt) =>
+                transport.sleep(hubRetryWaitMs(settings.retryDelayMs, attempt, transport.random), attemptSignal),
         });
         if (outcome.kind === 'opened') return outcome.value;
         latchToVertexFallback('hub-secondary-err', totalToolRounds, outcome.error);

@@ -314,6 +314,8 @@ const routingOverStubs = () => {
             largeMediaHubTimeoutMs: 5_000,
             largeMediaTimeoutMs: 5_000,
             retryDelayMs: 10,
+            maxRetries: 1,
+            secondaryMaxRetries: 0,
             secondaryMaxToolRounds: 1,
         },
     });

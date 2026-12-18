@@ -10,7 +10,13 @@ import {
     type HubCircuitTicket,
     type HubFallbackAction,
 } from './gemini-hub-circuit.js';
+import { jitteredWaitMs } from './gemini-recovery-policy.js';
 import { httpStatusOf } from './gemini-tool-request.js';
+
+const HUB_RETRY_MAX_WAIT_MS = 15_000;
+
+export const hubRetryWaitMs = (baseMs: number, attempt: number, random: () => number): number =>
+    jitteredWaitMs(Math.min(baseMs * 2 ** (attempt - 1), HUB_RETRY_MAX_WAIT_MS), random);
 
 export type HubFallbackDecision = Exclude<HubFallbackAction, 'none'>;
 
@@ -24,11 +30,9 @@ export interface HubAttemptOptions<T> {
     readonly open: () => Promise<T>;
     /** gs:// lane: a 400 falls back, and the Hub is never tried twice */
     readonly largeMedia: boolean;
-    /** False for lanes that get a single attempt (the secondary key) */
-    readonly allowRetry: boolean;
+    readonly maxRetries: number;
     readonly isStopped: () => boolean;
-    /** Waits before the Hub retry; rejects when the reply is stopped meanwhile */
-    readonly waitBeforeRetry: () => Promise<void>;
+    readonly waitBeforeRetry: (attempt: number) => Promise<void>;
 }
 
 /**
@@ -56,19 +60,21 @@ export const attemptOnHub = async <T>(options: HubAttemptOptions<T>): Promise<Hu
             error = firstError;
         }
         let action = classify(error);
-        if (
+        for (
+            let retry = 1;
+            retry <= options.maxRetries &&
             action === 'retry_then_fallback' &&
-            options.allowRetry &&
-            isHubRetryWorthwhile(error, options.largeMedia)
+            isHubRetryWorthwhile(error, options.largeMedia);
+            retry += 1
         ) {
-            await options.waitBeforeRetry();
+            await options.waitBeforeRetry(retry);
             try {
                 const value = await options.open();
                 settle(() => circuit.recordSuccess(ticket));
                 return { kind: 'opened', value };
-            } catch (secondError) {
-                error = secondError;
-                action = classify(secondError);
+            } catch (retryError) {
+                error = retryError;
+                action = classify(retryError);
             }
         }
         if (action === 'none') {
