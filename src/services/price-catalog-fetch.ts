@@ -68,6 +68,7 @@ export const CATALOG_MODEL_REFS: readonly CatalogModelRef[] = [
     { model: 'deepseek-flash', provider: 'deepseek', modelFile: 'deepseek-flash' },
     { model: 'grok-4.7', provider: 'xai', modelFile: 'grok-4.7' },
     { model: 'grok-4.20-multi-agent-0309', provider: 'xai', modelFile: 'grok-4.20-multi-agent-0309' },
+    { model: 'muse-ember-1.1', provider: 'opencode-go', modelFile: 'muse-ember-1.1' },
     // Relay-only id: no models.dev TOML, hence the empty modelFile
     { model: 'gpt-image-2.5-dev', provider: 'openai', modelFile: '' },
     { model: 'gpt-image-2.6-sunburst', provider: 'openai', modelFile: 'gpt-image-2.6-sunburst' },

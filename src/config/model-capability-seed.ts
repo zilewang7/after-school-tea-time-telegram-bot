@@ -46,6 +46,10 @@ const NANO_BANANA_MODALITIES: ModelCatalogModalities = {
     output: ['text', 'image'],
 };
 const DEEPSEEK_MODALITIES: ModelCatalogModalities = { input: ['text', 'image'], output: ['text'] };
+const MUSE_EMBER_MODALITIES: ModelCatalogModalities = {
+    input: ['text', 'image', 'video', 'pdf'],
+    output: ['text'],
+};
 
 const EFFORTS_NONE_TO_MAX: readonly ModelEffort[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 const EFFORTS_LOW_TO_MAX: readonly ModelEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -54,6 +58,7 @@ const EFFORTS_GEMINI_MEDIUM: readonly ModelEffort[] = ['low', 'medium', 'high'];
 const EFFORTS_NANO_BANANA: readonly ModelEffort[] = ['minimal', 'medium', 'high'];
 const EFFORTS_DEEPSEEK: readonly ModelEffort[] = ['low', 'high', 'max'];
 const EFFORTS_GROK: readonly ModelEffort[] = ['low', 'medium', 'high', 'xhigh'];
+const EFFORTS_MINIMAL_TO_MAX: readonly ModelEffort[] = ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
 const OPENAI_APIS: readonly ModelApiName[] = ['responses', 'chat-completions'];
 const ANTHROPIC_APIS: readonly ModelApiName[] = ['messages', 'chat-completions'];
@@ -61,6 +66,7 @@ const GEMINI_APIS: readonly ModelApiName[] = ['generate-content'];
 const DEEPSEEK_APIS: readonly ModelApiName[] = ['chat-completions', 'messages'];
 const GROK_APIS: readonly ModelApiName[] = ['responses', 'chat-completions'];
 const GROK_MULTI_AGENT_APIS: readonly ModelApiName[] = ['responses'];
+const MUSE_EMBER_APIS: readonly ModelApiName[] = ['responses'];
 
 interface ReasoningSeed {
     readonly efforts: readonly ModelEffort[];
@@ -298,6 +304,17 @@ const MODEL_CAPABILITY_SEEDS: Readonly<Record<string, ModelCatalogCapabilities>>
         modalities: TEXT_IMAGE_PDF,
         reasoningSeed: { efforts: EFFORTS_GROK, defaultEffort: 'high' },
         apis: apisOf(GROK_MULTI_AGENT_APIS, { tools: false }),
+    }),
+    'muse-ember-1.1': capabilityOf({
+        kind: 'chat',
+        vision: true,
+        tools: true,
+        contextTokens: 1_048_576,
+        outputTokens: 270_000,
+        modalities: MUSE_EMBER_MODALITIES,
+        reasoningSeed: { efforts: EFFORTS_MINIMAL_TO_MAX, defaultEffort: 'medium' },
+        apis: apisOf(MUSE_EMBER_APIS),
+        checkedOn: '2026-12-18',
     }),
     // Relay-only image id: no models.dev page, so only the local facts are known
     'gpt-image-2.5-dev': capabilityOf({

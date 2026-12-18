@@ -408,8 +408,8 @@ const cases: { name: string; body: () => Promise<void> }[] = [
         body: async () => {
             const entries = Object.entries(MODEL_PRICES);
             expect(
-                entries.length === 18,
-                `the 11 menu ids, three history-only ids and four image ids (got ${entries.length})`
+                entries.length === 19,
+                `the 12 menu ids, three history-only ids and four image ids (got ${entries.length})`
             );
             for (const [model, price] of entries) {
                 if (CALL_BILLED_IMAGE_MODELS.has(model)) continue;

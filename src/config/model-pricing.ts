@@ -89,6 +89,7 @@ const ANTHROPIC_PRICING = 'https://platform.claude.com/docs/en/about-claude/pric
 const GEMINI_PRICING = 'https://cloud.google.com/vertex-ai/generative-ai/pricing';
 const DEEPSEEK_PRICING = 'https://api-docs.deepseek.com/quick_start/pricing';
 const XAI_PRICING = 'https://docs.x.ai/developers/pricing';
+const OPENCODE_GO_PRICING = 'https://opencode.ai/v2/docs/console/go/';
 
 const utc = (iso: string): Date => new Date(iso);
 
@@ -367,6 +368,14 @@ export const SEED_SPECS: readonly SeedSpec[] = [
         outputPerM: 2.5,
         sourceUrl: 'https://docs.x.ai/docs/models/grok-4.20-multi-agent-0309',
         checkedOn: '2026-11-06',
+    },
+    {
+        model: 'muse-ember-1.1',
+        inputPerM: 0.07,
+        cachedInputPerM: 0.002,
+        outputPerM: 0.35,
+        sourceUrl: OPENCODE_GO_PRICING,
+        checkedOn: '2026-12-18',
     },
 ];
 

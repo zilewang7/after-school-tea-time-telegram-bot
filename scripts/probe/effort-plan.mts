@@ -76,6 +76,7 @@ const PROBE_PRICES: Readonly<Record<string, ModelPrice>> = {
     'deepseek-flash': price(0.3, 1.2),
     'grok-4.7': price(2, 6),
     'grok-4.20-multi-agent-0309': price(1.25, 2.5),
+    'muse-ember-1.1': price(0.07, 0.35),
 };
 
 /** A menu model without a probe price row gets a high guess: the guard must not undershoot */

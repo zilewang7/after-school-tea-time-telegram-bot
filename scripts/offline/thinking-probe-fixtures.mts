@@ -270,9 +270,9 @@ const runMatrixCases = async (): Promise<void> => {
         const plan = buildProbePlan({ budget: defaultBudget() });
         const acceptance = plan.candidates.filter((candidate) => !candidate.withClientTools);
         const fidelity = plan.candidates.filter((candidate) => candidate.withClientTools);
-        expect(acceptance.length === 84, `84 acceptance records (got ${acceptance.length})`);
+        expect(acceptance.length === 92, `92 acceptance records (got ${acceptance.length})`);
         expect(fidelity.length === 7, `7 client-tool fidelity variants (got ${fidelity.length})`);
-        expect(plan.models.length === 11, `11 menu models (got ${plan.models.length})`);
+        expect(plan.models.length === 12, `12 menu models (got ${plan.models.length})`);
         expect(plan.candidates.every((candidate) => candidate.wave === 'w1'), 'every candidate is W1');
         expect(new Set(plan.candidates.map((candidate) => candidate.id)).size === plan.candidates.length, 'candidate ids are unique');
     }));
@@ -282,7 +282,7 @@ const runMatrixCases = async (): Promise<void> => {
         const counts = new Map<ProbePlatform, number>();
         for (const candidate of plan.candidates) counts.set(candidate.platform, (counts.get(candidate.platform) ?? 0) + 1);
         expect(counts.get('gemini') === 26, `gemini 24+2 fidelity (got ${counts.get('gemini')})`);
-        expect(counts.get('openai') === 26, `openai 24+2 fidelity (got ${counts.get('openai')})`);
+        expect(counts.get('openai') === 34, `openai 32+2 fidelity (got ${counts.get('openai')})`);
         expect(counts.get('anthropic') === 17, `anthropic 16+1 fidelity (got ${counts.get('anthropic')})`);
         expect(counts.get('grok') === 13, `grok 12+1 fidelity (got ${counts.get('grok')})`);
         expect(counts.get('deepseek') === 9, `deepseek 8+1 fidelity (got ${counts.get('deepseek')})`);
@@ -296,7 +296,7 @@ const runMatrixCases = async (): Promise<void> => {
 
     results.push(await runCase('matrix: the menu-matrix snapshot covers all 11 chat menu models', () => {
         const snapshot = MENU_MATRIX.map((entry) => entry.model);
-        expect(snapshot.length === 11, `11 snapshot models (got ${snapshot.length})`);
+        expect(snapshot.length === 12, `12 snapshot models (got ${snapshot.length})`);
         const plan = buildProbePlan({ budget: defaultBudget() });
         const planned = plan.models.map((model) => model.model);
         expect(JSON.stringify(planned) === JSON.stringify(snapshot), `the matrix is the snapshot in order (got ${planned.join(',')})`);
@@ -309,7 +309,7 @@ const runMatrixCases = async (): Promise<void> => {
     results.push(await runCase('budget cut: max-requests drops the tail, cheap first', () => {
         const plan = buildProbePlan({ budget: { maxRequests: 40, maxUsd: 3, timeoutMs: 90_000, maxRetries: 1 } });
         expect(plan.candidates.length === 40, `stops at max-requests (got ${plan.candidates.length})`);
-        expect(plan.cut.droppedRequests === 51, `drops the rest (got ${plan.cut.droppedRequests})`);
+        expect(plan.cut.droppedRequests === 59, `drops the rest (got ${plan.cut.droppedRequests})`);
         expect(plan.cut.reasons.includes('--max-requests 40'), 'reason names the limit');
         const costs = plan.candidates.map((candidate) => candidate.estimatedCostUsd);
         expect(costs.every((cost, index) => index === 0 || (costs[index - 1] ?? 0) <= cost), 'kept candidates are cost-ordered');
@@ -1430,7 +1430,7 @@ const runRunnerCases = async (): Promise<void> => {
         expect(existsSync(join(outDir, 'run.json')), 'run.json written');
         expect(!existsSync(join(outDir, 'results.json')), 'dry-run writes no importable result');
         const plan: { mode: string; requests: number; schema: number } = JSON.parse(readFileSync(join(outDir, 'plan.json'), 'utf8'));
-        expect(plan.schema === 2 && plan.mode === 'dry-run' && plan.requests === 91, `plan says v2 dry-run with 91 requests (got v${plan.schema}/${plan.mode}/${plan.requests})`);
+        expect(plan.schema === 2 && plan.mode === 'dry-run' && plan.requests === 99, `plan says v2 dry-run with 99 requests (got v${plan.schema}/${plan.mode}/${plan.requests})`);
     }));
 
     results.push(await runCase('stub pipeline: 91 W1 requests, valid v2 results.json for 11 models', async () => {
@@ -1448,14 +1448,14 @@ const runRunnerCases = async (): Promise<void> => {
             pacingMs: null,
             log: () => {},
         });
-        expect(outcome.requestCount === 91, `91 W1 requests (got ${outcome.requestCount})`);
+        expect(outcome.requestCount === 99, `99 W1 requests (got ${outcome.requestCount})`);
         expect(outcome.spentUsd <= outcome.plan.estimatedUsd, 'actual spend stays under the worst-case estimate');
-        expect(outcome.document !== null && outcome.document.results.length === 11, `11 importable models (got ${outcome.document?.results.length ?? 0})`);
+        expect(outcome.document !== null && outcome.document.results.length === 12, `12 importable models (got ${outcome.document?.results.length ?? 0})`);
         const validation = validatedDocumentCheck(JSON.parse(readFileSync(join(outDir, 'results.json'), 'utf8')));
         expect(validation.valid && validation.document?.schema === 2, `written v2 results.json validates (errors: ${validation.errors.join('; ')})`);
         expect(existsSync(join(outDir, 'observations.json')) && existsSync(join(outDir, 'summary.md')) && existsSync(join(outDir, 'run.json')), 'all artifacts written');
         const run: { mode: string; requests: number; schema: number } = JSON.parse(readFileSync(join(outDir, 'run.json'), 'utf8'));
-        expect(run.schema === 2 && run.mode === 'stub' && run.requests === 91, 'run.json records v2 stub mode and 91 requests');
+        expect(run.schema === 2 && run.mode === 'stub' && run.requests === 99, 'run.json records v2 stub mode and 99 requests');
         const byModel = new Map(outcome.document?.results.map((entry) => [entry.model, entry]) ?? []);
         expect(JSON.stringify(byModel.get('gemini-4-hydrogen')?.acceptedEfforts) === JSON.stringify(['low', 'medium', 'high', 'xhigh']), 'hydrogen accepted set');
         expect(byModel.get('gemini-4-hydrogen')?.tools?.supported === true, 'hydrogen fidelity tools passed');

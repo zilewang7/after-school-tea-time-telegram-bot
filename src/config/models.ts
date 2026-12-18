@@ -36,4 +36,5 @@ export const modelConfigs: ModelConfig[] = [
     { id: "deepseek-flash", name: "DeepSeek V4.1 Flash" },
     { id: "grok-4.7", name: "Grok 4.7" },
     { id: "grok-4.20-multi-agent-0309", name: "Grok 4.20 Multi-Agent" },
+    { id: "muse-ember-1.1", name: "Muse Ember 1.1" },
 ];

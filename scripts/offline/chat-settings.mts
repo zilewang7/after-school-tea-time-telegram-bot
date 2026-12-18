@@ -1007,7 +1007,7 @@ const cases: { name: string; body: () => Promise<void> }[] = [
     {
         name: 'the menu holds the 11 chat models, no image model, then 跟随全局默认 and 收起',
         body: async () => {
-            expect(modelConfigs.length === 11, `11 entries (got ${modelConfigs.length})`);
+            expect(modelConfigs.length === 12, `12 entries (got ${modelConfigs.length})`);
             const sonnet = modelConfigs.find((model) => model.id === 'claude-sonnet-5-5');
             expect(
                 sonnet !== undefined && !modelConfigs.some((model) => model.id === 'claude-sonnet-5'),

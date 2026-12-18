@@ -116,4 +116,12 @@ export const MENU_MATRIX: readonly MenuMatrixEntry[] = [
         vendorToggle: false,
         vendorDefaultEnabled: null,
     },
+    {
+        model: 'muse-ember-1.1',
+        platform: 'openai',
+        vendorEfforts: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+        vendorDefaultEffort: 'medium',
+        vendorToggle: false,
+        vendorDefaultEnabled: null,
+    },
 ];

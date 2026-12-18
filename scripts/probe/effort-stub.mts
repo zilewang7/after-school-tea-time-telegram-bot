@@ -113,6 +113,12 @@ const OPENAI_BEHAVIOR: Readonly<Record<string, StubModelBehavior>> = {
         acceptedLevels: ['low', 'medium', 'high', 'xhigh', 'max'],
         toggle: false,
     },
+    'muse-ember-1.1': {
+        baselineReasoningTokens: 500,
+        reasoningByEffort: { minimal: 60, low: 200, medium: 500, high: 900, xhigh: 1600, max: 2400 },
+        acceptedLevels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
+        toggle: false,
+    },
     'gpt-6.1-sol': {
         baselineReasoningTokens: 500,
         reasoningByEffort: { none: 20, minimal: 60, low: 200, medium: 500, high: 900, xhigh: 1600, max: 2400 },

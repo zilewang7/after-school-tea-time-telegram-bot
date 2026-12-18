@@ -233,9 +233,9 @@ const cases: { name: string; body: () => Promise<void> }[] = [
     {
         name: 'an injected catalog drives the menu labels, /api/me and the switch; disabled entries stay out',
         body: async () => {
-            const entries: ModelCatalogEntry[] = modelConfigs.map((model, index) =>
+            const entries: ModelCatalogEntry[] = modelConfigs.map((model) =>
                 // A label that is not the id must be the button text
-                catalogEntry(model.id, index === modelConfigs.length - 1 ? 'Grok 4.20 Multi' : model.name)
+                catalogEntry(model.id, model.id === 'grok-4.20-multi-agent-0309' ? 'Grok 4.20 Multi' : model.name)
             );
             entries.push(catalogEntry('gpt-6-nova', 'GPT-6 Nova'));
             entries.push(catalogEntry('gpt-6-hidden', 'GPT-6 Hidden', false));
