@@ -42,7 +42,7 @@ import {
 import { replaceMediaSentinels, type RichInlineMedia } from './rich-inline-media/media-blocks.js';
 import { stripInlineMarkersForDisplay } from './rich-inline-media/scan.js';
 import { formatThinkingForStreaming } from './thinking-display.js';
-import { buildToolRecordParts } from './tool-records-formatter.js';
+import { buildToolRecordParts, sourcesSectionOverflows } from './tool-records-formatter.js';
 
 /** The collapsed thinking quote of a final or error display, before HTML serialization */
 const thinkingQuoteMessage = (
@@ -197,7 +197,8 @@ const bodyBlockMessages = (
     const footer = renderGoogleSearchFooter(input.googleSearch);
     const inlineFooter = !input.searchFolded && footer.text.trim() !== '';
     const recordParts = buildToolRecordParts(input.agentStats, groundingData);
-    const toolSections = [input.toolsFolded === true ? null : recordParts.tools, recordParts.sources].filter(
+    const sources = sourcesSectionOverflows(recordParts.sources) ? null : recordParts.sources;
+    const toolSections = [input.toolsFolded === true ? null : recordParts.tools, sources].filter(
         (section): section is RenderedMessage => section !== null
     );
     return [

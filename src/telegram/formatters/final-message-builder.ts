@@ -26,7 +26,7 @@ import { STOPPED_RESPONSE_TEXT } from '../../shared/reply-copy.js';
 import type { ReplyPartKind } from '../../shared/reply-part.js';
 import type { SearchPageLink } from '../../shared/search-page.js';
 import type { ToolLogPageLink } from '../../shared/tool-log-page.js';
-import { buildToolRecordParts } from './tool-records-formatter.js';
+import { buildToolRecordParts, sourcesSectionOverflows } from './tool-records-formatter.js';
 import type { ToolLogDocument } from './tool-log-document.js';
 import { toToolLogLinkChunk } from './tool-log-link.js';
 import {
@@ -311,7 +311,8 @@ const layoutPartsOf = (options: FinalMessageBuildOptions): ReplyLayoutParts => {
     // not fit the answer tail moves whole instead of being cut. A folded Tools
     // block is left out entirely: the link message at the end carries it.
     const recordParts = buildToolRecordParts(agentStats, groundingData ?? []);
-    const toolSections = [toolsLink === undefined ? recordParts.tools : null, recordParts.sources].filter(
+    const sources = sourcesSectionOverflows(recordParts.sources) ? null : recordParts.sources;
+    const toolSections = [toolsLink === undefined ? recordParts.tools : null, sources].filter(
         (section): section is RenderedMessage => section !== null
     );
 

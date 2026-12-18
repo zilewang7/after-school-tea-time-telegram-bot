@@ -204,6 +204,25 @@ const collectCitations = (groundingData: GroundingData[]): GroundingCitation[] =
     return [...byUri.values()];
 };
 
+const safeCitationUrl = (uri: string): string => {
+    try {
+        return new URL(uri).href;
+    } catch {
+        return uri;
+    }
+};
+
+/** Whether the Sources block alone needs more than one Telegram message */
+export const sourcesSectionOverflows = (sources: RenderedMessage | null): boolean => {
+    if (sources === null) return false;
+    return (
+        splitMessage(sources, {
+            maxLength: TELEGRAM_MAX_LENGTH,
+            maxEntities: TELEGRAM_MAX_ENTITIES,
+        }).length > 1
+    );
+};
+
 /** The Sources block: one numbered line per cited page, first-seen order */
 const renderSourcesSection = (groundingData: GroundingData[]): RenderedMessage | null => {
     const citations = collectCitations(groundingData);
@@ -211,7 +230,7 @@ const renderSourcesSection = (groundingData: GroundingData[]): RenderedMessage |
     const sourceLines = citations.map((citation, index) =>
         concatMessages(
             `[${index + 1}] `,
-            linkText(getCitationDisplayTitle(citation.uri, citation.title), citation.uri)
+            linkText(getCitationDisplayTitle(citation.uri, citation.title), safeCitationUrl(citation.uri))
         )
     );
     return buildSection('Sources', joinLines(sourceLines));

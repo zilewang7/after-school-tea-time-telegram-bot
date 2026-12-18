@@ -419,4 +419,42 @@ results.push(await runCase('rich: the body keeps the Sources block when Tools fo
     expect(body !== null && body.includes('Sources'), 'the Sources block stays');
 }));
 
+results.push(await runCase('rich: overflowing Sources block is omitted and non-ASCII URLs are encoded', async () => {
+    const encodedBody = buildRichReplyBodyFromAnswer({
+        answerMarkdown: '正文',
+        googleSearch: buildGoogleSearchDocument([]),
+        groundingData: [{
+            provider: 'mcp',
+            searchQueries: ['searxng_web_search: test'],
+            citations: [{ uri: 'https://example.com/item?fromtitle=贵州省黔西县第一中学#1' }],
+        }],
+        wasStoppedByUser: false,
+        searchFolded: false,
+        toolsFolded: true,
+    });
+    expect(
+        encodedBody !== null &&
+            encodedBody.includes('Sources') &&
+            encodedBody.includes('%E8%B4%B5%E5%B7%9E'),
+        'small Sources stays with encoded URL'
+    );
+
+    const manyCitations = Array.from({ length: 120 }, (_, i) => ({
+        uri: `https://example.com/very/long/search/result/path/${i}?q=${i}`,
+    }));
+    const trimmedBody = buildRichReplyBodyFromAnswer({
+        answerMarkdown: '正文',
+        googleSearch: buildGoogleSearchDocument([]),
+        groundingData: [{
+            provider: 'mcp',
+            searchQueries: ['searxng_web_search: many'],
+            citations: manyCitations,
+        }],
+        wasStoppedByUser: false,
+        searchFolded: false,
+        toolsFolded: true,
+    });
+    expect(trimmedBody !== null && !trimmedBody.includes('Sources'), 'overflowing Sources is omitted');
+}));
+
 reportResults(results);

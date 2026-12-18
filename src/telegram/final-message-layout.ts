@@ -264,7 +264,19 @@ export const layOutChunks = async (input: LayOutChunksInput): Promise<LayOutChun
                 input.onRichRejected?.(sendError);
             }
             allDelivered = false;
-            break;
+            // A failed send stops before any rich chunk, but a failed entities
+            // chunk must not swallow trailing tools-link / search-link messages.
+            const nextIsLink =
+                !isRichLayoutChunk(chunk) &&
+                chunks
+                    .slice(index + 1)
+                    .some(
+                        (next) =>
+                            !isRichLayoutChunk(next) &&
+                            (next.part === 'tools-link' || next.part === 'search-link')
+                    );
+            if (!nextIsLink) break;
+            continue;
         }
         if (isRichLayoutChunk(chunk)) {
             if (chunk.richMedia !== undefined && chunk.richMedia.length > 0) {
