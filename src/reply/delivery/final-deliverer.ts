@@ -70,6 +70,7 @@ import {
 import { parseMediaRef, resolveMediaRef } from '../tools/media-ref-resolver.js';
 import {
     contextLinkResolverFor,
+    hasActiveInterjectionSplit,
     isContinuationMessage,
     type ChatContext,
 } from './chat-context.js';
@@ -558,7 +559,7 @@ export const sendFinalResponse = async (
 
     const { transport, chatId, userMessageId, editor, typing, session } = chatContext;
 
-    const wantsInterjectionSplit = (session.activeInterjectionAnchorIds?.length ?? 0) > 0;
+    const wantsInterjectionSplit = hasActiveInterjectionSplit(session);
     const stubMessageId = session.firstMessageId;
     const staleContinuationIds = wantsInterjectionSplit
         ? session.messageIds.filter((id) => id !== stubMessageId)

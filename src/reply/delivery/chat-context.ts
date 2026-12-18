@@ -142,6 +142,10 @@ export const contextLinkResolverFor = (
  * stored version. Rendering it here put a second, partial CoT quote at the top
  * of a body message, which read as if the answer restarted mid-reply.
  */
+/** Whether an active trigger interjection was committed and final delivery will split to the bottom */
+export const hasActiveInterjectionSplit = (session: BotMessageSession): boolean =>
+    (session.activeInterjectionAnchorIds?.length ?? 0) > 0;
+
 export const isContinuationMessage = (chatContext: ChatContext): boolean =>
     chatContext.session.messageIds.length > 1;
 

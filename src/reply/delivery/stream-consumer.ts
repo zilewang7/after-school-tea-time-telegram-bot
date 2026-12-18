@@ -72,6 +72,7 @@ import { demoteToEntities, RICH_MAX_SOURCE_LENGTH } from '../rich-delivery.js';
 import {
     contextLinkResolverFor,
     demoteOnRefusedFrame,
+    hasActiveInterjectionSplit,
     isContinuationMessage,
     type ChatContext,
 } from './chat-context.js';
@@ -862,40 +863,7 @@ export const processStream = async (
             );
         }
 
-        // Link mode: the thinking itself fills a whole message when the answer
-        // has not started yet (the legacy split keeps owning the started case)
-        if (
-            session.thinkingLink === undefined &&
-            !linkActivationFailed &&
-            state.textBuffer === '' &&
-            linkFeatureOn
-        ) {
-            const activation = await activateThinkingLink(chatContext, state, resolveContextLink);
-            if (activation === 'failed') linkActivationFailed = true;
-        }
-
-        // Once the link message went out, later thinking only feeds the page and
-        // the stored version: it must not reappear in the body message
-        if (session.thinkingLink?.emitted === true && state.thinkingBuffer !== '') {
-            state = { ...state, thinkingBuffer: '' };
-        }
-
-        // The first body chunk finalizes the message as the link and continues
-        // in a new one. A failed attempt leaves the legacy final delivery to
-        // replay the link chunk, so it is not retried every chunk.
-        if (
-            session.thinkingLink !== undefined &&
-            !session.thinkingLink.emitted &&
-            state.textBuffer !== '' &&
-            !linkEmitAttempted
-        ) {
-            linkEmitAttempted = true;
-            if (await emitThinkingLink(chatContext, shownToolStatus, state.fullThinking)) {
-                state = { ...state, thinkingBuffer: '' };
-            }
-        }
-
-        // Sync complete text to session buffers (not the display buffers)
+        // Sync complete text to session buffers before any streaming UI decision
         const resolvedForSession = resolveReplyBuffers(state);
         session.textBuffer = resolvedForSession.fullText;
         session.thinkingBuffer = resolvedForSession.fullThinking;
@@ -920,9 +888,58 @@ export const processStream = async (
         // Update current state for idle updates
         chatContext.currentState = state;
 
+        // Stream finished: let sendFinalResponse render the final layout directly
+        // instead of creating a transient continuation or extra streaming edit
+        if (state.isDone) continue;
+
+        const hasVisibleBody = state.textBuffer.trim() !== '';
+        const deferContinuations = hasActiveInterjectionSplit(session);
+
+        // Link mode: the thinking itself fills a whole message when the answer
+        // has not started yet (the legacy split keeps owning the started case)
+        if (
+            session.thinkingLink === undefined &&
+            !linkActivationFailed &&
+            !hasVisibleBody &&
+            linkFeatureOn
+        ) {
+            const activation = await activateThinkingLink(chatContext, state, resolveContextLink);
+            if (activation === 'failed') linkActivationFailed = true;
+        }
+
+        // Once the link message went out, later thinking only feeds the page and
+        // the stored version: it must not reappear in the body message
+        if (session.thinkingLink?.emitted === true && state.thinkingBuffer !== '') {
+            state = { ...state, thinkingBuffer: '' };
+        }
+
+        // The first visible body chunk finalizes the message as the link and continues
+        // in a new one, unless final delivery will replace everything at the bottom for
+        // an active interjection. A failed attempt leaves final delivery to replay it.
+        if (
+            session.thinkingLink !== undefined &&
+            !session.thinkingLink.emitted &&
+            hasVisibleBody &&
+            !linkEmitAttempted &&
+            !deferContinuations
+        ) {
+            linkEmitAttempted = true;
+            if (await emitThinkingLink(chatContext, shownToolStatus, state.fullThinking)) {
+                state = { ...state, thinkingBuffer: '' };
+                // Flush the already-received body onto the new continuation immediately
+                lastUpdateTime = 0;
+            }
+        }
+
+        // When an active interjection defers link emission, keep the preview card only
+        // while thinking; once visible body arrives, stream body preview in place
+        const suppressThinking =
+            isContinuationMessage(chatContext) ||
+            (deferContinuations && session.thinkingLink !== undefined && hasVisibleBody);
+
         // Format current display (without status - StreamingEditor handles it)
         const linkForDisplay =
-            session.thinkingLink !== undefined && !session.thinkingLink.emitted
+            session.thinkingLink !== undefined && !session.thinkingLink.emitted && !suppressThinking
                 ? session.thinkingLink
                 : undefined;
 
@@ -937,9 +954,9 @@ export const processStream = async (
                 (toolStatusChanged || Date.now() - lastUpdateTime > updateInterval);
             if (!richUpdateDue) continue;
             const frame = buildRichStreamingFrame({
-                thinking: isContinuationMessage(chatContext) ? '' : resolvedForSession.thinkingBuffer,
+                thinking: suppressThinking ? '' : resolvedForSession.thinkingBuffer,
                 text: cleanReplyBody(resolvedForSession.textBuffer),
-                answerStarted: resolvedForSession.textBuffer !== '',
+                answerStarted: hasVisibleBody,
                 resolveContextLink,
                 inlineImagesEnabled: chatContext.inlineImagesEnabled,
             });
@@ -958,13 +975,13 @@ export const processStream = async (
             true,
             resolveContextLink,
             linkForDisplay,
-            isContinuationMessage(chatContext),
+            suppressThinking,
             chatContext.inlineImagesEnabled
         );
 
         // A pending link message is bounded by design: the message-budget split
         // only applies to the legacy shape (and to the body once the link is out)
-        const linkPending = session.thinkingLink !== undefined && !session.thinkingLink.emitted;
+        const linkPending = linkForDisplay !== undefined;
 
         // Check if we need to switch to a new message: both budgets matter —
         // some buffer for the status text; entities past ~100 are dropped
@@ -973,7 +990,10 @@ export const processStream = async (
             (rendered.text.length >= MESSAGE_LENGTH_LIMIT - 50 ||
                 rendered.entities.length >= MESSAGE_ENTITY_LIMIT)
         ) {
-            console.log('[response-handler] Message budget exceeded, switching to continuation...');
+            // Active interjection will deliver fresh bottom messages and delete any
+            // streaming continuations, so hold the current preview instead of splitting
+            if (deferContinuations) continue;
+
             const resolvedState: ResponseState = {
                 ...state,
                 ...resolvedForSession,
@@ -982,38 +1002,42 @@ export const processStream = async (
             const { thinkingToSend, remainingThinking, textToSend, remainingText } =
                 splitOverflowingDisplay(resolvedState, resolveContextLink);
 
-            // Finalize current message with what we can send
-            await finalizeCurrentMessage(chatContext, {
-                ...resolvedState,
-                thinkingBuffer: thinkingToSend,
-                textBuffer: textToSend,
-            });
+            // Only open a continuation when there is leftover content to move into it
+            if (remainingThinking !== '' || remainingText !== '') {
+                console.log('[response-handler] Message budget exceeded, switching to continuation...');
+                // Finalize current message with what we can send
+                await finalizeCurrentMessage(chatContext, {
+                    ...resolvedState,
+                    thinkingBuffer: thinkingToSend,
+                    textBuffer: textToSend,
+                });
 
-            // Create continuation message (also switches editor to new message)
-            const newMessageId = await createContinuationMessage(chatContext);
-            if (!newMessageId) {
-                // The rest of the answer has nowhere to go. Ending the stream
-                // here would store the cut reply as a finished one (outcome
-                // 'ok'), and during a resume's replay lose the checkpoint too.
-                // As an error the version records the failure and offers 重试,
-                // or "继续" when a checkpoint is at hand.
-                throw new Error(
-                    replayed
-                        ? 'Failed to create a continuation message while replaying the kept rounds'
-                        : 'Failed to create a continuation message'
-                );
+                // Create continuation message (also switches editor to new message)
+                const newMessageId = await createContinuationMessage(chatContext);
+                if (!newMessageId) {
+                    // The rest of the answer has nowhere to go. Ending the stream
+                    // here would store the cut reply as a finished one (outcome
+                    // 'ok'), and during a resume's replay lose the checkpoint too.
+                    // As an error the version records the failure and offers 重试,
+                    // or "继续" when a checkpoint is at hand.
+                    throw new Error(
+                        replayed
+                            ? 'Failed to create a continuation message while replaying the kept rounds'
+                            : 'Failed to create a continuation message'
+                    );
+                }
+                // A running tool's status moves along to the new message
+                chatContext.editor.setStatus(shownToolStatus?.text);
+
+                // Update state with remaining content
+                state.thinkingBuffer = remainingThinking;
+                state.textBuffer = remainingText;
+                state.toolCommentary = undefined;
+
+                // Reset last update time
+                lastUpdateTime = Date.now();
+                continue;
             }
-            // A running tool's status moves along to the new message
-            chatContext.editor.setStatus(shownToolStatus?.text);
-
-            // Update state with remaining content
-            state.thinkingBuffer = remainingThinking;
-            state.textBuffer = remainingText;
-            state.toolCommentary = undefined;
-
-            // Reset last update time
-            lastUpdateTime = Date.now();
-            continue;
         }
 
         // Update message periodically. A tool status change flushes at once:
