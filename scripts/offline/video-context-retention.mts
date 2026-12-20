@@ -193,6 +193,10 @@ results.push(
             firstText.includes('Because videos are only kept in the first turn they enter context'),
             'first turn includes description requirement nudge'
         );
+        expect(
+            firstText.includes('<details><summary>...</summary>...</details>'),
+            'first turn directs long standalone video descriptions into a collapsible details block'
+        );
 
         const botReplyId = await seedMessage({
             fromBotSelf: true,

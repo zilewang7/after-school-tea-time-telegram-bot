@@ -177,7 +177,7 @@ const buildAudioVisualNudge = (
     const noun = kinds.join(' and ');
     const base = `[system] A ${noun} file is attached to this message and visible to you.`;
     if (!requireVideoDescription || !kinds.includes('video')) return base;
-    return `${base} Because videos are only kept in the first turn they enter context, actually watch the video and weave a concrete description of its real content into your reply so later turns can rely on it.`;
+    return `${base} Because videos are only kept in the first turn they enter context, actually watch the video and include a concrete description of its real content in your reply so later turns can rely on it — weave it in naturally when brief, or put longer details that don't fit cleanly into the main reply inside a collapsible <details><summary>...</summary>...</details> block so they don't clutter the message.`;
 };
 
 /** Whether a non-sticker video part is a regular video/video_note (not a GIF animation) */
