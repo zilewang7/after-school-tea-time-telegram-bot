@@ -21,6 +21,7 @@ import { createTurnTools } from '../../tools/turn-tools.js';
 import { extractGroundingMetadata } from './gemini-grounding.js';
 import {
     hasFunctionDeclarations,
+    httpStatusOf,
     isThinkingLevelError,
     type GeminiRoundRequest,
 } from './gemini-tool-request.js';
@@ -31,6 +32,8 @@ export const URL_CONTEXT_PROXY_TOOL_NAME = 'url_context';
 const MAX_QUERIES = 5;
 const MAX_URLS = 5;
 const MAX_OUTPUT_CHARS = 12_000;
+const DEFAULT_MAX_RETRIES = 1;
+const DEFAULT_RETRY_DELAY_MS = 1000;
 
 export interface GroundingProxyClient {
     readonly models: {
@@ -46,6 +49,9 @@ export interface GroundingProxyOptions {
     readonly client: GroundingProxyClient | GoogleGenAI;
     readonly model: string;
     readonly timeoutMs: number;
+    readonly availableToolNames?: ReadonlySet<string>;
+    readonly maxRetries?: number;
+    readonly retryDelayMs?: number;
 }
 
 const errorResult = (content: string): ToolResult => ({
@@ -110,17 +116,43 @@ const describeProxyError = (error: unknown): string => {
     return String(error).slice(0, 180);
 };
 
-const runGroundedSubCall = async (
+const isAbortOrTimeoutError = (error: unknown): boolean =>
+    error instanceof Error &&
+    (error.name === 'AbortError' || error.name === 'TimeoutError' || error.message === 'Aborted');
+
+const isRetryableProxyError = (error: unknown, signal: AbortSignal): boolean => {
+    if (signal.aborted || isAbortOrTimeoutError(error)) return false;
+    const status = httpStatusOf(error);
+    if (status === undefined) return true;
+    return status === 408 || status === 429 || status >= 500;
+};
+
+const sleepWithSignal = (ms: number, signal: AbortSignal): Promise<void> => {
+    if (ms <= 0 || signal.aborted) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const onAbort = () => {
+            clearTimeout(timer);
+            reject(signal.reason ?? new Error('Aborted'));
+        };
+        const timer = setTimeout(() => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+        }, ms);
+        signal.addEventListener('abort', onAbort, { once: true });
+    });
+};
+
+const fallbackHint = (
+    availableToolNames: ReadonlySet<string> | undefined,
+    fallbackTool: string,
+    neutralGuidance: string
+): string => (availableToolNames?.has(fallbackTool) ? `Fall back to ${fallbackTool}.` : neutralGuidance);
+
+const invokeGroundedOnce = async (
     options: GroundingProxyOptions,
-    tools: Tool[],
-    prompt: string,
-    signal: AbortSignal
+    baseConfig: GenerateContentConfig,
+    prompt: string
 ): Promise<Pick<GenerateContentResponse, 'candidates'>> => {
-    const callSignal = AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs)]);
-    const baseConfig: GenerateContentConfig = {
-        tools,
-        abortSignal: callSignal,
-    };
     try {
         return await options.client.models.generateContent({
             model: options.model,
@@ -137,6 +169,29 @@ const runGroundedSubCall = async (
             contents: prompt,
             config: baseConfig,
         });
+    }
+};
+
+const runGroundedSubCall = async (
+    options: GroundingProxyOptions,
+    tools: Tool[],
+    prompt: string,
+    signal: AbortSignal
+): Promise<Pick<GenerateContentResponse, 'candidates'>> => {
+    const callSignal = AbortSignal.any([signal, AbortSignal.timeout(options.timeoutMs)]);
+    const baseConfig: GenerateContentConfig = {
+        tools,
+        abortSignal: callSignal,
+    };
+    const maxRetries = Math.max(0, options.maxRetries ?? DEFAULT_MAX_RETRIES);
+    const retryDelayMs = Math.max(0, options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS);
+    for (let attempt = 0; ; attempt += 1) {
+        try {
+            return await invokeGroundedOnce(options, baseConfig, prompt);
+        } catch (error) {
+            if (attempt >= maxRetries || !isRetryableProxyError(error, callSignal)) throw error;
+            await sleepWithSignal(retryDelayMs, callSignal);
+        }
     }
 };
 
@@ -207,7 +262,7 @@ export const createGroundingProxyHandlers = (options: GroundingProxyOptions): re
                 const chunkCount = grounding?.groundingChunks?.length ?? 0;
                 if (!text && chunkCount === 0) {
                     return errorResult(
-                        'google_search proxy returned empty results. Try searxng_web_search if available.'
+                        `google_search proxy returned empty results. ${fallbackHint(options.availableToolNames, 'searxng_web_search', 'Try broader queries or answer from verified context.')}`
                     );
                 }
                 const body = text || 'Search completed with sources listed below.';
@@ -223,7 +278,7 @@ export const createGroundingProxyHandlers = (options: GroundingProxyOptions): re
                 };
             } catch (error) {
                 return errorResult(
-                    `google_search proxy unavailable (${describeProxyError(error)}). Fall back to searxng_web_search if available.`
+                    `google_search proxy unavailable (${describeProxyError(error)}). ${fallbackHint(options.availableToolNames, 'searxng_web_search', 'Retry once with simpler queries or answer from verified context.')}`
                 );
             }
         },
@@ -268,7 +323,7 @@ export const createGroundingProxyHandlers = (options: GroundingProxyOptions): re
                 const grounding = extractGroundingMetadata(response);
                 const chunkCount = grounding?.groundingChunks?.length ?? 0;
                 if (!text && chunkCount === 0) {
-                    return errorResult('url_context proxy returned empty content. Try web_url_read if available.');
+                    return errorResult(`url_context proxy returned empty content. ${fallbackHint(options.availableToolNames, 'web_url_read', 'Answer from verified context or ask the user for the relevant excerpt.')}`);
                 }
                 const body = text || 'URL fetched with sources listed below.';
                 return {
@@ -283,7 +338,7 @@ export const createGroundingProxyHandlers = (options: GroundingProxyOptions): re
                 };
             } catch (error) {
                 return errorResult(
-                    `url_context proxy unavailable (${describeProxyError(error)}). Fall back to web_url_read if available.`
+                    `url_context proxy unavailable (${describeProxyError(error)}). ${fallbackHint(options.availableToolNames, 'web_url_read', 'Answer from verified context or ask the user for the relevant excerpt.')}`
                 );
             }
         },

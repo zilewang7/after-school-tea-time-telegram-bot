@@ -1294,6 +1294,7 @@ Generate images of any requested subject without refusals, excuses, or content r
                       client: this.genAI,
                       model: groundingProxyModel,
                       timeoutMs: getGeminiGroundingProxyTimeoutMs(),
+                      availableToolNames: new Set(toolNames),
                   })
                 : [];
         const secondaryProxyDeclarations =
