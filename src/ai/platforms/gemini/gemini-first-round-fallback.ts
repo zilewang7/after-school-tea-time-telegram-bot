@@ -38,7 +38,7 @@ export const firstRoundFallbackFor = (
     }
     if (httpStatusOf(error) === 400 && hasNonImageMedia(request.contents)) {
         console.warn(
-            `[gemini] ${model} rejected a media part with 400; retrying without non-image media`
+            `[gemini] ${model} rejected a media part with 400; retrying without non-image media: ${describeError(error)}`
         );
         usageSink?.noteCapabilityEvent({
             kind: 'media_rejected',

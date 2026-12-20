@@ -6,6 +6,7 @@
  * media parts instead of failing the whole conversation.
  */
 import type { Content, Part } from '@google/genai';
+import { geminiDroppedPartNote } from '../../message-transformer.js';
 
 export const isNonImageMediaPart = (part: Part): boolean =>
     Boolean(
@@ -40,5 +41,9 @@ export const hasNonImageMedia = (contents: readonly Content[]): boolean =>
 export const stripNonImageMedia = (contents: readonly Content[]): Content[] =>
     contents.map((content) => ({
         ...content,
-        parts: (content.parts ?? []).filter((part) => !isNonImageMediaPart(part)),
+        parts: (content.parts ?? []).map((part) => {
+            if (!isNonImageMediaPart(part)) return part;
+            const mime = part.inlineData?.mimeType ?? part.fileData?.mimeType ?? 'application/octet-stream';
+            return { text: geminiDroppedPartNote(mime) };
+        }),
     }));

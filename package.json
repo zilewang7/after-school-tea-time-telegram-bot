@@ -62,6 +62,7 @@
     "telegram-md-entities": "^0.9.1",
     "ts-pattern": "^5.9.2",
     "undici": "^8.14.1",
+    "unpdf": "^3.1.0",
     "zod": "^4.6.7"
   }
 }

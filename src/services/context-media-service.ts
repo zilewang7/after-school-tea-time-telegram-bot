@@ -5,6 +5,7 @@
  * legacy BLOBs and Telegram album sub-images) into AI-ready content parts.
  */
 import { match } from 'ts-pattern';
+import { isInlineableDocumentMimeType } from '../ai/document-inline.js';
 import type { UnifiedContentPart } from '../ai/types.js';
 import { isGcsMediaExpired, type GcsRetentionFacts } from '../config/media-store-config.js';
 import { getMessage } from '../db/index.js';
@@ -85,7 +86,7 @@ const describeCachedMedia = async (
 ): Promise<ResolvedMedia | null> => {
     const metadata = await getCachedMediaMetadata(mediaKey);
     if (metadata === null) return null;
-    if (isImageMime(metadata.mime) || (loadAudioMedia && isAudioMime(metadata.mime))) {
+    if (isImageMime(metadata.mime) || isInlineableDocumentMimeType(metadata.mime) || (loadAudioMedia && isAudioMime(metadata.mime))) {
         return readCachedMedia(mediaKey);
     }
     if (!metadata.blobAvailable && metadata.fileUri === null) {
@@ -129,7 +130,7 @@ const legacyBlobMedia = (
     mime: fileMime,
     kind: null,
     delivery:
-        loadNonImageMedia || isImageMime(fileMime) || (loadAudioMedia && isAudioMime(fileMime))
+        loadNonImageMedia || isImageMime(fileMime) || isInlineableDocumentMimeType(fileMime) || (loadAudioMedia && isAudioMime(fileMime))
             ? { type: 'inline', bytes: file }
             : { type: 'described' },
 });

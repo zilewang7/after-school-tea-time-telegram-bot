@@ -951,7 +951,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             const { chunks } = await runTurn({ tools: turnTools, messages });
 
             expect(recordedRequests.length === 3, `rejected + stripped retry + round 2 (got ${recordedRequests.length})`);
-            const hasAudio = (request: RecordedRequest | undefined): boolean => json(request?.body.contents).includes('audio/ogg');
+            const hasAudio = (request: RecordedRequest | undefined): boolean =>
+                json(request?.body.contents).includes('"inlineData"') && json(request?.body.contents).includes('audio/ogg');
             expect(hasAudio(recordedRequests[0]) && !hasAudio(recordedRequests[1]), 'the retry drops the media');
             expect(declarationNamesOf(recordedRequests[1]).length === 3, 'but keeps the declarations');
             expect(!hasAudio(recordedRequests[2]), 'round 2 builds on the stripped contents');

@@ -228,7 +228,8 @@ const failedUsageLines = (lines: readonly string[]): string[] => lines.filter((l
 
 const marker = (round: number): string => `\n\n〔第 ${round} 轮生成中断，已自动重试，以下为重新生成的思考〕\n\n`;
 
-const hasAudio = (request: RecordedRequest | undefined): boolean => (request?.rawBody ?? '').includes('audio/ogg');
+const hasAudio = (request: RecordedRequest | undefined): boolean =>
+    (request?.rawBody ?? '').includes('"inlineData"') && (request?.rawBody ?? '').includes('audio/ogg');
 
 const declarationCount = (request: RecordedRequest | undefined): number =>
     asArray(request?.body.tools)

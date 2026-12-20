@@ -44,6 +44,7 @@ import {
 import { ownShareTokenOfUrl } from '../panel/share/share-urls.js';
 import { readStoredChatCommand } from './commands/chat-command-parser.js';
 import { buildOcrFallbackPart } from '../services/luoxu-ocr-service.js';
+import { inlineDocumentParts } from '../ai/document-inline.js';
 import { applyModelCapabilities } from '../ai/message-transformer.js';
 import { renderFormatLegend } from '../ai/system-prompt/format-legend.js';
 import {
@@ -922,7 +923,7 @@ const buildUserMessage = async (
         capabilities,
         inputs.dryRun
     );
-    const effectiveFileContents = previewFallback.parts;
+    const effectiveFileContents = await inlineDocumentParts(previewFallback.parts);
     const mediaVisible = mediaVisibleToModel(effectiveFileContents, capabilities);
 
     const header = renderMessageHeader(
@@ -1045,11 +1046,13 @@ const buildUserMessage = async (
 
     // t.me message links: the linked message (+ the one it replies to) and its
     // media, read from the snapshot cache or our own database.
-    const messageLinkParts = await getTgMessageLinkPreviewParts(
-        msg.chatId,
-        messageLinkPlan,
-        index.numberOf,
-        { chatTitle }
+    const messageLinkParts = await inlineDocumentParts(
+        await getTgMessageLinkPreviewParts(
+            msg.chatId,
+            messageLinkPlan,
+            index.numberOf,
+            { chatTitle }
+        )
     );
     if (messageLinkParts.length > 0) {
         inputs.legends.add('tg-message-link');
@@ -1107,18 +1110,24 @@ const buildMessageContent = async (
     inputs: TurnInputs
 ): Promise<BuiltTurn[]> => {
     if (!msg.fromBotSelf) return [await buildUserMessage(msg, contents.parts, inputs)];
-    const messageLinkParts = await getTgMessageLinkPreviewParts(
-        msg.chatId,
-        inputs.messageLinkPlan,
-        inputs.index.numberOf,
-        { chatTitle: inputs.chatTitle }
+    const messageLinkParts = await inlineDocumentParts(
+        await getTgMessageLinkPreviewParts(
+            msg.chatId,
+            inputs.messageLinkPlan,
+            inputs.index.numberOf,
+            { chatTitle: inputs.chatTitle }
+        )
     );
     if (messageLinkParts.length > 0) {
         inputs.legends.add('tg-message-link');
     }
-    const textTurn = buildAssistantTextTurn(msg, inputs, contents.parts.length > 0);
-    if (contents.parts.length === 0 && messageLinkParts.length === 0) return [textTurn];
-    const carrierTurn = buildAssistantAttachmentTurn(msg, contents, messageLinkParts, inputs);
+    const inlinedContents: MessageFileContents = {
+        ...contents,
+        parts: await inlineDocumentParts(contents.parts),
+    };
+    const textTurn = buildAssistantTextTurn(msg, inputs, inlinedContents.parts.length > 0);
+    if (inlinedContents.parts.length === 0 && messageLinkParts.length === 0) return [textTurn];
+    const carrierTurn = buildAssistantAttachmentTurn(msg, inlinedContents, messageLinkParts, inputs);
     // A reply that carried nothing but attachments has no text turn to keep
     return textTurn.message.content.length === 0 ? [carrierTurn] : [textTurn, carrierTurn];
 };
