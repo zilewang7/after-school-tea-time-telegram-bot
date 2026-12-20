@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { describeReadError, isPanelApiError } from '../../api';
-import type { StatsRangeKey, StatsResponse } from '../../contracts';
+import type { SeriesLine, StatsRangeKey, StatsResponse } from '../../contracts';
 import { useHost, useHostHaptics } from '../../host';
 import { usePanelApi } from '../../query';
 import { joinClassNames } from '../../shared';
@@ -73,7 +73,10 @@ const toPlatformTone = (raw: string): PlatformSeriesTone => {
     return 'other';
 };
 
-const buildPlatformSeries = (data: StatsResponse): readonly OpsStackedSeries[] => {
+const buildPlatformSeries = (
+    data: StatsResponse,
+    lines: readonly SeriesLine[]
+): readonly OpsStackedSeries[] => {
     const platformByModel = new Map<string, PlatformSeriesTone>();
     for (const row of data.models) {
         platformByModel.set(row.model, toPlatformTone(row.platform));
@@ -82,7 +85,7 @@ const buildPlatformSeries = (data: StatsResponse): readonly OpsStackedSeries[] =
     const bucketCount = data.series.buckets.length;
     const totalsByPlatform = new Map<PlatformSeriesTone, number[]>();
 
-    for (const line of data.series.byModel) {
+    for (const line of lines) {
         const tone = platformByModel.get(line.key) ?? 'other';
         let values = totalsByPlatform.get(tone);
         if (values === undefined) {
@@ -173,7 +176,14 @@ const OpsStatsContent = () => {
         () => (data === undefined ? [] : data.series.buckets.map((bucket) => formatStatsBucketLabel(bucket, data.bucket))),
         [data]
     );
-    const platformSeries = useMemo(() => (data === undefined ? [] : buildPlatformSeries(data)), [data]);
+    const platformSeries = useMemo(
+        () => (data === undefined ? [] : buildPlatformSeries(data, data.series.byModel)),
+        [data]
+    );
+    const costPlatformSeries = useMemo(
+        () => (data === undefined ? [] : buildPlatformSeries(data, data.series.costByModel ?? [])),
+        [data]
+    );
     const errorRateBars = useMemo(() => {
         if (data === undefined) return [];
         return bucketLabels.map((label, index) => {
@@ -326,6 +336,19 @@ const OpsStatsContent = () => {
 
             <div className={gridTwoCol}>
                 <OpsStackedBarChart
+                    key={`cost-${data.range}-${data.from}`}
+                    title="费用趋势（按平台堆叠）"
+                    subtitle={
+                        costPlatformSeries.length > 0
+                            ? `按${bucketUnit}统计，点击柱子查看各平台费用`
+                            : '当前时间范围内暂无已定价费用'
+                    }
+                    buckets={bucketLabels}
+                    series={costPlatformSeries}
+                    formatValue={formatOpsUsd}
+                    ariaLabel="费用趋势按平台堆叠"
+                />
+                <OpsStackedBarChart
                     key={`replies-${data.range}-${data.from}`}
                     title="回复趋势（按平台堆叠）"
                     subtitle={`按${bucketUnit}统计，点击柱子查看各平台明细`}
@@ -334,6 +357,9 @@ const OpsStatsContent = () => {
                     formatValue={formatOpsCount}
                     ariaLabel="回复趋势按平台堆叠"
                 />
+            </div>
+
+            <div className={gridTwoCol}>
                 <OpsBarChart
                     key={`errors-${data.range}-${data.from}`}
                     title="错误率趋势"
@@ -344,14 +370,13 @@ const OpsStatsContent = () => {
                     ariaLabel="错误率随时间趋势"
                     tone="danger"
                 />
+                <OpsTokenSplitBar
+                    title="Token 构成"
+                    subtitle="仅统计上报了用量的回复"
+                    segments={tokenSegments}
+                    formatValue={formatOpsTokens}
+                />
             </div>
-
-            <OpsTokenSplitBar
-                title="Token 构成"
-                subtitle="仅统计上报了用量的回复"
-                segments={tokenSegments}
-                formatValue={formatOpsTokens}
-            />
 
             <div className={gridTwoCol}>
                 <OpsImageAndToolsRow

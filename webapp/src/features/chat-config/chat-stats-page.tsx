@@ -57,6 +57,7 @@ import {
     SimpleBarChart,
     StackedBarChart,
     TokenSplitCard,
+    buildPlatformCostSeries,
     buildPlatformSeries,
     type RankBarItem,
     type SimpleBarDatum,
@@ -91,6 +92,11 @@ const StatsBody = ({
 
     const platformSeries = useMemo(
         () => buildPlatformSeries(data.series, data.models),
+        [data.models, data.series]
+    );
+
+    const costPlatformSeries = useMemo(
+        () => buildPlatformCostSeries(data.series, data.models),
         [data.models, data.series]
     );
 
@@ -214,6 +220,21 @@ const StatsBody = ({
             {/* Time-series charts (keyed by range to reset selected bar cleanly without setState in effect) */}
             <div className={chartsGrid}>
                 <StackedBarChart
+                    key={`cost:${data.range}`}
+                    title="费用趋势"
+                    subtitle={
+                        costPlatformSeries.length > 0
+                            ? `按${bucketUnit} · 按平台堆叠（点按柱子看数值）`
+                            : '当前时间范围内暂无已定价费用'
+                    }
+                    buckets={bucketLabels}
+                    series={costPlatformSeries}
+                    formatValue={formatUsd}
+                    valueLabel="估算费用"
+                    ariaLabel="估算费用随时间变化"
+                />
+
+                <StackedBarChart
                     key={`replies:${data.range}`}
                     title="回复趋势"
                     subtitle={
@@ -224,24 +245,25 @@ const StatsBody = ({
                     buckets={bucketLabels}
                     series={platformSeries}
                     formatValue={formatCount}
+                    valueLabel="回复数"
                     ariaLabel="回复数随时间变化"
                 />
-
-                <SimpleBarChart
-                    key={`errors:${data.range}`}
-                    title="错误率趋势"
-                    subtitle={
-                        data.series.errors.some((count) => count > 0)
-                            ? `按${bucketUnit} · 错误数 / 回复数`
-                            : '当前时间范围内没有错误'
-                    }
-                    bars={errorRateBars}
-                    formatValue={(value) => formatRatioPercent(value)}
-                    valueLabel="错误率"
-                    ariaLabel="错误率随时间变化"
-                    tone="grok"
-                />
             </div>
+
+            <SimpleBarChart
+                key={`errors:${data.range}`}
+                title="错误率趋势"
+                subtitle={
+                    data.series.errors.some((count) => count > 0)
+                        ? `按${bucketUnit} · 错误数 / 回复数`
+                        : '当前时间范围内没有错误'
+                }
+                bars={errorRateBars}
+                formatValue={(value) => formatRatioPercent(value)}
+                valueLabel="错误率"
+                ariaLabel="错误率随时间变化"
+                tone="grok"
+            />
 
             {/* Model breakdown */}
             <Card variant="default" padding="md">

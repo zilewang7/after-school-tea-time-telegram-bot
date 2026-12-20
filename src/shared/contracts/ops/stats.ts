@@ -176,7 +176,9 @@ export interface StatsSeries {
     buckets: readonly string[];
     replies: readonly number[];
     errors: readonly number[];
+    costUsd?: readonly number[];
     byModel: readonly SeriesLine[];
+    costByModel?: readonly SeriesLine[];
     byChat: readonly SeriesLine[] | null;
     byErrorKind: readonly SeriesLine[];
 }

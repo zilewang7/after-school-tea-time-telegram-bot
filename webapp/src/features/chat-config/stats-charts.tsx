@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { match } from 'ts-pattern';
-import type { ModelStatsRow, StatsSeries } from '../../contracts';
+import type { ModelStatsRow, SeriesLine, StatsSeries } from '../../contracts';
 import { clampNumber, joinClassNames } from '../../shared';
 import { Button, Card } from '../../ui';
 import { platformLabel } from './chat-config-utils';
@@ -144,8 +144,9 @@ export interface StackedSeriesLine {
     readonly values: readonly number[];
 }
 
-export const buildPlatformSeries = (
-    series: StatsSeries,
+const foldLinesByPlatform = (
+    bucketCount: number,
+    lines: readonly SeriesLine[],
     models: readonly ModelStatsRow[]
 ): readonly StackedSeriesLine[] => {
     const platformByModel = new Map<string, string>();
@@ -155,10 +156,9 @@ export const buildPlatformSeries = (
         }
     }
 
-    const bucketCount = series.buckets.length;
     const totalsByPlatform = new Map<string, number[]>();
 
-    for (const line of series.byModel) {
+    for (const line of lines) {
         const platform = platformByModel.get(line.key) ?? 'other';
         let acc = totalsByPlatform.get(platform);
         if (acc === undefined) {
@@ -182,6 +182,16 @@ export const buildPlatformSeries = (
         .sort((left, right) => right.total - left.total);
 };
 
+export const buildPlatformSeries = (
+    series: StatsSeries,
+    models: readonly ModelStatsRow[]
+): readonly StackedSeriesLine[] => foldLinesByPlatform(series.buckets.length, series.byModel, models);
+
+export const buildPlatformCostSeries = (
+    series: StatsSeries,
+    models: readonly ModelStatsRow[]
+): readonly StackedSeriesLine[] => foldLinesByPlatform(series.buckets.length, series.costByModel ?? [], models);
+
 // ---- StackedBarChart ------------------------------------------------------
 
 export interface StackedBarChartProps {
@@ -190,6 +200,7 @@ export interface StackedBarChartProps {
     readonly buckets: readonly string[];
     readonly series: readonly StackedSeriesLine[];
     readonly formatValue: (value: number) => string;
+    readonly valueLabel?: string;
     readonly ariaLabel: string;
 }
 
@@ -199,6 +210,7 @@ export const StackedBarChart = ({
     buckets,
     series,
     formatValue,
+    valueLabel = '回复数',
     ariaLabel,
 }: StackedBarChartProps) => {
     const { ref, width } = useContainerWidth();
@@ -212,7 +224,10 @@ export const StackedBarChart = ({
             ),
         [buckets, series]
     );
-    const maxTotal = useMemo(() => Math.max(...totals, 1), [totals]);
+    const maxTotal = useMemo(() => {
+        const peak = Math.max(...totals, 0);
+        return peak > 0 ? peak : 1;
+    }, [totals]);
     const labelIndexes = useMemo(() => labelIndexesOf(buckets.length), [buckets.length]);
 
     const handleSelect = useCallback((index: number) => {
@@ -339,7 +354,7 @@ export const StackedBarChart = ({
                                 <thead>
                                     <tr>
                                         <th>时间</th>
-                                        <th>回复数</th>
+                                        <th>{valueLabel}</th>
                                     </tr>
                                 </thead>
                                 <tbody>

@@ -305,7 +305,10 @@ export const OpsStackedBarChart = ({
             ),
         [buckets, series]
     );
-    const maxTotal = useMemo(() => Math.max(...totals, 1), [totals]);
+    const maxTotal = useMemo(() => {
+        const peak = Math.max(...totals, 0);
+        return peak > 0 ? peak : 1;
+    }, [totals]);
 
     const handleSelect = useCallback(
         (index: number) => {

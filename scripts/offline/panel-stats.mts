@@ -386,6 +386,21 @@ const cases: { name: string; body: () => Promise<void> }[] = [
                 series.byModel.every((line: any) => line.values.length === series.buckets.length) && series.byChat === null && body.chats === null,
                 'every line has a value per bucket; no per-chat lines in a chat view'
             );
+            expect(
+                Array.isArray(series.costUsd) &&
+                    series.costUsd.length === series.buckets.length &&
+                    Math.abs(sum(series.costUsd) - (body.cost.costUsd ?? 0)) < 1e-5,
+                `series.costUsd adds up to total cost (series=${sum(series.costUsd)}, total=${body.cost.costUsd})`
+            );
+            expect(
+                Array.isArray(series.costByModel) &&
+                    series.costByModel.every((line: any) => line.values.length === series.buckets.length) &&
+                    Math.abs(
+                        series.costByModel.reduce((acc: number, line: any) => acc + sum(line.values), 0) -
+                            sum(series.costUsd)
+                    ) < 1e-5,
+                'series.costByModel has a value per bucket and adds up to series.costUsd'
+            );
 
             const stranger = await quietly(() => call(`/api/stats?chatId=${GROUP_MAIN}`, BOB));
             expect(stranger.status === 403 && stranger.body?.error?.code === 'forbidden', 'a non-member is refused');

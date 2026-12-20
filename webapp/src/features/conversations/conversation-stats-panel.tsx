@@ -2,6 +2,7 @@ import { useCallback, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { usePanelApi } from '../../query';
 import { formatDateTime } from '../../shared';
+import { ConversationStatsCharts } from './conversation-stats-charts';
 import { Badge, Card, EmptyState, ErrorState, SectionHeader, Spinner } from '../../ui';
 import {
     conversationQueryKeys,
@@ -172,6 +173,8 @@ export const ConversationStatsPanel = ({
                     </div>
                 </div>
             </Card>
+
+            <ConversationStatsCharts data={data} />
 
             {tokenRatios !== null ? (
                 <Card>

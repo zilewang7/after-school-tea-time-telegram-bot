@@ -191,8 +191,12 @@ export interface StatsSeries {
     readonly buckets: readonly string[];
     readonly replies: readonly number[];
     readonly errors: readonly number[];
+    /** Estimated USD cost per bucket (chat tokens + in-reply images) */
+    readonly costUsd: readonly number[];
     /** Replies per model */
     readonly byModel: readonly SeriesLine[];
+    /** Estimated USD cost per model per bucket */
+    readonly costByModel: readonly SeriesLine[];
     /** Replies per chat; all-chats view only */
     readonly byChat: readonly SeriesLine[] | null;
     /** Errors per kind */
