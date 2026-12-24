@@ -292,11 +292,25 @@ export const getGeminiHubSecondaryMaxToolRounds = (): number => {
     return Number.isInteger(parsed) && parsed >= 0 ? parsed : TUNING_DEFAULTS.geminiHubSecondaryMaxToolRounds;
 };
 
-/** Optional primary-Hub Flash model backing google_search/url_context proxy tools on hub-secondary. */
-export const getGeminiGroundingProxyModel = (): string | null => {
-    const raw = process.env.GEMINI_GROUNDING_PROXY_MODEL?.trim();
-    return raw ? raw : null;
+/** Ordered primary-Hub Flash models backing google_search/url_context proxy tools on hub-secondary (comma-separated). */
+export const getGeminiGroundingProxyModels = (): readonly string[] => {
+    const raw = process.env.GEMINI_GROUNDING_PROXY_MODEL;
+    if (!raw) return [];
+    const seen = new Set<string>();
+    const models: string[] = [];
+    for (const part of raw.split(',')) {
+        const trimmed = part.trim();
+        if (trimmed && !seen.has(trimmed)) {
+            seen.add(trimmed);
+            models.push(trimmed);
+        }
+    }
+    return models;
 };
+
+/** First configured primary-Hub Flash model backing google_search/url_context proxy tools on hub-secondary. */
+export const getGeminiGroundingProxyModel = (): string | null =>
+    getGeminiGroundingProxyModels()[0] ?? null;
 
 /** Timeout (ms) for a single grounding proxy sub-call. */
 export const getGeminiGroundingProxyTimeoutMs = (): number =>

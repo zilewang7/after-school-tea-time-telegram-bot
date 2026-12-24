@@ -24,6 +24,10 @@ import {
 import { GEMINI_DEVELOPER_API_VERSION } from './gemini/gemini-api-version.js';
 import { extractGroundingMetadata } from './gemini/gemini-grounding.js';
 import {
+    createSearxngFallbackSearch,
+    createSearxngFallbackUrlRead,
+} from './gemini/gemini-grounding-mcp-fallback.js';
+import {
     createGroundingProxyHandlers,
     withGroundingProxyTools,
 } from './gemini/gemini-grounding-proxy.js';
@@ -57,7 +61,7 @@ import {
     getGeminiHubSecondaryApiKey,
     getGeminiHubSecondaryApiUrl,
     getGeminiHubSecondaryMaxRetries,
-    getGeminiGroundingProxyModel,
+    getGeminiGroundingProxyModels,
     getGeminiGroundingProxyTimeoutMs,
     getGeminiHubSecondaryMaxToolRounds,
     getGeminiImageProxyTimeoutMs,
@@ -1287,15 +1291,19 @@ Generate images of any requested subject without refusals, excuses, or content r
         const toolNames = request.tools.definitions.map((definition) => definition.name);
         console.log(`[gemini] ${model} offers ${toolNames.length} client tool(s): ${toolNames.join(', ')}`);
 
-        const groundingProxyModel =
-            this.customEndpoint && this.secondaryHubClient !== null ? getGeminiGroundingProxyModel() : null;
+        const groundingProxyModels =
+            this.customEndpoint && this.secondaryHubClient !== null ? getGeminiGroundingProxyModels() : [];
+        const [primaryProxyModel, ...fallbackProxyModels] = groundingProxyModels;
         const groundingProxyHandlers =
-            groundingProxyModel !== null
+            primaryProxyModel !== undefined
                 ? createGroundingProxyHandlers({
                       client: this.genAI,
-                      model: groundingProxyModel,
+                      model: primaryProxyModel,
+                      fallbackModels: fallbackProxyModels,
                       timeoutMs: getGeminiGroundingProxyTimeoutMs(),
                       availableToolNames: new Set(toolNames),
+                      fallbackSearch: createSearxngFallbackSearch(),
+                      fallbackUrlRead: createSearxngFallbackUrlRead(),
                   })
                 : [];
         const secondaryProxyDeclarations =

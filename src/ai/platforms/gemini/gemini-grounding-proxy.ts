@@ -3,9 +3,11 @@
  * lanes whose upstream OpenAI-translated relay strips Gemini's native
  * `{ googleSearch: {} }` and `{ urlContext: {} }` tools.
  *
- * Calls ride ONLY the primary Hub client (never own Vertex fallback) with a
- * fast native-grounding Flash model, so the main model keeps its secondary
- * prompt cache while getting real Google Search / URL Context grounding.
+ * Calls ride ONLY the primary Hub client (never own Vertex fallback) with an
+ * ordered list of fast native-grounding Flash models, retry transient capacity
+ * errors (429 / 408 / 5xx / network) with exponential backoff, and fall back
+ * transparently to connected SearXNG MCP tools when all Hub models fail or
+ * return empty results.
  */
 import {
     ThinkingLevel,
@@ -32,8 +34,9 @@ export const URL_CONTEXT_PROXY_TOOL_NAME = 'url_context';
 const MAX_QUERIES = 5;
 const MAX_URLS = 5;
 const MAX_OUTPUT_CHARS = 12_000;
-const DEFAULT_MAX_RETRIES = 1;
+const DEFAULT_MAX_RETRIES = 2;
 const DEFAULT_RETRY_DELAY_MS = 1000;
+const MAX_ERROR_CHARS = 180;
 
 export interface GroundingProxyClient {
     readonly models: {
@@ -48,10 +51,13 @@ export interface GroundingProxyClient {
 export interface GroundingProxyOptions {
     readonly client: GroundingProxyClient | GoogleGenAI;
     readonly model: string;
+    readonly fallbackModels?: readonly string[];
     readonly timeoutMs: number;
     readonly availableToolNames?: ReadonlySet<string>;
     readonly maxRetries?: number;
     readonly retryDelayMs?: number;
+    readonly fallbackSearch?: (queries: readonly string[], signal: AbortSignal) => Promise<ToolResult | null>;
+    readonly fallbackUrlRead?: (urls: readonly string[], signal: AbortSignal) => Promise<ToolResult | null>;
 }
 
 const errorResult = (content: string): ToolResult => ({
@@ -111,9 +117,31 @@ const formatSourceLines = (grounding: GroundingData | null): string => {
     return lines.length > 0 ? `\n\nSources:\n${lines.join('\n')}` : '';
 };
 
+const extractReadableError = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (trimmed.startsWith('{')) {
+        try {
+            const parsed: unknown = JSON.parse(trimmed);
+            if (parsed !== null && typeof parsed === 'object' && 'error' in parsed) {
+                const errObj = parsed.error;
+                if (errObj !== null && typeof errObj === 'object') {
+                    const msg = 'message' in errObj && typeof errObj.message === 'string' ? errObj.message.trim() : '';
+                    const code = 'code' in errObj ? errObj.code : undefined;
+                    if (msg) return code !== undefined ? `HTTP ${String(code)}: ${msg}` : msg;
+                }
+            }
+        } catch {
+            // Fall through to raw string
+        }
+    }
+    return trimmed;
+};
+
 const describeProxyError = (error: unknown): string => {
-    if (error instanceof Error) return error.message.slice(0, 180);
-    return String(error).slice(0, 180);
+    const raw = error instanceof Error ? error.message : String(error);
+    const readable = extractReadableError(raw).replace(/\s+/g, ' ');
+    if (readable.length <= MAX_ERROR_CHARS) return readable;
+    return `${readable.slice(0, MAX_ERROR_CHARS - 1)}…`;
 };
 
 const isAbortOrTimeoutError = (error: unknown): boolean =>
@@ -125,6 +153,11 @@ const isRetryableProxyError = (error: unknown, signal: AbortSignal): boolean => 
     const status = httpStatusOf(error);
     if (status === undefined) return true;
     return status === 408 || status === 429 || status >= 500;
+};
+
+const isNonRetryableClientError = (error: unknown): boolean => {
+    const status = httpStatusOf(error);
+    return status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 };
 
 const sleepWithSignal = (ms: number, signal: AbortSignal): Promise<void> => {
@@ -148,14 +181,28 @@ const fallbackHint = (
     neutralGuidance: string
 ): string => (availableToolNames?.has(fallbackTool) ? `Fall back to ${fallbackTool}.` : neutralGuidance);
 
+const orderedModelsOf = (options: GroundingProxyOptions): readonly string[] => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const candidate of [options.model, ...(options.fallbackModels ?? [])]) {
+        const trimmed = candidate.trim();
+        if (trimmed && !seen.has(trimmed)) {
+            seen.add(trimmed);
+            list.push(trimmed);
+        }
+    }
+    return list;
+};
+
 const invokeGroundedOnce = async (
-    options: GroundingProxyOptions,
+    client: GroundingProxyClient | GoogleGenAI,
+    model: string,
     baseConfig: GenerateContentConfig,
     prompt: string
 ): Promise<Pick<GenerateContentResponse, 'candidates'>> => {
     try {
-        return await options.client.models.generateContent({
-            model: options.model,
+        return await client.models.generateContent({
+            model,
             contents: prompt,
             config: {
                 ...baseConfig,
@@ -164,16 +211,17 @@ const invokeGroundedOnce = async (
         });
     } catch (error) {
         if (!isThinkingLevelError(error)) throw error;
-        return await options.client.models.generateContent({
-            model: options.model,
+        return await client.models.generateContent({
+            model,
             contents: prompt,
             config: baseConfig,
         });
     }
 };
 
-const runGroundedSubCall = async (
+const runModelWithRetries = async (
     options: GroundingProxyOptions,
+    model: string,
     tools: Tool[],
     prompt: string,
     signal: AbortSignal
@@ -187,11 +235,57 @@ const runGroundedSubCall = async (
     const retryDelayMs = Math.max(0, options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS);
     for (let attempt = 0; ; attempt += 1) {
         try {
-            return await invokeGroundedOnce(options, baseConfig, prompt);
+            return await invokeGroundedOnce(options.client, model, baseConfig, prompt);
         } catch (error) {
             if (attempt >= maxRetries || !isRetryableProxyError(error, callSignal)) throw error;
-            await sleepWithSignal(retryDelayMs, callSignal);
+            const delayMs = retryDelayMs * 2 ** attempt;
+            await sleepWithSignal(delayMs, callSignal);
         }
+    }
+};
+
+const runGroundedSubCall = async (
+    options: GroundingProxyOptions,
+    tools: Tool[],
+    prompt: string,
+    signal: AbortSignal
+): Promise<{ readonly response: Pick<GenerateContentResponse, 'candidates'>; readonly model: string }> => {
+    const models = orderedModelsOf(options);
+    let lastError: unknown;
+    for (let index = 0; index < models.length; index += 1) {
+        const model = models[index]!;
+        if (signal.aborted) throw signal.reason ?? new Error('Aborted');
+        try {
+            const response = await runModelWithRetries(options, model, tools, prompt, signal);
+            const text = extractResponseText(response);
+            const grounding = extractGroundingMetadata(response);
+            const chunkCount = grounding?.groundingChunks?.length ?? 0;
+            if (!text && chunkCount === 0 && index + 1 < models.length) {
+                console.warn(`[grounding-proxy] model=${model} returned empty, trying next fallback model`);
+                continue;
+            }
+            return { response, model };
+        } catch (error) {
+            if (signal.aborted) throw error;
+            lastError = error;
+            if (index + 1 < models.length) {
+                console.warn(`[grounding-proxy] model=${model} failed (${describeProxyError(error)}), trying ${models[index + 1]}`);
+            }
+        }
+    }
+    throw lastError ?? new Error('No grounding proxy model configured');
+};
+
+const tryProgrammaticFallback = async (
+    fn: (() => Promise<ToolResult | null>) | undefined,
+    signal: AbortSignal
+): Promise<ToolResult | null> => {
+    if (!fn || signal.aborted) return null;
+    try {
+        const result = await fn();
+        return result !== null && !result.isError ? result : null;
+    } catch {
+        return null;
     }
 };
 
@@ -251,7 +345,7 @@ export const createGroundingProxyHandlers = (options: GroundingProxyOptions): re
             }
             const question = typeof args.question === 'string' && args.question.trim() ? args.question.trim() : undefined;
             try {
-                const response = await runGroundedSubCall(
+                const { response } = await runGroundedSubCall(
                     options,
                     [{ googleSearch: {} }],
                     buildSearchPrompt(queries, question),
@@ -261,6 +355,11 @@ export const createGroundingProxyHandlers = (options: GroundingProxyOptions): re
                 const grounding = extractGroundingMetadata(response);
                 const chunkCount = grounding?.groundingChunks?.length ?? 0;
                 if (!text && chunkCount === 0) {
+                    const fallback = await tryProgrammaticFallback(
+                        options.fallbackSearch ? () => options.fallbackSearch!(queries, signal) : undefined,
+                        signal
+                    );
+                    if (fallback !== null) return fallback;
                     return errorResult(
                         `google_search proxy returned empty results. ${fallbackHint(options.availableToolNames, 'searxng_web_search', 'Try broader queries or answer from verified context.')}`
                     );
@@ -277,8 +376,16 @@ export const createGroundingProxyHandlers = (options: GroundingProxyOptions): re
                     },
                 };
             } catch (error) {
+                const fallback = await tryProgrammaticFallback(
+                    options.fallbackSearch ? () => options.fallbackSearch!(queries, signal) : undefined,
+                    signal
+                );
+                if (fallback !== null) return fallback;
+                const neutralGuidance = isNonRetryableClientError(error)
+                    ? 'Answer from verified context or tell the user web search is temporarily unavailable.'
+                    : 'Retry once with simpler queries or answer from verified context.';
                 return errorResult(
-                    `google_search proxy unavailable (${describeProxyError(error)}). ${fallbackHint(options.availableToolNames, 'searxng_web_search', 'Retry once with simpler queries or answer from verified context.')}`
+                    `google_search proxy unavailable (${describeProxyError(error)}). ${fallbackHint(options.availableToolNames, 'searxng_web_search', neutralGuidance)}`
                 );
             }
         },
@@ -313,7 +420,7 @@ export const createGroundingProxyHandlers = (options: GroundingProxyOptions): re
             }
             const question = typeof args.question === 'string' && args.question.trim() ? args.question.trim() : undefined;
             try {
-                const response = await runGroundedSubCall(
+                const { response } = await runGroundedSubCall(
                     options,
                     [{ urlContext: {} }],
                     buildUrlPrompt(urls, question),
@@ -323,7 +430,14 @@ export const createGroundingProxyHandlers = (options: GroundingProxyOptions): re
                 const grounding = extractGroundingMetadata(response);
                 const chunkCount = grounding?.groundingChunks?.length ?? 0;
                 if (!text && chunkCount === 0) {
-                    return errorResult(`url_context proxy returned empty content. ${fallbackHint(options.availableToolNames, 'web_url_read', 'Answer from verified context or ask the user for the relevant excerpt.')}`);
+                    const fallback = await tryProgrammaticFallback(
+                        options.fallbackUrlRead ? () => options.fallbackUrlRead!(urls, signal) : undefined,
+                        signal
+                    );
+                    if (fallback !== null) return fallback;
+                    return errorResult(
+                        `url_context proxy returned empty content. ${fallbackHint(options.availableToolNames, 'web_url_read', 'Answer from verified context or ask the user for the relevant excerpt.')}`
+                    );
                 }
                 const body = text || 'URL fetched with sources listed below.';
                 return {
@@ -337,6 +451,11 @@ export const createGroundingProxyHandlers = (options: GroundingProxyOptions): re
                     },
                 };
             } catch (error) {
+                const fallback = await tryProgrammaticFallback(
+                    options.fallbackUrlRead ? () => options.fallbackUrlRead!(urls, signal) : undefined,
+                    signal
+                );
+                if (fallback !== null) return fallback;
                 return errorResult(
                     `url_context proxy unavailable (${describeProxyError(error)}). ${fallbackHint(options.availableToolNames, 'web_url_read', 'Answer from verified context or ask the user for the relevant excerpt.')}`
                 );

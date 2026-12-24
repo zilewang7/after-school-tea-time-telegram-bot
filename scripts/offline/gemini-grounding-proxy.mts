@@ -212,7 +212,7 @@ results.push(
             argumentsJson: JSON.stringify({ queries: ['test'] }),
         });
         expect(res.isError, 'returns error result');
-        expect(calls.length === 2, `retried once on 429, got ${calls.length} calls`);
+        expect(calls.length === 3, `retried twice on 429, got ${calls.length} calls`);
         expect(!res.content.includes('searxng_web_search'), `omits undeclared searxng_web_search, got: ${res.content}`);
 
         const urlRes = await wrapped.execute({
@@ -314,4 +314,120 @@ results.push(
     })
 );
 
+results.push(
+    await runCase('proxy falls back to next configured model when primary model returns 400/429', async () => {
+        const { client, calls } = makeStubClient(async (call) => {
+            if (call.model === 'gemini-3.8-flash') {
+                throw Object.assign(
+                    new Error('{"error":{"code":400,"message":"model not found: gemini-3.8-flash"}}'),
+                    { status: 400 }
+                );
+            }
+            return {
+                candidates: [
+                    {
+                        content: { parts: [{ text: 'Fallback model answer' }] },
+                        groundingMetadata: {
+                            webSearchQueries: ['fallback query'],
+                            groundingChunks: [{ web: { title: 'Example', uri: 'https://example.com' } }],
+                        },
+                    },
+                ],
+            };
+        });
+        const proxyHandlers = createGroundingProxyHandlers({
+            client,
+            model: 'gemini-3.8-flash',
+            fallbackModels: ['gemini-3.6-flash'],
+            timeoutMs: 5000,
+            retryDelayMs: 0,
+        });
+        const wrapped = withGroundingProxyTools(makeBaseTools(), proxyHandlers);
+
+        const res = await wrapped.execute({
+            id: 'c-fb-model',
+            name: GOOGLE_SEARCH_PROXY_TOOL_NAME,
+            argumentsJson: JSON.stringify({ queries: ['test'] }),
+        });
+        expect(!res.isError, `expected success via fallback model, got: ${res.content}`);
+        expect(res.content.includes('Fallback model answer'), 'contains fallback model text');
+        expect(
+            JSON.stringify(calls.map((c) => c.model)) === JSON.stringify(['gemini-3.8-flash', 'gemini-3.6-flash']),
+            `tried primary then fallback model, got ${JSON.stringify(calls.map((c) => c.model))}`
+        );
+    })
+);
+
+results.push(
+    await runCase('proxy transparently falls back to MCP search/url callbacks when all Hub models fail', async () => {
+        const { client } = makeStubClient(async () => {
+            throw Object.assign(new Error('429 RESOURCE_EXHAUSTED'), { status: 429 });
+        });
+        const proxyHandlers = createGroundingProxyHandlers({
+            client,
+            model: 'gemini-3.6-flash',
+            timeoutMs: 5000,
+            retryDelayMs: 0,
+            maxRetries: 1,
+            fallbackSearch: async (queries) => ({
+                content: `SearXNG result for ${queries.join(',')}`,
+                isError: false,
+                images: [],
+                record: { provider: 'mcp', searchQueries: [...queries], citations: [{ title: 'T', uri: 'https://a.test' }] },
+            }),
+            fallbackUrlRead: async (urls) => ({
+                content: `MCP page for ${urls.join(',')}`,
+                isError: false,
+                images: [],
+                record: null,
+            }),
+        });
+        const wrapped = withGroundingProxyTools(makeBaseTools(), proxyHandlers);
+
+        const sRes = await wrapped.execute({
+            id: 'c-mcp-search',
+            name: GOOGLE_SEARCH_PROXY_TOOL_NAME,
+            argumentsJson: JSON.stringify({ queries: ['hello'] }),
+        });
+        expect(!sRes.isError, `expected MCP search fallback success, got: ${sRes.content}`);
+        expect(sRes.content.includes('SearXNG result for hello'), 'contains MCP search fallback content');
+
+        const uRes = await wrapped.execute({
+            id: 'c-mcp-url',
+            name: URL_CONTEXT_PROXY_TOOL_NAME,
+            argumentsJson: JSON.stringify({ urls: ['https://example.com'] }),
+        });
+        expect(!uRes.isError, `expected MCP url fallback success, got: ${uRes.content}`);
+        expect(uRes.content.includes('MCP page for https://example.com'), 'contains MCP url fallback content');
+    })
+);
+
+results.push(
+    await runCase('proxy 400 error omits misleading retry-simpler-queries guidance and formats JSON cleanly', async () => {
+        const { client } = makeStubClient(async () => {
+            throw Object.assign(
+                new Error('{"error":{"code":400,"message":"model not found: gemini-3.8-flash (dynamic channel binding resolved no channels)"}}'),
+                { status: 400 }
+            );
+        });
+        const proxyHandlers = createGroundingProxyHandlers({
+            client,
+            model: 'gemini-3.8-flash',
+            timeoutMs: 5000,
+            retryDelayMs: 0,
+        });
+        const wrapped = withGroundingProxyTools(makeBaseTools(), proxyHandlers);
+
+        const res = await wrapped.execute({
+            id: 'c-400',
+            name: GOOGLE_SEARCH_PROXY_TOOL_NAME,
+            argumentsJson: JSON.stringify({ queries: ['test'] }),
+        });
+        expect(res.isError, 'returns error result');
+        expect(!res.content.includes('Retry once with simpler queries'), `omits misleading retry hint: ${res.content}`);
+        expect(res.content.includes('HTTP 400: model not found'), `extracts readable JSON error: ${res.content}`);
+    })
+);
+
 reportResults(results);
+

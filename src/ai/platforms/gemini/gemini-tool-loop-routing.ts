@@ -25,6 +25,7 @@ import { isEdgeBlock } from './gemini-hub-errors.js';
 import { countToolRoundsInContents, rewriteForeignThoughtSignatures } from './gemini-round-contents.js';
 import type { OpenedGeminiRound, OpenGeminiRound } from './gemini-round-open.js';
 import { injectProxyToolsForSecondary } from './gemini-grounding-proxy.js';
+import { adaptToolsForSecondary, liftFunctionResponseImagesForSecondary } from './gemini-secondary-wire.js';
 import { toRoundConfig, type GeminiRoundRequest } from './gemini-tool-request.js';
 
 /** maxRetries 1: one transport attempt; the round runner owns recovery */
@@ -256,7 +257,10 @@ export const createToolLoopRouting = (options: ToolLoopRoutingOptions): ToolLoop
             lane.switchedAt === null
                 ? [...roundRequest.contents]
                 : rewriteForeignThoughtSignatures(roundRequest.contents, lane.switchedAt, totalToolRounds);
-        return lane.readsBucket ? signed : withoutFileData(signed);
+        const bucketFiltered = lane.readsBucket ? signed : withoutFileData(signed);
+        return lane.backend === 'hub-secondary'
+            ? liftFunctionResponseImagesForSecondary(bucketFiltered)
+            : bucketFiltered;
     };
 
     const secondaryProxyDeclarations = options.secondaryProxyDeclarations ?? [];
@@ -264,10 +268,14 @@ export const createToolLoopRouting = (options: ToolLoopRoutingOptions): ToolLoop
     const openerFor =
         (target: GoogleGenAI, roundRequest: GeminiRoundRequest, contents: Content[]): StreamOpener =>
         (transportSignal) => {
-            const effectiveRequest =
+            const withProxy =
                 lane.backend === 'hub-secondary' && secondaryProxyDeclarations.length > 0
                     ? injectProxyToolsForSecondary(roundRequest, secondaryProxyDeclarations)
                     : roundRequest;
+            const effectiveRequest =
+                lane.backend === 'hub-secondary'
+                    ? { ...withProxy, tools: adaptToolsForSecondary(withProxy.tools) }
+                    : withProxy;
             return target.models.generateContentStream({
                 model,
                 contents,
