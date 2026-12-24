@@ -44,6 +44,15 @@ declare global {
             GEMINI_PROXY_RETRY_DELAY_MS?: string
             GEMINI_PROXY_MAX_RETRIES?: string
             GEMINI_HUB_SECONDARY_MAX_RETRIES?: string
+            HUB_AUDIT_ADMIN_URL?: string
+            HUB_AUDIT_PROJECT_ID?: string
+            HUB_AUDIT_TARGET_API_KEY_ID?: string
+            HUB_AUDIT_MODEL_ID?: string
+            HUB_AUDIT_STATE_PATH?: string
+            HUB_AUDIT_INTERVAL_MS?: string
+            HUB_AUDIT_ALERT_THRESHOLD?: string
+            HUB_AUDIT_ALERT_WINDOW_MS?: string
+            HUB_AUDIT_ALERT_COOLDOWN_MS?: string
             /** Hub circuit breaker: consecutive failures to open, cooldown (ms) before a probe */
             GEMINI_HUB_CB_FAILURE_THRESHOLD?: string
             GEMINI_HUB_CB_COOLDOWN_MS?: string

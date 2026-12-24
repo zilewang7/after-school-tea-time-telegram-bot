@@ -34,6 +34,7 @@ import { registerWidgetSharePort } from './services/widget-share-port.js';
 import { loadModelPrices } from './services/model-price-service.js';
 import { loadModelCatalog } from './services/model-catalog-service.js';
 import { startDeletedMessageWatch } from './services/luoxu-deleted-service.js';
+import { startHubChannelAuditWatcher, stopHubChannelAuditWatcher } from './services/hub-channel-audit-service.js';
 import {
     markPollingFailed,
     markPollingRunning,
@@ -155,6 +156,7 @@ const shutdown = async (signal: string): Promise<void> => {
     // Stop scheduler & background sweeps before draining so write locks clear
     const schedulerStopped = await stopScheduler(SCHEDULER_STOP_TIMEOUT_MS);
     if (!schedulerStopped) console.log('[process] scheduler did not drain in time');
+    stopHubChannelAuditWatcher();
     stopBackgroundMediaMigration();
     stopAutoClear();
     if (isTestInstance()) {
@@ -247,6 +249,7 @@ async function main() {
     await startScheduler({
         executor: createScheduledTaskExecutor({ api: bot.api }),
     });
+    startHubChannelAuditWatcher(bot.api);
     // Test instance: never react to updates queued while it was offline
     // (it shares a group with the production bot)
     // onStart fires when long polling actually begins; the promise bot.start()

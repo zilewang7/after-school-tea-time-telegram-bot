@@ -16,6 +16,7 @@
  */
 import type { Content, FunctionDeclaration, GenerateContentConfig, GenerateContentResponse, GoogleGenAI } from '@google/genai';
 import type { GeminiCheckpointBackend, GeminiSnapshot } from './gemini-checkpoint.js';
+import { emitVertexFallback } from './gemini-fallback-events.js';
 import { logHubFallback } from './gemini-fallback-log.js';
 import { contentsCarryFileData, withoutFileData } from './gemini-file-data.js';
 import { attemptOnHub, hubRetryWaitMs, type HubAttemptOutcome } from './gemini-hub-attempt.js';
@@ -204,6 +205,7 @@ export const createToolLoopRouting = (options: ToolLoopRoutingOptions): ToolLoop
             foreignRounds: roundCount,
             largeMedia: failedLaneReadBucket,
         });
+        emitVertexFallback({ model, reason, timestampMs: Date.now() });
     };
 
     /** gs:// media arrived on a lane that cannot read the bucket: move to one that can */

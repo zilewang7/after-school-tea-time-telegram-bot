@@ -9,3 +9,4 @@ export { registerWebCommand } from "./web.js";
 export { registerShareCommand } from "./share.js";
 export { registerPricingCommand } from "./pricing.js";
 export { registerScheduleCommand } from "./schedule.js";
+export { registerHubTokenCommand } from "./hubtoken.js";

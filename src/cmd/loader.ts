@@ -15,6 +15,7 @@ import {
     registerShareCommand,
     registerPricingCommand,
     registerScheduleCommand,
+    registerHubTokenCommand,
 } from "./commands/index.js";
 
 const COMMANDS: BotCommand[] = [
@@ -106,6 +107,7 @@ export const cmdLoad = async (bot: Bot) => {
     registerWidgetCommands(bot);
     // Owner-only, hidden from the command menu: refresh prices and capabilities on demand
     registerPricingCommand(bot);
+    registerHubTokenCommand(bot);
     registerScheduleCommand(bot);
 
     // Run after synchronous handler registration so startup ordering with replyLoad never races
