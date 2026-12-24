@@ -14,7 +14,9 @@
  */
 import {
     sniffImageMime,
+    sniffMediaMime,
     type SniffedImageMime,
+    type SniffedMediaMime,
 } from '../../ai/image-generation/image-mime.js';
 import {
     HISTORY_IMAGE_MAX_BYTES,
@@ -46,12 +48,16 @@ export interface HistoryImageOptions {
     readonly requesterUserId: number | null;
     /** Absent = the converter service */
     readonly extractFrame?: HistoryFrameExtractor;
+    /** Local GIF bytes for bot-sent animations that Telegram transcoded to mp4 */
+    readonly loadLocalGif?: (channelId: number, messageId: number) => Promise<Buffer | null>;
 }
 
 /** One picture of an archived message, ready to hand to a model */
 export interface ResolvedHistoryImage {
     readonly data: Buffer;
     readonly mimeType: SniffedImageMime;
+    /** Original deliverable bytes when they differ from the still preview (e.g. a bot-sent GIF) */
+    readonly deliverable?: { readonly data: Buffer; readonly mimeType: SniffedMediaMime };
     /** "消息图片" / "网页预览图" / "Instant View 第 1 张图" … */
     readonly label: string;
     /** 1-based position among this message's images */
@@ -301,11 +307,28 @@ export const loadHistoryImage = async (
         return { ok: false, error: `${resolved.label} 的图太大，没法放进上下文。` };
     }
 
+    let deliverable: { readonly data: Buffer; readonly mimeType: SniffedMediaMime } | undefined;
+    if (animated && item.source === 'media' && options.loadLocalGif !== undefined) {
+        try {
+            const localGif = await options.loadLocalGif(resolved.channelId, resolved.messageId);
+            if (
+                localGif !== null &&
+                localGif.length <= MAX_ORIGINAL_IMAGE_BYTES &&
+                sniffMediaMime(localGif) === 'image/gif'
+            ) {
+                deliverable = { data: localGif, mimeType: 'image/gif' };
+            }
+        } catch {
+            // Keep the archive thumbnail when local GIF lookup fails
+        }
+    }
+
     return {
         ok: true,
         image: {
             data: download.picture.data,
             mimeType: download.picture.mimeType,
+            ...(deliverable === undefined ? {} : { deliverable }),
             label: historyImageLabel(item, pageOrdinal(manifest.images, index - 1)),
             index,
             total: manifest.images.length,
@@ -340,9 +363,11 @@ export const formatHistoryImageResult = (id: string, image: ResolvedHistoryImage
     const note = image.note === null ? '' : `，${image.note}`;
     const others =
         image.total > 2 ? `；换一张用 image=2–${image.total}` : image.total === 2 ? '；换一张用 image=2' : '';
+    const reportedMime = image.deliverable?.mimeType ?? image.mimeType;
+    const reportedBytes = image.deliverable?.data.length ?? image.data.length;
     return [
         `已读取 ${id}：${image.reference} 第 ${image.index}/${image.total} 张（${image.label}），` +
-            `${size}${image.mimeType}，${Math.round(image.data.length / 1024)}KB${note}。`,
+            `${size}${reportedMime}，${Math.round(reportedBytes / 1024)}KB${note}。`,
         `来源页：${image.sourcePage}`,
         `这条消息共 ${image.total} 张图：${describeHistoryImages(image.items)}${others}。`,
         `可以直接作为 generate_image 的参考图（web_references），或 send_image(image_id='${id}') 发出。`,

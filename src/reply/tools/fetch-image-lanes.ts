@@ -237,37 +237,55 @@ const readHistorySource = async (
     if (!resolved.ok) return { ok: false, error: resolved.error };
     const { image } = resolved;
     const label = `${image.reference} 第 ${image.index}/${image.total} 张（${image.label}）`;
-    // The model sees a bounded derivative; the state keeps the archived original
-    const view = await modelViewOfStill({
-        still: { data: image.data, mimeType: image.mimeType },
-        signal: context.signal,
-        label: 'fetch_image history',
-        ...(image.loadThumbnail === undefined ? {} : { loadFallback: image.loadThumbnail }),
-    });
+    const deliverable = image.deliverable ?? { data: image.data, mimeType: image.mimeType };
+    const isGif = deliverable.mimeType === 'image/gif';
+    const mp4 =
+        isGif && context.canSeeAnimated && context.dependencies.transcodeAnimation !== undefined
+            ? await context.dependencies.transcodeAnimation(deliverable.data)
+            : null;
+    // The model sees a bounded derivative (or transcoded mp4 for a GIF); the state keeps the original
+    const view =
+        mp4 === null
+            ? await modelViewOfStill({
+                  still: { data: image.data, mimeType: image.mimeType },
+                  signal: context.signal,
+                  label: 'fetch_image history',
+                  ...(image.loadThumbnail === undefined ? {} : { loadFallback: image.loadThumbnail }),
+              })
+            : null;
     const size = statedSize(view, image.width, image.height);
-    const stated: ResolvedHistoryImage = view.scaled
-        ? {
-              ...image,
-              width: size.width ?? null,
-              height: size.height ?? null,
-              note: joinNotes(image.note, view.note) ?? null,
-          }
-        : image;
+    const note = isGif
+        ? joinNotes(
+              mp4 === null ? '动图，给你看的是第一帧' : '动图，已转成 mp4 给你看动作',
+              view?.note
+          ) ?? null
+        : view?.scaled === true
+          ? joinNotes(image.note, view.note) ?? null
+          : image.note;
+    const stated: ResolvedHistoryImage =
+        isGif || view?.scaled === true
+            ? {
+                  ...image,
+                  width: size.width ?? null,
+                  height: size.height ?? null,
+                  note,
+              }
+            : image;
 
     return {
         ok: true,
         status: 'read',
         read: {
             kind: 'image',
-            data: view.data,
-            mimeType: view.mimeType,
+            data: mp4 ?? view?.data ?? image.data,
+            mimeType: mp4 === null ? (view?.mimeType ?? image.mimeType) : 'video/mp4',
             modelReady: true,
-            scaledForModel: view.scaled,
+            scaledForModel: view?.scaled === true,
             register: (id) => {
                 context.state.fetched.set(id, {
                     id,
-                    data: image.data,
-                    mimeType: image.mimeType,
+                    data: deliverable.data,
+                    mimeType: deliverable.mimeType,
                     still: { data: image.data, mimeType: image.mimeType },
                     sourcePage: image.sourcePage,
                     title: `${image.reference} ${image.label}`,
@@ -276,7 +294,7 @@ const readHistorySource = async (
             },
             materialize: (id) => ({
                 content: withViewHint(formatHistoryImageResult(id, stated), view),
-                caption: label,
+                caption: mp4 === null ? label : `${label}（动图，转成视频看动作）`,
                 traceResult: traceParts(
                     `${id} ${image.label}`,
                     image.total > 1 ? `${image.index}/${image.total}` : null,
@@ -285,8 +303,8 @@ const readHistorySource = async (
             }),
             summary: laneSummaryOf({
                 label,
-                mimeType: image.mimeType,
-                dataLength: image.data.length,
+                mimeType: deliverable.mimeType,
+                dataLength: deliverable.data.length,
                 width: stated.width,
                 height: stated.height,
                 note: stated.note,

@@ -4,9 +4,10 @@
  * the retry paths.
  */
 import { findBotResponseByMessageId, getMessage } from '../../db/index.js';
+import { listReplyPartsForCanonical, lookupReplyPart } from '../../db/queries/reply-part-queries.js';
 import { getFileContentsOfMessage } from '../../services/context-media-service.js';
 import { readCachedMediaBytes } from '../../services/media-cache-service.js';
-import { sniffImageMime } from '../../ai/image-generation/image-mime.js';
+import { sniffImageMime, sniffMediaMime } from '../../ai/image-generation/image-mime.js';
 
 /** One image stored with a message */
 export interface MessageImage {
@@ -91,4 +92,31 @@ export const collectReferenceImages = async (
     }
 
     return [...collected];
+};
+
+/** Original GIF bytes for a bot-sent animation message, resolved via the reply ledger */
+export const loadBotReplyGif = async (chatId: number, messageId: number): Promise<Buffer | null> => {
+    const part = await lookupReplyPart(chatId, messageId);
+    let canonicalMessageId: number;
+    let gifIndex = 0;
+
+    if (part !== null) {
+        if (part.part !== 'gif') return null;
+        canonicalMessageId = part.canonicalMessageId;
+        const parts = await listReplyPartsForCanonical(chatId, canonicalMessageId);
+        const gifParts = parts.filter((item) => item.part === 'gif');
+        const position = gifParts.findIndex((item) => item.messageId === messageId);
+        if (position >= 0) gifIndex = position;
+    } else {
+        const botResponse = await findBotResponseByMessageId(chatId, messageId);
+        if (!botResponse) return null;
+        canonicalMessageId = botResponse.messageId;
+    }
+
+    const images = await loadMessageImages(chatId, canonicalMessageId);
+    const gifs = images.flatMap((image) => {
+        const bytes = Buffer.from(image.data, 'base64');
+        return sniffMediaMime(bytes) === 'image/gif' ? [bytes] : [];
+    });
+    return gifs[gifIndex] ?? null;
 };

@@ -21,7 +21,9 @@ import { fetchImageBytes } from '../../services/image-fetch-service.js';
 import { searchImages } from '../../services/image-search-service.js';
 import { createHistoryService } from '../../services/luoxu-history-service.js';
 import type { ToolOverrides } from '../../services/tool-overrides.js';
+import { fromLuoxuChannelId } from '../../services/luoxu-channel-id.js';
 import { toLuoxuChannelId } from '../../services/luoxu-preview-service.js';
+import { loadBotReplyGif } from '../commands/reference-images.js';
 import { stickerSetNameForPlatform } from '../../services/sticker-catalog.js';
 import {
     filterAvailableSkills,
@@ -193,6 +195,8 @@ export const createReplyTools = (
                                     channelId: historyWiring.channelId,
                                     ownerUserId: historyWiring.ownerUserId,
                                     requesterUserId: context.requester.userId,
+                                    loadLocalGif: (channelId, messageId) =>
+                                        loadBotReplyGif(fromLuoxuChannelId(channelId), messageId),
                                 },
                             }
                           : {}),

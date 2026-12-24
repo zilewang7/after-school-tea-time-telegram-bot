@@ -46,6 +46,7 @@ const png = (): Buffer =>
 const mp4 = (): Buffer =>
     Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypmp42'), Buffer.alloc(64)]);
 const heic = (): Buffer => Buffer.concat([Buffer.from([0x00, 0x00, 0x00, 0x18]), Buffer.from('ftypheic')]);
+const gif = (bytes = 512): Buffer => Buffer.concat([Buffer.from('GIF89a', 'ascii'), Buffer.alloc(bytes)]);
 
 const photoItem = (overrides: Partial<HistoryImageItem> = {}): HistoryImageItem => ({
     which: 'media',
@@ -149,6 +150,7 @@ interface OptionsInput {
     readonly requesterUserId?: number | null;
     readonly ownerUserId?: number | null;
     readonly extractFrame?: (video: Buffer, mime: string) => Promise<{ data: Buffer; mimeType: 'image/png' | 'image/jpeg' } | null>;
+    readonly loadLocalGif?: (channelId: number, messageId: number) => Promise<Buffer | null>;
 }
 
 const buildOptions = (input: OptionsInput) => ({
@@ -160,6 +162,7 @@ const buildOptions = (input: OptionsInput) => ({
     ...(input.extractFrame === undefined
         ? {}
         : { extractFrame: async (video: Buffer, mime: string) => input.extractFrame?.(video, mime) ?? null }),
+    ...(input.loadLocalGif === undefined ? {} : { loadLocalGif: input.loadLocalGif }),
 });
 
 const signal = (): AbortSignal => new AbortController().signal;
@@ -423,6 +426,94 @@ cases.push(
         const withIndex = parseFetchImageArgs({ history: 'h3', image: 2 });
         expect(withIndex.ok && withIndex.args.image === 2, 'image rides with history');
         expect(parseFetchImageArgs({ history: 'h3' }).ok, 'the default index is implicit');
+    })
+);
+
+
+cases.push(
+    await runCase('fetch_image keeps local GIF deliverable for a bot-sent animation in history', async () => {
+        const originalGif = gif(2048);
+        const thumbJpeg = jpeg(300);
+        const transcodedMp4 = mp4();
+        const history = fakeHistory({
+            images: [
+                {
+                    which: 'media',
+                    source: 'media',
+                    kind: 'video',
+                    mime: 'video/mp4',
+                    size: 444_806,
+                    width: 240,
+                    height: 240,
+                    duration: 9.14,
+                    fileName: 'image.gif.mp4',
+                },
+            ],
+            bytes: (_which, thumb) => (thumb ? { data: thumbJpeg, mime: 'image/jpeg' } : { data: mp4(), mime: 'video/mp4' }),
+        });
+        const state = createReplyMediaState();
+        const tool = createFetchImageTool({
+            state,
+            canSeeAnimated: true,
+            dependencies: {
+                fetchImage: async () => ({ ok: false, error: 'offline: no network' }),
+                transcodeAnimation: async () => transcodedMp4,
+            },
+            history: buildOptions({
+                history,
+                loadLocalGif: async (channelId, messageId) =>
+                    channelId === CHANNEL_ID && messageId === MESSAGE_ID ? originalGif : null,
+            }),
+        });
+        const result = await tool.execute({ history: 'h1' }, signal());
+        expect(!result.isError, `the call succeeds (${result.content})`);
+        const fetched = state.fetched.get('img1');
+        expect(fetched?.mimeType === 'image/gif', `state keeps original GIF mime (got ${fetched?.mimeType})`);
+        expect(fetched?.data.equals(originalGif) === true, 'state keeps original GIF bytes for send_image');
+        expect(fetched?.still.mimeType === 'image/jpeg', 'still frame stays JPEG for image-model references');
+        expect(result.modelImages?.[0]?.mimeType === 'video/mp4', 'model receives transcoded mp4 when canSeeAnimated');
+        expect(result.content.includes('image/gif'), `result states image/gif (${result.content})`);
+    })
+);
+
+cases.push(
+    await runCase('fetch_image falls back to first-frame JPEG when canSeeAnimated is false for local history GIF', async () => {
+        const originalGif = gif(1024);
+        const thumbJpeg = jpeg(300);
+        const history = fakeHistory({
+            images: [
+                {
+                    which: 'media',
+                    source: 'media',
+                    kind: 'animation',
+                    mime: 'video/mp4',
+                    size: 120_000,
+                    width: 240,
+                    height: 240,
+                    duration: 3,
+                    fileName: 'image.gif.mp4',
+                },
+            ],
+            bytes: () => ({ data: thumbJpeg, mime: 'image/jpeg' }),
+        });
+        const state = createReplyMediaState();
+        const tool = createFetchImageTool({
+            state,
+            canSeeAnimated: false,
+            dependencies: {
+                fetchImage: async () => ({ ok: false, error: 'offline: no network' }),
+            },
+            history: buildOptions({
+                history,
+                loadLocalGif: async () => originalGif,
+            }),
+        });
+        const result = await tool.execute({ history: 'h1' }, signal());
+        expect(!result.isError, `the call succeeds (${result.content})`);
+        const fetched = state.fetched.get('img1');
+        expect(fetched?.mimeType === 'image/gif', `state keeps GIF mime (got ${fetched?.mimeType})`);
+        expect(result.modelImages?.[0]?.mimeType === 'image/jpeg', 'model still sees first-frame JPEG');
+        expect(result.content.includes('动图，给你看的是第一帧'), `note explains still preview (${result.content})`);
     })
 );
 
