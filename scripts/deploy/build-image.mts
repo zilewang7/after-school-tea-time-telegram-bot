@@ -213,7 +213,7 @@ const main = (): number => {
     }
 
     console.log(`verified ${versionTag} (${formatSizeMb(versionTag)}, revision=${short})`);
-    console.log('\nnext: pnpm deploy:check && docker compose up -d --no-build k-on-bot && pnpm deploy:check --wait');
+    console.log('\nnext: pnpm deploy:release --resume  (checks in-flight replies right before switchover)');
     return 0;
 };
 

@@ -15,6 +15,7 @@
     "verify": "tsx scripts/verify.mts",
     "deploy:build": "tsx scripts/deploy/build-image.mts",
     "deploy:check": "tsx scripts/deploy/check.mts",
+    "deploy:release": "tsx scripts/deploy/release.mts",
     "test:offline": "tsx scripts/offline/runner.mts",
     "test:lock": "tsx scripts/offline/lock-check.mts",
     "test:e2e:bot": "tsx scripts/e2e/with-test-bot.mts",

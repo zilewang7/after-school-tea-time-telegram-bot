@@ -64,6 +64,7 @@ runs from the same directory. Most rules below exist because of that.
 | Prebuild release image | `pnpm deploy:build` (builds immutable `k-on-bot:latest` from clean `git archive`, tags `k-on-bot:rollback`) | ~15–60 s |
 | Before a release | `pnpm deploy:check` (image revision, verified?, replies in progress, does a stop reach the bot) | ~3 s |
 | After a release | `pnpm deploy:check --wait` (waits for the container to answer `/api/health` on the target commit with long polling `running`) | ~5 s |
+| Gated release (resumable) | `pnpm deploy:release` (`--resume` skips already-done verify/build and re-runs the in-flight gate right before switching) | ~5 s–2 min |
 
 Offline test output: a first line that says how the files are run (`N files,
 3 at a time, in shared processes`), then one line per file. The per-assertion
@@ -195,22 +196,32 @@ reaches the bot.
 
 1. `pnpm verify`, then `git push origin master` (a commit that is not pushed
    does not ship).
-2. `pnpm deploy:build`. Exports a clean `git archive` of `origin/master`,
-   builds `k-on-bot:latest` + `k-on-bot:<short>` while the live container keeps
-   running, verifies `org.opencontainers.image.revision` and `dist/BUILD_COMMIT`,
-   and tags the previously running image as `k-on-bot:rollback`.
-3. `pnpm deploy:check`. It must say READY: verifies `origin/master` passed
-   `pnpm verify`, local `k-on-bot:latest` matches the target commit, no reply is
-   in flight, and `docker stop` reaches the bot. Its `resumable replies` line
-   counts interrupted replies that still offer "继续": their checkpoints live in
-   memory, so recreating drops them and those replies fall back to "重试". It
-   does not block the release.
-4. Recreate: `docker compose up -d --no-build k-on-bot` (the owner's release
-   decision already covers it; this also picks up `.env` and compose changes).
-5. `pnpm deploy:check --wait`. Confirms the container is `running`,
-   `/api/health` reports `version` matching the target commit, and its
-   `polling` field reaches `running` (`error` or `stopped` fails; a build that
-   does not report `polling` gets a note instead).
+2. `pnpm deploy:release` (preferred) runs the remaining steps in order while
+   enforcing the switchover gate: it skips `pnpm verify` and `pnpm deploy:build`
+   when the target tree and `k-on-bot:latest` already pass provenance, runs
+   `pnpm deploy:check` (including the in-flight reply check) **immediately
+   before** `docker compose up -d --no-build k-on-bot`, aborts without touching
+   the live container if any reply is in flight, and resumes directly at the
+   gate via `pnpm deploy:release --resume` once replies clear. Never check
+   in-flight replies before `verify`/`build` and then switch unchecked.
+   The underlying manual steps are:
+   - `pnpm deploy:build`: exports a clean `git archive` of `origin/master`,
+     builds `k-on-bot:latest` + `k-on-bot:<short>` while the live container
+     keeps running, verifies `org.opencontainers.image.revision` and
+     `dist/BUILD_COMMIT`, and tags the previously running image as
+     `k-on-bot:rollback`.
+   - `pnpm deploy:check`: must say READY right before switching (verifies
+     `origin/master` passed `pnpm verify`, local `k-on-bot:latest` matches the
+     target commit, no reply is in flight, and `docker stop` reaches the bot).
+     Its `resumable replies` line counts interrupted replies that still offer
+     "继续": their checkpoints live in memory, so recreating drops them and
+     those replies fall back to "重试". It does not block the release.
+   - `docker compose up -d --no-build k-on-bot`: recreates the container from
+     the prebuilt image (also picks up `.env` and compose changes).
+   - `pnpm deploy:check --wait`: confirms the container is `running`,
+     `/api/health` reports `version` matching the target commit, and its
+     `polling` field reaches `running` (`error` or `stopped` fails; a build
+     that does not report `polling` gets a note instead).
 6. After a live test in a chat, read what the model filed about its tools:
    `npx tsx scripts/prod-query.mts "SELECT id, kind, toolName, title FROM harness_issues WHERE status = 'open' ORDER BY id DESC LIMIT 10"`.
 
