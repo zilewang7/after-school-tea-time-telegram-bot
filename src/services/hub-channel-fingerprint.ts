@@ -20,6 +20,12 @@ export interface ChannelProbeMetrics {
     readonly thoughtLen: number;
     readonly answer: string;
     readonly errorSummary: string | null;
+    readonly responseModel?: string | null;
+}
+
+export interface FingerprintEvalOptions {
+    readonly expectedModelId?: string;
+    readonly observedResponseModels?: readonly string[];
 }
 
 export interface ChannelDualProbe {
@@ -98,7 +104,20 @@ const hasExpectedReasoningAnswer = (text: string): boolean => {
     return normalized.includes('0.05') || /\b5\s*cents?\b/.test(normalized);
 };
 
-export const evaluateChannelFingerprint = (probe: ChannelDualProbe): FingerprintVerdict => {
+const normalizeModelName = (raw: string): string =>
+    raw.trim().toLowerCase().replace(/^models\//, '');
+
+const isResponseModelMismatch = (expectedModelId: string, observedModel: string): boolean => {
+    const expected = normalizeModelName(expectedModelId);
+    const observed = normalizeModelName(observedModel);
+    if (!expected || !observed) return false;
+    return observed !== expected && !observed.startsWith(`${expected}-`);
+};
+
+export const evaluateChannelFingerprint = (
+    probe: ChannelDualProbe,
+    options?: FingerprintEvalOptions
+): FingerprintVerdict => {
     const reasons: string[] = [];
     const { creative, reasoning } = probe;
 
@@ -110,6 +129,19 @@ export const evaluateChannelFingerprint = (probe: ChannelDualProbe): Fingerprint
     }
     if (reasons.length > 0) {
         return { passed: false, reasons };
+    }
+
+    if (options?.expectedModelId) {
+        const observedSet = new Set<string>();
+        for (const m of [creative.responseModel, reasoning.responseModel, ...(options.observedResponseModels ?? [])]) {
+            if (typeof m === 'string' && m.trim().length > 0) {
+                observedSet.add(m.trim());
+            }
+        }
+        const mismatched = [...observedSet].filter((m) => isResponseModelMismatch(options.expectedModelId!, m));
+        if (mismatched.length > 0) {
+            reasons.push(`响应模型不符 (${mismatched.join(', ')} != ${options.expectedModelId})`);
+        }
     }
 
     if (countWords(creative.answer) < MIN_CREATIVE_WORDS) {

@@ -496,6 +496,7 @@ const probeGeminiEndpoint = async (
             thoughtLen,
             answer: answerChunks.join('').trim(),
             errorSummary: null,
+            responseModel: readString(parsed, 'modelVersion'),
         };
     } catch (error) {
         const latencyMs = Math.max(0, resolveNow(deps) - t0);
@@ -509,6 +510,75 @@ const probeGeminiEndpoint = async (
             answer: '',
             errorSummary: msg.slice(0, 80),
         };
+    }
+};
+
+const fetchObservedResponseModelsByChannel = async (
+    token: string,
+    tempKeyId: string,
+    deps?: HubAuditDeps
+): Promise<Map<number, string[]>> => {
+    const out = new Map<number, string[]>();
+    const query = `query($akId: ID!) {
+        requests(first: 50, where: { apiKeyID: $akId }, orderBy: { field: CREATED_AT, direction: DESC }) {
+            edges {
+                node {
+                    channel { id }
+                    executions {
+                        edges {
+                            node {
+                                responseModel { returnedModel }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }`;
+    const res = await callHubGraphQL(token, query, { akId: tempKeyId }, deps);
+    if (!res.ok || !res.data || !isRecord(res.data.requests)) return out;
+    const edges = res.data.requests.edges;
+    if (!Array.isArray(edges)) return out;
+    for (const edge of edges) {
+        if (!isRecord(edge) || !isRecord(edge.node)) continue;
+        const ch = edge.node.channel;
+        if (!isRecord(ch)) continue;
+        const chGid = readString(ch, 'id');
+        if (!chGid) continue;
+        const channelId = parseTrailingNumericId(chGid);
+        if (channelId === null) continue;
+        const execConn = edge.node.executions;
+        if (!isRecord(execConn) || !Array.isArray(execConn.edges)) continue;
+        for (const exEdge of execConn.edges) {
+            if (!isRecord(exEdge) || !isRecord(exEdge.node)) continue;
+            const rm = exEdge.node.responseModel;
+            if (!isRecord(rm)) continue;
+            const returnedModel = readString(rm, 'returnedModel');
+            if (!returnedModel) continue;
+            const list = out.get(channelId) ?? [];
+            if (!list.includes(returnedModel)) {
+                list.push(returnedModel);
+                out.set(channelId, list);
+            }
+        }
+    }
+    return out;
+};
+
+const archiveTempApiKey = async (
+    token: string,
+    tempKeyId: string,
+    deps?: HubAuditDeps
+): Promise<void> => {
+    const mutation = `mutation($id: ID!) { updateAPIKeyStatus(id: $id, status: archived) { id status } }`;
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+        const res = await callHubGraphQL(token, mutation, { id: tempKeyId }, deps);
+        if (res.ok) return;
+        if (attempt === 1) {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+        } else {
+            console.warn(`[hub-audit] failed to archive temp key ${tempKeyId}: ${res.errorMessage ?? `HTTP ${res.status}`}`);
+        }
     }
 };
 
@@ -672,6 +742,11 @@ const executeHubChannelAudit = async (dryRun: boolean, deps?: HubAuditDeps): Pro
             };
         }
 
+        const rawProbes: Array<{
+            readonly candidate: MarketplaceCandidate;
+            readonly creative: ChannelProbeMetrics;
+            readonly reasoning: ChannelProbeMetrics;
+        }> = [];
         try {
             for (const candidate of probeQueue) {
                 const pinned = await callHubGraphQL(
@@ -704,7 +779,21 @@ const executeHubChannelAudit = async (dryRun: boolean, deps?: HubAuditDeps): Pro
                     probeGeminiEndpoint(tempApiKey, modelId, FINGERPRINT_CREATIVE_PROMPT, true, deps),
                     probeGeminiEndpoint(tempApiKey, modelId, FINGERPRINT_REASONING_PROMPT, false, deps),
                 ]);
-                const verdict = evaluateChannelFingerprint({ creative, reasoning });
+                rawProbes.push({ candidate, creative, reasoning });
+            }
+
+            const observedByChannel = rawProbes.length > 0
+                ? await fetchObservedResponseModelsByChannel(token, tempKeyId, deps)
+                : new Map<number, string[]>();
+
+            for (const { candidate, creative, reasoning } of rawProbes) {
+                const verdict = evaluateChannelFingerprint(
+                    { creative, reasoning },
+                    {
+                        expectedModelId: modelId,
+                        observedResponseModels: observedByChannel.get(candidate.channelId),
+                    }
+                );
                 entries.push({
                     channelId: candidate.channelId,
                     name: candidate.name,
@@ -718,12 +807,7 @@ const executeHubChannelAudit = async (dryRun: boolean, deps?: HubAuditDeps): Pro
                 });
             }
         } finally {
-            await callHubGraphQL(
-                token,
-                `mutation($id: ID!) { updateAPIKeyStatus(id: $id, status: archived) { id status } }`,
-                { id: tempKeyId },
-                deps
-            );
+            await archiveTempApiKey(token, tempKeyId, deps);
         }
     }
 
@@ -774,6 +858,17 @@ const executeHubChannelAudit = async (dryRun: boolean, deps?: HubAuditDeps): Pro
             recentFallbackTimestamps: passedList.length > 0 ? [] : latestState.recentFallbackTimestamps,
         },
         deps
+    );
+
+    const detailParts = entries
+        .filter((e) => e.skippedReason === null)
+        .map((e) =>
+            e.verdict.passed
+                ? `#${e.channelId}=PASS(${e.creativeLatencyMs ?? 0}ms,th=${e.thoughtsTokens ?? 0},cot=${e.thoughtLen})`
+                : `#${e.channelId}=FAIL(${e.verdict.reasons.join('; ')})`
+        );
+    console.log(
+        `[hub-audit] model=${modelId} dry=${dryRun} passed=${passedList.length}/${probeQueue.length} applied=${applied} guard=${reconciled.keptAllExcludedGuard} channels=[${detailParts.join(' | ')}]`
     );
 
     return {

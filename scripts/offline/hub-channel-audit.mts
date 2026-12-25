@@ -316,4 +316,163 @@ cases.push(await runCase('handleVertexFallbackForHubAudit DMs owner once after t
     }
 }));
 
+cases.push(await runCase('evaluateChannelFingerprint rejects mismatched responseModel even with valid CoT', () => {
+    const matching = evaluateChannelFingerprint(
+        makeProbe({ creative: { responseModel: 'models/gemini-helium-001' } }),
+        { expectedModelId: 'gemini-helium', observedResponseModels: ['gemini-helium'] }
+    );
+    expect(matching.passed, `matching model should pass, got: ${matching.reasons.join(', ')}`);
+
+    const httpMismatch = evaluateChannelFingerprint(
+        makeProbe({ creative: { responseModel: 'gemini-4-hydrogen' } }),
+        { expectedModelId: 'gemini-helium' }
+    );
+    expect(!httpMismatch.passed, 'HTTP modelVersion mismatch must fail');
+    expect(httpMismatch.reasons.some((r) => r.includes('gemini-4-hydrogen')), 'should name mismatched model');
+
+    const observedMismatch = evaluateChannelFingerprint(
+        makeProbe({ creative: { responseModel: 'gemini-helium' } }),
+        { expectedModelId: 'gemini-helium', observedResponseModels: ['gemini-4-hydrogen'] }
+    );
+    expect(!observedMismatch.passed, 'AxonHub returnedModel mismatch must fail even when HTTP modelVersion matches');
+    expect(observedMismatch.reasons.some((r) => r.includes('gemini-4-hydrogen')), 'should report AxonHub returnedModel');
+}));
+
+cases.push(await runCase('runHubChannelAudit flags AxonHub returnedModel spoofing and retries temp key archive', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'hub-audit-spoof-'));
+    try {
+        const statePath = join(dir, 'state.json');
+        const nowMs = 1798100000000;
+        const token = makeJwt(Math.floor((nowMs + 3600_000) / 1000));
+
+        let archiveAttempts = 0;
+
+        const mockFetch: typeof fetch = async (input, init) => {
+            const url = String(input);
+            const bodyText = typeof init?.body === 'string' ? init.body : '';
+            if (url.endsWith('/admin/graphql')) {
+                const payload = JSON.parse(bodyText);
+                const q: string = payload.query ?? '';
+                if (q.includes('myWallet')) {
+                    return jsonResponse({ data: { myWallet: { availableBalance: 8.5 } } });
+                }
+                if (q.includes('apiKeys(')) {
+                    return jsonResponse({
+                        data: {
+                            apiKeys: {
+                                edges: [{
+                                    node: {
+                                        id: 'gid://axonhub/APIKey/112039',
+                                        profiles: {
+                                            activeProfile: 'default',
+                                            profiles: [{
+                                                name: 'default',
+                                                channelBindingMode: 'dynamic',
+                                                dynamicChannelStrategy: {
+                                                    mode: 'price_first',
+                                                    selectionPolicy: 'ranked',
+                                                    maxPriceMultiplier: 1,
+                                                    onlyOfficial: false,
+                                                    excludeChannelIDs: [],
+                                                },
+                                            }],
+                                        },
+                                    },
+                                }],
+                            },
+                        },
+                    });
+                }
+                if (q.includes('marketplaceModel')) {
+                    return jsonResponse({
+                        data: {
+                            marketplaceModel: {
+                                providers: [{
+                                    channel: {
+                                        id: 'gid://axonhub/Channel/28300',
+                                        name: 'ultra-20x-web',
+                                        type: 'gemini',
+                                        status: 'enabled',
+                                        remark: '',
+                                        channelModelPrices: [{
+                                            modelID: 'gemini-helium',
+                                            price: { items: [{ itemCode: 'prompt_tokens', multiplier: 0.3 }] },
+                                        }],
+                                    },
+                                }],
+                            },
+                        },
+                    });
+                }
+                if (q.includes('createAPIKey')) {
+                    return jsonResponse({ data: { createAPIKey: { id: 'gid://axonhub/APIKey/999998', key: 'ah-temp-spoof' } } });
+                }
+                if (q.includes('updateAPIKeyProfiles')) {
+                    return jsonResponse({ data: { updateAPIKeyProfiles: { id: payload.variables?.id } } });
+                }
+                if (q.includes('requests(first: 50')) {
+                    return jsonResponse({
+                        data: {
+                            requests: {
+                                edges: [{
+                                    node: {
+                                        channel: { id: 'gid://axonhub/Channel/28300' },
+                                        executions: {
+                                            edges: [{
+                                                node: { responseModel: { returnedModel: 'gemini-4-hydrogen' } },
+                                            }],
+                                        },
+                                    },
+                                }],
+                            },
+                        },
+                    });
+                }
+                if (q.includes('updateAPIKeyStatus')) {
+                    archiveAttempts += 1;
+                    if (archiveAttempts === 1) {
+                        return new Response('503 Service Unavailable', { status: 503 });
+                    }
+                    return jsonResponse({ data: { updateAPIKeyStatus: { id: payload.variables?.id, status: 'archived' } } });
+                }
+            }
+
+            const isReasoning = bodyText.includes('$1.10');
+            return jsonResponse({
+                modelVersion: 'gemini-helium',
+                candidates: [{
+                    content: {
+                        parts: [
+                            { thought: true, text: 'Let me craft a vivid winter lighthouse sentence with strong imagery.' },
+                            { text: isReasoning ? '$0.05' : 'Armored in jagged rime from freezing spray, the solitary lighthouse sweeps a burning amber beam.' },
+                        ],
+                    },
+                }],
+                usageMetadata: { promptTokenCount: 49, thoughtsTokenCount: 320, candidatesTokenCount: 30 },
+            });
+        };
+
+        const deps: HubAuditDeps = {
+            fetchImpl: mockFetch,
+            now: () => nowMs,
+            statePath,
+            targetApiKeyId: 112039,
+            modelId: 'gemini-helium',
+        };
+
+        await setHubAccessToken(token, deps);
+        const report = await runHubChannelAudit({ dryRun: true }, deps);
+        expect(report.ok, 'dry-run audit should complete');
+        expect(archiveAttempts === 2, `archive should retry once on failure, got ${archiveAttempts}`);
+        const entry = report.entries.find((e) => e.channelId === 28300);
+        expect(entry !== undefined && !entry.verdict.passed, '#28300 must fail due to returnedModel spoofing');
+        expect(
+            entry?.verdict.reasons.some((r) => r.includes('gemini-4-hydrogen')) === true,
+            `expected mismatch reason, got: ${entry?.verdict.reasons.join('; ') ?? 'none'}`
+        );
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+}));
+
 reportResults(cases);
