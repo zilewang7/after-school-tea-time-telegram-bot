@@ -88,6 +88,7 @@ export const classifyHubFallback = (
     if (status === 400) {
         if (options?.largeMedia === true) return 'immediate_fallback';
         if (GCS_REFERENCE_MESSAGE.test(message)) return 'immediate_fallback_no_cb';
+        if (isModelLevelRejection(error)) return 'immediate_fallback_no_cb';
         if (UPSTREAM_TOOL_INCOMPATIBLE_MESSAGE.test(message)) return 'retry_then_fallback';
         return 'none';
     }

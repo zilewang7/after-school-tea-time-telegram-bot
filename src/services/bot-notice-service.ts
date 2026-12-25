@@ -10,6 +10,8 @@
  * thrown.
  */
 import type { Api, Context } from 'grammy';
+import type { Message } from 'grammy/types';
+import { splitMessage } from 'telegram-md-entities';
 import { getBotResponse, getMessage, writeBotMessageRow } from '../db/index.js';
 import { to } from '../shared/result.js';
 import {
@@ -21,6 +23,7 @@ import {
     type MarkdownReplyOptions,
     type MarkdownSendOptions,
 } from '../telegram/markdown-message.js';
+import { TELEGRAM_MAX_LENGTH } from '../telegram/formatters/message-budget.js';
 
 /** Options `ctx.reply` accepts; chat_id/text are supplied by the helper */
 type CtxReplyOptions = NonNullable<Parameters<Context['reply']>[1]>;
@@ -63,6 +66,32 @@ const recordNotice = async (
  * Send a notice through `ctx.reply` (keeps topic/thread behavior) and record it
  * as answering `ctx.message`. Returns whether the message went out.
  */
+const splitPlainNotice = (text: string): readonly string[] => {
+    if (text.length <= TELEGRAM_MAX_LENGTH) return [text];
+    const chunks = splitMessage({ text, entities: [] }, { maxLength: TELEGRAM_MAX_LENGTH });
+    return chunks.length > 0 ? chunks.map((chunk) => chunk.text) : [text];
+};
+
+const sendPlainChunks = async (
+    chunks: readonly string[],
+    sendOne: (chunk: string, meta: { readonly isFirst: boolean; readonly isLast: boolean }) => Promise<Message.TextMessage>
+): Promise<Message.TextMessage | null> => {
+    let firstSent: Message.TextMessage | null = null;
+    for (let index = 0; index < chunks.length; index += 1) {
+        const chunk = chunks[index];
+        if (chunk === undefined) continue;
+        const [sendError, sent] = await to(
+            sendOne(chunk, { isFirst: index === 0, isLast: index === chunks.length - 1 })
+        );
+        if (sendError) {
+            console.error('[bot-notice] send failed:', sendError.message);
+            return firstSent;
+        }
+        if (firstSent === null) firstSent = sent;
+    }
+    return firstSent;
+};
+
 export const sendBotNotice = async (
     ctx: Context,
     text: string,
@@ -70,11 +99,18 @@ export const sendBotNotice = async (
 ): Promise<boolean> => {
     if (!ctx.chat) return false;
 
-    const [sendError, sent] = await to(ctx.reply(text, options));
-    if (sendError) {
-        console.error('[bot-notice] send failed:', sendError.message);
-        return false;
-    }
+    const chunks = splitPlainNotice(text);
+    const { reply_parameters: replyParameters, reply_markup: replyMarkup, ...rest } = options ?? {};
+    const sent = await sendPlainChunks(chunks, (chunk, { isFirst, isLast }) =>
+        chunks.length <= 1
+            ? ctx.reply(chunk, options)
+            : ctx.reply(chunk, {
+                  ...rest,
+                  ...(isFirst && replyParameters !== undefined ? { reply_parameters: replyParameters } : {}),
+                  ...(isLast && replyMarkup !== undefined ? { reply_markup: replyMarkup } : {}),
+              })
+    );
+    if (sent === null) return false;
 
     await recordNotice(
         ctx.chat.id,
@@ -98,11 +134,18 @@ export const sendBotNoticeVia = async (
     text: string,
     options?: ApiSendOptions
 ): Promise<boolean> => {
-    const [sendError, sent] = await to(api.sendMessage(chatId, text, options));
-    if (sendError) {
-        console.error('[bot-notice] send failed:', sendError.message);
-        return false;
-    }
+    const chunks = splitPlainNotice(text);
+    const { reply_parameters: replyParameters, reply_markup: replyMarkup, ...rest } = options ?? {};
+    const sent = await sendPlainChunks(chunks, (chunk, { isFirst, isLast }) =>
+        chunks.length <= 1
+            ? api.sendMessage(chatId, chunk, options)
+            : api.sendMessage(chatId, chunk, {
+                  ...rest,
+                  ...(isFirst && replyParameters !== undefined ? { reply_parameters: replyParameters } : {}),
+                  ...(isLast && replyMarkup !== undefined ? { reply_markup: replyMarkup } : {}),
+              })
+    );
+    if (sent === null) return false;
 
     await recordNotice(chatId, sent.message_id, replyToMessageId, text, dateOfSent(sent.date));
     return true;

@@ -283,6 +283,25 @@ const cases: TestCase[] = [
         body: async () => {
             expect(classifyHubFallback(Object.assign(new Error('Invalid argument'), { status: 400 }), false) === 'none', '400 -> none');
             expect(
+                classifyHubFallback(
+                    Object.assign(
+                        new Error(
+                            JSON.stringify({
+                                error: {
+                                    code: 400,
+                                    message:
+                                        'model not found: gemini-helium (dynamic channel binding resolved no channels for model "gemini-helium"; reason=no_scored_candidates)',
+                                    status: 'INVALID_ARGUMENT',
+                                },
+                            })
+                        ),
+                        { status: 400 }
+                    ),
+                    false
+                ) === 'immediate_fallback_no_cb',
+                '400 model not found (dynamic channel binding) -> immediate_fallback_no_cb'
+            );
+            expect(
                 classifyHubFallback(Object.assign(new Error('unsupported tool type "google_search"'), { status: 400 }), false) ===
                     'retry_then_fallback',
                 '400 unsupported tool type -> retry_then_fallback'

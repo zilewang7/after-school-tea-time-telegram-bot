@@ -533,4 +533,33 @@ cases.push(
     })
 );
 
+cases.push(
+    await runCase('a plain notice longer than Telegram 4096 limit splits into multiple chunks and records full text', async () => {
+        const chatId = takeChatId();
+        const telegram = createFakeTelegram();
+        const commandId = takeMessageId();
+        const ctx = contextOf(
+            messageUpdate({ chatId, messageId: commandId, userId: ALICE.id, text: '/hubtoken scan' }),
+            telegram
+        );
+
+        const lines = Array.from({ length: 120 }, (_, i) => `- #${10000 + i} channel-${i} (0.5x)：未通过（测试超长巡检报告分段发送能力）`);
+        const longText = ['Hub 渠道指纹巡检', ...lines].join('\n');
+        expect(longText.length > 4096, `fixture exceeds 4096 chars (got ${longText.length})`);
+
+        const sent = await sendBotNotice(ctx, longText);
+        expect(sent, 'long notice sent successfully');
+
+        const calls = telegram.callsOf('sendMessage');
+        expect(calls.length >= 2, `split into multiple Telegram messages (got ${calls.length})`);
+        for (const call of calls) {
+            const chunkText = String(call.payload.text ?? '');
+            expect(chunkText.length > 0 && chunkText.length <= 4096, `each chunk fits <= 4096 (got ${chunkText.length})`);
+        }
+
+        const row = await Message.findOne({ where: { chatId, fromBotSelf: true } });
+        expect(row?.text === longText, 'full notice text recorded under first sent message');
+    })
+);
+
 reportResults(cases);
