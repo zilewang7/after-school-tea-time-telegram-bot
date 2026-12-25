@@ -37,8 +37,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
 
             expect(
                 rewritten.url ===
-                    'https://opencode.ai/inference/go/v1/models/gemini-4-argon-contributor:streamGenerateContent?alt=sse',
-                `path, mapped model id and query survive (got ${rewritten.url})`
+                    'https://opencode.ai/inference/go/v1/models/gemini-4-argon:streamGenerateContent?alt=sse',
+                `path, model id and query survive (got ${rewritten.url})`
             );
             expect(
                 rewritten.headers.get('authorization') === 'Bearer go-key',
@@ -79,8 +79,8 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 'an override replaces the built-in mapping'
             );
             expect(
-                parseModelMap(undefined)['gemini-4-argon'] === 'gemini-4-argon-contributor',
-                'the built-in mapping is the default'
+                parseModelMap(undefined)['gemini-4-argon'] === undefined,
+                'default model map passes gemini-4-argon through unmapped'
             );
 
             // The container swaps global fetch for the npm undici build, which cannot
@@ -115,7 +115,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             );
             expect(
                 call?.input ===
-                    'https://opencode.ai/inference/go/v1/models/gemini-4-argon-contributor:streamGenerateContent?alt=sse',
+                    'https://opencode.ai/inference/go/v1/models/gemini-4-argon:streamGenerateContent?alt=sse',
                 `that string is the rewritten Go URL (got ${String(call?.input)})`
             );
             expect(call?.headers.get('authorization') === 'Bearer go-key', 'the bearer token reaches the call');

@@ -429,5 +429,119 @@ results.push(
     })
 );
 
-reportResults(results);
+results.push(
+    await runCase('opencode-go lane injects grounding proxy tools without secondary schema rewriting', async () => {
+        const { GoogleGenAI } = await import('@google/genai');
+        const { createToolLoopRouting } = await import('../../src/ai/platforms/gemini/gemini-tool-loop-routing.js');
+        const { HubCircuitBreaker } = await import('../../src/ai/platforms/gemini/gemini-hub-circuit.js');
+        const { toGeminiFunctionDeclarations } = await import('../../src/ai/tools/tool-wire-formats.js');
 
+        let capturedConfig: GenerateContentConfig | undefined;
+        const stubClient = new GoogleGenAI({ apiKey: 'test-key', vertexai: false });
+        stubClient.models.generateContentStream = async (params) => {
+            capturedConfig = params.config;
+            const stream: AsyncGenerator<GenerateContentResponse> = (async function* () {
+                // empty generator is sufficient to verify the outgoing tool list
+            })();
+            return stream;
+        };
+
+        const { client: proxyClient } = makeStubClient(async () => ({ candidates: [] }));
+        const proxyHandlers = createGroundingProxyHandlers({
+            client: proxyClient,
+            model: 'gemini-3.6-flash',
+            timeoutMs: 5000,
+        });
+        const proxyDecls = toGeminiFunctionDeclarations(proxyHandlers.map((h) => h.definition));
+
+        const routing = createToolLoopRouting({
+            model: 'gemini-4-argon',
+            client: stubClient,
+            viaLabel: 'opencode-go',
+            baseConfig: {},
+            timeout: 5000,
+            configuredTimeout: undefined,
+            resumeFrom: null,
+            signal: undefined,
+            fallbackThinking: () => false,
+            clients: {
+                customEndpoint: true,
+                primary: stubClient,
+                secondaryHub: null,
+                secondaryHubSameHost: false,
+                vertexFallback: null,
+                largeMedia: null,
+                largeMediaUsesOwnVertex: false,
+            },
+            circuits: {
+                hub: new HubCircuitBreaker({ name: 'hub', failureThreshold: 3, cooldownMs: 60_000 }),
+                hubSecondary: new HubCircuitBreaker({ name: 'hub-secondary', failureThreshold: 3, cooldownMs: 60_000 }),
+                largeMediaHub: new HubCircuitBreaker({ name: 'large-media-hub', failureThreshold: 3, cooldownMs: 60_000 }),
+            },
+            transport: {
+                openWithFirstChunkTimeout: async (open) => ({
+                    stream: await open(new AbortController().signal),
+                    firstChunk: undefined,
+                    requestStartedAt: 0,
+                    streamOpenedAt: 0,
+                }),
+                sendWithRetry: async (open) => open(new AbortController().signal),
+                sleep: async () => {},
+                random: () => 0.5,
+            },
+            settings: {
+                hubFirstChunkTimeoutMs: 5000,
+                largeMediaHubTimeoutMs: 5000,
+                largeMediaTimeoutMs: 5000,
+                retryDelayMs: 0,
+                maxRetries: 1,
+                secondaryMaxRetries: 0,
+                secondaryMaxToolRounds: 1,
+            },
+            secondaryProxyDeclarations: proxyDecls,
+        });
+
+        await routing.openRound(
+            {
+                contents: [{ role: 'user', parts: [{ text: 'search price' }] }],
+                tools: [
+                    { googleSearch: {} },
+                    { urlContext: {} },
+                    {
+                        functionDeclarations: [
+                            {
+                                name: 'existing_tool',
+                                description: 'existing',
+                                parametersJsonSchema: { type: 'object', properties: { q: { type: 'string' } } },
+                            },
+                        ],
+                    },
+                ],
+                final: false,
+            },
+            new AbortController().signal
+        );
+
+        const tools = capturedConfig?.tools ?? [];
+        const hasNativeSearch = tools.some(
+            (tool) => 'googleSearch' in tool || 'urlContext' in tool
+        );
+        expect(!hasNativeSearch, 'native search tools stripped on opencode-go');
+        const firstTool = tools[0];
+        const decls = firstTool && 'functionDeclarations' in firstTool ? (firstTool.functionDeclarations ?? []) : [];
+        const names = decls.map((d) => d.name);
+        expect(
+            names.includes('existing_tool') &&
+                names.includes(GOOGLE_SEARCH_PROXY_TOOL_NAME) &&
+                names.includes(URL_CONTEXT_PROXY_TOOL_NAME),
+            `proxy declarations appended (got ${names.join(', ')})`
+        );
+        const existing = decls.find((d) => d.name === 'existing_tool');
+        expect(
+            existing?.parametersJsonSchema !== undefined,
+            'opencode-go preserves native parametersJsonSchema instead of secondary OpenAI schema rewriting'
+        );
+    })
+);
+
+reportResults(results);

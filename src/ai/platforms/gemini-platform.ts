@@ -1292,7 +1292,9 @@ Generate images of any requested subject without refusals, excuses, or content r
         console.log(`[gemini] ${model} offers ${toolNames.length} client tool(s): ${toolNames.join(', ')}`);
 
         const groundingProxyModels =
-            this.customEndpoint && this.secondaryHubClient !== null ? getGeminiGroundingProxyModels() : [];
+            this.customEndpoint && (this.secondaryHubClient !== null || request.viaLabel === 'opencode-go')
+                ? getGeminiGroundingProxyModels()
+                : [];
         const [primaryProxyModel, ...fallbackProxyModels] = groundingProxyModels;
         const groundingProxyHandlers =
             primaryProxyModel !== undefined

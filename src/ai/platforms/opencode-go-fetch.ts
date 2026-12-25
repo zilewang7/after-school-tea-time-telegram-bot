@@ -19,9 +19,7 @@
 import { GEMINI_DEVELOPER_API_VERSION } from './gemini/gemini-api-version.js';
 
 /** Upstream ids differ from the ones `/model` exposes */
-const DEFAULT_MODEL_MAP: Readonly<Record<string, string>> = {
-    'gemini-4-argon': 'gemini-4-argon-contributor',
-};
+const DEFAULT_MODEL_MAP: Readonly<Record<string, string>> = {};
 
 /** OpenCode requires clients to identify themselves instead of sending a library name */
 const USER_AGENT = 'k-on-bot/1.0';

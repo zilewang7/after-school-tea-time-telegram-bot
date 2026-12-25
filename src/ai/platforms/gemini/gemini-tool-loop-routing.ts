@@ -268,8 +268,9 @@ export const createToolLoopRouting = (options: ToolLoopRoutingOptions): ToolLoop
     const openerFor =
         (target: GoogleGenAI, roundRequest: GeminiRoundRequest, contents: Content[]): StreamOpener =>
         (transportSignal) => {
+            const usesGroundingProxy = lane.backend === 'hub-secondary' || lane.viaLabel === 'opencode-go';
             const withProxy =
-                lane.backend === 'hub-secondary' && secondaryProxyDeclarations.length > 0
+                usesGroundingProxy && secondaryProxyDeclarations.length > 0
                     ? injectProxyToolsForSecondary(roundRequest, secondaryProxyDeclarations)
                     : roundRequest;
             const effectiveRequest =

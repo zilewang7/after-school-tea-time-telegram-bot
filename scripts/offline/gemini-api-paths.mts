@@ -137,7 +137,7 @@ const LANE_ENV: EnvValues = {
     GEMINI_IMAGE_API_KEY: IMAGE_KEY,
     OPENCODE_GO_API_URL: openCodeGo.server.url,
     OPENCODE_GO_API_KEY: OPENCODE_GO_KEY,
-    // The built-in mapping (gemini-4-argon -> gemini-4-argon-contributor)
+    // Unset: default passes gemini-4-argon through directly
     OPENCODE_GO_MODEL_MAP: undefined,
     // 3.x reads it for every client that pins nothing; a case sets it on purpose
     GOOGLE_GENAI_API_VERSION: undefined,
@@ -263,7 +263,7 @@ const expectPath = (request: ReceivedRequest | undefined, path: string, query: s
 };
 
 const expectOpenCodeGoRequest = (request: ReceivedRequest | undefined): void => {
-    expectPath(request, '/inference/go/v1/models/gemini-4-argon-contributor:streamGenerateContent', '?alt=sse');
+    expectPath(request, '/inference/go/v1/models/gemini-4-argon:streamGenerateContent', '?alt=sse');
     expect(
         request?.headers['authorization'] === `Bearer ${OPENCODE_GO_KEY}`,
         `the Go key rides as a bearer token (got ${request?.headers['authorization'] ?? 'none'})`
