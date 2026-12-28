@@ -14,7 +14,6 @@ import { capabilitiesOf, resolveRuntimeTraits } from '../model-traits.js';
 import { codePolicyDefaultEffortOf } from '../thinking-effort.js';
 import { runToolBudgetLoop, type TurnTools } from '../tools/index.js';
 import {
-    EPHONE_DEVELOPER_PREFIX,
     createOpenAIRelayFetch,
     openAiSdkStream,
     toAiSdkMessages,
@@ -68,7 +67,7 @@ const REASONING_REJECTION = /reasoning|effort/i;
 
 const FINAL_ROUND_NOTE: ModelMessage = {
     role: 'user',
-    content: `${EPHONE_DEVELOPER_PREFIX}${OPENAI_FINAL_ROUND_NOTE_TEXT}`,
+    content: OPENAI_FINAL_ROUND_NOTE_TEXT,
 };
 
 const withReasoning = (
@@ -348,9 +347,9 @@ export class OpenAIPlatform extends BasePlatform {
 
     /**
      * Live-streaming client tool loop on the Responses API (`runToolBudgetLoop`).
-     * Each round goes back to the model as messages (`buildAiSdkToolRoundMessages`)
-     * for ephone relay compatibility; the final round declares no tools and appends
-     * `FINAL_ROUND_NOTE`.
+     * Each round goes back to the model as standard AI SDK `tool-call` /
+     * `tool-result` messages (`buildAiSdkToolRoundMessages`); the final round
+     * declares no tools and appends `FINAL_ROUND_NOTE`.
      */
     private async *sendMessageWithTools(
         messages: UnifiedMessage[],

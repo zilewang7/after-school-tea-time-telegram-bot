@@ -5,9 +5,8 @@
  * Responsibilities:
  * - Outgoing JSON body normalization: strip AI SDK's implicit `tool_choice: 'auto'`
  *   (and `{ type: 'auto' }`) so relays and wire tests see omitted `tool_choice`
- *   when tools are active; unwrap OpenAI `ephone` developer/assistant replay
- *   sentinels into exact `{ role, content }` items; keep `strict: false` on OpenAI
- *   function tools.
+ *   when tools are active; unwrap OpenAI `input_audio` sentinels; keep
+ *   `strict: false` on OpenAI function tools.
  * - Responses SSE normalization (OpenAI & Grok): synthesize missing
  *   `response.output_item.added` frames before `output_text.delta` /
  *   `reasoning*_text.delta` so relays that omit `added` never trigger AI SDK's
@@ -18,12 +17,6 @@
  *   rejects them or quotes private input in error messages.
  */
 import { isJsonObject } from '../../../shared/json-object.js';
-
-/** Sentinel prefix for OpenAI ephone developer replay messages */
-export const EPHONE_DEVELOPER_PREFIX = '\u0000__EPHONE_DEVELOPER__\u0000';
-
-/** Sentinel prefix for OpenAI ephone assistant replay messages */
-export const EPHONE_ASSISTANT_PREFIX = '\u0000__EPHONE_ASSISTANT__\u0000';
 
 /** Sentinel prefix for OpenAI Responses `input_audio` data URL parts */
 export const OPENAI_INPUT_AUDIO_PREFIX = '\u0000__OPENAI_INPUT_AUDIO__\u0000';
@@ -158,17 +151,6 @@ const stripAutoToolChoice = (body: Record<string, unknown>): void => {
     }
 };
 
-const extractSingleTextFromInputContent = (content: unknown): string | null => {
-    if (typeof content === 'string') return content;
-    if (!Array.isArray(content) || content.length !== 1) return null;
-    const part = content[0];
-    if (!isJsonObject(part)) return null;
-    if ((part.type === 'input_text' || part.type === 'output_text' || part.type === 'text') && typeof part.text === 'string') {
-        return part.text;
-    }
-    return null;
-};
-
 const unwrapOpenAIInputAudioContent = (content: unknown): unknown => {
     if (typeof content === 'string') {
         if (!content.startsWith(OPENAI_INPUT_AUDIO_PREFIX)) return content;
@@ -213,21 +195,6 @@ export const rewriteOpenAIRequestBody = (body: Record<string, unknown>): void =>
     if (Array.isArray(body.input)) {
         body.input = body.input.map((item) => {
             if (!isJsonObject(item)) return item;
-            const text = extractSingleTextFromInputContent(item.content);
-            if (text !== null) {
-                if (text.startsWith(EPHONE_DEVELOPER_PREFIX)) {
-                    return {
-                        role: 'developer',
-                        content: text.slice(EPHONE_DEVELOPER_PREFIX.length),
-                    };
-                }
-                if (text.startsWith(EPHONE_ASSISTANT_PREFIX)) {
-                    return {
-                        role: 'assistant',
-                        content: text.slice(EPHONE_ASSISTANT_PREFIX.length),
-                    };
-                }
-            }
             const rewrittenContent = unwrapOpenAIInputAudioContent(item.content);
             return rewrittenContent === item.content ? item : { ...item, content: rewrittenContent };
         });
@@ -434,7 +401,7 @@ const createAnthropicSseHandler = (
     };
 };
 
-/** OpenAI Responses fetch: ephone replay unwrapping + auto tool_choice strip + SSE added synthesis */
+/** OpenAI Responses fetch: input_audio unwrapping + auto tool_choice strip + SSE added synthesis */
 export const createOpenAIRelayFetch = (): FetchFunction => async (input, init) => {
     const response = await globalThis.fetch(input, withTransformedJsonBody(init, rewriteOpenAIRequestBody));
     return wrapSseResponse(response, createResponsesSseHandler);

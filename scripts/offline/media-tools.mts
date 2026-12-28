@@ -548,13 +548,13 @@ const cases = [
                 'Claude: tool_result carries a text block and an image-data block'
             );
 
-            const openaiMessages = openai.buildToolRoundMessages('好的', [executed]);
+            const openaiMessages = openai.buildAiSdkToolRoundMessages('好的', [executed]);
             const openaiImages = openaiMessages.filter((message) => message.role === 'user');
             expect(
                 openaiImages.length === 1 &&
                     Array.isArray(openaiImages[0]?.content) &&
-                    JSON.stringify(openaiImages[0]?.content).includes('input_image'),
-                'OpenAI/ephone: a user message after the results carries input_image'
+                    openaiImages[0].content.some((part) => typeof part === 'object' && part.type === 'image'),
+                'OpenAI: a user message after the tool results carries an image part'
             );
 
             const chatTurn = chat.buildChatToolTurn({ text: '好的', reasoning: '' }, [executed], {

@@ -82,7 +82,7 @@ const { DeepSeekPlatform } = await import('../../src/ai/platforms/deepseek-platf
 const { createTurnTools, NO_TURN_TOOLS, runToolLoop, createRoundTextSeparator, TOOL_LOOP_DEADLINE_MS } = await import(
     '../../src/ai/tools/index.js'
 );
-const { buildToolRoundMessages } = await import('../../src/ai/platforms/openai/responses-tool-round.js');
+const { buildAiSdkToolRoundMessages } = await import('../../src/ai/platforms/openai/responses-tool-round.js');
 const { reconcileFunctionCalls } = await import('../../src/ai/platforms/responses/responses-function-calls.js');
 const { createChatToolCallCollector } = await import(
     '../../src/ai/platforms/chat-completions/chat-completions-tool-round.js'
@@ -515,15 +515,22 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             );
             expect(!('reasoning' in firstRequest), 'tool rounds carry no reasoning params');
 
-            const continuation = asArray(recordedRequests[1]?.body.input).map(asRecord).slice(-3);
+            const continuation = asArray(recordedRequests[1]?.body.input).map(asRecord).slice(-4);
             expect(
-                json(continuation.map((message) => [message.role, message.content])) ===
+                json(
+                    continuation.map((item) =>
+                        item.type === 'function_call'
+                            ? [item.type, item.call_id, item.name, item.arguments]
+                            : [item.type, item.call_id, item.output]
+                    )
+                ) ===
                     json([
-                        ['assistant', '[Called tools]\n\n1. lookup_weather({"city":"Paris"})\n2. lookup_weather({"city":"Tokyo"})'],
-                        ['developer', 'Tool #1 "lookup_weather" result:\nsunny in Paris'],
-                        ['developer', 'Tool #2 "lookup_weather" result:\nsunny in Tokyo'],
+                        ['function_call', 'call_paris', 'lookup_weather', '{"city":"Paris"}'],
+                        ['function_call', 'call_tokyo', 'lookup_weather', '{"city":"Tokyo"}'],
+                        ['function_call_output', 'call_paris', 'sunny in Paris'],
+                        ['function_call_output', 'call_tokyo', 'sunny in Tokyo'],
                     ]),
-                `the round goes back as numbered messages (got ${json(continuation)})`
+                `the round goes back as function_call / function_call_output items (got ${json(continuation)})`
             );
 
             const statuses = chunks.filter((chunk) => chunk.type === 'status');
@@ -585,7 +592,7 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 `only the real mismatch is logged, without arguments (got ${json(lines)})`
             );
 
-            const messages = buildToolRoundMessages('Let me check.', [
+            const messages = buildAiSdkToolRoundMessages('Let me check.', [
                 {
                     call: { id: 'call_x', name: 'broken_tool', argumentsJson: '{}' },
                     result: { content: 'service unavailable', isError: true, images: [], record: null } satisfies ToolResult,
@@ -593,8 +600,27 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 },
             ]);
             expect(
-                json(messages.map((message) => message.content)) ===
-                    json(['Let me check.\n\n1. broken_tool({})', 'Tool #1 "broken_tool" result:\nError: service unavailable']),
+                json(messages) ===
+                    json([
+                        {
+                            role: 'assistant',
+                            content: [
+                                { type: 'text', text: 'Let me check.' },
+                                { type: 'tool-call', toolCallId: 'call_x', toolName: 'broken_tool', input: {} },
+                            ],
+                        },
+                        {
+                            role: 'tool',
+                            content: [
+                                {
+                                    type: 'tool-result',
+                                    toolCallId: 'call_x',
+                                    toolName: 'broken_tool',
+                                    output: { type: 'text', value: 'Error: service unavailable' },
+                                },
+                            ],
+                        },
+                    ]),
                 `the round text is kept and errors are prefixed (got ${json(messages)})`
             );
         },
@@ -947,10 +973,14 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 offersTools: (body) => asArray(body.tools).length === 2,
                 forbidsTools: (body) => {
                     const lastInput = asRecord(asArray(body.input).at(-1));
+                    const contentText =
+                        typeof lastInput.content === 'string'
+                            ? lastInput.content
+                            : String(asRecord(asArray(lastInput.content)[0]).text ?? '');
                     return (
                         !('tools' in body) &&
-                        lastInput.role === 'developer' &&
-                        String(lastInput.content).startsWith('Tool call budget is exhausted')
+                        lastInput.role === 'user' &&
+                        contentText.startsWith('Tool call budget is exhausted')
                     );
                 },
             }),

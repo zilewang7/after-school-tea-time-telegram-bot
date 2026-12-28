@@ -31,8 +31,6 @@ export {
     type ImageShrinker,
 } from './ai-sdk-image-limits.js';
 export {
-    EPHONE_ASSISTANT_PREFIX,
-    EPHONE_DEVELOPER_PREFIX,
     OPENAI_INPUT_AUDIO_PREFIX,
     createAnthropicRelayFetch,
     createDeepSeekRelayFetch,
