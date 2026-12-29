@@ -695,20 +695,30 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
                 `active commentary is not duplicated into CoT or body while on status line (got cot=${JSON.stringify(whileActive1.thinkingBuffer)}, body=${JSON.stringify(whileActive1.textBuffer)})`
             );
 
-            // Tool status replaces status line -> commentary #1 leaves status line and moves to CoT tail
+            // Tool status keeps commentary #1 on the status line while the tool runs
             state = processChunk({ type: 'status', status }, state, keep);
             expect(
-                state.toolStatus?.text === status.text && state.activeCommentary === undefined,
-                `tool status replaces commentary on status line (got ${JSON.stringify(state.toolStatus?.text)})`
+                state.toolStatus?.text === '🔍 正在翻看聊天记录 · 我先翻一下群聊记录…' &&
+                    state.activeCommentary?.id === 'msg_c1',
+                `tool status combines with active commentary on status line (got ${JSON.stringify(state.toolStatus?.text)})`
+            );
+            const duringToolStatus1 = resolveReplyBuffers(state);
+            expect(
+                duringToolStatus1.thinkingBuffer === '**Checking dragon origin**',
+                `active commentary stays out of CoT while still shown with tool status (got ${JSON.stringify(duringToolStatus1.thinkingBuffer)})`
+            );
+
+            // Clear status line (tool finished) -> commentary #1 leaves status line and moves to CoT tail
+            state = processChunk({ type: 'status' }, state, keep);
+            expect(
+                state.toolStatus === undefined && state.activeCommentary === undefined,
+                `clearing tool status clears active commentary (got status=${JSON.stringify(state.toolStatus?.text)})`
             );
             const afterToolStatus1 = resolveReplyBuffers(state);
             expect(
                 afterToolStatus1.thinkingBuffer === '**Checking dragon origin**\n\n我先翻一下群聊记录。',
-                `archived commentary #1 appears at CoT tail once it leaves status line (got ${JSON.stringify(afterToolStatus1.thinkingBuffer)})`
+                `archived commentary #1 appears at CoT tail once tool status clears (got ${JSON.stringify(afterToolStatus1.thinkingBuffer)})`
             );
-
-            // Clear status line, then Round 2 reasoning arrives: archived commentary #1 MUST stay at CoT bottom
-            state = processChunk({ type: 'status' }, state, keep);
             state = processChunk(
                 { type: 'thinking', content: formatResponsesThinkingDelta(thinkingState, '**Checking Gemini nickname**') },
                 state,
@@ -779,10 +789,15 @@ const cases: Array<{ name: string; body: () => Promise<void> }> = [
             );
             noReasoning = processChunk({ type: 'status', status }, noReasoning, keep);
             expect(
-                resolveReplyBuffers(noReasoning).thinkingBuffer === '我先翻一下群聊记录。',
-                `after leaving status line, commentary folds into CoT block even without prior reasoning (got ${JSON.stringify(resolveReplyBuffers(noReasoning).thinkingBuffer)})`
+                noReasoning.toolStatus?.text === '🔍 正在翻看聊天记录 · 我先翻一下群聊记录…' &&
+                    resolveReplyBuffers(noReasoning).thinkingBuffer === '',
+                `tool status preserves folded commentary on status line while tool runs (got status=${JSON.stringify(noReasoning.toolStatus?.text)})`
             );
             noReasoning = processChunk({ type: 'status' }, noReasoning, keep);
+            expect(
+                resolveReplyBuffers(noReasoning).thinkingBuffer === '我先翻一下群聊记录。',
+                `after tool finishes, folded commentary moves into CoT block even without prior reasoning (got ${JSON.stringify(resolveReplyBuffers(noReasoning).thinkingBuffer)})`
+            );
             noReasoning = processChunk({ type: 'text', content: '\n\n最终结论在这里。' }, noReasoning, keep);
             noReasoning = processChunk({ type: 'done' }, noReasoning, keep);
             expect(

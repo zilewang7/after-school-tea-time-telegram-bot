@@ -27,6 +27,7 @@ import {
     CONTINUATION_PLACEHOLDER,
     formatCommentaryStatusText,
     formatReasoningTruncatedNotice,
+    formatToolWithCommentaryStatusText,
 } from '../../shared/reply-copy.js';
 import type { ProducedReplyImage } from '../../shared/reply-media.js';
 import { isErr, to } from '../../shared/result.js';
@@ -123,6 +124,15 @@ const commentaryToolStatusOf = (
         return current;
     }
     return { text, chatAction: 'typing' };
+};
+
+const toolStatusWithCommentaryOf = (
+    status: ToolStatus,
+    active: ActiveToolCommentary | undefined
+): ToolStatus => {
+    if (active === undefined) return status;
+    const text = formatToolWithCommentaryStatusText(status.text, active.text);
+    return text === status.text ? status : { ...status, text };
 };
 
 export const processChunk = (
@@ -226,8 +236,9 @@ export const processChunk = (
         //   same id updates in place, a new id archives the previous note to CoT tail.
         // - `foldRoundText`: fallback when a relay strips `phase: 'commentary'`,
         //   promoting the round's text to the active status-line commentary.
-        // - any other status update (tool status or clear): archives the active
-        //   commentary to the CoT tail as it leaves the status line.
+        // - tool status (`status !== undefined`): keeps active commentary visible alongside
+        //   the tool label so short/folded commentary isn't coalesced away before Telegram
+        //   renders it; clearing (`status === undefined`) archives commentary to the CoT tail.
         .with({ type: 'status' }, ({ status, commentary, foldRoundText }) => {
             if (commentary !== undefined) {
                 const sameActive = state.activeCommentary?.id === commentary.id;
@@ -250,40 +261,37 @@ export const processChunk = (
                         id: `fold:${archivedBefore?.length ?? 0}`,
                         text: state.textBuffer,
                     };
-                    if (status !== undefined) {
-                        return {
-                            ...state,
-                            textBuffer: '',
-                            fullText: '',
-                            toolCommentary: [...(archivedBefore ?? []), promoted.text],
-                            activeCommentary: undefined,
-                            toolStatus: status,
-                        };
-                    }
                     return {
                         ...state,
                         textBuffer: '',
                         fullText: '',
                         toolCommentary: archivedBefore,
                         activeCommentary: promoted,
-                        toolStatus: commentaryToolStatusOf(promoted.text, state.toolStatus),
+                        toolStatus:
+                            status !== undefined
+                                ? toolStatusWithCommentaryOf(status, promoted)
+                                : commentaryToolStatusOf(promoted.text, state.toolStatus),
                     };
                 }
                 if (status !== undefined) {
                     return {
                         ...state,
-                        toolCommentary: archiveActiveCommentary(state),
-                        activeCommentary: undefined,
-                        toolStatus: status,
+                        toolStatus: toolStatusWithCommentaryOf(status, state.activeCommentary),
                     };
                 }
                 return state;
+            }
+            if (status !== undefined) {
+                return {
+                    ...state,
+                    toolStatus: toolStatusWithCommentaryOf(status, state.activeCommentary),
+                };
             }
             return {
                 ...state,
                 toolCommentary: archiveActiveCommentary(state),
                 activeCommentary: undefined,
-                toolStatus: status,
+                toolStatus: undefined,
             };
         })
         .with({ type: 'done' }, ({ rawResponse, agentStats }) => {
@@ -854,7 +862,10 @@ export const processStream = async (
         const toolStatusChanged = state.toolStatus !== shownToolStatus;
         if (toolStatusChanged) {
             const clearingCommentary =
-                hadActiveCommentary && state.activeCommentary === undefined && state.toolStatus === undefined;
+                chunk.type === 'text' &&
+                hadActiveCommentary &&
+                state.activeCommentary === undefined &&
+                state.toolStatus === undefined;
             shownToolStatus = state.toolStatus;
             showToolStatus(
                 chatContext,

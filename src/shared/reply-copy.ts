@@ -47,19 +47,36 @@ export const formatReasoningTruncatedNotice = (omittedChars: number): string =>
 /** Maximum characters of progress commentary shown on the single-line status bar */
 const COMMENTARY_STATUS_MAX_CHARS = 80;
 
-/**
- * Format a model's progress commentary as a single-line status bar (`emoji + …`).
- * Returns undefined when the commentary has no visible text yet.
- */
-export const formatCommentaryStatusText = (raw: string): string | undefined => {
+const clipCommentaryText = (raw: string): string | undefined => {
     const normalized = raw.replace(/\s+/g, ' ').trim();
     if (normalized === '') return undefined;
     const withoutTrailingPunct = normalized.replace(/[。！？.!?…]+$/u, '').trim();
     const base = withoutTrailingPunct === '' ? normalized : withoutTrailingPunct;
     const chars = Array.from(base);
-    const clipped =
-        chars.length > COMMENTARY_STATUS_MAX_CHARS
-            ? chars.slice(0, COMMENTARY_STATUS_MAX_CHARS).join('').trimEnd()
-            : base;
-    return `💬 ${clipped}…`;
+    return chars.length > COMMENTARY_STATUS_MAX_CHARS
+        ? chars.slice(0, COMMENTARY_STATUS_MAX_CHARS).join('').trimEnd()
+        : base;
+};
+
+/**
+ * Format a model's progress commentary as a single-line status bar (`emoji + …`).
+ * Returns undefined when the commentary has no visible text yet.
+ */
+export const formatCommentaryStatusText = (raw: string): string | undefined => {
+    const clipped = clipCommentaryText(raw);
+    return clipped === undefined ? undefined : `💬 ${clipped}…`;
+};
+
+/**
+ * Combine an active tool's status label with the round's progress commentary
+ * so a short commentary stays visible on the status line while the tool runs.
+ */
+export const formatToolWithCommentaryStatusText = (
+    toolStatusText: string,
+    rawCommentary: string
+): string => {
+    const clipped = clipCommentaryText(rawCommentary);
+    if (clipped === undefined) return toolStatusText;
+    const baseTool = toolStatusText.replace(/[…]+$/u, '').trimEnd();
+    return baseTool === '' ? `💬 ${clipped}…` : `${baseTool} · ${clipped}…`;
 };
