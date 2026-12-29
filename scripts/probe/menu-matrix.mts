@@ -132,4 +132,12 @@ export const MENU_MATRIX: readonly MenuMatrixEntry[] = [
         vendorToggle: false,
         vendorDefaultEnabled: null,
     },
+    {
+        model: 'kimi-k3.2-flash',
+        platform: 'openai',
+        vendorEfforts: ['low', 'high', 'max'],
+        vendorDefaultEffort: 'high',
+        vendorToggle: false,
+        vendorDefaultEnabled: null,
+    },
 ];

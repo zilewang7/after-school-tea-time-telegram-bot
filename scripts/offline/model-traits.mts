@@ -56,6 +56,7 @@ const TODAY: Readonly<Record<string, readonly [boolean, boolean]>> = {
     'gpt-image-2.5-dev': [true, false],
     'gpt-image-2.6-sunburst': [true, false],
     'muse-ember-1.1': [false, true],
+    'kimi-k3.2-flash': [false, true],
 };
 
 const valuesOf = (model: string): readonly [boolean, boolean] => [
@@ -90,7 +91,7 @@ const dropCreatedRows = async (): Promise<void> => {
 results.push(
     await runCase('all seed, historical and unknown models match code predicates and capabilitiesOf', async () => {
         await catalogService.loadModelCatalog();
-        expect(capabilitySeedIds().length === 19, 'the seed covers the 19 snapshot ids');
+        expect(capabilitySeedIds().length === 20, 'the seed covers the 20 snapshot ids');
         for (const id of capabilitySeedIds()) {
             const expected = TODAY[id];
             if (expected === undefined) throw new Error(`no golden row for ${id}`);
@@ -198,7 +199,7 @@ results.push(
     await runCase('reconcileCatalogTraits computes deterministic code vs data diffs and logReplyTraits prints [traits]', async () => {
         await catalogService.loadModelCatalog();
         const reconciliation = reconcileCatalogTraits();
-        expect(reconciliation.rows.length === 19, `all 13 menu + 6 seed-only rows reconciled (got ${reconciliation.rows.length})`);
+        expect(reconciliation.rows.length === 20, `all 14 menu + 6 seed-only rows reconciled (got ${reconciliation.rows.length})`);
 
         const nano = reconciliation.rows.find((row) => row.model === 'gemini-nano-banana-2.1');
         const nanoMedia = nano?.entries.find((entry) => entry.field === 'mediaInput');

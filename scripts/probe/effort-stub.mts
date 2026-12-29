@@ -125,6 +125,12 @@ const OPENAI_BEHAVIOR: Readonly<Record<string, StubModelBehavior>> = {
         acceptedLevels: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
         toggle: false,
     },
+    'kimi-k3.2-flash': {
+        baselineReasoningTokens: 500,
+        reasoningByEffort: { low: 200, high: 900, max: 2400 },
+        acceptedLevels: ['low', 'high', 'max'],
+        toggle: false,
+    },
     'gpt-6.1-sol': {
         baselineReasoningTokens: 500,
         reasoningByEffort: { none: 20, minimal: 60, low: 200, medium: 500, high: 900, xhigh: 1600, max: 2400 },

@@ -50,6 +50,10 @@ const MUSE_EMBER_MODALITIES: ModelCatalogModalities = {
     input: ['text', 'image', 'video', 'pdf'],
     output: ['text'],
 };
+const KIMI_MODALITIES: ModelCatalogModalities = {
+    input: ['text', 'image', 'video'],
+    output: ['text'],
+};
 
 const EFFORTS_NONE_TO_MAX: readonly ModelEffort[] = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
 const EFFORTS_LOW_TO_MAX: readonly ModelEffort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -68,6 +72,7 @@ const DEEPSEEK_APIS: readonly ModelApiName[] = ['chat-completions', 'messages'];
 const GROK_APIS: readonly ModelApiName[] = ['responses', 'chat-completions'];
 const GROK_MULTI_AGENT_APIS: readonly ModelApiName[] = ['responses'];
 const MUSE_EMBER_APIS: readonly ModelApiName[] = ['responses'];
+const KIMI_APIS: readonly ModelApiName[] = ['chat-completions'];
 
 interface ReasoningSeed {
     readonly efforts: readonly ModelEffort[];
@@ -328,6 +333,17 @@ const MODEL_CAPABILITY_SEEDS: Readonly<Record<string, ModelCatalogCapabilities>>
         reasoningSeed: { efforts: EFFORTS_MINIMAL_TO_MAX, defaultEffort: 'medium' },
         apis: apisOf(MUSE_EMBER_APIS),
         checkedOn: '2026-12-18',
+    }),
+    'kimi-k3.2-flash': capabilityOf({
+        kind: 'chat',
+        vision: true,
+        tools: true,
+        contextTokens: 1_048_576,
+        outputTokens: 1_048_576,
+        modalities: KIMI_MODALITIES,
+        reasoningSeed: { efforts: EFFORTS_DEEPSEEK, defaultEffort: 'high' },
+        apis: apisOf(KIMI_APIS),
+        checkedOn: '2026-12-28',
     }),
     // Relay-only image id: no models.dev page, so only the local facts are known
     'gpt-image-2.5-dev': capabilityOf({

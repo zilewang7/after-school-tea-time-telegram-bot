@@ -388,6 +388,15 @@ export const SEED_SPECS: readonly SeedSpec[] = [
         sourceUrl: OPENCODE_GO_PRICING,
         checkedOn: '2026-12-18',
     },
+    {
+        model: 'kimi-k3.2-flash',
+        inputPerM: 0.3,
+        cachedInputPerM: 0.006,
+        cacheWritePerM: 0.3,
+        outputPerM: 1.2,
+        sourceUrl: OPENCODE_GO_PRICING,
+        checkedOn: '2026-12-28',
+    },
 ];
 
 /** Subscription lanes: a flat monthly fee, so a reply costs nothing extra */

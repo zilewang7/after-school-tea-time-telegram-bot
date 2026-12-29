@@ -1,0 +1,45 @@
+# Output limit: K3-series max_completion_tokens defaults to 131072 and "can be set up to 1048576"
+# (https://platform.kimi.ai/docs/api/chat); neither the K3.2 Flash blog nor Kimi Code docs specify a lower cap.
+# Sources (accessed 2026-12-22):
+# - Announcement & release (2026-12-22): https://www.kimi.com/blog/kimi-k3-2-flash
+# - Context & modalities (1M / 1048576 context, native image and video inputs):
+#   https://www.kimi.com/blog/kimi-k3-2-flash and https://www.kimi.com/code/docs/en/kimi-code/models.html
+schema = 2
+name = "Kimi K3.2 Flash"
+description = "Smaller, faster multimodal Kimi model with a 1M-token context window and always-on reasoning for everyday coding, research, and agentic tasks"
+family = "kimi-flash"
+open_weights = false
+release_date = "2026-12-22"
+
+[modalities]
+input = [
+  "text",
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "image/bmp",
+  "image/heic",
+  "image/heif",
+  "video/mp4",
+  "video/mpeg",
+  "video/mov",
+  "video/avi",
+  "video/x-flv",
+  "video/mpg",
+  "video/webm",
+  "video/wmv",
+  "video/3gpp",
+]
+output = ["text"]
+
+[capabilities]
+tools = { supported = true }
+reasoning = { supported = true }
+temperature = false
+top_p = false
+top_k = false
+
+[limit]
+context = 1_048_576
+output = 1_048_576

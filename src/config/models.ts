@@ -38,4 +38,5 @@ export const modelConfigs: ModelConfig[] = [
     { id: "grok-4.7", name: "Grok 4.7" },
     { id: "grok-4.20-multi-agent-0309", name: "Grok 4.20 Multi-Agent" },
     { id: "muse-ember-1.1", name: "Muse Ember 1.1" },
+    { id: "kimi-k3.2-flash", name: "Kimi K3.2 Flash" },
 ];
